@@ -122,6 +122,29 @@ impl BurrowRoom {
     }
 
     #[uniffi::constructor]
+    pub async fn host_again(
+        node: Arc<BurrowNode>,
+        name: String,
+        secret: Vec<u8>,
+        members: Vec<BurrowMember>,
+    ) -> Result<Arc<Self>, BurrowError> {
+        let places = members
+            .into_iter()
+            .filter_map(|m| {
+                Some(crate::Member {
+                    slot: m.slot,
+                    person: crate::PersonId::from_text(&m.person)?,
+                    device: endpoint(&m.device).ok()?,
+                    name: m.name,
+                    host: m.host,
+                    connected: false,
+                })
+            })
+            .collect();
+        Ok(Arc::new(Self { room: Room::host_again(node.node.clone(), name, self::secret(secret)?, places).await? }))
+    }
+
+    #[uniffi::constructor]
     pub async fn join(node: Arc<BurrowNode>, host: String, name: String, secret: Vec<u8>) -> Result<Arc<Self>, BurrowError> {
         Ok(Arc::new(Self { room: Room::join(node.node.clone(), endpoint(&host)?, name, self::secret(secret)?).await? }))
     }

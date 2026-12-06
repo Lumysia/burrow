@@ -56,7 +56,7 @@ impl Shared {
             session = loop {
                 tokio::time::sleep(wait).await;
                 wait = (wait * 2).min(RETRY_MOST);
-                let Ok(session) = node.dial_room(host.clone()).await else { continue };
+                let Ok(session) = node.dial_room(host.clone(), Some(&super::record_key(&self.secret))).await else { continue };
                 let session = Arc::new(session);
                 match self.prove(&session).await {
                     Ok(()) => break session,

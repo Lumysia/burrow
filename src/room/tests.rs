@@ -169,3 +169,55 @@ async fn a_closed_room_ends_for_its_guests() {
     assert!(events.iter().any(|e| matches!(e, RoomEvent::Ended { .. })), "{events:?}");
     host_node.close().await;
 }
+
+#[tokio::test]
+async fn a_restarted_host_keeps_the_slots_and_its_guests_come_back() {
+    let (identity, device) = (Identity::generate(), Device::generate());
+    let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
+    let settings = Settings { relays: Relays::None, dht: false, bootstrap: Vec::new(), data: None, storage: None };
+    let host_node = Node::start(&device, Saved::new(Some(list), Circle::default()), &settings).await.unwrap();
+    let saved = host_node.saved();
+    let host = Room::host(host_node.clone(), "Mio".into(), SECRET).await.unwrap();
+    let (kaito_node, rin_node) = (node().await, node().await);
+    let kaito = Room::join(kaito_node.clone(), host_node.addr(), "Kaito".into(), SECRET).await.unwrap();
+    until("Kaito joined", || host.members().len() == 2).await;
+    let rin = Room::join(rin_node.clone(), host_node.addr(), "Rin".into(), SECRET).await.unwrap();
+    until("the roster", || seen(&rin) == everyone(true)).await;
+    assert!(host.send_datagram(9, b"nobody").is_err(), "no member in that slot");
+
+    let places = host.members();
+    host_node.close().await;
+    until("the guests see the host gone", || !kaito.members()[0].connected).await;
+    assert!(kaito.send_datagram(EVERYONE, b"anyone?").is_err(), "nothing is sent while the host is away");
+
+    let again = Node::start(&device, saved, &settings).await.unwrap();
+    kaito_node.learn(again.addr());
+    rin_node.learn(again.addr());
+    let host = Room::host_again(again.clone(), "Mio".into(), SECRET, places).await.unwrap();
+    until("both back in their old slots", || seen(&host) == everyone(true)).await;
+    assert_eq!(kaito.slot(), 1);
+    assert_eq!(rin.slot(), 2);
+}
+
+#[tokio::test]
+async fn a_stranger_finds_the_host_by_the_secret_alone() {
+    let testnet = n0_mainline::Testnet::new(5).await.unwrap();
+    let settings = Settings { relays: Relays::None, dht: true, bootstrap: testnet.bootstrap.clone(), data: None, storage: None };
+    let start = || async {
+        let (identity, device) = (Identity::generate(), Device::generate());
+        let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
+        Node::start(&device, Saved::new(Some(list), Circle::default()), &settings).await.unwrap()
+    };
+    let (host_node, stranger) = (start().await, start().await);
+    let host = Room::host(host_node.clone(), "Mio".into(), SECRET).await.unwrap();
+    let mut joined = None;
+    for _ in 0..20 {
+        if let Ok(room) = Room::join(stranger.clone(), host_node.id(), "Kaito".into(), SECRET).await {
+            joined = Some(room);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    assert!(joined.is_some(), "the stranger found the host through the room record");
+    until("the host sees the stranger", || host.members().len() == 2).await;
+}

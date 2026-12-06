@@ -30,8 +30,8 @@ const HELLO_TIME: Duration = Duration::from_secs(30);
 pub const MAX_DATAGRAM: usize = 65535;
 const MAX_CONTROL: usize = 64 * 1024;
 const MAX_NAME: usize = 32;
-const CLOSED: u32 = 0;
-const DENIED: u32 = 1;
+const CLOSED: u32 = 16;
+const DENIED: u32 = 17;
 
 const UNI_CONTROL: u8 = 0;
 const UNI_DATAGRAM: u8 = 1;
@@ -65,6 +65,12 @@ enum Control {
     Open { to: u16 },
     Opened { from: u16 },
 }
+
+pub(crate) fn record_key(secret: &[u8; 32]) -> crate::RecordKey {
+    crate::RecordKey::derive("burrow room host", secret)
+}
+
+const PUBLISH_EVERY: Duration = Duration::from_secs(20 * 60);
 
 fn encode(control: &Control) -> Vec<u8> {
     postcard::to_stdvec(control).expect("encodes")
@@ -118,7 +124,19 @@ fn clean(name: &str) -> String {
 
 impl Room {
     pub async fn host(node: Arc<Node>, name: String, secret: [u8; 32]) -> Result<Arc<Self>, Error> {
+        Self::host_again(node, name, secret, Vec::new()).await
+    }
+
+    pub async fn host_again(node: Arc<Node>, name: String, secret: [u8; 32], places: Vec<Member>) -> Result<Arc<Self>, Error> {
         let room = Self::start(node.clone(), true, name, secret, HOST)?;
+        {
+            let mut guests = room.shared.guests.lock().expect("guests");
+            for member in places.into_iter().filter(|m| m.slot != HOST && m.slot != EVERYONE) {
+                let guest =
+                    Guest { person: member.person, device: member.device, name: member.name, session: None, dropped: Some(Instant::now()) };
+                guests.insert(member.slot, guest);
+            }
+        }
         let (sender, mut guests) = mpsc::channel::<Session>(16);
         node.take_rooms(Some(sender));
         let shared = room.shared.clone();
@@ -134,6 +152,16 @@ impl Room {
                 }
                 let shared = shared.clone();
                 links.spawn(async move { shared.guest_link(session).await });
+            }
+        });
+        let publisher = node.clone();
+        tasks.spawn(async move {
+            if !publisher.has_dht() {
+                return;
+            }
+            loop {
+                let _ = publisher.publish_room(&record_key(&secret)).await;
+                tokio::time::sleep(crate::node::jittered(PUBLISH_EVERY)).await;
             }
         });
         let shared = room.shared.clone();
@@ -160,7 +188,9 @@ impl Room {
 
     pub async fn join(node: Arc<Node>, host: impl Into<EndpointAddr>, name: String, secret: [u8; 32]) -> Result<Arc<Self>, Error> {
         let host = host.into();
-        let session = Arc::new(node.dial_room(host.clone()).await?);
+        let session = Arc::new(node.dial_room(host.clone(), Some(&record_key(&secret))).await.map_err(|error| {
+            Error::Handshake(format!("could not reach the host ({error}); it may be away, or not hosting with that secret"))
+        })?);
         let room = Self::start(node.clone(), false, name, secret, EVERYONE)?;
         if let Err(unproven) = room.shared.prove(&session).await {
             session.close(DENIED, unproven.reason());
@@ -223,6 +253,13 @@ impl Room {
     pub fn send_datagram(&self, to: u16, data: &[u8]) -> Result<(), Error> {
         if data.len() > MAX_DATAGRAM {
             return Err(Error::Stream("a datagram is too large".into()));
+        }
+        if to != EVERYONE && !self.members().iter().any(|m| m.slot == to && m.slot != self.slot()) {
+            return Err(Error::Refused(format!("no other member in slot {to}")));
+        }
+        if !self.shared.hosting && !self.shared.host.lock().expect("host").as_ref().is_some_and(|s| s.connection().close_reason().is_none())
+        {
+            return Err(Error::Refused("the host is away; nothing was sent".into()));
         }
         let from = self.slot();
         self.shared.datagram(from, to, data, None);

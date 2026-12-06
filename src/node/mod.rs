@@ -447,7 +447,7 @@ impl Node {
         *self.shared.rooms.lock().expect("rooms") = rooms;
     }
 
-    pub(crate) async fn dial_room(&self, to: impl Into<EndpointAddr>) -> Result<Session, Error> {
+    pub(crate) async fn dial_room(&self, to: impl Into<EndpointAddr>, room: Option<&RecordKey>) -> Result<Session, Error> {
         let config = QuicTransportConfig::builder()
             .keep_alive_interval(Duration::from_secs(1))
             .max_idle_timeout(Some(IdleTimeout::try_from(Duration::from_secs(15)).expect("15 s is a valid idle timeout")))
@@ -463,7 +463,10 @@ impl Node {
             Ok(connection) => connection,
             Err(error) => match self.finding_for(&id) {
                 Some(finding) if self.locate(&finding, &id).await => connect(id.into()).await?,
-                _ => return Err(error),
+                _ => match room {
+                    Some(room) if self.find_room(room).await == Some(id) => connect(id.into()).await?,
+                    _ => return Err(error),
+                },
             },
         };
         Session::dial(connection, &self.shared.local(), Purpose::Room).await

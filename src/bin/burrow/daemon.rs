@@ -107,6 +107,7 @@ pub async fn run(folder: Folder, node: Arc<Node>, running: Running) -> Result<()
         room: Mutex::new(None),
         room_events: Arc::new(Inbox::new()),
     });
+    daemon.host_again().await;
     let stop = Arc::new(tokio::sync::Notify::new());
     let (kept, mut to_confirm) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
     let mut tasks = tokio::task::JoinSet::new();

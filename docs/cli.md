@@ -146,7 +146,7 @@ burrow room <folder> host --secret <words> [--name <name>]
 burrow room <folder> join <host device> --secret <words> [--name <name>]
 ```
 
-A room is a live group around one host: anyone with the same secret who can reach the host's device joins. `host` answers `{"hosting":"<device>"}`; give that device id and the secret to the others. `join` answers `{"joined":...,"slot":N}`; the host is slot 0.
+A room is a live group around one host: anyone with the same secret joins with the host's device id, friend or not; the host's address is found on the DHT through the secret. `host` answers `{"hosting":"<device>"}`; give that device id and the secret to the others. `join` answers `{"joined":...,"slot":N}`; the host is slot 0. `host` or `join` first leaves the room this device is in. The host keeps the room in the folder: when its `run` restarts it hosts the room again, everyone keeps their slot, and guests come back on their own. `say` to a slot nobody holds, or while the host is away, fails instead of sending into nothing.
 
 ```
 burrow room <folder> say <text...> [--to <slot>]
