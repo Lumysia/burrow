@@ -192,6 +192,14 @@ async fn an_address_on_a_nostr_relay_is_found_only_with_the_secret() {
 
 #[tokio::test]
 async fn friends_on_one_network_find_each_other_with_nothing_else() {
+    let heard = Arc::new(std::sync::Mutex::new(std::collections::HashSet::<String>::new()));
+    let noted = heard.clone();
+    let _listener = swarm_discovery::Discoverer::new_interactive("irohv1".into(), "listener".into())
+        .with_callback(move |name: &str, _: &swarm_discovery::Peer| {
+            noted.lock().unwrap().insert(name.to_owned());
+        })
+        .spawn(&tokio::runtime::Handle::current())
+        .unwrap();
     let settings = Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: true, ..Settings::default() };
     let (sakura, haru) = (person(&settings).await, person(&settings).await);
     let invite = haru.node.invite().unwrap();
@@ -199,4 +207,11 @@ async fn friends_on_one_network_find_each_other_with_nothing_else() {
     assert_eq!(next(&haru.node).await, (Some(sakura.identity.id()), Message::Request { name: "Sakura".into() }));
     haru.node.accept(sakura.identity.id(), "Haru".into()).await.unwrap();
     assert_eq!(next(&sakura.node).await, (Some(haru.identity.id()), Message::Accept { name: "Haru".into() }));
+    let heard = heard.lock().unwrap().clone();
+    assert!(heard.len() > 1, "the listener heard the announcements");
+    for id in [sakura.node.id(), haru.node.id()] {
+        let forms =
+            [id.to_string(), id.to_z32(), data_encoding::BASE32_NOPAD.encode(id.as_bytes()).to_lowercase(), hex::encode(id.as_bytes())];
+        assert!(!heard.iter().any(|name| forms.iter().any(|form| name.contains(form.as_str()))), "no device id on the LAN");
+    }
 }

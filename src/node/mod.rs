@@ -106,6 +106,7 @@ const SETTLE_TIME: Duration = Duration::from_secs(20);
 pub struct Node {
     endpoint: Endpoint,
     _bridge: Option<crate::proxy::Bridge>,
+    lan: Option<Arc<crate::lan::Heard>>,
     known: MemoryLookup,
     records: Option<Arc<Records>>,
     shared: Arc<Shared>,
@@ -174,9 +175,6 @@ impl Node {
             .alpns(vec![ALPN.to_vec()])
             .relay_mode(relay_mode(&settings.relays)?)
             .address_lookup(known.clone());
-        if settings.lan && bridge.is_none() {
-            builder = builder.address_lookup(iroh_mdns_address_lookup::MdnsAddressLookup::builder());
-        }
         if let Some(bridge) = &bridge {
             builder = builder.clear_ip_transports().portmapper_config(PortmapperConfig::Disabled).proxy_url(bridge.url().clone());
         }
@@ -226,6 +224,7 @@ impl Node {
         let changes = Mutex::new(shared.changes.subscribe());
         let node = Arc::new(Self {
             endpoint,
+            lan: (settings.lan && bridge.is_none()).then(Arc::default),
             _bridge: bridge,
             known,
             records,
@@ -237,6 +236,9 @@ impl Node {
             sender,
         });
         let _ = node.shared.node.set(Arc::downgrade(&node));
+        if let Some(heard) = &node.lan {
+            tokio::spawn(crate::lan::announce(Arc::downgrade(&node), heard.clone()));
+        }
         tokio::spawn(upkeep(Arc::downgrade(&node)));
         if !node.circle().announcements(now()).is_empty() {
             let announcing = node.clone();
@@ -415,6 +417,10 @@ impl Node {
     }
 
     pub(super) async fn locate(&self, finding: &[u8; 32], endpoint: &EndpointId) -> bool {
+        if let Some(addr) = self.lan.as_ref().and_then(|heard| heard.find(finding, endpoint)) {
+            self.learn(addr);
+            return true;
+        }
         if let Some(records) = &self.records
             && let Some(addr) = records.find_address(finding, endpoint).await
         {
@@ -469,6 +475,37 @@ impl Node {
                 _ => Err(error),
             },
         }
+    }
+
+    pub(crate) fn endpoint(&self) -> &Endpoint {
+        &self.endpoint
+    }
+
+    pub(crate) fn watch_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.shared.changes.subscribe()
+    }
+
+    pub(crate) fn lan_secrets(&self) -> Vec<[u8; 32]> {
+        if self.own_list().is_none() {
+            return Vec::new();
+        }
+        let circle = self.shared.circle.read().expect("circle");
+        std::iter::once(circle.finding().secret).chain(circle.tickets(now())).collect()
+    }
+
+    pub(crate) fn lan_candidates(&self) -> Vec<(EndpointId, [u8; 32])> {
+        let own: Vec<EndpointId> =
+            self.own_list().map(|list| list.devices().iter().map(|e| e.device.endpoint).collect()).unwrap_or_default();
+        let mut candidates: Vec<(EndpointId, [u8; 32])> =
+            self.shared.invitations.lock().expect("invitations").iter().map(|(device, ticket)| (*device, *ticket)).collect();
+        let circle = self.shared.circle.read().expect("circle");
+        candidates.extend(own.into_iter().filter(|e| *e != self.id()).map(|e| (e, circle.finding().secret)));
+        for (_, friend) in circle.friends() {
+            if let Some(finding) = friend.finding {
+                candidates.extend(friend.list.devices().iter().map(|e| (e.device.endpoint, finding.secret)));
+            }
+        }
+        candidates
     }
 
     fn finding_for(&self, endpoint: &EndpointId) -> Option<[u8; 32]> {
