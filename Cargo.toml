@@ -1,5 +1,5 @@
 [package]
-name = "nxp2p"
+name = "burrow"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
@@ -45,7 +45,7 @@ codegen-units = 1
 opt-level = "s"
 strip = "debuginfo"
 
-# What tests in CI build (p2p/apple.sh with P2P_PROFILE=ci): the same code, quick to compile rather than small.
+# What tests in CI build (p2p/apple.sh with BURROW_PROFILE=ci): the same code, quick to compile rather than small.
 [profile.ci]
 inherits = "release"
 lto = false

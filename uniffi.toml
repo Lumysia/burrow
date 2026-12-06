@@ -1,4 +1,4 @@
 [bindings.swift]
-ffi_module_name = "NXP2PFFI"
-ffi_module_filename = "NXP2PFFI"
-module_name = "P2PKit"
+ffi_module_name = "BurrowFFI"
+ffi_module_filename = "BurrowFFI"
+module_name = "BurrowKit"

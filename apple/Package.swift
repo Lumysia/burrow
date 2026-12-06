@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "P2PKit",
+    name: "BurrowKit",
     platforms: [.macOS(.v13), .iOS(.v17)],
-    products: [.library(name: "P2PKit", targets: ["P2PKit"])],
+    products: [.library(name: "BurrowKit", targets: ["BurrowKit"])],
     targets: [
-        .binaryTarget(name: "NXP2PFFI", path: "NXP2PFFI.xcframework"),
-        .target(name: "P2PKit", dependencies: ["NXP2PFFI"]),
-        .testTarget(name: "P2PKitTests", dependencies: ["P2PKit"])
+        .binaryTarget(name: "BurrowFFI", path: "BurrowFFI.xcframework"),
+        .target(name: "BurrowKit", dependencies: ["BurrowFFI"]),
+        .testTarget(name: "BurrowKitTests", dependencies: ["BurrowKit"])
     ]
 )

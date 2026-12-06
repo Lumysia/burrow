@@ -1,5 +1,5 @@
 use n0_mainline::Testnet;
-use nxp2p::{Identity, RecordKey, Records};
+use burrow::{Identity, RecordKey, Records};
 
 #[tokio::test]
 async fn a_room_is_found_by_its_game_and_passphrase_only() {

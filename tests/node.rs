@@ -1,4 +1,4 @@
-use nxp2p::{Identity, Message, Node, Presence, Relays, Settings, friend_code, read_invite};
+use burrow::{Identity, Message, Node, Presence, Relays, Settings, friend_code, read_invite};
 
 fn local() -> Settings {
     Settings { relays: Relays::None, dht: false }
@@ -34,7 +34,7 @@ fn an_invite_gives_back_the_key() {
 fn a_relay_must_be_an_address() {
     let settings = Settings { relays: Relays::Own(vec!["not a url".into()]), dht: false };
     let started = tokio::runtime::Runtime::new().unwrap().block_on(Node::start(&Identity::generate(), &settings));
-    assert!(matches!(started, Err(nxp2p::Error::Relay(url)) if url == "not a url"));
+    assert!(matches!(started, Err(burrow::Error::Relay(url)) if url == "not a url"));
 }
 
 #[tokio::test]

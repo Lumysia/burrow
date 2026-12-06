@@ -1,10 +1,10 @@
 import XCTest
-@testable import P2PKit
+@testable import BurrowKit
 
-final class P2PKitTests: XCTestCase {
+final class BurrowKitTests: XCTestCase {
     func testAPlayerKeepsTheirKeyAndCode() throws {
-        let player = P2pPlayer.generate()
-        let again = try P2pPlayer.fromSecret(secret: player.secret())
+        let player = BurrowPlayer.generate()
+        let again = try BurrowPlayer.fromSecret(secret: player.secret())
         XCTAssertEqual(again.id(), player.id())
         XCTAssertEqual(again.friendCode(), player.friendCode())
         XCTAssertEqual(invitePlayer(link: player.invite()), player.id())

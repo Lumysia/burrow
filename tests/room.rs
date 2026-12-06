@@ -2,7 +2,7 @@
 
 use std::{net::Ipv4Addr, sync::Arc, time::Duration};
 
-use nxp2p::{Identity, Node, Relays, Room, Settings, lan_address};
+use burrow::{Identity, Node, Relays, Room, Settings, lan_address};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpSocket, UdpSocket},

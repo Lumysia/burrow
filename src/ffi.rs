@@ -6,7 +6,7 @@ use crate::{Identity, Message, Node, RecordKey, Records, Relays, Room, Settings}
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 #[uniffi(flat_error)]
-pub enum P2pError {
+pub enum BurrowError {
     #[error("not a player's key: {0}")]
     Key(String),
     #[error(transparent)]
@@ -14,20 +14,20 @@ pub enum P2pError {
 }
 
 #[derive(uniffi::Object)]
-pub struct P2pPlayer {
+pub struct BurrowPlayer {
     identity: Identity,
 }
 
 #[uniffi::export]
-impl P2pPlayer {
+impl BurrowPlayer {
     #[uniffi::constructor]
     pub fn generate() -> Arc<Self> {
         Arc::new(Self { identity: Identity::generate() })
     }
 
     #[uniffi::constructor]
-    pub fn from_secret(secret: Vec<u8>) -> Result<Arc<Self>, P2pError> {
-        let bytes: [u8; 32] = secret.try_into().map_err(|_| P2pError::Key("a secret key has 32 bytes".into()))?;
+    pub fn from_secret(secret: Vec<u8>) -> Result<Arc<Self>, BurrowError> {
+        let bytes: [u8; 32] = secret.try_into().map_err(|_| BurrowError::Key("a secret key has 32 bytes".into()))?;
         Ok(Arc::new(Self { identity: Identity::from_bytes(&bytes) }))
     }
 
@@ -55,12 +55,12 @@ pub fn invite_player(link: String) -> Option<String> {
 }
 
 #[uniffi::export]
-pub fn player_friend_code(id: String) -> Result<String, P2pError> {
+pub fn player_friend_code(id: String) -> Result<String, BurrowError> {
     Ok(crate::friend_code(&player(&id)?))
 }
 
 #[derive(uniffi::Record)]
-pub struct P2pLetter {
+pub struct BurrowLetter {
     pub from: String,
     /// Seconds since 1970 as the sender signed it: keep the newest seen from each sender, drop the rest.
     pub sent: u64,
@@ -68,18 +68,18 @@ pub struct P2pLetter {
 }
 
 #[derive(uniffi::Object)]
-pub struct P2pRecords {
+pub struct BurrowRecords {
     records: Records,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
-impl P2pRecords {
+impl BurrowRecords {
     #[uniffi::constructor]
-    pub async fn start() -> Result<Arc<Self>, P2pError> {
+    pub async fn start() -> Result<Arc<Self>, BurrowError> {
         Ok(Arc::new(Self { records: Records::start()? }))
     }
 
-    pub async fn open_room(&self, title_id: u64, passphrase: String, host: Arc<P2pPlayer>) -> Result<(), P2pError> {
+    pub async fn open_room(&self, title_id: u64, passphrase: String, host: Arc<BurrowPlayer>) -> Result<(), BurrowError> {
         Ok(self.records.open_room(&RecordKey::room(title_id, &passphrase), &host.identity).await?)
     }
 
@@ -87,37 +87,37 @@ impl P2pRecords {
         self.records.find_room(&RecordKey::room(title_id, &passphrase)).await.map(|id| id.to_z32())
     }
 
-    pub async fn post(&self, from: Arc<P2pPlayer>, to: String, body: Vec<u8>) -> Result<(), P2pError> {
+    pub async fn post(&self, from: Arc<BurrowPlayer>, to: String, body: Vec<u8>) -> Result<(), BurrowError> {
         Ok(self.records.post(&from.identity, player(&to)?, &body).await?)
     }
 
-    pub async fn collect(&self, me: Arc<P2pPlayer>) -> Vec<P2pLetter> {
+    pub async fn collect(&self, me: Arc<BurrowPlayer>) -> Vec<BurrowLetter> {
         let letters = self.records.collect(&me.identity).await;
-        letters.into_iter().map(|l| P2pLetter { from: l.from.to_z32(), sent: l.sent, body: l.body }).collect()
+        letters.into_iter().map(|l| BurrowLetter { from: l.from.to_z32(), sent: l.sent, body: l.body }).collect()
     }
 }
 
-fn player(id: &str) -> Result<EndpointId, P2pError> {
-    EndpointId::from_z32(id).map_err(|_| P2pError::Key(id.into()))
+fn player(id: &str) -> Result<EndpointId, BurrowError> {
+    EndpointId::from_z32(id).map_err(|_| BurrowError::Key(id.into()))
 }
 
 #[derive(uniffi::Object)]
-pub struct P2pNode {
+pub struct BurrowNode {
     node: Arc<Node>,
 }
 
 #[derive(uniffi::Record)]
-pub struct P2pMessage {
+pub struct BurrowMessage {
     pub from: String,
     pub message: Message,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
-impl P2pNode {
+impl BurrowNode {
     /// `relays`: where connections go when hole punching fails, n0's public relays when None, the given ones, or
     /// none at all for an empty list.
     #[uniffi::constructor]
-    pub async fn start(player: Arc<P2pPlayer>, relays: Option<Vec<String>>) -> Result<Arc<Self>, P2pError> {
+    pub async fn start(player: Arc<BurrowPlayer>, relays: Option<Vec<String>>) -> Result<Arc<Self>, BurrowError> {
         let relays = match relays {
             None => Relays::Public,
             Some(urls) if urls.is_empty() => Relays::None,
@@ -126,13 +126,13 @@ impl P2pNode {
         Ok(Arc::new(Self { node: Node::start(&player.identity, &Settings { relays, dht: true }).await? }))
     }
 
-    pub async fn send(&self, to: String, message: Message) -> Result<(), P2pError> {
+    pub async fn send(&self, to: String, message: Message) -> Result<(), BurrowError> {
         Ok(self.node.send(player(&to)?, &message).await?)
     }
 
-    pub async fn next_message(&self) -> Option<P2pMessage> {
+    pub async fn next_message(&self) -> Option<BurrowMessage> {
         let (from, message) = self.node.next_message().await?;
-        Some(P2pMessage { from: from.to_z32(), message })
+        Some(BurrowMessage { from: from.to_z32(), message })
     }
 
     pub async fn close(&self) {
@@ -141,7 +141,7 @@ impl P2pNode {
 }
 
 #[derive(uniffi::Record)]
-pub struct P2pMember {
+pub struct BurrowMember {
     pub id: String,
     pub name: String,
     pub host: bool,
@@ -151,21 +151,21 @@ pub struct P2pMember {
 
 /// A room this player hosts or joined, carrying the engine's virtual LAN (relay.rs).
 #[derive(uniffi::Object)]
-pub struct P2pRoom {
+pub struct BurrowRoom {
     room: Arc<Room>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
-impl P2pRoom {
+impl BurrowRoom {
     /// `name`: how the others in the room see this player.
     #[uniffi::constructor]
-    pub async fn host(node: Arc<P2pNode>, name: String) -> Result<Arc<Self>, P2pError> {
+    pub async fn host(node: Arc<BurrowNode>, name: String) -> Result<Arc<Self>, BurrowError> {
         Ok(Arc::new(Self { room: Room::host(node.node.clone(), name).await? }))
     }
 
     /// Joins the room `host` (a player's key, as find_room gives it) hosts, and stays across outages until it closes.
     #[uniffi::constructor]
-    pub async fn join(node: Arc<P2pNode>, host: String, name: String) -> Result<Arc<Self>, P2pError> {
+    pub async fn join(node: Arc<BurrowNode>, host: String, name: String) -> Result<Arc<Self>, BurrowError> {
         Ok(Arc::new(Self { room: Room::join(node.node.clone(), player(&host)?, name).await? }))
     }
 
@@ -180,11 +180,11 @@ impl P2pRoom {
     }
 
     /// Everyone in the room, this player included, the host first.
-    pub fn members(&self) -> Vec<P2pMember> {
+    pub fn members(&self) -> Vec<BurrowMember> {
         self.room
             .members()
             .into_iter()
-            .map(|m| P2pMember {
+            .map(|m| BurrowMember {
                 id: EndpointId::from_bytes(&m.id).map(|id| id.to_z32()).unwrap_or_default(),
                 name: m.name,
                 host: m.host,
