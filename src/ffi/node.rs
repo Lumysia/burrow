@@ -168,6 +168,14 @@ impl BurrowNode {
         Ok(self.node.forget_attachment(&attachment).await?)
     }
 
+    pub async fn set_push(&self, targets: Vec<crate::PushTarget>) -> Result<(), BurrowError> {
+        Ok(self.node.set_push(targets).await?)
+    }
+
+    pub async fn catch_up(&self) {
+        self.node.catch_up().await;
+    }
+
     pub fn set_seeding(&self, policy: crate::SeedPolicy) {
         self.node.set_seeding(policy);
     }

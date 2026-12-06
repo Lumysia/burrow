@@ -152,7 +152,8 @@ No server of ours, and no other app needed where it can be avoided.
 - **Push providers, built in and pluggable.** A notifier seam in Burrow with three kinds: [ntfy](https://ntfy.sh) (any instance, ntfy.sh by default), [Gotify](https://gotify.net), and a generic UnifiedPush or webhook endpoint. The apps subscribe to the chosen instance themselves (SSE or WebSocket), so on the Mac and while the iPhone app is alive nothing else is installed.
 - **Senders post only a wake-up** with no names or content ("A friend is inviting you to play"). The tap opens the app, which fetches the real message over Burrow.
 - **A closed iPhone app** can only be woken through APNs with the app's own key. For that case the settings offer "also notify through the ntfy app". A self-hosted ntfy needs `upstream-base-url` set to ntfy.sh for instant delivery on iOS, and the app's help says so.
-- **Topics are random secrets**, one per person, and can be rotated.
+- **Topics are random secrets**, one per device, and can be rotated by setting new targets.
+- **In 0.3**: each device tells its friends its push targets over their sessions. A friend whose message waits for a device it cannot reach posts a fixed wake-up to them, at most once per device every ten minutes, and the woken app calls `catchUp()`. Because a friend chooses the address another device will post to, the node posts only to public https addresses (no private, loopback or link-local IPs, no `localhost` or `.local` names, no credentials in the URL), follows no redirects, sends nothing but the fixed text, and gives up after ten seconds. A push service learns when a device is woken and from which IPs, not by whom or why.
 
 ## Order
 

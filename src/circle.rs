@@ -17,6 +17,7 @@ pub struct Friend {
     next_letter: u64,
     seen: BTreeSet<u64>,
     ack_due: Option<u64>,
+    pub push: BTreeMap<iroh::EndpointId, Vec<crate::PushTarget>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +30,7 @@ pub struct Circle {
     rollovers: Vec<PendingRollover>,
     pub(crate) items: ItemQueue,
     pub(crate) seeds: Seeds,
+    pub(crate) push: Vec<crate::PushTarget>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +68,7 @@ impl Circle {
             rollovers: Vec::new(),
             items: ItemQueue::default(),
             seeds: Seeds::default(),
+            push: Vec::new(),
         }
     }
 
@@ -103,7 +106,18 @@ impl Circle {
     pub(crate) fn add(&mut self, name: String, list: DeviceList, finding: Option<[u8; 32]>, pair: [u8; 32]) {
         self.friends.insert(
             list.person(),
-            Friend { name, list, finding, pair, told: None, outbox: Vec::new(), next_letter: 1, seen: BTreeSet::new(), ack_due: None },
+            Friend {
+                name,
+                list,
+                finding,
+                pair,
+                told: None,
+                outbox: Vec::new(),
+                next_letter: 1,
+                seen: BTreeSet::new(),
+                ack_due: None,
+                push: BTreeMap::new(),
+            },
         );
     }
 
@@ -251,6 +265,16 @@ impl Circle {
         }
         friend.list = presented.clone();
         true
+    }
+
+    pub(crate) fn set_push(&mut self, person: &PersonId, endpoint: iroh::EndpointId, targets: Vec<crate::PushTarget>) {
+        if let Some(friend) = self.friends.get_mut(person) {
+            if targets.is_empty() {
+                friend.push.remove(&endpoint);
+            } else {
+                friend.push.insert(endpoint, targets);
+            }
+        }
     }
 
     pub(crate) fn knows(&self, person: &PersonId, device: &DevicePublic) -> bool {

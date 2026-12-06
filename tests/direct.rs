@@ -92,3 +92,35 @@ async fn a_direct_message_waits_for_a_friend_who_is_away() {
     let (_, _, text, _, _) = direct(&back).await;
     assert_eq!(text, "are you there");
 }
+
+#[tokio::test]
+async fn friends_learn_where_to_wake_a_device_and_catching_up_pulls_what_waited() {
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let haru_list = haru.list(vec![entry(&tablet, "Tablet")]);
+    let on_phone = Node::start(&phone, Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default(), &local()).await.unwrap();
+    let on_tablet = Node::start(&tablet, Some(haru_list.clone()), Circle::default(), &local()).await.unwrap();
+    introduce(&[&on_phone, &on_tablet]);
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+
+    let target = burrow::PushTarget::Ntfy { url: "https://ntfy.example.org/a-long-random-topic".into() };
+    assert!(on_tablet.set_push(vec![burrow::PushTarget::Webhook { url: "http://10.0.0.1/".into() }]).await.is_err());
+    on_tablet.set_push(vec![target.clone()]).await.unwrap();
+    timeout(Duration::from_secs(5), async {
+        while on_phone.circle().friend(&haru.id()).is_none_or(|f| f.push.get(&tablet.endpoint()) != Some(&vec![target.clone()])) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("sakura knows where to wake haru's tablet");
+
+    let saved = on_tablet.circle();
+    on_tablet.close().await;
+    on_phone.send_direct(haru.id(), "wake up", None, Vec::new()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let back = Node::start(&tablet, Some(haru_list), saved, &local()).await.unwrap();
+    introduce(&[&on_phone, &back]);
+    back.catch_up().await;
+    let (_, _, text, _, _) = direct(&back).await;
+    assert_eq!(text, "wake up");
+}
