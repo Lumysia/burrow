@@ -1,4 +1,4 @@
-use burrow::{Identity, Message, Node, Presence, Relays, Settings, friend_code, read_invite};
+use burrow::{Avatar, Identity, MAX_PICTURE, Message, Node, Presence, Relays, Settings, friend_code, picture_hash, read_invite};
 
 fn local() -> Settings {
     Settings { relays: Relays::None, dht: false }
@@ -58,6 +58,30 @@ async fn friends_send_each_other_messages() {
     sakura.send(haru.addr(), &Message::Presence(Presence::Offline)).await.unwrap();
     assert_eq!(haru.next_message().await, Some((sakura.id(), playing)));
     assert_eq!(haru.next_message().await, Some((sakura.id(), Message::Presence(Presence::Offline))));
+
+    sakura.close().await;
+    haru.close().await;
+}
+
+#[tokio::test]
+async fn a_friend_asks_for_a_picture_and_gets_it() {
+    let (sakura_id, haru_id) = (Identity::generate(), Identity::generate());
+    let sakura = Node::start(&sakura_id, &local()).await.unwrap();
+    let haru = Node::start(&haru_id, &local()).await.unwrap();
+    let picture: Vec<u8> = (0..MAX_PICTURE).map(|i| (i % 251) as u8).collect();
+    let hash = picture_hash(&picture);
+
+    let profile = Message::Profile { name: "Sakura".into(), avatar: Avatar::Picture { hash: hash.clone() } };
+    sakura.send(haru.addr(), &profile).await.unwrap();
+    assert_eq!(haru.next_message().await, Some((sakura.id(), profile)));
+
+    haru.send(sakura.addr(), &Message::PictureAsk { hash: hash.clone() }).await.unwrap();
+    assert_eq!(sakura.next_message().await, Some((haru.id(), Message::PictureAsk { hash: hash.clone() })));
+
+    sakura.send(haru.addr(), &Message::Picture { hash: hash.clone(), bytes: picture.clone() }).await.unwrap();
+    let Some((from, Message::Picture { hash: got, bytes })) = haru.next_message().await else { panic!("a picture") };
+    assert_eq!((from, &got), (sakura.id(), &hash));
+    assert_eq!(picture_hash(&bytes), got, "the picture is the one its hash names");
 
     sakura.close().await;
     haru.close().await;

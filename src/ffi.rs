@@ -54,6 +54,18 @@ pub fn invite_player(link: String) -> Option<String> {
     crate::read_invite(&link).map(|id| id.to_z32())
 }
 
+/// The hash a profile names a picture by (BLAKE3). A picture whose hash is not the one asked for is not that picture.
+#[uniffi::export]
+pub fn hash_picture(bytes: Vec<u8>) -> Vec<u8> {
+    crate::picture_hash(&bytes)
+}
+
+/// The largest picture a profile may carry, in bytes.
+#[uniffi::export]
+pub fn max_picture() -> u64 {
+    crate::MAX_PICTURE as u64
+}
+
 #[uniffi::export]
 pub fn player_friend_code(id: String) -> Result<String, BurrowError> {
     Ok(crate::friend_code(&player(&id)?))

@@ -12,6 +12,11 @@ Planned for 0.2, all **Breaking**:
 - Rooms get a plain datagram and stream API. The local virtual-LAN bridge (`address`, `engineEnv`) moves to the app that needs it.
 - Invite links take the app's own scheme instead of `nx2a-online://`.
 
+## 0.1.1
+
+- Profiles: `Message.profile(name:avatar:)` tells friends how a player looks, with an `Avatar` that is one of the app's animals by name or a picture by its hash. `Message.pictureAsk(hash:)` and `Message.picture(hash:bytes:)` fetch a picture from the friend who has it. `hashPicture(bytes:)` gives the hash (BLAKE3) and `maxPicture()` the largest picture, 64 KiB.
+- A message may now be up to 65 KiB. 0.1.0 reads at most 4 KiB and does not know the new kinds, so it drops them, and it keeps working with everything else.
+
 ## 0.1.0
 
 The library as NX2Apple Online 1.5.4.1 ships it, moved to its own repository with its history.
