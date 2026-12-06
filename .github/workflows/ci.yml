@@ -16,26 +16,62 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      rust: ${{ github.ref_type == 'tag' || steps.filter.outputs.rust == 'true' }}
+      apple: ${{ github.ref_type == 'tag' || steps.filter.outputs.apple == 'true' }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: filter
+        uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            shared: &shared
+              - Cargo.toml
+              - Cargo.lock
+              - .github/workflows/ci.yml
+            rust:
+              - *shared
+              - 'src/**'
+              - 'tests/**'
+              - rustfmt.toml
+            apple:
+              - *shared
+              - 'src/ffi/**'
+              - 'apple/**'
+              - apple.sh
+              - uniffi.toml
+              - uniffi-bindgen.rs
+
   rust:
     name: cargo test
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             target
           key: rust-${{ hashFiles('Cargo.lock') }}
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
 
   apple:
     name: BurrowKit (apple.sh, swift test)
+    needs: changes
+    if: needs.changes.outputs.apple == 'true'
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
