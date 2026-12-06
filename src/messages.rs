@@ -147,8 +147,10 @@ impl Wire {
             Wire::Bonded(entries) => (25, encoded(entries)),
             Wire::Group(wire) => (27, encoded(wire.as_ref())),
         };
-        let version = if [15, 23].contains(&kind) {
+        let version = if [15].contains(&kind) {
             2
+        } else if [23].contains(&kind) {
+            3
         } else if [1, 2, 13].contains(&kind) {
             4
         } else {
@@ -211,7 +213,7 @@ impl Wire {
             let (finding, half, recovery) = crate::strict(&body)?;
             return Some(Wire::Keys { finding, half, recovery });
         }
-        if version == 2 && kind == 23 {
+        if version == 3 && kind == 23 {
             return Some(Wire::Bonds(Box::new(crate::strict(&body)?)));
         }
         if version == 1 && kind == 24 {

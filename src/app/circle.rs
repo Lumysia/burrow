@@ -26,6 +26,7 @@ pub struct FriendInfo {
     pub profile: Option<Profile>,
     pub devices: Vec<String>,
     pub keys_ready: bool,
+    pub muted: bool,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -86,6 +87,7 @@ impl App {
                 profile: self.profile_of(&p.to_text()),
                 devices: f.list.devices().iter().map(|e| e.device.endpoint.to_z32()).collect(),
                 keys_ready: self.node.pair_with(p).is_some(),
+                muted: self.node.circle().muted(p),
             })
             .collect()
     }
@@ -149,7 +151,11 @@ impl App {
     }
 
     pub async fn conversations(&self) -> Result<Vec<Conversation>, Error> {
-        self.inbox.conversations().await
+        let mut conversations = self.inbox.conversations().await?;
+        for conversation in &mut conversations {
+            conversation.muted = self.is_muted(&conversation.person);
+        }
+        Ok(conversations)
     }
 
     pub async fn messages(&self, who: &str, before: Option<u64>, limit: u32) -> Result<Vec<InboxEntry>, Error> {

@@ -5,12 +5,17 @@ use serde::{Deserialize, Serialize};
 use crate::{DeviceList, DevicePublic, Letter, PersonId, Rollover, items::ItemQueue, records::LETTERS, seeds::Seeds, suite::CryptoError};
 
 mod bonds;
+mod invites;
+mod marks;
 mod profile;
 pub(crate) mod recovery;
 mod requests;
 
 use bonds::Stamp;
 pub(crate) use bonds::{Bonds, Page, Summary, digest};
+use invites::Ticket;
+pub use invites::{InviteState, invite_id};
+pub use marks::Mark;
 pub use profile::OwnProfile;
 
 const SEEN: usize = 64;
@@ -118,12 +123,7 @@ pub struct Circle {
     pub(crate) recovering: Option<recovery::Recovering>,
     pub(crate) announcing: Vec<recovery::Announce>,
     profile: Option<OwnProfile>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct Ticket {
-    secret: [u8; 32],
-    expires: u64,
+    marks: BTreeMap<PersonId, marks::Mark>,
 }
 
 const FORMAT: u16 = 2;
@@ -174,6 +174,7 @@ impl Circle {
             recovering: None,
             announcing: Vec::new(),
             profile: None,
+            marks: BTreeMap::new(),
         }
     }
 
@@ -317,27 +318,6 @@ impl Circle {
         let before = friend.outbox.len();
         friend.outbox.retain(|l| l.number > up_to);
         friend.outbox.len() != before
-    }
-
-    pub(crate) fn ticket(&mut self, now: u64) -> [u8; 32] {
-        self.tickets.retain(|t| t.expires > now);
-        match self.tickets.iter().find(|t| t.expires > now.saturating_add(TICKET_LIFE / 2)) {
-            Some(ticket) => ticket.secret,
-            None => {
-                let secret = crate::suite::random();
-                self.tickets.push(Ticket { secret, expires: now.saturating_add(TICKET_LIFE) });
-                self.revision += 1;
-                secret
-            }
-        }
-    }
-
-    pub(crate) fn tickets(&self, now: u64) -> Vec<[u8; 32]> {
-        self.tickets.iter().filter(|t| t.expires > now).map(|t| t.secret).collect()
-    }
-
-    pub(crate) fn valid_ticket(&self, ticket: &[u8; 32], now: u64) -> bool {
-        self.tickets.iter().any(|t| t.expires > now && bool::from(subtle::ConstantTimeEq::ct_eq(&t.secret[..], &ticket[..])))
     }
 
     pub(crate) fn rotate_finding(&mut self) {

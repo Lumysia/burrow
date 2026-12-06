@@ -506,7 +506,8 @@ impl App {
                 }
                 self.forget_attachments(dropped).await;
                 for Incoming { person, entry } in stored {
-                    self.emit(BurrowEvent::Message { person, entry });
+                    let muted = self.is_muted(&entry.author);
+                    self.emit(BurrowEvent::Message { person, entry, muted });
                 }
             }
             Err(error) => self.trouble(error),

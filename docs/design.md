@@ -197,8 +197,8 @@ Not in the core: voice in rooms, public lobbies, and holders who are not the rec
 
 Burrow has no network-wide bans and ships no default block lists: there is no one to run them, and whoever did would decide who may speak. Spam is kept out where it gets in:
 
-- **Invites.** An invite can be revoked, made single-use or good for a set number of uses, and requests through one invite are rate-limited.
+- **Invites.** An invite can be revoked, made single-use or good for a set number of uses, and requests through one invite are rate-limited (ten per ten minutes on each device). An invite with uses counts the people who asked through it, not the requests, and the count is the union of what each of the person's devices saw, so it holds across devices; a revocation is kept until the invite would have expired, so a device that has not heard of it cannot bring it back. A used-up or revoked invite is no longer published or let in.
 - **Groups.** Admins remove members, and adding members is a permission of its own, so a group decides who may bring people in.
-- **A block list per person.** Blocking a person id refuses their sessions, requests and group items. The list is kept with the person's own state and synced across their devices, so a block holds everywhere.
+- **A block list per person.** Blocking a person id ends a friendship with them, closes their open request and their sessions, and refuses their sessions, requests and group items from then on. Muting keeps a person's messages but marks them, so the app does not notify. Both are kept with the person's own state, stamped, and synced across their devices with the newest change winning, so a block or an unblock holds everywhere.
 - **Later, opt-in:** following a friend's block list, for people who want to share the work.
 

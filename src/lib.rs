@@ -21,7 +21,7 @@ pub use burrow_suite as suite;
 
 pub use attachments::{Attachment, MAX_ATTACHMENTS};
 pub use board::NOSTR_RELAYS;
-pub use circle::{Circle, Friend, OwnProfile};
+pub use circle::{Circle, Friend, InviteState, Mark, OwnProfile, invite_id};
 pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, Invite, PersonId, RecoveryKey, RecoverySecret, Rollover};
 pub use items::{Draft, Item, Opened};
 pub use link::{Handover, Joined, Joining, Linking, Meeting, Offer};

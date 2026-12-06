@@ -40,6 +40,7 @@ pub struct Conversation {
     pub count: u64,
     pub unread: u64,
     pub last: Option<InboxEntry>,
+    pub muted: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -237,7 +238,7 @@ impl Inbox {
                 Some(last) => loaded.page(&self.store, &person, last / PAGE).await?.last().cloned(),
                 None => None,
             };
-            conversations.push(Conversation { person, count: meta.next - meta.first, unread: meta.unread, last });
+            conversations.push(Conversation { person, count: meta.next - meta.first, unread: meta.unread, last, muted: false });
         }
         conversations.sort_by_key(|c| std::cmp::Reverse(c.last.as_ref().map_or(0, |e| e.received)));
         Ok(conversations)

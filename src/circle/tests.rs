@@ -68,9 +68,9 @@ fn tickets_expire_and_a_rotation_must_be_told() {
     let now = crate::now();
     let ticket = circle.ticket(now);
     assert_eq!(circle.ticket(now + 60), ticket, "one ticket at a time");
-    assert!(circle.valid_ticket(&ticket, now + 60));
-    assert!(!circle.valid_ticket(&[0; 32], now));
-    assert!(!circle.valid_ticket(&ticket, now + TICKET_LIFE), "expired");
+    assert!(circle.tickets(now + 60).contains(&ticket));
+    assert!(!circle.tickets(now).contains(&[0; 32]));
+    assert!(!circle.tickets(now + TICKET_LIFE).contains(&ticket), "expired");
     assert_ne!(circle.ticket(now + TICKET_LIFE), ticket);
 
     let (identity, phone) = (Identity::generate(), Device::generate());
@@ -360,4 +360,41 @@ fn after_a_rollover_the_new_halves_belong_to_the_new_identity_and_are_taken() {
     assert!(friend.pair(&new.id()).is_some(), "Haru takes it");
     assert_eq!(friend.pair(&new.id()), mover.pair(&haru.id()));
     assert_ne!(friend.pair(&new.id()).unwrap(), pair_of(&old.id(), &old_half, &haru.id(), &haru_half));
+}
+
+#[test]
+fn a_limited_invite_closes_after_its_uses_and_a_revocation_reaches_siblings() {
+    let now = 1_000_000;
+    let mut phone = Circle::new();
+    let ticket = phone.new_ticket(Some(1), TICKET_LIFE, now);
+    let (first, second) = (Identity::generate().id(), Identity::generate().id());
+    assert!(phone.use_ticket(&ticket, first, now));
+    assert!(phone.use_ticket(&ticket, first, now), "the same person asking again is the same use");
+    assert!(!phone.use_ticket(&ticket, second, now));
+    assert!(!phone.tickets(now).contains(&ticket), "a used-up invite is no longer published");
+
+    let mut laptop = Circle::new();
+    let open = phone.new_ticket(None, TICKET_LIFE, now);
+    laptop.merge_tickets(phone.tickets.clone(), now);
+    assert!(laptop.tickets(now).contains(&open));
+    let stale = laptop.tickets.clone();
+    assert!(phone.revoke_ticket(&invite_id(&open)));
+    laptop.merge_tickets(phone.tickets.clone(), now);
+    assert!(!laptop.tickets(now).contains(&open));
+    phone.merge_tickets(stale, now);
+    assert!(!phone.use_ticket(&open, second, now), "a sibling that has not heard of the revocation does not bring it back");
+}
+
+#[test]
+fn the_newest_block_or_mute_wins_across_devices() {
+    let now = 1_000_000;
+    let someone = Identity::generate().id();
+    let (mut phone, mut laptop) = (Circle::new(), Circle::new());
+    assert!(phone.mark(someone, true, false, now));
+    assert!(laptop.merge_marks(phone.all_marks(), now));
+    assert!(laptop.blocked(&someone));
+    assert!(laptop.mark(someone, false, true, now + 5));
+    assert!(phone.merge_marks(laptop.all_marks(), now + 5));
+    assert!(!laptop.merge_marks(phone.all_marks(), now + 5));
+    assert!(!phone.blocked(&someone) && phone.muted(&someone));
 }

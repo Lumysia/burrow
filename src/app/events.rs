@@ -12,7 +12,7 @@ const BATCH: usize = 256;
 
 #[derive(Clone, Debug, uniffi::Enum)]
 pub enum BurrowEvent {
-    Message { person: String, entry: InboxEntry },
+    Message { person: String, entry: InboxEntry, muted: bool },
     Request { person: String, name: String },
     Accepted { person: String, name: String },
     Declined { person: String },
@@ -165,7 +165,8 @@ impl App {
         self.forget_attachments(dropped).await;
         for Incoming { person, entry } in stored {
             self.prefetch(&person, &entry);
-            self.emit(BurrowEvent::Message { person, entry });
+            let muted = self.is_muted(&person);
+            self.emit(BurrowEvent::Message { person, entry, muted });
         }
     }
 
@@ -214,7 +215,8 @@ impl App {
                 }
                 self.forget_attachments(dropped).await;
                 for Incoming { person, entry } in stored {
-                    self.emit(BurrowEvent::Message { person, entry });
+                    let muted = self.is_muted(&person);
+                    self.emit(BurrowEvent::Message { person, entry, muted });
                 }
             }
             Err(error) => self.trouble(error),

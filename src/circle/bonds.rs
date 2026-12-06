@@ -1,7 +1,5 @@
 use super::*;
 
-const MAX_TICKETS: usize = 8;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Stamp {
     pub(super) at: u64,
@@ -56,6 +54,7 @@ pub(crate) struct Bonds {
     recovery: Option<(PersonId, crate::RecoveryKey)>,
     announcing: Vec<super::recovery::Announce>,
     profile: Option<super::OwnProfile>,
+    marks: Vec<(PersonId, super::Mark)>,
 }
 
 fn summary(person: &PersonId, friend: &Friend) -> Summary {
@@ -92,6 +91,7 @@ impl Circle {
             recovery: self.offered_recovery(),
             announcing: self.announcing.clone(),
             profile: self.profile.clone(),
+            marks: Vec::new(),
         };
         let newest_first = self.rollovers.iter().rev().map(|p| (p.statement.clone(), p.list.clone(), p.followed.iter().copied().collect()));
         let mut parts: Vec<Bonds> = newest_first.map(|r| part(Vec::new(), vec![r], Vec::new(), Vec::new(), Vec::new())).collect();
@@ -102,6 +102,9 @@ impl Circle {
         let mut moved = crate::messages::batches_within(moves, budget).into_iter();
         let mut removed = crate::messages::batches_within(tombstones, budget).into_iter();
         let mut tickets = Some(self.tickets.clone());
+        for marks in crate::messages::batches_within(self.all_marks(), budget) {
+            parts.push(Bonds { marks, ..part(Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()) });
+        }
         for asks in crate::messages::batches_within(self.asks(), budget) {
             parts.push(Bonds { asks, ..part(Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()) });
         }
@@ -132,15 +135,8 @@ impl Circle {
             self.finding = bonds.finding;
             changed = true;
         }
-        for ticket in bonds.tickets {
-            if ticket.expires > now && !self.tickets.iter().any(|t| t.secret == ticket.secret) {
-                self.tickets.push(ticket);
-                changed = true;
-            }
-        }
-        self.tickets.retain(|t| t.expires > now);
-        self.tickets.sort_by_key(|t| std::cmp::Reverse(t.expires));
-        self.tickets.truncate(MAX_TICKETS);
+        changed |= self.merge_tickets(bonds.tickets, now);
+        changed |= self.merge_marks(bonds.marks, now);
         for (person, stamp) in bonds.removed.into_iter().filter(|(_, stamp)| !ahead(stamp)) {
             changed |= self.take_tombstone(person, stamp);
         }
