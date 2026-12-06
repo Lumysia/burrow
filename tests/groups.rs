@@ -34,7 +34,7 @@ impl Heard {
     async fn group_line(&mut self, group: &str) -> (String, String) {
         let conversation = format!("group-{group}");
         self.until(|event| match event {
-            BurrowEvent::Message { person, entry } if person == &conversation => Some((entry.author.clone(), entry.text.clone())),
+            BurrowEvent::Message { person, entry, .. } if person == &conversation => Some((entry.author.clone(), entry.text.clone())),
             _ => None,
         })
         .await

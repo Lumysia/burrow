@@ -29,7 +29,7 @@ Calls that need a person exist only on `Burrow`, so nothing can be sent before s
 
 | `BurrowEvent` | When |
 | --- | --- |
-| `.message(person:entry:)` | A direct message, letter or group message was stored in the inbox (also one this person sent from another device, `entry.mine`). For a group, `person` is the group's conversation, `group-<id>` |
+| `.message(person:entry:muted:)` | A direct message, letter or group message was stored in the inbox (also one this person sent from another device, `entry.mine`). For a group, `person` is the group's conversation, `group-<id>`; `muted` when the app should not notify |
 | `.request(person:name:)`, `.accepted`, `.declined`, `.removed`, `.moved(from:to:)` | Friendship changes; open requests are also in `requests()` |
 | `.profile(person:profile:)` | A friend's name or avatar changed, or their picture arrived (`picture(hash:)`); with this person's own id, the profile was set on another of their devices |
 | `.presence(person:device:presence:)` | A friend's device is online, offline or playing |
@@ -46,13 +46,15 @@ Calls that need a person exist only on `Burrow`, so nothing can be sent before s
 | Call | What |
 | --- | --- |
 | `me() -> Me` | `person`, `device`, `friendCode`, `keeper`, `holdsRoot`, `removed`, `recovering`, `profile` |
-| `friends() -> [FriendInfo]` | `person`, `name` (as they introduced themselves), `profile` (what they set), `devices`, `keysReady` |
+| `friends() -> [FriendInfo]` | `person`, `name` (as they introduced themselves), `profile` (what they set), `devices`, `keysReady`, `muted` |
 | `requests() -> [RequestInfo]`, `invite() -> String` | Open requests; the link that adds this person, under `config.scheme`, good for seven days |
 | `request(invite:name:) -> String`, `accept(person:name:)`, `decline(person:)`, `remove(person:)` | Friendship. `accept` also sends this person's profile |
+| `newInvite(uses:days:) -> InviteInfo`, `invites() -> [InviteInfo]`, `revokeInvite(id:)` | An invite for at most `uses` people (nil: any number) that lasts `days` (at most 7); the open ones (`id`, `link`, `uses`, `used`, `expires`); closing one. A used-up or revoked invite stops working on all of this person's devices. Requests through one invite are limited to ten per ten minutes |
+| `block(person:)`, `unblock(person:)`, `mute(person:muted:)`, `blocked() -> [MarkInfo]` | Blocking ends a friendship with them and refuses everything from them; muting keeps their messages but `.message` events come with `muted: true` and `FriendInfo.muted`, `Conversation.muted` say so. Synced across this person's devices |
 | `send(person:text:attachments:replyTo:) -> InboxEntry` | A direct message, stored in the inbox as `mine` and returned. Attachments come from `attachFile(path:name:mime:progress:)` or `attach(bytes:name:mime:)` |
 | `post(person:text:) -> InboxEntry` | A letter (up to 240 bytes) left for a friend who is away |
 | `fetch(person:attachment:path:progress:)` | An attachment of a message, into a file. `person` is the conversation |
-| `conversations() -> [Conversation]` | One per friend, newest first: `person`, `count`, `unread`, `last` |
+| `conversations() -> [Conversation]` | One per friend, newest first: `person`, `count`, `unread`, `last`, `muted` |
 | `messages(person:before:limit:) -> [InboxEntry]` | Newest first; pass the last `seq` as `before` for the next page |
 | `markRead(person:upTo:)`, `forgetConversation(person:)` | Everything up to that `seq` is read; drop a conversation and the attachments only it named |
 | `setProfile(name:avatar:) -> Profile` | `NewAvatar.animal(name:)` or `.picture(bytes:)` (at most `maxPicture()` bytes). The person's other devices take it over, picture included, and friends get it now and whenever they are next reached; pictures are asked for and answered inside |

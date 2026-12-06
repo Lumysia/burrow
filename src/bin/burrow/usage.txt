@@ -14,7 +14,11 @@ The person's devices (keeper only for changes)
   burrow device <folder> rename <device> <label>
 
 Friends
-  burrow invite <folder>
+  burrow invite <folder> [--uses <n>] [--days <n>]
+  burrow invites <folder>
+  burrow revoke <folder> <invite id>
+  burrow block|unblock|mute|unmute <folder> <person>
+  burrow blocked <folder>
   burrow request <folder> <invite> --name <name they see>
   burrow requests <folder>
   burrow accept <folder> <person> --name <name they see>

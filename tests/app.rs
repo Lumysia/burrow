@@ -101,7 +101,7 @@ async fn friends_talk_and_see_each_others_profiles_through_the_app_layer() {
     assert!(sent.mine);
     let got = haru_heard
         .until(|e| match e {
-            BurrowEvent::Message { person, entry } if person == &sakura_id => Some(entry.clone()),
+            BurrowEvent::Message { person, entry, .. } if person == &sakura_id => Some(entry.clone()),
             _ => None,
         })
         .await;
@@ -233,4 +233,32 @@ async fn a_profile_set_on_one_device_shows_on_the_others() {
     assert_eq!(phone.me().unwrap().profile.map(|p| p.name), Some("Sakura".into()));
     laptop.close().await.unwrap();
     phone.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_single_use_invite_lets_one_person_ask_and_a_block_keeps_them_out() {
+    let (_, haru, mut haru_heard) = person("Tablet").await;
+    let (_, sakura, _) = person("Phone").await;
+    let (_, carol, _) = person("Laptop").await;
+    introduce(&[&haru, &sakura, &carol]);
+    let once = haru.new_invite(Some(1), Some(1)).await.unwrap();
+    sakura.request(&once.link, "Sakura".into()).await.unwrap();
+    let sakura_id = sakura.me().unwrap().person;
+    haru_heard.until(|e| matches!(e, BurrowEvent::Request { person, .. } if person == &sakura_id).then_some(())).await;
+    assert_eq!(haru.invites().iter().find(|i| i.id == once.id).map(|i| i.used), None, "a used-up invite is not listed as open");
+    assert!(carol.request(&once.link, "Carol".into()).await.is_err(), "the invite was for one person");
+
+    haru.block(&sakura_id).await.unwrap();
+    assert!(haru.requests().is_empty(), "blocking closes their open request");
+    assert!(haru.marks().iter().any(|m| m.person == sakura_id && m.blocked));
+    let open = haru.invite().unwrap();
+    assert!(sakura.request(&open, "Sakura".into()).await.is_err(), "a blocked person's device is refused");
+    assert!(haru.requests().is_empty());
+
+    let carol_id = carol.me().unwrap().person;
+    carol.request(&open, "Carol".into()).await.unwrap();
+    haru_heard.until(|e| matches!(e, BurrowEvent::Request { person, .. } if person == &carol_id).then_some(())).await;
+    for app in [haru, sakura, carol] {
+        app.close().await.unwrap();
+    }
 }

@@ -81,6 +81,24 @@ burrow invite <folder>
 `{"invite":"burrow://friend/..."}`: a link that works for seven days. Whoever has it can find this person's devices and ask to be friends.
 
 ```
+burrow invite <folder> [--uses <n>] [--days <n>]
+burrow invites <folder>
+burrow revoke <folder> <invite id>
+```
+
+With `--uses` or `--days`, a new invite of its own: at most that many people can ask through it, for that many days (at most seven); `{"invite","id","uses","expires"}`. `invites` lists the open ones with `used`; `revoke` closes one on all of this person's devices. Each device lets ten requests through one invite in ten minutes.
+
+```
+burrow block <folder> <person>
+burrow unblock <folder> <person>
+burrow mute <folder> <person>
+burrow unmute <folder> <person>
+burrow blocked <folder>
+```
+
+`block` ends a friendship with them if there is one, drops their open request and refuses their devices from then on. `mute` keeps their messages but marks them `"muted":true` in `inbox`, `friends` and `conversations`. Both reach this person's other devices; `blocked` lists who is blocked or muted.
+
+```
 burrow request <folder> <invite> --name <name they see>
 ```
 

@@ -24,6 +24,7 @@ mod own;
 mod recovery;
 mod seed;
 mod shared;
+mod spam;
 
 pub use blobs::Progress;
 pub use direct::MAX_TEXT;
@@ -144,6 +145,7 @@ struct Shared {
     rooms: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
     linking: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
     groups: groups::Hub,
+    invite_asks: std::sync::Mutex<HashMap<[u8; 32], (std::time::Instant, u32)>>,
 }
 
 const MAX_STRANGERS: usize = 256;
@@ -213,6 +215,7 @@ impl Node {
             rooms: std::sync::Mutex::new(None),
             linking: std::sync::Mutex::new(None),
             groups: groups::Hub::new(),
+            invite_asks: std::sync::Mutex::default(),
         });
         tokio::spawn(accept(endpoint.clone(), sender.clone(), shared.clone()));
         if let Some(records) = &records {

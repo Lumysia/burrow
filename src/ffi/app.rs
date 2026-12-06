@@ -9,7 +9,7 @@ use crate::{
     Attachment, PushTarget, SeedPolicy, Settings,
     app::{
         self, App, BurrowEvents, BurrowLinkUi, BurrowStorage, Config, Conversation, DeviceInfo, FriendInfo, GroupInfo, GroupMemberInfo,
-        InboxEntry, Me, NewAvatar, Profile, RequestInfo, Retention, Setup,
+        InboxEntry, InviteInfo, MarkInfo, Me, NewAvatar, Profile, RequestInfo, Retention, Setup,
     },
     groups::Role,
 };
@@ -127,6 +127,34 @@ impl Burrow {
 
     pub fn invite(&self) -> Result<String, BurrowError> {
         Ok(self.app.invite()?)
+    }
+
+    pub async fn new_invite(&self, uses: Option<u32>, days: Option<u32>) -> Result<InviteInfo, BurrowError> {
+        Ok(self.app.new_invite(uses, days).await?)
+    }
+
+    pub fn invites(&self) -> Vec<InviteInfo> {
+        self.app.invites()
+    }
+
+    pub async fn revoke_invite(&self, id: String) -> Result<(), BurrowError> {
+        Ok(self.app.revoke_invite(&id).await?)
+    }
+
+    pub async fn block(&self, person: String) -> Result<(), BurrowError> {
+        Ok(self.app.block(&person).await?)
+    }
+
+    pub async fn unblock(&self, person: String) -> Result<(), BurrowError> {
+        Ok(self.app.unblock(&person).await?)
+    }
+
+    pub async fn mute(&self, person: String, muted: bool) -> Result<(), BurrowError> {
+        Ok(self.app.mute(&person, muted).await?)
+    }
+
+    pub fn blocked(&self) -> Vec<MarkInfo> {
+        self.app.marks()
     }
 
     pub async fn request(&self, invite: String, name: String) -> Result<String, BurrowError> {

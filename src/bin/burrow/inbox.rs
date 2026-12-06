@@ -58,7 +58,11 @@ pub fn room_event(event: &BurrowRoomEvent) -> Value {
 
 fn describe(event: &BurrowEvent) -> Value {
     match event {
-        BurrowEvent::Message { person, entry: e } => entry(person, e),
+        BurrowEvent::Message { person, entry: e, muted } => {
+            let mut value = entry(person, e);
+            value["muted"] = (*muted).into();
+            value
+        }
         BurrowEvent::Request { person, name } => json!({ "event": "request", "from": person, "name": name }),
         BurrowEvent::Accepted { person, name } => json!({ "event": "accepted", "from": person, "name": name }),
         BurrowEvent::Declined { person } => json!({ "event": "declined", "from": person }),

@@ -9,6 +9,7 @@ mod groups;
 mod inbox;
 mod profiles;
 mod rooms;
+mod spam;
 mod storage;
 
 pub(crate) use circle::person;
@@ -18,6 +19,7 @@ pub use events::{BurrowEvent, BurrowEvents};
 pub use groups::{GroupInfo, GroupMemberInfo};
 pub use inbox::{Conversation, InboxEntry, InboxEntryKind, Retention};
 pub use profiles::{NewAvatar, Profile};
+pub use spam::{InviteInfo, MarkInfo};
 pub use storage::{BurrowStorage, FolderStorage, MemoryStorage, StorageError, StorageKind};
 
 use storage::{Store, keys};

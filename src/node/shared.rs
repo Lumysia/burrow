@@ -193,7 +193,7 @@ impl Shared {
                 if let Some(shared) = self.node.get().and_then(std::sync::Weak::upgrade).map(|node| node.shared.clone()) {
                     tokio::spawn(super::own::tell_removed(session, shared));
                 }
-            } else if self.dropped(&peer) || peer.purpose == Purpose::Blobs && !self.member(&peer) {
+            } else if self.dropped(&peer) || self.blocked_peer(&peer) || peer.purpose == Purpose::Blobs && !self.member(&peer) {
                 session.close(REVOKED, b"no longer a current device of this circle");
             }
         }
@@ -202,6 +202,10 @@ impl Shared {
             sessions.values().filter_map(|live| Some((live.session.upgrade()?, live.member))).collect()
         };
         for (session, member) in live {
+            if self.blocked_peer(session.peer()) {
+                session.close(REVOKED, b"no longer a current device of this circle");
+                continue;
+            }
             match (member, self.member(session.peer())) {
                 (true, false) => session.close(REVOKED, b"no longer a current device of this circle"),
                 (false, true) => {
@@ -240,9 +244,12 @@ impl Shared {
     pub(super) fn take(&self, peer: &Peer, wire: Wire) -> Option<Message> {
         let person = peer.person()?;
         let list = peer.list.clone()?;
+        if self.circle.read().expect("circle").blocked(&person) {
+            return None;
+        }
         match wire {
             Wire::Request { name, ticket, half, recovery } => {
-                if !self.circle.read().expect("circle").valid_ticket(&ticket, now()) {
+                if self.circle.read().expect("circle").friend(&person).is_some() || !self.take_ticket(&ticket, person) {
                     return None;
                 }
                 let fresh = self.change(|circle| circle.asked_by(person, name.clone(), list, half, recovery, now()));

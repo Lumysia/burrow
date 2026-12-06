@@ -165,6 +165,7 @@ pub(super) async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Messa
             let joining = shared.circle.read().expect("circle").is_joining();
             let admit = |peer: &Peer| match peer.purpose {
                 _ if joining && !shared.own_device(peer) => false,
+                _ if shared.blocked_peer(peer) => false,
                 Purpose::Friends => shared.current(peer) && (peer.invited || shared.related(peer)),
                 Purpose::Room => room.as_ref().is_some_and(|r| !r.is_closed()) && shared.whole(peer),
                 Purpose::Link => linking.as_ref().is_some_and(|l| !l.is_closed()) && shared.current(peer),

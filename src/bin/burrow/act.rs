@@ -109,7 +109,40 @@ impl Daemon {
                 app.rename_device(&endpoint, label.clone()).await.map_err(text)?;
                 Ok(json!({ "renamed": endpoint, "label": label }))
             }
-            Request::Invite => Ok(json!({ "invite": app.invite().map_err(text)? })),
+            Request::Invite { uses: None, days: None } => Ok(json!({ "invite": app.invite().map_err(text)? })),
+            Request::Invite { uses, days } => {
+                let invite = app.new_invite(uses, days).await.map_err(text)?;
+                Ok(json!({ "invite": invite.link, "id": invite.id, "uses": invite.uses, "expires": invite.expires }))
+            }
+            Request::Invites => {
+                let open: Vec<Value> = app
+                    .invites()
+                    .into_iter()
+                    .map(|i| json!({ "id": i.id, "invite": i.link, "uses": i.uses, "used": i.used, "expires": i.expires }))
+                    .collect();
+                Ok(json!({ "invites": open }))
+            }
+            Request::Revoke { id } => {
+                app.revoke_invite(&id).await.map_err(text)?;
+                Ok(json!({ "revoked": id }))
+            }
+            Request::Block { person } => {
+                app.block(&person).await.map_err(text)?;
+                Ok(json!({ "blocked": person }))
+            }
+            Request::Unblock { person } => {
+                app.unblock(&person).await.map_err(text)?;
+                Ok(json!({ "unblocked": person }))
+            }
+            Request::Mute { person, muted } => {
+                app.mute(&person, muted).await.map_err(text)?;
+                Ok(json!({ "muted": muted, "person": person }))
+            }
+            Request::Blocked => {
+                let marks: Vec<Value> =
+                    app.marks().into_iter().map(|m| json!({ "person": m.person, "blocked": m.blocked, "muted": m.muted })).collect();
+                Ok(json!({ "people": marks }))
+            }
             Request::Ask { invite, name } => Ok(json!({ "asked": app.request(&invite, name).await.map_err(text)? })),
             Request::Requests => {
                 let open: Vec<Value> = app.requests().into_iter().map(|r| json!({ "from": r.person, "name": r.name })).collect();
@@ -138,6 +171,7 @@ impl Daemon {
                             "profile": f.profile.map(|p| p.name),
                             "devices": f.devices,
                             "keys_ready": f.keys_ready,
+                            "muted": f.muted,
                         })
                     })
                     .collect();
@@ -175,6 +209,7 @@ impl Daemon {
                             "with": c.person,
                             "count": c.count,
                             "unread": c.unread,
+                            "muted": c.muted,
                             "last": c.last.as_ref().map(|e| entry(&c.person, e)),
                         })
                     })
