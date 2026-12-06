@@ -28,7 +28,7 @@ struct Options {
     flags: Vec<(String, Option<String>)>,
 }
 
-const SWITCHES: &[&str] = &["--no-dht", "--no-root", "--keeper", "--follow", "--prefetch", "--all"];
+const SWITCHES: &[&str] = &["--no-dht", "--no-lan", "--no-root", "--keeper", "--follow", "--prefetch", "--all"];
 
 impl Options {
     fn parse(args: &[String]) -> Result<Self, String> {
@@ -97,6 +97,7 @@ impl Options {
             dht: !self.has("--no-dht"),
             bootstrap: Vec::new(),
             nostr,
+            lan: !self.has("--no-lan"),
             data: Some(self.folder.path().to_path_buf()),
             storage,
         })
@@ -135,7 +136,10 @@ impl BurrowEvents for Quiet {
 }
 
 fn offline() -> Config {
-    Config { settings: Settings { relays: Relays::None, dht: false, nostr: Vec::new(), ..Settings::default() }, ..Config::default() }
+    Config {
+        settings: Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: false, ..Settings::default() },
+        ..Config::default()
+    }
 }
 
 async fn open(folder: &Folder, config: Config, events: Arc<dyn BurrowEvents>) -> Result<Opening, String> {

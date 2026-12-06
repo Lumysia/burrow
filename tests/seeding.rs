@@ -4,7 +4,16 @@ use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, PersonId, Pre
 use tokio::time::timeout;
 
 fn local() -> Settings {
-    Settings { relays: Relays::None, proxy: None, dht: false, bootstrap: Vec::new(), nostr: Vec::new(), data: None, storage: None }
+    Settings {
+        relays: Relays::None,
+        proxy: None,
+        dht: false,
+        bootstrap: Vec::new(),
+        nostr: Vec::new(),
+        lan: false,
+        data: None,
+        storage: None,
+    }
 }
 
 struct Person {
