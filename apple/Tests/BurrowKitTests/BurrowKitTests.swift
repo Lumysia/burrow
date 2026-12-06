@@ -72,6 +72,15 @@ final class BurrowKitTests: XCTestCase {
         XCTAssertNil(try storage.get(key: "v1/inbox/someone/0"))
         XCTAssertThrowsError(try storage.get(key: "../outside"))
         try? FileManager.default.removeItem(at: folder)
+
+        let files = try AppleStorage(service: "burrow-test-files", folder: folder, secrets: .files)
+        try files.put(key: "v1/device", value: Data([9]), kind: .secret)
+        XCTAssertEqual(try files.get(key: "v1/device"), Data([9]))
+        let mode = try FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent("v1/device").path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o600)
+        try files.clear()
+        XCTAssertNil(try files.get(key: "v1/device"))
+        try? FileManager.default.removeItem(at: folder)
     }
 }
 
@@ -89,6 +98,10 @@ final class Memory: BurrowStorage, @unchecked Sendable {
 
     func delete(key: String) throws {
         _ = lock.withLock { values.removeValue(forKey: key) }
+    }
+
+    func clear() throws {
+        lock.withLock { values.removeAll() }
     }
 }
 

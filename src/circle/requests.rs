@@ -124,6 +124,14 @@ impl Circle {
         }
     }
 
+    pub fn sent_requests(&self) -> Vec<(PersonId, u64)> {
+        self.asks
+            .iter()
+            .filter(|(person, ask)| !self.friends.contains_key(person) && matches!(ask.pending, Pending::Outgoing { .. }))
+            .map(|(person, ask)| (*person, ask.stamp.at))
+            .collect()
+    }
+
     pub(crate) fn has_asked(&self, person: &PersonId) -> bool {
         matches!(self.asks.get(person).map(|ask| &ask.pending), Some(Pending::Outgoing { .. }))
     }

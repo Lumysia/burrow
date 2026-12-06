@@ -121,6 +121,18 @@ impl Burrow {
         self.app.requests()
     }
 
+    pub fn sent_requests(&self) -> Vec<crate::app::SentRequest> {
+        self.app.sent_requests()
+    }
+
+    pub fn set_presence(&self, presence: crate::Presence) {
+        self.app.set_presence(presence)
+    }
+
+    pub async fn forget_this_device(&self) -> Result<(), BurrowError> {
+        Ok(self.app.forget_this_device().await?)
+    }
+
     pub fn devices(&self) -> Vec<DeviceInfo> {
         self.app.devices()
     }

@@ -4,6 +4,7 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- For apps on the app layer: `setPresence(_:)` tells friends' devices now and each one that connects later; `FriendInfo.presence` is the friend's current presence; `sentRequests()` lists requests waiting for an answer; `forgetThisDevice()` deletes everything Burrow kept on this device. **Breaking**: `BurrowStorage` has a new `clear()` (delete every key and secret it holds). `AppleStorage(secrets: .files)` keeps secrets as 0600 files instead of the Keychain, for Mac apps without a stable signing identity; files and folders are 0600/0700 in both modes.
 ## 0.4.2
 
 - Groups: the cut on a removed member now holds against a modified client. An entry's heads may name only accepted membership changes (an entry naming a refused or other operation is refused), the cut is judged in the auth graph alone, and its numbers are those up to which the remover held every entry, so numbers skipped ahead cannot be filled after a removal. A group secret dated more than a day after the entry carrying it is not taken, so one far-future date cannot stop daily rotation and the 30-day drop. A seat emptied by two rollovers is no longer shown or counted as a member, and apps hear `.groupSeatEmptied(group:person:)` (CLI: `group_seat_emptied`).

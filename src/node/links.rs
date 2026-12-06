@@ -247,6 +247,13 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             shared.change_if(|circle| circle.welcomed(&person));
         }
         tell(&session, &shared, &person).await;
+        let presence = shared.presence.lock().expect("presence").clone();
+        if let Some(presence) = presence
+            && !shared.own_device(&peer)
+            && shared.circle.read().expect("circle").knows(&person, &peer.device)
+        {
+            let _ = write(&session, &Wire::Message(Message::Presence(presence))).await;
+        }
         let outbox = shared.circle.read().expect("circle").outbox(&person);
         if !outbox.is_empty() && shared.circle.read().expect("circle").knows(&person, &peer.device) {
             let _ = write(&session, &Wire::Letters(outbox)).await;

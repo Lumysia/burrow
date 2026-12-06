@@ -27,6 +27,13 @@ pub struct FriendInfo {
     pub devices: Vec<String>,
     pub keys_ready: bool,
     pub muted: bool,
+    pub presence: crate::Presence,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct SentRequest {
+    pub person: String,
+    pub sent: u64,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -88,12 +95,42 @@ impl App {
                 devices: f.list.devices().iter().map(|e| e.device.endpoint.to_z32()).collect(),
                 keys_ready: self.node.pair_with(p).is_some(),
                 muted: self.node.circle().muted(p),
+                presence: self.presence_of(&p.to_text(), &f.list),
             })
             .collect()
     }
 
     pub fn requests(&self) -> Vec<RequestInfo> {
         self.node.circle().requests().into_iter().map(|(person, name)| RequestInfo { person: person.to_text(), name }).collect()
+    }
+
+    pub fn sent_requests(&self) -> Vec<SentRequest> {
+        self.node.circle().sent_requests().into_iter().map(|(person, sent)| SentRequest { person: person.to_text(), sent }).collect()
+    }
+
+    pub fn set_presence(&self, presence: crate::Presence) {
+        self.node.set_presence(presence);
+    }
+
+    pub(crate) fn heard_presence(&self, person: &str, device: &str, presence: &crate::Presence) {
+        self.presences.lock().expect("presences").entry(person.to_string()).or_default().insert(device.to_string(), presence.clone());
+    }
+
+    fn presence_of(&self, person: &str, list: &crate::DeviceList) -> crate::Presence {
+        let presences = self.presences.lock().expect("presences");
+        let Some(heard) = presences.get(person) else { return crate::Presence::Offline };
+        let rank = |p: &crate::Presence| match p {
+            crate::Presence::Offline => 0,
+            crate::Presence::Online => 1,
+            crate::Presence::Playing { .. } => 2,
+        };
+        list.devices()
+            .iter()
+            .filter(|e| self.node.connected(&e.device.endpoint))
+            .filter_map(|e| heard.get(&e.device.endpoint.to_z32()))
+            .max_by_key(|p| rank(p))
+            .cloned()
+            .unwrap_or(crate::Presence::Offline)
     }
 
     pub fn invite(&self) -> Result<String, Error> {

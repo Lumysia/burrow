@@ -37,6 +37,7 @@ pub trait BurrowStorage: Send + Sync {
     fn get(&self, key: String) -> Result<Option<Vec<u8>>, StorageError>;
     fn put(&self, key: String, value: Vec<u8>, kind: StorageKind) -> Result<(), StorageError>;
     fn delete(&self, key: String) -> Result<(), StorageError>;
+    fn clear(&self) -> Result<(), StorageError>;
 }
 
 pub(crate) mod keys {
@@ -137,6 +138,13 @@ impl BurrowStorage for FolderStorage {
             _ => Ok(()),
         }
     }
+
+    fn clear(&self) -> Result<(), StorageError> {
+        match std::fs::remove_dir_all(self.root.join("v1")) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(failed("v1", error)),
+            _ => Ok(()),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -174,6 +182,11 @@ impl BurrowStorage for MemoryStorage {
 
     fn delete(&self, key: String) -> Result<(), StorageError> {
         self.values.lock().expect("values").remove(&key);
+        Ok(())
+    }
+
+    fn clear(&self) -> Result<(), StorageError> {
+        self.values.lock().expect("values").clear();
         Ok(())
     }
 }
@@ -320,6 +333,13 @@ impl Store {
         first_error.map_or(Ok(()), Err)
     }
 
+    pub async fn clear(&self) -> Result<(), Error> {
+        let _flushing = self.flushing.lock().await;
+        *self.pending.lock().expect("pending") = Pending::default();
+        let storage = self.storage.clone();
+        Ok(tokio::task::spawn_blocking(move || storage.clear()).await.map_err(|e| Error::Storage(e.to_string()))??)
+    }
+
     pub async fn settle(self: Arc<Self>, report: impl Fn(Error)) {
         loop {
             self.wake.notified().await;
@@ -369,6 +389,10 @@ mod tests {
 
         fn delete(&self, key: String) -> Result<(), StorageError> {
             self.0.delete(key)
+        }
+
+        fn clear(&self) -> Result<(), StorageError> {
+            self.0.clear()
         }
     }
 

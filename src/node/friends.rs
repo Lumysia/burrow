@@ -96,6 +96,25 @@ impl Node {
         }
     }
 
+    pub fn set_presence(&self, presence: crate::Presence) {
+        *self.shared.presence.lock().expect("presence") = Some(presence.clone());
+        let friends: Vec<Arc<Session>> = {
+            let sessions = self.shared.sessions.lock().expect("sessions");
+            sessions
+                .values()
+                .filter_map(|live| live.session.upgrade())
+                .filter(|s| s.connection().close_reason().is_none() && !self.shared.own_device(s.peer()))
+                .filter(|s| s.peer().person().is_some_and(|p| self.shared.circle.read().expect("circle").knows(&p, &s.peer().device)))
+                .collect()
+        };
+        let wire = Wire::Message(Message::Presence(presence));
+        tokio::spawn(async move {
+            for session in friends {
+                let _ = write(&session, &wire).await;
+            }
+        });
+    }
+
     pub fn rename_friend(&self, person: PersonId, name: String) -> Result<(), Error> {
         if name.len() > crate::circle::MAX_NAME {
             return Err(Error::Refused("a name is at most 256 bytes".into()));
