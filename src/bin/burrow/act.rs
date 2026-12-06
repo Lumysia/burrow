@@ -63,7 +63,23 @@ impl BurrowLinkUi for Typed {
     }
 }
 
-fn text<E: std::fmt::Display>(error: E) -> String {
+pub async fn attach_files(node: &burrow::Node, paths: Vec<String>) -> Result<Vec<Attachment>, String> {
+    let mut attachments = Vec::new();
+    for path in paths {
+        let path = Path::new(&path);
+        if path.is_dir() {
+            return Err(format!("{} is a directory; attach files", path.display()));
+        }
+        if !path.is_file() {
+            return Err(format!("{}: no such file", path.display()));
+        }
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        attachments.push(node.attach_file(path, name, "application/octet-stream".into(), None).await.map_err(text)?);
+    }
+    Ok(attachments)
+}
+
+pub fn text<E: std::fmt::Display>(error: E) -> String {
     error.to_string()
 }
 
@@ -181,22 +197,25 @@ impl Daemon {
                 if words.is_empty() && attach.is_empty() {
                     return Err("which text? (or --attach a file)".into());
                 }
-                let mut attachments = Vec::new();
-                for path in attach {
-                    let path = Path::new(&path);
-                    if path.is_dir() {
-                        return Err(format!("{} is a directory; attach files", path.display()));
-                    }
-                    if !path.is_file() {
-                        return Err(format!("{}: no such file", path.display()));
-                    }
-                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    attachments.push(node.attach_file(path, name, "application/octet-stream".into(), None).await.map_err(text)?);
-                }
+                let attachments = attach_files(node, attach).await?;
                 let reply = reply.as_deref().map(id16).transpose()?;
                 let sent = app.send(&person, words, reply, attachments).await.map_err(text)?;
                 Ok(json!({ "id": hex(&sent.id), "seq": sent.seq }))
             }
+            Request::Groups
+            | Request::GroupCreate { .. }
+            | Request::GroupMembers { .. }
+            | Request::GroupAdd { .. }
+            | Request::GroupRemove { .. }
+            | Request::GroupRole { .. }
+            | Request::GroupLeave { .. }
+            | Request::GroupRename { .. }
+            | Request::GroupSay { .. }
+            | Request::Moments { .. }
+            | Request::MomentPost { .. }
+            | Request::MomentComment { .. }
+            | Request::MomentLike { .. }
+            | Request::MomentDelete { .. } => self.act_groups(request).await,
             Request::Inbox { .. } | Request::RoomEvents { .. } | Request::Stop => Err("handled by the connection".into()),
             Request::Conversations => {
                 let conversations: Vec<Value> = app
