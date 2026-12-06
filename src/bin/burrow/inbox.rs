@@ -83,6 +83,7 @@ fn describe(event: &BurrowEvent) -> Value {
         BurrowEvent::GroupJoined { group } => json!({ "event": "group_joined", "group": group }),
         BurrowEvent::GroupChanged { group } => json!({ "event": "group_changed", "group": group }),
         BurrowEvent::GroupLeft { group } => json!({ "event": "group_left", "group": group }),
+        BurrowEvent::GroupSeatEmptied { group, person } => json!({ "event": "group_seat_emptied", "group": group, "person": person }),
         BurrowEvent::Moment { moment } => {
             let mut value = crate::groups::moment(moment);
             value["event"] = json!("moment");

@@ -19,7 +19,10 @@ impl Group {
         if entry.verify(&key).is_err() {
             return Opening::Forged;
         }
-        if !self.core.role_at(&entry.body.deps, &entry.author()).is_some_and(Role::may_post) || self.cut_off(entry, data) {
+        if !self.core.names_auth_only(&entry.body.deps)
+            || !self.core.role_at(&entry.body.deps, &entry.author()).is_some_and(Role::may_post)
+            || self.cut_off(entry, data)
+        {
             return Opening::Refused;
         }
         let Some(secret) = self.core.secrets.get(&data.secret) else { return Opening::Wait };
@@ -32,15 +35,11 @@ impl Group {
 
     fn cut_off(&self, entry: &Entry, data: &Data) -> bool {
         let device = DeviceId::from(entry.device());
-        let mut from: Vec<OpId> = entry.body.deps.clone();
-        if data.after > 0 {
-            from.push(OpId { device, seq: data.after });
-        }
         self.core
             .cuts
             .iter()
             .filter(|(_, cut)| cut.seat == entry.author() && !cut.covers(&device, data.number))
-            .any(|(op, _)| !self.knows(from.clone(), op))
+            .any(|(op, _)| !self.knows(entry.body.deps.clone(), op))
     }
 
     fn knows(&self, mut stack: Vec<OpId>, target: &OpId) -> bool {
@@ -50,14 +49,11 @@ impl Group {
             if op == *target {
                 return true;
             }
-            if !seen.insert(op) || self.core.clock(&op).is_none_or(|clock| clock <= floor) {
+            if !self.core.auth_ops.contains(&op) || !seen.insert(op) || self.core.clock(&op).is_none_or(|clock| clock <= floor) {
                 continue;
             }
             if let Some(entry) = self.ops.get(&op) {
                 stack.extend(entry.body.deps.iter().copied());
-            }
-            if op.seq > 1 {
-                stack.push(OpId { device: op.device, seq: op.seq - 1 });
             }
         }
         false
@@ -105,7 +101,7 @@ impl Group {
             .core
             .secrets
             .secrets()
-            .filter(|secret| secret.timestamp() + KEEP < now && Some(secret.id()) != keep)
+            .filter(|secret| secret.timestamp().saturating_add(KEEP) < now && Some(secret.id()) != keep)
             .map(|secret| secret.id())
             .collect();
         for secret in stale {

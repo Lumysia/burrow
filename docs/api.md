@@ -38,6 +38,7 @@ Calls that need a person exist only on `Burrow`, so nothing can be sent before s
 | `.room(event:)`, `.roomOpenedAgain` | Room membership; a room this device hosted was opened again after a restart (`room()`) |
 | `.moment(moment:)`, `.momentDeleted(moment:)` | A moment arrived or got a comment or like (the whole `MomentInfo` again); it was deleted |
 | `.groupJoined(group:)`, `.groupChanged(group:)`, `.groupLeft(group:)` | This person was added to a group (it is in `groups()` now); its members, roles or name changed; this person left it or was removed |
+| `.groupSeatEmptied(group:person:)` | Two different rollovers from `person`'s old identity reached the group, so their place was emptied on every member (see groups.md); an admin adds the right person again |
 | `.notKept(person:id:attachment:reason:)` | An attachment `prefetch` should have kept could not be fetched |
 | `.trouble(reason:)` | Something could not be saved; Burrow keeps retrying |
 

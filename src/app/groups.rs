@@ -11,7 +11,6 @@ use crate::groups::{
     Bundle, Change, DataId, Door, Entry, Event, Group, GroupError, GroupId, GroupKeys, GroupWire, Have, MAX_CHAIN, Payload, Person, Role,
 };
 use crate::node::GroupIn;
-use crate::session::Peer;
 use crate::{Attachment, Device, DeviceList, Error, Node, PersonId, Rollover};
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -449,13 +448,33 @@ impl App {
         moves
     }
 
-    pub(crate) async fn handle_group(self: &Arc<Self>, peer: Peer, heard: GroupIn) {
+    async fn reach_member(&self, device: EndpointId) {
+        self.group_quiet.lock().expect("quiet").remove(&device);
+        let groups = self.groups.lock().await;
+        let wires: Vec<GroupWire> = groups
+            .groups
+            .values()
+            .filter(|group| group.is_member() && group.devices().contains(&device))
+            .map(|group| GroupWire::Have(group.have()))
+            .collect();
+        drop(groups);
+        if !wires.is_empty() {
+            self.send_out(Outgoing { to: vec![device], wires, dial: true });
+        }
+    }
+
+    pub(crate) async fn handle_group(self: &Arc<Self>, heard: GroupIn) {
+        let (peer, heard) = match heard {
+            GroupIn::Reachable(device) => return self.reach_member(device).await,
+            GroupIn::Met(peer) => (peer, None),
+            GroupIn::Wire(peer, wire) => (peer, Some(wire)),
+        };
         let device = peer.device.endpoint;
         let own = peer.person().is_some() && peer.person() == self.node.person();
         let friend = peer.person().is_some_and(|p| self.node.circle().friend(&p).is_some());
         let mut groups = self.groups.lock().await;
         match heard {
-            GroupIn::Met => {
+            None => {
                 self.group_quiet.lock().expect("quiet").remove(&device);
                 let wires: Vec<GroupWire> = groups
                     .groups
@@ -466,7 +485,7 @@ impl App {
                 drop(groups);
                 self.send_out(Outgoing { to: vec![device], wires, dial: false });
             }
-            GroupIn::Wire(GroupWire::Prekey(bundle)) => {
+            Some(GroupWire::Prekey(bundle)) => {
                 if (own || friend) && crate::groups::bundle_fits(&bundle, &peer.device) {
                     let fresh = groups.bundles.insert(device, *bundle.clone()).as_ref() != Some(&*bundle);
                     if fresh {
@@ -478,7 +497,7 @@ impl App {
                     }
                 }
             }
-            GroupIn::Wire(GroupWire::Have(have)) => {
+            Some(GroupWire::Have(have)) => {
                 if !groups.groups.contains_key(&have.group) {
                     drop(groups);
                     if own || friend {
@@ -493,7 +512,7 @@ impl App {
                 drop(groups);
                 self.send_out(Outgoing { to: vec![device], wires, dial: false });
             }
-            GroupIn::Wire(GroupWire::Entries(entries)) => {
+            Some(GroupWire::Entries(entries)) => {
                 let Some(id) = entries.first().map(Entry::group) else { return };
                 let known = groups.groups.contains_key(&id);
                 if !known {
@@ -540,7 +559,7 @@ impl App {
                 }
                 self.take_group_events(id, received.events).await;
             }
-            GroupIn::Wire(GroupWire::Hello { .. }) => {}
+            Some(GroupWire::Hello { .. }) => {}
         }
     }
 
@@ -554,6 +573,10 @@ impl App {
                 Event::Joined => self.emit(BurrowEvent::GroupJoined { group: name.clone() }),
                 Event::Left => self.emit(BurrowEvent::GroupLeft { group: name.clone() }),
                 Event::Member { .. } | Event::Devices { .. } => changed = true,
+                Event::Emptied { person } => {
+                    changed = true;
+                    self.emit(BurrowEvent::GroupSeatEmptied { group: name.clone(), person: person.to_text() });
+                }
                 Event::Data { author, .. } if self.node.circle().blocked(&author) => {}
                 Event::Data { id: data, author, sent, payload } => match payload {
                     Payload::Info { .. } => changed = true,
@@ -591,8 +614,8 @@ impl App {
 }
 
 pub(crate) async fn pump(me: Weak<App>, node: Arc<Node>) {
-    while let Some((peer, heard)) = node.next_group().await {
+    while let Some(heard) = node.next_group().await {
         let Some(burrow) = me.upgrade() else { return };
-        burrow.handle_group(peer, heard).await;
+        burrow.handle_group(heard).await;
     }
 }

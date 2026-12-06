@@ -104,7 +104,7 @@ burrow request <folder> <invite>
 burrow name <folder> <person> <name>
 ```
 
-`profile` shows or sets the name friends see for this person (shared with its other devices); `request` and `accept` refuse until there is one. `name` sets what this person calls a friend in `friends`, starting from the name the friend gave themselves; the friend never sees it.
+`profile` shows or sets the name friends see for this person (shared with its other devices), as `{"name":"..."|null,"avatar":{"animal":"cat"}|{"picture":"<hex hash>"}|null}`; `request` and `accept` refuse until there is one. `name` sets what this person calls a friend in `friends`, starting from the name the friend gave themselves; the friend never sees it.
 
 `request` asks the person the invite names. `{"asked":"<person>"}`. Fails if the invite is wrong or expired, or if this device has not finished joining its person yet.
 
@@ -193,7 +193,7 @@ Admins add with any role, remove people and change roles; inviters add friends a
 burrow group <folder> say <group> <text...> [--reply <id>] [--attach <file>]...
 ```
 
-`{"id","seq"}`. Group messages arrive in `inbox` as `"event":"group"` with `"with":"group-<group>"` and `"author"`, and are read with `messages <folder> group-<group>`. Fetch an attachment from its `author`: `fetch <folder> <author> <attachment> <file>`, whether or not they are a friend.
+`{"id","seq"}`. Group messages arrive in `inbox` as `"event":"group"` with `"with":"group-<group>"` and `"author"`, and are read with `messages <folder> group-<group>`. When two rollovers of one member's old identity empty their place, `inbox` shows `{"event":"group_seat_emptied","group","person"}`. Fetch an attachment from its `author`: `fetch <folder> <author> <attachment> <file>`, whether or not they are a friend.
 
 ## Moments
 
