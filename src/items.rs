@@ -16,6 +16,7 @@ pub struct Item {
     version: u8,
     suite: u16,
     pub id: [u8; 16],
+    commit: [u8; 32],
     wraps: Vec<Wrap>,
     body: Vec<u8>,
 }
@@ -48,9 +49,13 @@ pub struct Opened {
     pub content: Vec<u8>,
 }
 
-fn wraps_digest(suite: u16, id: &[u8; 16], wraps: &[Wrap]) -> [u8; 32] {
+fn wraps_digest(suite: u16, id: &[u8; 16], commit: &[u8; 32], wraps: &[Wrap]) -> [u8; 32] {
     let encoded = postcard::to_stdvec(wraps).expect("wraps encode");
-    derive(suite, "item wraps", &[id, &encoded])
+    derive(suite, "item wraps", &[id, commit, &encoded])
+}
+
+fn commitment(suite: u16, key: &[u8; 32]) -> [u8; 32] {
+    derive(suite, "item commit", &[key])
 }
 
 fn statement(id: &[u8; 16], wraps: &[u8; 32], signed: &Signed) -> Vec<u8> {
@@ -58,8 +63,9 @@ fn statement(id: &[u8; 16], wraps: &[u8; 32], signed: &Signed) -> Vec<u8> {
         .expect("a statement encodes")
 }
 
-fn wrap_key(suite: u16, shared: &[u8; 32], id: &[u8; 16]) -> [u8; 32] {
-    derive(suite, "item key", &[shared, id])
+fn wrap_key(suite: u16, shared: &[u8; 32], id: &[u8; 16], ciphertext: &Tagged, recipient: &EndpointId) -> [u8; 32] {
+    let sealed = blake3::hash(&ciphertext.bytes);
+    derive(suite, "item key", &[shared, id, sealed.as_bytes(), recipient.as_bytes()])
 }
 
 pub struct Draft<'a> {
@@ -81,10 +87,12 @@ impl Item {
             .iter()
             .map(|recipient| {
                 let (ciphertext, shared) = recipient.kem.encapsulate();
-                Wrap { key: aead_seal(&wrap_key(suite, &shared, &id), 0, &id, &key), ciphertext }
+                let sealing = wrap_key(suite, &shared, &id, &ciphertext, &recipient.endpoint);
+                Wrap { key: aead_seal(&sealing, 0, &id, &key), ciphertext }
             })
             .collect();
-        let digest = wraps_digest(suite, &id, &wraps);
+        let commit = commitment(suite, &key);
+        let digest = wraps_digest(suite, &id, &commit, &wraps);
         let mut signed = Signed {
             from,
             device: device.endpoint(),
@@ -97,7 +105,7 @@ impl Item {
         signed.signature = device.sign(SIGNED, &statement(&id, &digest, &signed));
         let plain = postcard::to_stdvec(&signed).expect("an item encodes");
         let body = aead_seal(&derive(suite, "item body", &[&key]), 0, &digest, &plain);
-        Ok(Self { version: VERSION, suite, id, wraps, body })
+        Ok(Self { version: VERSION, suite, id, commit, wraps, body })
     }
 
     pub fn open(
@@ -114,11 +122,15 @@ impl Item {
             .filter(|wrap| wrap.ciphertext.suite == self.suite)
             .find_map(|wrap| {
                 let shared = device.decapsulate(&wrap.ciphertext).ok()?;
-                let key = aead_open(&wrap_key(self.suite, &shared, &self.id), 0, &self.id, &wrap.key).ok()?;
+                let opening = wrap_key(self.suite, &shared, &self.id, &wrap.ciphertext, &device.endpoint());
+                let key = aead_open(&opening, 0, &self.id, &wrap.key).ok()?;
                 <[u8; 32]>::try_from(key.as_slice()).ok()
             })
             .ok_or(CryptoError::Open)?;
-        let digest = wraps_digest(self.suite, &self.id, &self.wraps);
+        if !bool::from(subtle::ConstantTimeEq::ct_eq(commitment(self.suite, &key).as_slice(), self.commit.as_slice())) {
+            return Err(CryptoError::Open);
+        }
+        let digest = wraps_digest(self.suite, &self.id, &self.commit, &self.wraps);
         let plain = aead_open(&derive(self.suite, "item body", &[&key]), 0, &digest, &self.body)?;
         let signed: Signed = crate::strict(&plain).ok_or(CryptoError::Malformed)?;
         let public = sender(&signed.from, &signed.device).ok_or(CryptoError::Signature)?;
@@ -140,12 +152,18 @@ impl Item {
 
 pub const QUEUE_PER_DEVICE: usize = 256;
 pub const QUEUE_LIFE: u64 = 30 * 24 * 60 * 60;
-const HEARD_ITEMS: usize = 4096;
+const HEARD_ITEMS: usize = 16384;
+pub const ITEM_SKEW: u64 = 24 * 60 * 60;
+pub const ITEM_WINDOW: u64 = QUEUE_LIFE + crate::seeds::MAX_LIFE + ITEM_SKEW;
+
+pub(crate) fn in_window(sent: u64, now: u64) -> bool {
+    sent >= now.saturating_sub(ITEM_WINDOW) && sent <= now.saturating_add(ITEM_SKEW)
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ItemQueue {
     waiting: std::collections::BTreeMap<EndpointId, Vec<(u64, Item)>>,
-    heard: std::collections::VecDeque<[u8; 16]>,
+    heard: std::collections::BTreeMap<[u8; 16], u64>,
 }
 
 impl ItemQueue {
@@ -189,14 +207,20 @@ impl ItemQueue {
         }
     }
 
-    pub(crate) fn first_time(&mut self, id: [u8; 16]) -> bool {
-        if self.heard.contains(&id) {
+    pub(crate) fn heard(&self, id: &[u8; 16]) -> bool {
+        self.heard.contains_key(id)
+    }
+
+    pub(crate) fn first_time(&mut self, id: [u8; 16], sent: u64, now: u64) -> bool {
+        if self.heard.contains_key(&id) {
             return false;
         }
-        if self.heard.len() >= HEARD_ITEMS {
-            self.heard.pop_front();
+        self.heard.retain(|_, at| in_window(*at, now));
+        while self.heard.len() >= HEARD_ITEMS {
+            let Some(oldest) = self.heard.iter().min_by_key(|(_, at)| **at).map(|(id, _)| *id) else { break };
+            self.heard.remove(&oldest);
         }
-        self.heard.push_back(id);
+        self.heard.insert(id, sent);
         true
     }
 }
@@ -248,5 +272,29 @@ mod tests {
         cut.body.pop();
         assert!(cut.open(&tablet, known).is_err());
         assert!(Item::seal(&phone, Draft { from: sakura.id(), to: haru.id(), sent: 1, kind: 1, content: b"x" }, &[]).is_err());
+    }
+
+    #[test]
+    fn a_wrap_with_another_key_than_the_commitment_is_refused() {
+        let ((sakura, phone), (haru, tablet), (_, other)) = (person(), person(), person());
+        let draft = Draft { from: sakura.id(), to: haru.id(), sent: 1, kind: 1, content: b"x" };
+        let mut item = Item::seal(&phone, draft, &[tablet.public(), other.public()]).unwrap();
+        let (ciphertext, shared) = other.public().kem.encapsulate();
+        let sealing = wrap_key(item.suite, &shared, &item.id, &ciphertext, &other.endpoint());
+        item.wraps[1] = Wrap { key: aead_seal(&sealing, 0, &item.id, &random::<32>()), ciphertext };
+        assert_eq!(item.open(&other, |_, _| Some(phone.public())), Err(CryptoError::Open), "the other key does not match the commitment");
+    }
+
+    #[test]
+    fn old_and_future_items_are_out_of_the_window_and_ids_are_heard_once() {
+        let now = 100 * ITEM_WINDOW;
+        assert!(in_window(now, now) && in_window(now - ITEM_WINDOW, now) && in_window(now + ITEM_SKEW, now));
+        assert!(!in_window(now - ITEM_WINDOW - 1, now) && !in_window(now + ITEM_SKEW + 1, now));
+        let mut queue = ItemQueue::default();
+        assert!(queue.first_time([1; 16], now, now));
+        assert!(!queue.first_time([1; 16], now, now + 10));
+        assert!(queue.heard(&[1; 16]));
+        assert!(queue.first_time([2; 16], now + 2 * ITEM_WINDOW, now + 2 * ITEM_WINDOW));
+        assert!(!queue.heard(&[1; 16]), "outside the window it is forgotten, and refused on its sent time instead");
     }
 }

@@ -45,7 +45,7 @@ impl Node {
             Item::seal(&self.shared.local().device, draft, &devices).map_err(|_| Error::Stream("too many devices or too long".into()))?;
         let id = item.id;
         self.shared.change(|circle| {
-            circle.items.first_time(id);
+            circle.items.first_time(id, now(), now());
             for (_, device) in &recipients {
                 circle.items.put(device.endpoint, item.clone(), now());
             }
@@ -159,6 +159,9 @@ impl Shared {
     }
 
     pub(super) fn receive_item(&self, item: &Item) -> Option<Message> {
+        if self.circle.read().expect("circle").items.heard(&item.id) {
+            return None;
+        }
         let local = self.local();
         let own = local.list.as_ref()?;
         let me = own.person();
@@ -172,7 +175,10 @@ impl Shared {
             return None;
         }
         let direct: Direct = crate::strict(&opened.content)?;
-        if !self.change(|circle| circle.items.first_time(opened.id)) {
+        if !crate::items::in_window(opened.sent, now()) {
+            return None;
+        }
+        if !self.change(|circle| circle.items.first_time(opened.id, opened.sent, now())) {
             return None;
         }
         if mine {

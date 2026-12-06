@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- Items: a commitment to the content key, so every recipient opens the same plaintext; wrap keys also bind the encapsulation and the recipient's endpoint; items come only from friends' or one's own devices, are dropped before any work if their id was already taken, and are refused when more than 45 days old or a day ahead. Item format changed.
+
 - Seeding: held items live in the blob store instead of the circle, at most 64 items and 4 MiB of items per friend, and a friend who hands over many no longer pushes out other friends' items. A sender hands an item to at most three friends. design.md says what a holder learns once the recipient asks.
 
 - Fetching an attachment, also for seeding and in the always-on device, stops once a friend sends more than the attachment says, and keeps nothing from a failed fetch. **Breaking** the storage cap defaults to 2 GiB (`storage: nil`); 0 means no limit. `fetchAttachment` into memory takes attachments up to 64 MiB.
