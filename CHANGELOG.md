@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+## 0.5.0
+
 - For apps on the app layer: `setPresence(_:)` tells friends' devices now and each one that connects later; `FriendInfo.presence` is the friend's current presence; `sentRequests()` lists requests waiting for an answer; `forgetThisDevice()` deletes everything Burrow kept on this device. **Breaking**: `BurrowStorage` has a new `clear()` (delete every key and secret it holds). `AppleStorage(secrets: .files)` keeps secrets as 0600 files instead of the Keychain, for Mac apps without a stable signing identity; files and folders are 0600/0700 in both modes.
 ## 0.4.2
 
