@@ -113,3 +113,7 @@ A few people's devices sharing datagrams and streams through the one that hosts 
 `BurrowStream`: `send(data:)`, `receive() -> Data?` (nil once the other side finished), `finish()`.
 
 Room secrets: `roomSecret(topic:passphrase:)` for a room found by its passphrase (slow on purpose, and it throws if the stretching could not run), `newRoomSecret()` for one shared by link. The host sees the room's traffic.
+
+## An always-on device
+
+A home server or VPS can be one more device of a person with the `burrow` program in this repository: linked with the short code like any device, it delivers what the person's phone could not, keeps items for friends and fetches attachments sent to the person. See [always-on.md](always-on.md).

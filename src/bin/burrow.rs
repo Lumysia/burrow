@@ -1,0 +1,254 @@
+use std::{
+    io::{self, BufRead, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+
+use burrow::{Circle, Device, DeviceList, Message, Node, PersonId, Relays, Settings};
+
+const USAGE: &str = "Burrow, an always-on device for one person.
+
+usage:
+  burrow link <folder> [--relay <url>]...
+      Become a device of a person. Prints a code to type on their keeper,
+      then the four words to compare.
+  burrow run <folder> [--storage <bytes>] [--relay <url>]...
+      Stay online: deliver what the person's other devices could not,
+      keep items for friends, and fetch attachments sent to the person.
+  burrow status <folder>
+      Show whose device this is, the person's devices and their friends.
+
+--relay none uses direct connections only; without --relay, n0's public relays.
+--no-dht keeps off the Mainline DHT (friends then need the address run prints).";
+
+const CATCH_UP: Duration = Duration::from_secs(15 * 60);
+
+struct Folder(PathBuf);
+
+impl Folder {
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        std::fs::read(self.0.join(name)).ok()
+    }
+
+    fn write(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        let path = self.0.join(name);
+        let partial = self.0.join(format!(".{name}.part"));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&partial)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        std::fs::rename(partial, path)
+    }
+
+    fn device(&self) -> io::Result<Device> {
+        if let Some(bytes) = self.read("device") {
+            return Device::from_bytes(&bytes).map_err(|_| io::Error::other("the device file does not read"));
+        }
+        let device = Device::generate();
+        self.write("device", &device.to_bytes())?;
+        Ok(device)
+    }
+
+    fn list(&self) -> Option<DeviceList> {
+        postcard::from_bytes(&self.read("list")?).ok()
+    }
+
+    fn history(&self) -> Vec<DeviceList> {
+        self.read("history").and_then(|b| postcard::from_bytes(&b).ok()).unwrap_or_default()
+    }
+
+    fn circle(&self) -> Circle {
+        self.read("circle").and_then(|b| Circle::from_bytes(&b).ok()).unwrap_or_default()
+    }
+
+    fn save(&self, node: &Node) -> io::Result<()> {
+        self.write("circle", &node.circle().to_bytes())?;
+        if let Some(list) = node.own_list() {
+            self.write("list", &postcard::to_stdvec(&list).expect("a list encodes"))?;
+        }
+        self.write("history", &postcard::to_stdvec(&node.history()).expect("lists encode"))
+    }
+}
+
+struct Options {
+    folder: Folder,
+    relays: Relays,
+    storage: Option<u64>,
+    dht: bool,
+}
+
+fn options(args: &[String]) -> Result<Options, String> {
+    let folder = args.first().filter(|a| !a.starts_with("--")).ok_or("which folder?")?;
+    let (mut relays, mut storage, mut dht) = (Vec::new(), None, true);
+    let mut rest = args[1..].iter();
+    while let Some(flag) = rest.next() {
+        if flag == "--no-dht" {
+            dht = false;
+            continue;
+        }
+        let value = rest.next().ok_or(format!("{flag} needs a value"))?;
+        match flag.as_str() {
+            "--relay" => relays.push(value.clone()),
+            "--storage" => storage = Some(value.parse().map_err(|_| "--storage takes a number of bytes")?),
+            _ => return Err(format!("unknown option {flag}")),
+        }
+    }
+    let relays = match relays.as_slice() {
+        [] => Relays::Public,
+        [none] if none == "none" => Relays::None,
+        _ => Relays::Own(relays),
+    };
+    std::fs::create_dir_all(folder).map_err(|e| format!("{folder}: {e}"))?;
+    Ok(Options { folder: Folder(PathBuf::from(folder)), relays, storage, dht })
+}
+
+fn settings(options: &Options) -> Settings {
+    Settings {
+        relays: options.relays.clone(),
+        dht: options.dht,
+        bootstrap: Vec::new(),
+        data: Some(options.folder.0.clone()),
+        storage: options.storage,
+    }
+}
+
+async fn ask(question: &str) -> String {
+    print!("{question}");
+    let _ = io::stdout().flush();
+    tokio::task::spawn_blocking(|| io::stdin().lock().lines().next().and_then(Result::ok).unwrap_or_default()).await.unwrap_or_default()
+}
+
+async fn link(options: Options) -> Result<(), String> {
+    let folder = &options.folder;
+    if folder.list().is_some() {
+        return Err("this folder already belongs to a person".into());
+    }
+    let device = folder.device().map_err(|e| e.to_string())?;
+    let node = Node::start(&device, None, Circle::default(), &settings(&options)).await.map_err(|e| e.to_string())?;
+    let (offer, joining) = node.offer_link().await.map_err(|e| e.to_string())?;
+    println!("On the person's keeper, add a device and type {}", offer.display_code());
+    println!("(or open {})", offer.link("burrow"));
+    let meeting = joining.meet().await.map_err(|e| e.to_string())?;
+    println!("The keeper should show: {}", meeting.words.join(" "));
+    if ask("Type yes if the words match: ").await.trim() != "yes" {
+        node.close().await;
+        return Err("not linked".into());
+    }
+    let joined = meeting.joined(&device.public()).await.map_err(|e| e.to_string())?;
+    if joined.root.is_some() {
+        node.close().await;
+        return Err("a headless device does not take the keeper role; link it as a plain device".into());
+    }
+    node.adopt(&joined).await;
+    folder.save(&node).map_err(|e| e.to_string())?;
+    println!("Linked as a device of {}. Name it on the keeper, for example \"home server\".", joined.list.person().to_text());
+    node.close().await;
+    Ok(())
+}
+
+fn about(direct: &Message, me: PersonId) -> Option<(PersonId, Vec<burrow::Attachment>)> {
+    let Message::Direct { with, mine, attachments, .. } = direct else { return None };
+    let from = if *mine { me } else { PersonId::from_text(with)? };
+    Some((from, attachments.clone()))
+}
+
+async fn run(options: Options) -> Result<(), String> {
+    let folder = &options.folder;
+    let list = folder.list().ok_or("link this folder to a person first")?;
+    let device = folder.device().map_err(|e| e.to_string())?;
+    let me = list.person();
+    let node = Node::start(&device, Some(list), folder.circle(), &settings(&options)).await.map_err(|e| e.to_string())?;
+    node.set_history(folder.history());
+    println!("Running as {} ({})", me.to_text(), node.id());
+    let address = data_encoding::BASE32_NOPAD.encode(&postcard::to_stdvec(&node.addr()).expect("an address encodes")).to_lowercase();
+    println!("Address {address}");
+
+    let saving = {
+        let node = node.clone();
+        let folder = Folder(folder.0.clone());
+        tokio::spawn(async move {
+            loop {
+                node.next_circle().await;
+                if let Err(error) = folder.save(&node) {
+                    eprintln!("could not save: {error}");
+                }
+            }
+        })
+    };
+    let catching_up = {
+        let node = node.clone();
+        tokio::spawn(async move {
+            loop {
+                node.catch_up().await;
+                tokio::time::sleep(CATCH_UP).await;
+            }
+        })
+    };
+    let fetching = {
+        let node = node.clone();
+        tokio::spawn(async move {
+            while let Some((_, message)) = node.next_message().await {
+                let Some((from, attachments)) = about(&message, me) else { continue };
+                for attachment in attachments {
+                    let node: Arc<Node> = node.clone();
+                    tokio::spawn(async move {
+                        if let Err(error) = node.prefetch_attachment(from, &attachment).await {
+                            eprintln!("could not fetch {}: {error}", attachment.name);
+                        }
+                    });
+                }
+            }
+        })
+    };
+    let _ = tokio::signal::ctrl_c().await;
+    for task in [saving, catching_up, fetching] {
+        task.abort();
+    }
+    folder.save(&node).map_err(|e| e.to_string())?;
+    node.close().await;
+    println!("Stopped");
+    Ok(())
+}
+
+fn status(folder: &Path) -> Result<(), String> {
+    let folder = Folder(folder.to_path_buf());
+    let list = folder.list().ok_or("this folder is not linked to a person")?;
+    println!("Person {}", list.person().to_text());
+    for entry in list.devices() {
+        println!("  device {} {}", entry.device.endpoint, entry.label);
+    }
+    let circle = folder.circle();
+    println!("{} friends", circle.friends().count());
+    for (_, friend) in circle.friends() {
+        println!("  {}", friend.name);
+    }
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("link") => match options(&args[1..]) {
+            Ok(options) => link(options).await,
+            Err(error) => Err(error),
+        },
+        Some("run") => match options(&args[1..]) {
+            Ok(options) => run(options).await,
+            Err(error) => Err(error),
+        },
+        Some("status") => args.get(1).ok_or_else(|| "which folder?".to_string()).and_then(|f| status(Path::new(f))),
+        _ => {
+            println!("{USAGE}");
+            return;
+        }
+    };
+    if let Err(error) = result {
+        eprintln!("{error}");
+        std::process::exit(1);
+    }
+}

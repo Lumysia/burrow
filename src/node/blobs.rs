@@ -215,6 +215,16 @@ impl Node {
         Ok(())
     }
 
+    pub async fn prefetch_attachment(&self, from: PersonId, attachment: &Attachment) -> Result<(), Error> {
+        let hash = attachment.hash().map_err(|_| Error::Stream("not an attachment".into()))?;
+        let blobs = &self.shared.blobs;
+        if blobs.complete(hash).await {
+            return Ok(());
+        }
+        blobs.store().tags().set(got(now(), &hash), hash).await.map_err(blob_error)?;
+        self.fetch_blob(from, hash, sealed_size(attachment.size), None).await
+    }
+
     pub async fn forget_attachment(&self, attachment: &Attachment) -> Result<(), Error> {
         let hash = attachment.hash().map_err(|_| Error::Stream("not an attachment".into()))?;
         let tags = self.shared.blobs.store().tags();
