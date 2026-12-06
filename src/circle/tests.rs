@@ -120,3 +120,43 @@ fn friends_follow_a_rollover_once() {
     let hijack = old.roll_over(&thief);
     assert!(circle.roll_over(&hijack, &thief.list(vec![entry(&phone)]), now).is_err(), "the first rollover won");
 }
+
+fn sync(from: &Circle, to: &mut Circle) {
+    for part in from.bonds_in_parts() {
+        let wanted = to.merge_bonds(part, crate::now());
+        to.merge_bonded(from.bonded(&wanted));
+    }
+}
+
+#[test]
+fn own_devices_share_friendships_removals_and_keys() {
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let (mio, watch) = (Identity::generate(), Device::generate());
+    let mut phone = Circle::new();
+    let mut laptop = Circle::new();
+    phone.add("Haru".into(), haru.list(vec![entry(&tablet)]), Some(Keyed::first([1; 32])), [2; 32]);
+    phone.rotate_finding();
+    sync(&phone, &mut laptop);
+    assert_eq!(laptop.friend(&haru.id()).map(|f| (f.name.clone(), f.pair)), phone.friend(&haru.id()).map(|f| (f.name.clone(), f.pair)));
+    assert_eq!(laptop.finding(), phone.finding());
+
+    laptop.add("Mio".into(), mio.list(vec![entry(&watch)]), None, [3; 32]);
+    phone.remove(&haru.id());
+    sync(&phone, &mut laptop);
+    sync(&laptop, &mut phone);
+    assert!(laptop.friend(&haru.id()).is_none(), "the removal reached the laptop");
+    assert!(phone.friend(&haru.id()).is_none(), "and the laptop did not bring Haru back");
+    assert!(phone.friend(&mio.id()).is_some(), "the laptop's new friend reached the phone");
+
+    let before = laptop.friend(&mio.id()).unwrap().pair;
+    laptop.rekey();
+    sync(&laptop, &mut phone);
+    let after = phone.friend(&mio.id()).unwrap().pair;
+    assert!(after > before);
+    sync(&phone, &mut laptop);
+    assert_eq!(laptop.friend(&mio.id()).unwrap().pair, after, "taking keys from a sibling rotates nothing");
+
+    phone.add("Haru again".into(), haru.list(vec![entry(&tablet)]), None, [4; 32]);
+    sync(&phone, &mut laptop);
+    assert_eq!(laptop.friend(&haru.id()).map(|f| f.name.clone()), Some("Haru again".into()), "a later friendship outranks the removal");
+}

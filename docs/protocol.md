@@ -61,6 +61,10 @@ A session is checked against the circle as it is now, not as it was when it open
 
 Each device keeps its person's newest device list. When the keeper changes it, it dials the person's other devices as well as friends. A device that meets one of its own devices showing a newer list takes it if it follows its own, or asks `ListsWanted` and takes it once the lists between form an unbroken chain, and only if the newer list still names it with its own keys. A device showing an older list is still let in while the newer list names it, so it can catch up.
 
+What belongs to the person rather than to one device is kept the same on all of them: the finding secret, live tickets, the friends (name, list, pair secret, the friend's finding secret), who moved where, and tombstones of ended friendships. What belongs to one device stays on it: queued items and letters, held items, push targets, what it has told whom. Each friendship carries a stamp `{ at: Unix seconds, nonce: u64 }`; a tombstone carries one too, always later than the friendship it ends, and a friendship made again is stamped later than the tombstone. Tombstones are kept 90 days.
+
+When two of a person's devices meet, and whenever this shared part changes on one of them, it sends `Bonds` to its own devices: the finding secret, tickets, moves and tombstones, and a summary of every friendship `{ person, stamp, name, list version, pair, finding }`, split over several messages under a size budget. The receiver merges field by field: secrets by the larger `(epoch, secret)`, name and membership by the later stamp, tickets as a union, a tombstone by removing a friendship stamped earlier. It asks `BondsWanted` for friendships it lacks or whose list is newer there, and takes `Bonded` entries (summary and signed list) only for a list its person signed. Taking keys or lists this way never rotates anything. Since every meeting sends the whole summary, a device that was away for any length of time catches up without a cursor.
+
 ## Adding a device
 
 The new device makes a ten-character code from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` and waits for its person's keeper. Its QR code is `<scheme>://link/<code>/<its EndpointAddr, postcard, lower-case base32>`; a typed code is found through a DHT record of kind `room` under Argon2id of the code with the topic `burrow device link`, holding the new device's address. The keeper dials it with the purpose `Link`; the new device lets in only a device that shows a device list while it is waiting.
@@ -98,6 +102,9 @@ One message per unidirectional stream, as one frame: `Envelope { id: u64, kind: 
 | 19 | Seeded | items held under those tags, in messages of at most 48 KiB |
 | 20 | Drop | (tag, item id) pairs the holder may let go of, from the friend who handed them |
 | 22 | Took | ids of items the sending device has taken (now or before); only this counts as delivered |
+| 23 | Bonds | the person-wide part of the circle with friendship summaries (see A person's own devices). Only between one person's devices |
+| 24 | BondsWanted | person ids whose full entries the sender wants. Only between one person's devices |
+| 25 | Bonded | `(summary, device list)` entries answering `BondsWanted`, in messages under a size budget. Only between one person's devices |
 | 21 | Push | where to wake the sending device: up to four push targets (ntfy, Gotify, UnifiedPush, webhook), each a public https address. Sent to friends and to the person's own devices on meeting and when it changes; an empty list clears it |
 | 16 | Followed | the person id the sender now follows the other side as, sent after taking a rollover (or on getting one already taken) |
 | 11 | Lists | device lists of the sender's person, oldest first |

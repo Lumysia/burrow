@@ -55,3 +55,25 @@ async fn removing_a_device_gives_every_friend_new_keys() {
     assert!(now.epoch > pair.epoch && now.secret != pair.secret);
     assert!(on_phone.circle().finding().epoch > finding.epoch && on_phone.circle().finding().secret != finding.secret);
 }
+
+#[tokio::test]
+async fn a_friendship_made_on_one_device_reaches_the_others_and_so_does_its_end() {
+    let (sakura, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let list = sakura.list(vec![entry(&phone, "Phone"), entry(&laptop, "Laptop")]);
+    let on_phone = Node::start(&phone, Some(list.clone()), Circle::default(), &local()).await.unwrap();
+    let on_laptop = Node::start(&laptop, Some(list), Circle::default(), &local()).await.unwrap();
+    on_phone.learn(on_laptop.addr());
+    on_laptop.learn(on_phone.addr());
+    on_laptop.catch_up().await;
+    let on_tablet = Node::start(&tablet, Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default(), &local()).await.unwrap();
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+
+    let pair = |node: &Node| node.circle().friend(&haru.id()).map(|f| f.pair);
+    until("the laptop knows haru", || pair(&on_laptop).is_some() && pair(&on_laptop) == pair(&on_phone)).await;
+    assert_eq!(on_laptop.circle().finding(), on_phone.circle().finding());
+
+    on_phone.remove(haru.id()).await.unwrap();
+    until("the laptop let haru go", || on_laptop.circle().friend(&haru.id()).is_none()).await;
+    until("and took the new finding secret", || on_laptop.circle().finding() == on_phone.circle().finding()).await;
+}

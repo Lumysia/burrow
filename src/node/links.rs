@@ -235,6 +235,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
         if shared.own_device(&peer) {
             let push = shared.circle.read().expect("circle").push.clone();
             let _ = write(&session, &Wire::Push(push)).await;
+            super::own::send_bonds(&session, &shared).await;
         }
         if shared.circle.read().expect("circle").knows(&person, &peer.device) {
             let push = shared.circle.read().expect("circle").push.clone();
@@ -306,6 +307,29 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             }
             Wire::Lists(lists) => {
                 shared.fill(&peer, lists);
+                None
+            }
+            Wire::Bonds(bonds) => {
+                if shared.own_device(&peer) {
+                    let wanted = shared.change(|circle| circle.merge_bonds(*bonds, now()));
+                    if !wanted.is_empty() {
+                        let session = session.clone();
+                        tokio::spawn(async move { write(&session, &Wire::BondsWanted(wanted)).await });
+                    }
+                }
+                None
+            }
+            Wire::BondsWanted(wanted) => {
+                if shared.own_device(&peer) {
+                    let (session, shared) = (session.clone(), shared.clone());
+                    tokio::spawn(async move { super::own::answer_bonds(&session, &shared, &wanted).await });
+                }
+                None
+            }
+            Wire::Bonded(entries) => {
+                if shared.own_device(&peer) {
+                    shared.change(|circle| circle.merge_bonded(entries));
+                }
                 None
             }
             Wire::Letters(letters) => {
