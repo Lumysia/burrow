@@ -63,14 +63,14 @@ impl RecordKey {
         let mut nonce = [0u8; 24];
         getrandom::fill(&mut nonce).map_err(|_| Error::Seal)?;
         let sealed = cipher(&self.seal)
-            .encrypt(XNonce::from_slice(&nonce), Payload { msg: value, aad: self.signer.verifying_key().as_bytes() })
+            .encrypt(&XNonce::from(nonce), Payload { msg: value, aad: self.signer.verifying_key().as_bytes() })
             .map_err(|_| Error::Seal)?;
         Ok([&nonce[..], &sealed].concat())
     }
 
     fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
         let (nonce, body) = sealed.split_at_checked(24)?;
-        cipher(&self.seal).decrypt(XNonce::from_slice(nonce), Payload { msg: body, aad: self.signer.verifying_key().as_bytes() }).ok()
+        cipher(&self.seal).decrypt(&XNonce::try_from(nonce).ok()?, Payload { msg: body, aad: self.signer.verifying_key().as_bytes() }).ok()
     }
 }
 
