@@ -60,9 +60,10 @@ This device online. Its addresses go on the Mainline DHT sealed and under a key 
 | Call | What |
 | --- | --- |
 | `start(device:list:circle:relays:)` | Starts the node. `circle`: the bytes `circle()` gave last time, nil the first time. `relays`: nil for n0's public relays, a list of relay URLs, or an empty list for direct connections only |
-| `circle() -> Data` | The friends and their newest device lists. Keep it after every friendship message and after `setList`, and pass it to `start` |
+| `circle() -> Data` | The friends, their newest device lists and the secrets shared with them. Keep it like the device secret (the Keychain, or a file only the app can read, not synced) and pass it to `start` |
+| `nextCircle() -> Data` | Waits for the next change to the circle and gives it; save each one. Changes come from friendship calls and messages, and from friends' devices showing newer lists |
 | `friends() -> [BurrowFriend]` | `person`, `name`, `devices` |
-| `invite(scheme:) -> String?` | The link (or QR code) that adds this person, under the app's own URL scheme. It carries the secret that lets people find this person's devices, so share it with people, not publicly |
+| `invite(scheme:) -> String?` | The link (or QR code) that adds this person, under the app's own URL scheme. It works for seven days: whoever has it can find this person's devices and send a request until then |
 | `request(invite:name:)` | Asks the person an invite names to be friends, finding their device on the DHT when needed. Throws when the device is not theirs |
 | `accept(person:name:)`, `decline(person:)` | Answers a `.request` |
 | `remove(person:)` | Ends a friendship, telling them |

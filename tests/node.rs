@@ -208,3 +208,22 @@ async fn a_friend_offline_during_a_rollover_follows_it_later() {
     .expect("the rollover arrived when they met again");
     assert_eq!(moved, next_identity.id().to_text());
 }
+
+#[tokio::test]
+async fn a_request_needs_a_live_ticket_and_friendship_is_saved_through_changes() {
+    let (sakura, haru) = (person().await, person().await);
+    introduce(&[&sakura.node, &haru.node]);
+    let real = haru.node.invite().unwrap().link("t");
+    let ticket = real.rsplit('/').next().unwrap();
+    let forged = Invite::read(&real.replace(ticket, &"a".repeat(ticket.len()))).unwrap();
+    sakura.node.request(&forged, "Sakura".into()).await.unwrap();
+    assert!(timeout(Duration::from_millis(500), haru.node.next_message()).await.is_err(), "no request without the ticket");
+
+    let changed = tokio::spawn({
+        let haru = haru.node.clone();
+        async move { haru.next_circle().await }
+    });
+    befriend(&sakura, &haru).await;
+    let saved = timeout(Duration::from_secs(5), changed).await.unwrap().unwrap();
+    assert!(saved.friend(&sakura.identity.id()).is_some() || haru.node.circle().friend(&sakura.identity.id()).is_some());
+}

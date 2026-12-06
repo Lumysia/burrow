@@ -307,13 +307,13 @@ impl Rollover {
 pub struct Invite {
     pub person: PersonId,
     pub device: EndpointId,
-    pub(crate) finding: [u8; 32],
+    pub(crate) ticket: [u8; 32],
 }
 
 impl Invite {
     pub fn link(&self, scheme: &str) -> String {
-        let finding = data_encoding::BASE32_NOPAD.encode(&self.finding).to_lowercase();
-        format!("{scheme}://friend/{}/{}/{finding}", self.person.to_text(), self.device.to_z32())
+        let ticket = data_encoding::BASE32_NOPAD.encode(&self.ticket).to_lowercase();
+        format!("{scheme}://friend/{}/{}/{ticket}", self.person.to_text(), self.device.to_z32())
     }
 
     pub fn read(link: &str) -> Option<Self> {
@@ -321,8 +321,8 @@ impl Invite {
         let mut parts = rest.split('/');
         let person = PersonId::from_text(parts.next()?)?;
         let device = EndpointId::from_z32(parts.next()?).ok()?;
-        let finding = data_encoding::BASE32_NOPAD.decode(parts.next()?.to_uppercase().as_bytes()).ok()?.try_into().ok()?;
-        parts.next().is_none().then_some(Self { person, device, finding })
+        let ticket = data_encoding::BASE32_NOPAD.decode(parts.next()?.to_uppercase().as_bytes()).ok()?.try_into().ok()?;
+        parts.next().is_none().then_some(Self { person, device, ticket })
     }
 }
 
@@ -387,7 +387,7 @@ mod tests {
     #[test]
     fn an_invite_gives_back_the_person_device_and_secret() {
         let (identity, device) = (Identity::generate(), Device::generate());
-        let invite = Invite { person: identity.id(), device: device.endpoint(), finding: [9; 32] };
+        let invite = Invite { person: identity.id(), device: device.endpoint(), ticket: [9; 32] };
         assert_eq!(Invite::read(&format!(" {}\n", invite.link("burrow-test"))), Some(invite));
         assert_eq!(Invite::read("burrow-test://friend/nope/nope/nope"), None);
         assert_eq!(PersonId::from_text(&identity.id().to_text()), Some(identity.id()));

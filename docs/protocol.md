@@ -28,7 +28,8 @@ Everything decoded from the network is decoded strictly: trailing bytes make it 
 - A device has its own signing key, KEM key and iroh key. The iroh key is its address on the network and nothing more.
 - A device list names a person's devices (signing key, KEM key, endpoint id, label, when added), carries a version (1 for the first, one more each change), the hash of the list it replaces (`derive(suite, "device list", [list])`), the time it was issued, and is signed by the identity key under the context `"device list"`. A list follows a known one when its version is exactly one higher, it names the known list's hash, and it was issued no more than a day ahead of the reader's clock and not more than a day before the known one. A list further ahead is taken only with every list between, each following the one before: the reader asks the device that showed it (`ListsWanted`) and checks the chain from what it knows. Devices keep the last 64 lists of their person. Readers keep the newest list per person and refuse devices left out of it.
 - A rollover moves a person to new identity keys: old key, new key and the time, signed by both under `"rollover"`. A friend follows it when the old key is the one on the list it keeps, the keys differ, and the time is within a day of now and not more than a day before that list. The first one followed wins; the old person's lists are refused after it.
-- Invite links: `<scheme>://friend/<person id>/<endpoint id in z-base-32>/<finding secret, lower-case base32>`. The finding secret is the person's, shared by all their devices and given to friends; it is what lets someone find their devices' addresses.
+- Invite links: `<scheme>://friend/<person id>/<endpoint id in z-base-32>/<ticket, lower-case base32>`. A ticket is a random secret that lives seven days: it lets the holder find the person's devices for that long and send them one friend request. A device reuses a ticket while it has more than half its life left.
+- The finding secret is the person's, shared by all their devices and given to friends only, after a request is accepted. A person makes a new one whenever a friendship ends and passes it to the remaining friends (`Finding`), so an ex-friend loses track of them from the next day's records.
 
 ## Connections
 
@@ -65,8 +66,9 @@ One message per unidirectional stream, as one frame: `Envelope { kind: u16, vers
 
 | Kind | Message | Body (version 1) |
 | --- | --- | --- |
-| 1 | Request | name, the sender's finding secret, a fresh 32-byte pair secret |
+| 1 | Request | name, the ticket from the invite, a fresh 32-byte pair secret. Ignored without a live ticket |
 | 2 | Accept | name, the sender's finding secret |
+| 13 | Finding | the sender's current finding secret, sent after an Accept and after every new one |
 | 3 | Decline | empty |
 | 4 | Remove | empty |
 | 5 | Presence | `Offline`, `Online` or `Playing { title_id, game, room }` |
@@ -96,7 +98,7 @@ Every record is a BEP 44 mutable item. Its Ed25519 signing key, and a 32-byte se
 
 | Kind | Material | Value |
 | --- | --- | --- |
-| `address` | finding secret ‖ day (u64, days since 1970) ‖ endpoint id | the device's `EndpointAddr` (relay URL and direct addresses, dropping addresses until it fits) |
+| `address` | finding secret or a live ticket ‖ day (u64, days since 1970) ‖ endpoint id | the device's `EndpointAddr` (relay URL and direct addresses, dropping addresses until it fits) |
 | `letter` | pair secret ‖ day ‖ sender's person id | `Letter { sent, body }`, body at most 800 bytes |
 | `room` | Argon2id of the passphrase (see Rooms) | `RoomRecord { host: EndpointAddr, opened }`, ignored after a day |
 

@@ -8,17 +8,28 @@ use crate::{DeviceList, DevicePublic, PersonId, Rollover, suite::CryptoError};
 pub struct Friend {
     pub name: String,
     pub list: DeviceList,
-    pub(crate) finding: [u8; 32],
+    pub(crate) finding: Option<[u8; 32]>,
     pub(crate) pair: [u8; 32],
+    told: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Circle {
     finding: [u8; 32],
+    finding_version: u64,
+    tickets: Vec<Ticket>,
     friends: BTreeMap<PersonId, Friend>,
     moved: BTreeMap<PersonId, PersonId>,
     rollover: Option<PendingRollover>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Ticket {
+    secret: [u8; 32],
+    expires: u64,
+}
+
+pub const TICKET_LIFE: u64 = 7 * 24 * 60 * 60;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct PendingRollover {
@@ -38,7 +49,14 @@ pub enum Seen {
 
 impl Circle {
     pub fn new() -> Self {
-        Self { finding: crate::suite::random(), friends: BTreeMap::new(), moved: BTreeMap::new(), rollover: None }
+        Self {
+            finding: crate::suite::random(),
+            finding_version: 0,
+            tickets: Vec::new(),
+            friends: BTreeMap::new(),
+            moved: BTreeMap::new(),
+            rollover: None,
+        }
     }
 
     pub(crate) fn finding(&self) -> &[u8; 32] {
@@ -72,8 +90,54 @@ impl Circle {
         self.moved.get(person).copied()
     }
 
-    pub(crate) fn add(&mut self, name: String, list: DeviceList, finding: [u8; 32], pair: [u8; 32]) {
-        self.friends.insert(list.person(), Friend { name, list, finding, pair });
+    pub(crate) fn add(&mut self, name: String, list: DeviceList, finding: Option<[u8; 32]>, pair: [u8; 32]) {
+        self.friends.insert(list.person(), Friend { name, list, finding, pair, told: None });
+    }
+
+    pub(crate) fn ticket(&mut self, now: u64) -> [u8; 32] {
+        self.tickets.retain(|t| t.expires > now);
+        match self.tickets.iter().find(|t| t.expires > now.saturating_add(TICKET_LIFE / 2)) {
+            Some(ticket) => ticket.secret,
+            None => {
+                let secret = crate::suite::random();
+                self.tickets.push(Ticket { secret, expires: now.saturating_add(TICKET_LIFE) });
+                secret
+            }
+        }
+    }
+
+    pub(crate) fn tickets(&self, now: u64) -> Vec<[u8; 32]> {
+        self.tickets.iter().filter(|t| t.expires > now).map(|t| t.secret).collect()
+    }
+
+    pub(crate) fn valid_ticket(&self, ticket: &[u8; 32], now: u64) -> bool {
+        self.tickets.iter().any(|t| t.expires > now && bool::from(subtle::ConstantTimeEq::ct_eq(&t.secret[..], &ticket[..])))
+    }
+
+    pub(crate) fn rotate_finding(&mut self) {
+        self.finding = crate::suite::random();
+        self.finding_version += 1;
+    }
+
+    pub(crate) fn untold(&self, person: &PersonId) -> bool {
+        self.friends.get(person).is_some_and(|f| f.told != Some(self.finding_version))
+    }
+
+    pub(crate) fn told(&mut self, person: &PersonId) {
+        let version = self.finding_version;
+        if let Some(friend) = self.friends.get_mut(person) {
+            friend.told = Some(version);
+        }
+    }
+
+    pub(crate) fn learn_finding(&mut self, person: &PersonId, finding: [u8; 32]) -> bool {
+        match self.friends.get_mut(person) {
+            Some(friend) if friend.finding != Some(finding) => {
+                friend.finding = Some(finding);
+                true
+            }
+            _ => false,
+        }
     }
 
     pub(crate) fn remove(&mut self, person: &PersonId) -> bool {
@@ -155,6 +219,20 @@ impl Circle {
     }
 }
 
+impl Drop for Circle {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.finding.zeroize();
+        for ticket in &mut self.tickets {
+            ticket.secret.zeroize();
+        }
+        for friend in self.friends.values_mut() {
+            friend.pair.zeroize();
+            friend.finding.zeroize();
+        }
+    }
+}
+
 impl Default for Circle {
     fn default() -> Self {
         Self::new()
@@ -175,7 +253,7 @@ mod tests {
         let (identity, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
         let both = identity.list(vec![entry(&phone), entry(&laptop)]);
         let mut circle = Circle::new();
-        circle.add("Haru".into(), both.clone(), [1; 32], [2; 32]);
+        circle.add("Haru".into(), both.clone(), Some([1; 32]), [2; 32]);
         let now = crate::now();
         assert_eq!(circle.see(&both, &laptop.public(), now), Seen::Current);
 
@@ -206,7 +284,7 @@ mod tests {
         let second = first.changed(&identity, |d| d.push(entry(&laptop)));
         let third = second.changed(&identity, |d| d.retain(|e| e.device.endpoint == phone.endpoint()));
         let mut circle = Circle::new();
-        circle.add("Haru".into(), first.clone(), [1; 32], [2; 32]);
+        circle.add("Haru".into(), first.clone(), Some([1; 32]), [2; 32]);
         let now = crate::now();
         assert_eq!(circle.see(&third, &phone.public(), now), Seen::Gap(1));
         let forged = identity.list(vec![entry(&phone), entry(&laptop)]).changed(&identity, |_| {}).changed(&identity, |_| {});
@@ -217,11 +295,33 @@ mod tests {
     }
 
     #[test]
+    fn tickets_expire_and_a_rotation_must_be_told() {
+        let mut circle = Circle::new();
+        let now = crate::now();
+        let ticket = circle.ticket(now);
+        assert_eq!(circle.ticket(now + 60), ticket, "one ticket at a time");
+        assert!(circle.valid_ticket(&ticket, now + 60));
+        assert!(!circle.valid_ticket(&[0; 32], now));
+        assert!(!circle.valid_ticket(&ticket, now + TICKET_LIFE), "expired");
+        assert_ne!(circle.ticket(now + TICKET_LIFE), ticket);
+
+        let (identity, phone) = (Identity::generate(), Device::generate());
+        circle.add("Haru".into(), identity.list(vec![entry(&phone)]), Some([1; 32]), [2; 32]);
+        assert!(circle.untold(&identity.id()));
+        circle.told(&identity.id());
+        assert!(!circle.untold(&identity.id()));
+        let before = *circle.finding();
+        circle.rotate_finding();
+        assert_ne!(*circle.finding(), before);
+        assert!(circle.untold(&identity.id()), "the new finding secret goes to remaining friends");
+    }
+
+    #[test]
     fn friends_follow_a_rollover_once() {
         let (old, new, phone) = (Identity::generate(), Identity::generate(), Device::generate());
         let list = old.list(vec![entry(&phone)]);
         let mut circle = Circle::new();
-        circle.add("Haru".into(), list.clone(), [1; 32], [2; 32]);
+        circle.add("Haru".into(), list.clone(), Some([1; 32]), [2; 32]);
         let now = crate::now();
         let new_list = new.list(vec![entry(&phone)]);
         let rollover = old.roll_over(&new);
