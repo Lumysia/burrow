@@ -43,8 +43,14 @@ fn message(salt: Option<&[u8]>, seq: i64, value: &[u8]) -> Vec<u8> {
     postcard::to_stdvec(&("burrow record", salt, seq, value)).expect("encodes")
 }
 
-pub(crate) trait Board: Send + Sync {
-    fn put<'a>(&'a self, signer: &'a SigningKey, salt: Option<&'a [u8]>, seq: i64, value: &'a [u8]) -> Pending<'a, Result<(), Error>>;
+pub(crate) struct Slot<'a> {
+    pub(crate) signer: [u8; 32],
+    pub(crate) seal: &'a [u8; 32],
+    pub(crate) salt: Option<&'a [u8]>,
+}
 
-    fn get<'a>(&'a self, signer: &'a [u8; 32], salt: Option<&'a [u8]>) -> Pending<'a, Vec<Found>>;
+pub(crate) trait Board: Send + Sync {
+    fn put<'a>(&'a self, slot: &'a Slot<'a>, key: &'a SigningKey, seq: i64, value: &'a [u8]) -> Pending<'a, Result<(), Error>>;
+
+    fn get<'a>(&'a self, slot: &'a Slot<'a>) -> Pending<'a, Vec<Found>>;
 }

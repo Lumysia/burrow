@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Error, PersonId, RecoveryKey, RecoverySecret,
-    board::{Board, Dht, Found, Nostr},
+    board::{Board, Dht, Found, Nostr, Slot},
     now,
 };
 
@@ -75,6 +75,10 @@ impl RecordKey {
 
     pub(crate) fn signer(&self) -> &SigningKey {
         &self.signer
+    }
+
+    pub(crate) fn slot(&self) -> Slot<'_> {
+        Slot { signer: self.public(), seal: &self.seal, salt: None }
     }
 
     pub(crate) fn public(&self) -> [u8; 32] {
@@ -152,9 +156,9 @@ impl Records {
         Self { boards, last: Default::default() }
     }
 
-    async fn put(&self, signer: &SigningKey, salt: Option<&[u8]>, value: &[u8]) -> Result<(), Error> {
+    async fn put(&self, slot: &Slot<'_>, key: &SigningKey, value: &[u8]) -> Result<(), Error> {
         let seq = self.next_seq();
-        let results = join_all(self.boards.iter().map(|board| board.put(signer, salt, seq, value))).await;
+        let results = join_all(self.boards.iter().map(|board| board.put(slot, key, seq, value))).await;
         let mut failure = None;
         for result in results {
             match result {
@@ -174,17 +178,17 @@ impl Records {
     }
 
     pub async fn publish(&self, key: &RecordKey, value: &[u8]) -> Result<(), Error> {
-        self.put(&key.signer, None, &key.seal(value)?).await
+        self.put(&key.slot(), &key.signer, &key.seal(value)?).await
     }
 
     pub async fn read(&self, key: &RecordKey) -> Option<Vec<u8>> {
-        let newest = self.newest(key.signer.verifying_key().as_bytes(), None).await?;
+        let newest = self.newest(&key.slot()).await?;
         key.open(&newest.value)
     }
 
-    async fn newest(&self, signer: &[u8; 32], salt: Option<&[u8]>) -> Option<Found> {
+    async fn newest(&self, slot: &Slot<'_>) -> Option<Found> {
         let latest = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_micros() as i64) + 86_400_000_000;
-        join_all(self.boards.iter().map(|board| board.get(signer, salt)))
+        join_all(self.boards.iter().map(|board| board.get(slot)))
             .await
             .into_iter()
             .flatten()
@@ -203,11 +207,14 @@ impl Records {
         let signer = SigningKey::from_bytes(&secret.signer);
         let value = postcard::to_stdvec(&(FORMAT, to, rollover, at)).map_err(|_| Error::Seal)?;
         let sealed = seal_value(&secret.seal, signer.verifying_key().as_bytes(), &value)?;
-        self.put(&signer, Some(&day.to_be_bytes()), &sealed).await
+        let salt = day.to_be_bytes();
+        let slot = Slot { signer: signer.verifying_key().to_bytes(), seal: &secret.seal, salt: Some(&salt) };
+        self.put(&slot, &signer, &sealed).await
     }
 
     pub async fn find_recovery(&self, key: &RecoveryKey, day: u64) -> Option<(PersonId, [u8; 32], EndpointAddr)> {
-        let newest = self.newest(&key.signer, Some(&day.to_be_bytes())).await?;
+        let salt = day.to_be_bytes();
+        let newest = self.newest(&Slot { signer: key.signer, seal: &key.seal, salt: Some(&salt) }).await?;
         let value = open_value(&key.seal, &key.signer, &newest.value)?;
         let (format, to, rollover, at): (u8, PersonId, [u8; 32], EndpointAddr) = crate::strict(&value)?;
         (format == FORMAT).then_some((to, rollover, at))
@@ -221,7 +228,7 @@ impl Records {
         let period = now() / PERIOD;
         for period in [period, period.saturating_sub(1)] {
             let key = RecordKey::address(finding, period, endpoint);
-            if let Some(found) = self.newest(&key.public(), None).await
+            if let Some(found) = self.newest(&key.slot()).await
                 && let Some(addr) = open_address(&key, &found.value, endpoint)
             {
                 return Some(addr);

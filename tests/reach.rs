@@ -248,3 +248,30 @@ async fn friends_pass_on_where_a_friend_moved_with_nothing_else() {
     sakura.node.send(mio.identity.id(), &Message::Presence(Presence::Online)).await.expect("haru told sakura where mio is now");
     assert_eq!(next(&mio.node).await, (Some(sakura.identity.id()), Message::Presence(Presence::Online)));
 }
+
+#[tokio::test]
+async fn junk_events_under_a_record_tag_do_not_bury_it() {
+    use nostr_sdk::prelude::{Client, EventBuilder, Filter, FinalizeEvent, Keys, Kind, Tag, Timestamp};
+    let relay = nostr_sdk::local_relay::LocalRelay::new();
+    relay.run().await.unwrap();
+    let url = relay.url().await.to_string();
+    let records = burrow::Records::on_nostr(std::slice::from_ref(&url), None).unwrap();
+    let device = Device::generate();
+    let addr = iroh::EndpointAddr::new(device.endpoint()).with_ip_addr("192.0.2.7:4433".parse().unwrap());
+    records.publish_address(&[1; 32], &addr).await.unwrap();
+
+    let client = Client::default();
+    client.add_relay(&url).await.unwrap();
+    client.connect().and_wait(Duration::from_secs(5)).await;
+    let seen = client.fetch_events(Filter::new().kind(Kind::Custom(30078))).timeout(Duration::from_secs(5)).await.unwrap();
+    let tag = seen.first().unwrap().tags.identifier().unwrap();
+    for n in 0..40u64 {
+        let junk = EventBuilder::new(Kind::Custom(30078), "junk")
+            .tag(Tag::identifier(tag.clone()))
+            .custom_created_at(Timestamp::from(Timestamp::now().as_secs() + 60 + n))
+            .finalize(&Keys::generate())
+            .unwrap();
+        client.send_event(&junk).await.unwrap();
+    }
+    assert_eq!(records.find_address(&[1; 32], &device.endpoint()).await, Some(addr));
+}
