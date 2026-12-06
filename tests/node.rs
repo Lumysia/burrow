@@ -40,7 +40,7 @@ async fn friends_send_each_other_messages() {
     let playing = Message::Presence(Presence::Playing {
         title_id: 0x0100_0000_0000_1000,
         game: "Kart".into(),
-        room: Some("nx2a-online://room/0100000000001000/K7P4-QX2M-9TDA".into()),
+        room: Some("burrow-test://room/K7P4-QX2M-9TDA".into()),
     });
     sakura.send(haru.addr(), &playing).await.unwrap();
     sakura.send(haru.addr(), &Message::Presence(Presence::Offline)).await.unwrap();

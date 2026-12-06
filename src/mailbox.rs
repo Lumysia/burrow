@@ -8,7 +8,7 @@ use crate::{Device, Error, RecordKey, Records};
 
 pub const SLOTS: u8 = 4;
 
-const CONTEXT: &[u8] = b"nx2a-online letter v2";
+const CONTEXT: &[u8] = b"burrow letter";
 pub const MAX_AGE: u64 = 30 * 24 * 60 * 60;
 const SKEW: u64 = 24 * 60 * 60;
 

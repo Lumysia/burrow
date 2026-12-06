@@ -1,10 +1,12 @@
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 use iroh::EndpointId;
 
 use crate::session::Peer;
 
-use crate::{Device, DeviceEntry, DeviceList, Identity, Message, Node, PersonId, RecordKey, Records, Relays, Room, Settings};
+mod room;
+
+use crate::{Device, DeviceEntry, DeviceList, Identity, Message, Node, PersonId, RecordKey, Records, Relays, Settings};
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 #[uniffi(flat_error)]
@@ -179,12 +181,14 @@ impl BurrowRecords {
         Ok(Arc::new(Self { records: Records::start()? }))
     }
 
-    pub async fn open_room(&self, title_id: u64, passphrase: String, host: Arc<BurrowDevice>) -> Result<(), BurrowError> {
-        Ok(self.records.open_room(&RecordKey::room(title_id, &passphrase), &host.device).await?)
+    pub async fn open_room(&self, topic: String, passphrase: String, host: Arc<BurrowDevice>) -> Result<(), BurrowError> {
+        let key = tokio::task::spawn_blocking(move || RecordKey::room(&topic, &passphrase)).await.expect("derives");
+        Ok(self.records.open_room(&key, &host.device).await?)
     }
 
-    pub async fn find_room(&self, title_id: u64, passphrase: String) -> Option<String> {
-        self.records.find_room(&RecordKey::room(title_id, &passphrase)).await.map(|id| id.to_z32())
+    pub async fn find_room(&self, topic: String, passphrase: String) -> Option<String> {
+        let key = tokio::task::spawn_blocking(move || RecordKey::room(&topic, &passphrase)).await.expect("derives");
+        self.records.find_room(&key).await.map(|id| id.to_z32())
     }
 
     pub async fn post(&self, from: Arc<BurrowDevice>, to: String, body: Vec<u8>) -> Result<(), BurrowError> {
@@ -197,13 +201,13 @@ impl BurrowRecords {
     }
 }
 
-fn endpoint(id: &str) -> Result<EndpointId, BurrowError> {
+pub(crate) fn endpoint(id: &str) -> Result<EndpointId, BurrowError> {
     EndpointId::from_z32(id).map_err(|_| BurrowError::Key(id.into()))
 }
 
 #[derive(uniffi::Object)]
 pub struct BurrowNode {
-    node: Arc<Node>,
+    pub(crate) node: Arc<Node>,
 }
 
 #[derive(uniffi::Record)]
@@ -251,60 +255,5 @@ impl BurrowNode {
 
     pub async fn close(&self) {
         self.node.close().await;
-    }
-}
-
-#[derive(uniffi::Record)]
-pub struct BurrowMember {
-    pub id: String,
-    pub name: String,
-    pub host: bool,
-    pub connected: bool,
-}
-
-#[derive(uniffi::Object)]
-pub struct BurrowRoom {
-    room: Arc<Room>,
-}
-
-#[uniffi::export(async_runtime = "tokio")]
-impl BurrowRoom {
-    #[uniffi::constructor]
-    pub async fn host(node: Arc<BurrowNode>, name: String) -> Result<Arc<Self>, BurrowError> {
-        Ok(Arc::new(Self { room: Room::host(node.node.clone(), name).await? }))
-    }
-
-    #[uniffi::constructor]
-    pub async fn join(node: Arc<BurrowNode>, host: String, name: String) -> Result<Arc<Self>, BurrowError> {
-        Ok(Arc::new(Self { room: Room::join(node.node.clone(), endpoint(&host)?, name).await? }))
-    }
-
-    pub fn address(&self) -> String {
-        self.room.address().to_string()
-    }
-
-    pub fn engine_env(&self) -> HashMap<String, String> {
-        self.room.engine_env().into_iter().collect()
-    }
-
-    pub fn members(&self) -> Vec<BurrowMember> {
-        self.room
-            .members()
-            .into_iter()
-            .map(|m| BurrowMember {
-                id: EndpointId::from_bytes(&m.id).map(|id| id.to_z32()).unwrap_or_default(),
-                name: m.name,
-                host: m.host,
-                connected: m.connected,
-            })
-            .collect()
-    }
-
-    pub fn ended(&self) -> bool {
-        self.room.ended()
-    }
-
-    pub fn close(&self) {
-        self.room.close();
     }
 }

@@ -1,0 +1,133 @@
+use std::sync::Arc;
+
+use tokio::time::timeout;
+
+use super::*;
+use crate::{Device, DeviceEntry, Identity, Relays, Settings};
+
+const SECRET: [u8; 32] = [3; 32];
+
+async fn node() -> Arc<Node> {
+    let (identity, device) = (Identity::generate(), Device::generate());
+    let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
+    Node::start(&device, Some(list), &Settings { relays: Relays::None, dht: false }).await.unwrap()
+}
+
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting: {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn seen(room: &Room) -> Vec<(u16, String, bool, bool)> {
+    room.members().into_iter().map(|m| (m.slot, m.name, m.host, m.connected)).collect()
+}
+
+fn everyone(connected: bool) -> Vec<(u16, String, bool, bool)> {
+    vec![(HOST, "Mio".into(), true, true), (1, "Kaito".into(), false, connected), (2, "Rin".into(), false, connected)]
+}
+
+struct Party {
+    host_node: Arc<Node>,
+    host: Arc<Room>,
+    kaito: Arc<Room>,
+    rin: Arc<Room>,
+}
+
+async fn party() -> Party {
+    let host_node = node().await;
+    let host = Room::host(host_node.clone(), "Mio".into(), SECRET).await.unwrap();
+    let kaito = Room::join(node().await, host_node.addr(), "  Kaito ".into(), SECRET).await.unwrap();
+    until("Kaito joined", || host.members().len() == 2).await;
+    let rin = Room::join(node().await, host_node.addr(), "Rin".into(), SECRET).await.unwrap();
+    until("the roster everywhere", || [&host, &kaito, &rin].iter().all(|r| seen(r) == everyone(true))).await;
+    Party { host_node, host, kaito, rin }
+}
+
+async fn heard(room: &Room) -> (u16, Vec<u8>) {
+    timeout(Duration::from_secs(10), room.next_datagram()).await.expect("a datagram").expect("the room is open")
+}
+
+#[tokio::test]
+async fn datagrams_reach_one_member_or_everyone() {
+    let Party { host, kaito, rin, .. } = party().await;
+    assert_eq!((kaito.slot(), rin.slot()), (1, 2));
+
+    kaito.send_datagram(2, b"to rin").unwrap();
+    assert_eq!(heard(&rin).await, (1, b"to rin".to_vec()));
+    rin.send_datagram(HOST, b"to the host").unwrap();
+    assert_eq!(heard(&host).await, (2, b"to the host".to_vec()));
+    host.send_datagram(1, b"to kaito").unwrap();
+    assert_eq!(heard(&kaito).await, (HOST, b"to kaito".to_vec()));
+
+    let big = vec![7u8; 20_000];
+    kaito.send_datagram(EVERYONE, &big).unwrap();
+    assert_eq!(heard(&host).await, (1, big.clone()));
+    assert_eq!(heard(&rin).await, (1, big));
+    assert!(timeout(Duration::from_millis(300), kaito.next_datagram()).await.is_err(), "no echo to the sender");
+}
+
+#[tokio::test]
+async fn streams_go_through_the_host() {
+    let Party { host, kaito, rin, .. } = party().await;
+    let (mut out, mut back) = kaito.open_stream(2).await.unwrap();
+    out.send(b"hello rin").await.unwrap();
+    let (from, mut reply, mut incoming) = timeout(Duration::from_secs(10), rin.next_stream()).await.unwrap().unwrap();
+    assert_eq!(from, 1);
+    assert_eq!(incoming.recv().await.unwrap().unwrap(), b"hello rin");
+    reply.send(b"hi kaito").await.unwrap();
+    reply.finish().await.unwrap();
+    assert_eq!(back.read_all(64).await.unwrap(), b"hi kaito");
+    out.finish().await.unwrap();
+    assert_eq!(incoming.recv().await.unwrap(), None);
+
+    let (mut out, _) = host.open_stream(2).await.unwrap();
+    out.send(b"from the host").await.unwrap();
+    let (from, _, mut incoming) = timeout(Duration::from_secs(10), rin.next_stream()).await.unwrap().unwrap();
+    assert_eq!((from, incoming.recv().await.unwrap().unwrap()), (HOST, b"from the host".to_vec()));
+}
+
+#[tokio::test]
+async fn a_guest_without_the_secret_is_turned_away() {
+    let host_node = node().await;
+    let host = Room::host(host_node.clone(), "Mio".into(), SECRET).await.unwrap();
+    let guest = Room::join(node().await, host_node.addr(), "Kaito".into(), [4; 32]).await.unwrap();
+    until("the room ended for the guest", || guest.ended()).await;
+    assert_eq!(host.members().len(), 1);
+}
+
+#[tokio::test]
+async fn a_guest_comes_back_to_its_slot_after_its_link_is_cut() {
+    let Party { host, kaito, rin, .. } = party().await;
+    let cut = host.shared.session(1).unwrap();
+    cut.close(7, b"cut");
+    until("a new link", || host.shared.session(1).is_some_and(|s| !Arc::ptr_eq(&s, &cut))).await;
+    until("everyone is back", || [&host, &kaito, &rin].iter().all(|r| seen(r) == everyone(true))).await;
+    assert!(!kaito.ended());
+    kaito.send_datagram(2, b"again").unwrap();
+    assert_eq!(heard(&rin).await, (1, b"again".to_vec()));
+}
+
+#[tokio::test]
+async fn the_host_keeps_the_place_of_a_guest_who_dropped() {
+    let Party { host, kaito, .. } = party().await;
+    kaito.tasks.lock().unwrap().abort_all();
+    kaito.node.close().await;
+    until("Kaito shows as away, still in the room", || seen(&host)[1] == (1, "Kaito".into(), false, false)).await;
+}
+
+#[tokio::test]
+async fn a_closed_room_ends_for_its_guests() {
+    let Party { host, kaito, host_node, .. } = party().await;
+    host.close();
+    until("the room ended", || kaito.ended()).await;
+    assert!(!seen(&kaito)[0].3);
+    let mut events = Vec::new();
+    while let Ok(Some(event)) = timeout(Duration::from_millis(100), kaito.next_event()).await {
+        events.push(event);
+    }
+    assert!(events.iter().any(|e| matches!(e, RoomEvent::Ended { .. })), "{events:?}");
+    host_node.close().await;
+}

@@ -4,7 +4,7 @@ mod mailbox;
 mod messages;
 mod node;
 mod records;
-mod relay;
+mod room;
 pub mod session;
 pub mod suite;
 
@@ -13,7 +13,7 @@ pub use mailbox::{Letter, SLOTS};
 pub use messages::{Avatar, MAX_PICTURE, Message, Presence, picture_hash};
 pub use node::{Node, Relays, Settings};
 pub use records::{RecordKey, Records};
-pub use relay::{KEEP_PLACE, Member, Room, lan_address};
+pub use room::{EVERYONE, HOST, KEEP_PLACE, MAX_DATAGRAM, Member, Room, RoomEvent};
 
 uniffi::setup_scaffolding!();
 

@@ -28,7 +28,7 @@ Not goals: anonymity against a global observer (use Tor or Veilid for that), lar
 
 **Rooms (0.1).** A topic and a passphrase name a room: the DHT key is derived from both with Argon2id, salted with the topic. The host publishes its key there, dated and signed. Members dial the host, who forwards datagrams and streams between them and tells everyone who is in the room. A connection keeps itself alive every second and counts as gone after 15 quiet seconds. A member who drops dials again with a growing wait and keeps their place for a minute. Anyone who knows the passphrase can publish a record naming themselves, so a passphrase is as private as the people it was given to. Rooms of friends skip the passphrase: a friend's open room is in their presence.
 
-In 0.1 a room also carries a local bridge for the app Burrow came from (a game engine's virtual LAN on 127.0.0.1). 0.2 moves the bridge into that app and gives rooms a plain datagram and stream API.
+From 0.2 a room is a plain datagram and stream API between members, each with a slot number, over the same handshake as everything else; a guest proves it knows the room's secret, bound to its session, so knowing the host's address is not enough to join. The host forwards, so it sees the room's traffic. The local virtual-LAN bridge that 0.1 carried for the app Burrow came from lives in that app now, on top of this API.
 
 ## Cryptography from 0.2
 
