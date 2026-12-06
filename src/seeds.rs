@@ -107,8 +107,13 @@ impl Seeds {
         self.held.iter().any(|h| h.entry.id == id).then_some(expires)
     }
 
+    #[cfg(test)]
     pub(crate) fn matching(&self, tags: &[[u8; 32]], now: u64) -> Vec<[u8; 32]> {
-        self.held.iter().filter(|h| h.expires > now && tags.contains(&h.tag)).map(|h| h.entry.item).collect()
+        self.matching_entries(tags, now).into_iter().map(|e| e.item).collect()
+    }
+
+    pub(crate) fn matching_entries(&self, tags: &[[u8; 32]], now: u64) -> Vec<Entry> {
+        self.held.iter().filter(|h| h.expires > now && tags.contains(&h.tag)).map(|h| h.entry.clone()).collect()
     }
 
     pub(crate) fn dropped(&mut self, from: &PersonId, tag: &[u8; 32], ids: &[[u8; 16]]) {

@@ -31,6 +31,7 @@ pub struct Circle {
     pub(crate) items: ItemQueue,
     pub(crate) seeds: Seeds,
     pub(crate) push: Vec<crate::PushTarget>,
+    pub(crate) access: crate::access::Access,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +70,7 @@ impl Circle {
             items: ItemQueue::default(),
             seeds: Seeds::default(),
             push: Vec::new(),
+            access: crate::access::Access::default(),
         }
     }
 
@@ -229,6 +231,7 @@ impl Circle {
         let endpoints: Vec<_> = friend.list.devices().iter().map(|e| e.device.endpoint).collect();
         self.items.forget(&endpoints);
         self.seeds.forget_friend(person);
+        self.access.forget_person(person);
         true
     }
 

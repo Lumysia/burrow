@@ -51,6 +51,11 @@ impl Node {
             }
         });
         let blobs: Vec<crate::seeds::BlobRef> = attachments_of(&content);
+        self.shared.change(|circle| {
+            for (blob, _) in &blobs {
+                circle.access.allow(*blob, person);
+            }
+        });
         let node = self.clone();
         tokio::spawn(async move {
             let mut flushes = tokio::task::JoinSet::new();

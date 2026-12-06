@@ -7,7 +7,7 @@ use std::{
 use iroh_blobs::{
     Hash,
     api::{Store, blobs::BlobStatus, remote::GetProgressItem, tags::TagInfo},
-    provider::events::EventSender,
+    provider::events::{AbortReason, EventMask, EventSender, ProviderMessage, RequestMode},
     store::{
         GcConfig,
         fs::{FsStore, options::Options as FsOptions},
@@ -142,6 +142,11 @@ impl Blobs {
         self.store().tags().set(got(now(), &hash), hash).await.map_err(blob_error)
     }
 
+    pub(super) async fn tagged(&self) -> Result<std::collections::BTreeSet<[u8; 32]>, Error> {
+        let tags: Vec<TagInfo> = self.store().tags().list().await.map_err(blob_error)?.try_collect().await.map_err(blob_error)?;
+        Ok(tags.into_iter().map(|t| *t.hash.as_bytes()).collect())
+    }
+
     pub(super) async fn release(&self, hash: Hash) -> Result<(), Error> {
         let tags: Vec<TagInfo> = self.store().tags().list().await.map_err(blob_error)?.try_collect().await.map_err(blob_error)?;
         for tag in tags.into_iter().filter(|t| t.hash == hash && !t.name.as_ref().starts_with(b"mine/")) {
@@ -246,8 +251,11 @@ impl Node {
         let total = sealed_size(attachment.size).ok_or_else(|| Error::Stream("not an attachment".into()))?;
         blobs.got_once(hash).await?;
         let fetched = self.fetch_blob(from, hash, total, None).await;
-        if fetched.is_err() {
-            let _ = blobs.release(hash).await;
+        match &fetched {
+            Ok(()) => self.shared.change(|circle| circle.access.allow(*hash.as_bytes(), from)),
+            Err(_) => {
+                let _ = blobs.release(hash).await;
+            }
         }
         fetched
     }
@@ -285,6 +293,7 @@ impl Node {
                 let _ = blobs.release(hash).await;
                 return Err(error);
             }
+            self.shared.change(|circle| circle.access.allow(*hash.as_bytes(), from));
         } else if let Some(progress) = &progress {
             progress(total, total);
         }
@@ -380,7 +389,22 @@ impl Node {
 }
 
 pub(super) async fn provide(session: Session, shared: Arc<Shared>) {
+    let Some(asker) = session.peer().person() else { return };
+    let mine = shared.local().list.is_some_and(|list| list.person() == asker);
+    let mask = EventMask { get: RequestMode::Intercept, get_many: RequestMode::Disabled, ..EventMask::DEFAULT };
+    let (events, mut requests) = EventSender::channel(16, mask);
+    let checking = shared.clone();
+    let deciding = tokio::spawn(async move {
+        while let Some(request) = requests.recv().await {
+            if let ProviderMessage::GetRequestReceived(request) = request {
+                let hash = *request.inner.request.hash.as_bytes();
+                let allowed = mine || checking.circle.read().expect("circle").access.allowed(&hash, &asker);
+                let _ = request.tx.send(if allowed { Ok(()) } else { Err(AbortReason::Permission) }).await;
+            }
+        }
+    });
     let store = shared.blobs.store().clone();
-    iroh_blobs::provider::handle_connection(session.connection().clone(), store, EventSender::DEFAULT).await;
+    iroh_blobs::provider::handle_connection(session.connection().clone(), store, events).await;
+    deciding.abort();
     drop(session);
 }
