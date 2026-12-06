@@ -7,6 +7,7 @@ pub mod ffi;
 pub mod groups;
 mod identity;
 mod items;
+mod lan;
 mod link;
 mod messages;
 mod node;
