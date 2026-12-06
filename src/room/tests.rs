@@ -100,9 +100,40 @@ async fn streams_go_through_the_host() {
 async fn a_guest_without_the_secret_is_turned_away() {
     let host_node = node().await;
     let host = Room::host(host_node.clone(), "Mio".into(), SECRET).await.unwrap();
-    let guest = Room::join(node().await, host_node.addr(), "Kaito".into(), [4; 32]).await.unwrap();
-    until("the room ended for the guest", || guest.ended()).await;
+    assert!(Room::join(node().await, host_node.addr(), "Kaito".into(), [4; 32]).await.is_err());
     assert_eq!(host.members().len(), 1);
+}
+
+async fn raw(session: &Session, bytes: &[u8]) {
+    let mut stream = session.open_uni().await.unwrap();
+    stream.send(bytes).await.unwrap();
+    stream.finish().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_guest_takes_nothing_from_a_host_until_it_proves_the_secret() {
+    let host_node = node().await;
+    let (sender, mut sessions) = mpsc::channel(4);
+    host_node.take_rooms(Some(sender));
+    let early = [[UNI_DATAGRAM].as_slice(), &HOST.to_be_bytes(), b"too early"].concat();
+    let impostor = tokio::spawn(async move {
+        let session = sessions.recv().await.unwrap();
+        raw(&session, &early).await;
+        let roster = Control::Roster { members: Vec::new(), you: 1, token: [0; 32] };
+        raw(&session, &[[UNI_CONTROL].as_slice(), &encode(&roster)].concat()).await;
+        let session = sessions.recv().await.unwrap();
+        raw(&session, &early).await;
+        let roster = Control::Roster { members: Vec::new(), you: 1, token: host_token(&SECRET, &session) };
+        raw(&session, &[[UNI_CONTROL].as_slice(), &encode(&roster)].concat()).await;
+        raw(&session, &[[UNI_DATAGRAM].as_slice(), &HOST.to_be_bytes(), b"in time"].concat()).await;
+        session
+    });
+    let guest_node = node().await;
+    assert!(Room::join(guest_node.clone(), host_node.addr(), "Kaito".into(), SECRET).await.is_err());
+    let guest = Room::join(guest_node, host_node.addr(), "Kaito".into(), SECRET).await.unwrap();
+    assert_eq!(guest.slot(), 1);
+    assert_eq!(timeout(Duration::from_secs(10), guest.next_datagram()).await.unwrap().unwrap(), (HOST, b"in time".to_vec()));
+    drop(impostor.await.unwrap());
 }
 
 #[tokio::test]
