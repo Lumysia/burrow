@@ -4,6 +4,7 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- Names mean one thing each. **Breaking**: `request(invite:)` and `accept(person:)` lose their `name`; the other side sees this person's profile name (`setProfile` first). `renameFriend(person:name:)` sets what this person calls a friend, locally and on its own devices. CLI: `burrow profile <folder> --name <name>`, `burrow name <folder> <person> <name>`, and `request`/`accept` without `--name`. A profile changed while the previous one was still being sent now reaches friends too.
 - Letters are acknowledged to the friend only after the app has kept them: `Message.letter(id:sent:body:)` and `BurrowLetter.id` are confirmed with `confirm(ids:)` like direct messages (the app layer does it after storing). **Breaking** for node users: confirm letters, or they come again after a restart and the friend keeps republishing them.
 - A link whose new device never says it is ready signs a list without the device again (as protocol.md says), and the keeper remembers a device it is still waiting for, so one cut off mid-link takes the device off the list when the app starts again.
 - One invite can hold at most 16 open requests, so a leaked link cannot fill the request table. A spent, expired or revoked invite says so ("this invite is used up, expired or revoked; ask for a new one") instead of "the handshake failed: refused".

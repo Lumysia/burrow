@@ -49,6 +49,7 @@ async fn person(label: &str) -> (Arc<MemoryStorage>, Arc<App>, Heard) {
     let storage = Arc::new(MemoryStorage::default());
     let (Opening::NeedsSetup(setup), heard) = open(&storage, Retention::default()).await else { panic!("a fresh storage needs setup") };
     let (app, phrase) = setup.create(label.into(), true).await.unwrap();
+    app.set_profile(label.into(), NewAvatar::Animal { name: "cat".into() }).await.unwrap();
     assert_eq!(phrase.split_whitespace().count(), 24);
     (storage, app, heard)
 }
@@ -64,12 +65,16 @@ fn introduce(apps: &[&Arc<App>]) {
 }
 
 async fn befriend(a: &Arc<App>, b: &Arc<App>, b_heard: &mut Heard, a_heard: &mut Heard) {
-    a.request(&b.invite().unwrap(), "Sakura".into()).await.unwrap();
+    a.request(&b.invite().unwrap()).await.unwrap();
     let asking = b_heard.until(|e| matches!(e, BurrowEvent::Request { .. }).then(|| a.me().unwrap().person)).await;
-    b.accept(&asking, "Haru".into()).await.unwrap();
+    b.accept(&asking).await.unwrap();
     a_heard.until(|e| matches!(e, BurrowEvent::Accepted { .. }).then_some(())).await;
-    assert_eq!(a.friends()[0].name, "Haru", "the asker knows the friend by the name the friend gave");
-    assert_eq!(b.friends()[0].name, "Sakura", "and the friend knows the asker by the asker's");
+    let name = |app: &Arc<App>| app.own_profile().unwrap().name;
+    assert_eq!(a.friends()[0].name, name(b), "the asker knows the friend by the friend's own name");
+    assert_eq!(b.friends()[0].name, name(a), "and the friend knows the asker by the asker's");
+    a.rename_friend(&b.me().unwrap().person, "Best friend".into()).unwrap();
+    assert_eq!(a.friends()[0].name, "Best friend", "a local name stays local");
+    assert_eq!(b.friends()[0].name, name(a));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -84,7 +89,11 @@ async fn friends_talk_and_see_each_others_profiles_through_the_app_layer() {
     sakura.set_profile("Sakura".into(), NewAvatar::Picture { bytes: picture.clone() }).await.unwrap();
     let profile = haru_heard
         .until(|e| match e {
-            BurrowEvent::Profile { person, profile } if person == &sakura_id && haru.profile_of(person).is_some() => Some(profile.clone()),
+            BurrowEvent::Profile { person, profile }
+                if person == &sakura_id && profile.name == "Sakura" && haru.profile_of(person).is_some() =>
+            {
+                Some(profile.clone())
+            }
             _ => None,
         })
         .await;
@@ -132,6 +141,7 @@ async fn the_inbox_keeps_what_the_retention_allows_and_pages_newest_first() {
     let keep = Retention { days: None, per_conversation: Some(70) };
     let (Opening::NeedsSetup(setup), mut haru_heard) = open(&haru_storage, keep).await else { panic!() };
     let (haru, _) = setup.create("Tablet".into(), true).await.unwrap();
+    haru.set_profile("Tablet".into(), NewAvatar::Animal { name: "cat".into() }).await.unwrap();
     introduce(&[&sakura, &haru]);
     befriend(&sakura, &haru, &mut haru_heard, &mut sakura_heard).await;
     let haru_id = haru.me().unwrap().person;
@@ -231,7 +241,7 @@ async fn a_profile_set_on_one_device_shows_on_the_others() {
     let me = phone.me().unwrap().person;
     let profile = phone_heard
         .until(|e| match e {
-            BurrowEvent::Profile { person, profile } if person == &me => Some(profile.clone()),
+            BurrowEvent::Profile { person, profile } if person == &me && profile.name == "Sakura" => Some(profile.clone()),
             _ => None,
         })
         .await;
@@ -250,22 +260,22 @@ async fn a_single_use_invite_lets_one_person_ask_and_a_block_keeps_them_out() {
     let (_, carol, _) = person("Laptop").await;
     introduce(&[&haru, &sakura, &carol]);
     let once = haru.new_invite(Some(1), Some(1)).await.unwrap();
-    sakura.request(&once.link, "Sakura".into()).await.unwrap();
+    sakura.request(&once.link).await.unwrap();
     let sakura_id = sakura.me().unwrap().person;
     haru_heard.until(|e| matches!(e, BurrowEvent::Request { person, .. } if person == &sakura_id).then_some(())).await;
     assert_eq!(haru.invites().iter().find(|i| i.id == once.id).map(|i| i.used), None, "a used-up invite is not listed as open");
-    let spent = carol.request(&once.link, "Carol".into()).await.unwrap_err().to_string();
+    let spent = carol.request(&once.link).await.unwrap_err().to_string();
     assert_eq!(spent, "this invite is used up, expired or revoked; ask for a new one", "the invite was for one person");
 
     haru.block(&sakura_id).await.unwrap();
     assert!(haru.requests().is_empty(), "blocking closes their open request");
     assert!(haru.marks().iter().any(|m| m.person == sakura_id && m.blocked));
     let open = haru.invite().unwrap();
-    assert!(sakura.request(&open, "Sakura".into()).await.is_err(), "a blocked person's device is refused");
+    assert!(sakura.request(&open).await.is_err(), "a blocked person's device is refused");
     assert!(haru.requests().is_empty());
 
     let carol_id = carol.me().unwrap().person;
-    carol.request(&open, "Carol".into()).await.unwrap();
+    carol.request(&open).await.unwrap();
     haru_heard.until(|e| matches!(e, BurrowEvent::Request { person, .. } if person == &carol_id).then_some(())).await;
     for app in [haru, sakura, carol] {
         app.close().await.unwrap();

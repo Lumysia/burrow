@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use burrow::{
     Relays, Settings,
-    app::{self, App, BurrowEvent, BurrowEvents, Config, MemoryStorage, MomentAudience, MomentInfo, Opening, Retention},
+    app::{self, App, BurrowEvent, BurrowEvents, Config, MemoryStorage, MomentAudience, MomentInfo, NewAvatar, Opening, Retention},
     groups::Role,
 };
 use tokio::{sync::mpsc, time::timeout};
@@ -59,6 +59,7 @@ async fn person(label: &str) -> (Arc<MemoryStorage>, Arc<App>, Heard) {
     let storage = Arc::new(MemoryStorage::default());
     let (Opening::NeedsSetup(setup), heard) = open(&storage).await else { panic!("a fresh storage needs setup") };
     let (app, _) = setup.create(label.into(), true).await.unwrap();
+    app.set_profile(label.into(), NewAvatar::Animal { name: "cat".into() }).await.unwrap();
     (storage, app, heard)
 }
 
@@ -73,9 +74,9 @@ fn introduce(apps: &[&Arc<App>]) {
 }
 
 async fn befriend(a: &Arc<App>, b: &Arc<App>, a_heard: &mut Heard, b_heard: &mut Heard) {
-    a.request(&b.invite().unwrap(), "A".into()).await.unwrap();
+    a.request(&b.invite().unwrap()).await.unwrap();
     let asking = b_heard.until(|e| matches!(e, BurrowEvent::Request { .. }).then(|| a.me().unwrap().person)).await;
-    b.accept(&asking, "B".into()).await.unwrap();
+    b.accept(&asking).await.unwrap();
     a_heard.until(|e| matches!(e, BurrowEvent::Accepted { .. }).then_some(())).await;
 }
 

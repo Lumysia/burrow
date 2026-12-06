@@ -157,12 +157,16 @@ impl Burrow {
         self.app.marks()
     }
 
-    pub async fn request(&self, invite: String, name: String) -> Result<String, BurrowError> {
-        Ok(self.app.request(&invite, name).await?)
+    pub async fn request(&self, invite: String) -> Result<String, BurrowError> {
+        Ok(self.app.request(&invite).await?)
     }
 
-    pub async fn accept(&self, person: String, name: String) -> Result<(), BurrowError> {
-        Ok(self.app.accept(&person, name).await?)
+    pub async fn accept(&self, person: String) -> Result<(), BurrowError> {
+        Ok(self.app.accept(&person).await?)
+    }
+
+    pub fn rename_friend(&self, person: String, name: String) -> Result<(), BurrowError> {
+        Ok(self.app.rename_friend(&person, name)?)
     }
 
     pub async fn decline(&self, person: String) -> Result<(), BurrowError> {

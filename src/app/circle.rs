@@ -100,17 +100,29 @@ impl App {
         Ok(self.node.invite().ok_or_else(|| Error::Refused("this device has no person yet".into()))?.link(self.scheme()))
     }
 
-    pub async fn request(&self, invite: &str, name: String) -> Result<String, Error> {
+    fn presented_name(&self) -> Result<String, Error> {
+        self.node
+            .own_profile()
+            .map(|p| p.name)
+            .filter(|name| !name.is_empty())
+            .ok_or_else(|| Error::Refused("set this person's name first (setProfile); friends see it".into()))
+    }
+
+    pub async fn request(&self, invite: &str) -> Result<String, Error> {
         let invite = Invite::read(invite).ok_or_else(|| Error::Refused("not an invite link".into()))?;
-        self.node.request(&invite, name).await?;
+        self.node.request(&invite, self.presented_name()?).await?;
         Ok(invite.person.to_text())
     }
 
-    pub async fn accept(self: &Arc<Self>, who: &str, name: String) -> Result<(), Error> {
-        self.node.accept(person(who)?, name).await?;
+    pub async fn accept(self: &Arc<Self>, who: &str) -> Result<(), Error> {
+        self.node.accept(person(who)?, self.presented_name()?).await?;
         self.tell_profile_if_due(who);
         self.share_prekey(person(who)?).await;
         Ok(())
+    }
+
+    pub fn rename_friend(&self, who: &str, name: String) -> Result<(), Error> {
+        self.node.rename_friend(person(who)?, name)
     }
 
     pub async fn decline(&self, who: &str) -> Result<(), Error> {
