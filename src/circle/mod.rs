@@ -53,7 +53,6 @@ pub struct Friend {
     pub(crate) finding: Option<Keyed>,
     pub(crate) mine: Keyed,
     pub(crate) theirs: Option<Keyed>,
-    told: Option<(Keyed, Keyed)>,
     outbox: Vec<Letter>,
     next_letter: u64,
     seen: BTreeMap<iroh::EndpointId, BTreeSet<u64>>,
@@ -70,7 +69,6 @@ impl Friend {
             finding,
             mine,
             theirs,
-            told: None,
             outbox: Vec::new(),
             next_letter: 1,
             seen: BTreeMap::new(),
@@ -96,6 +94,7 @@ pub struct Circle {
     me: Option<PersonId>,
     synced: u64,
     rollovers: Vec<PendingRollover>,
+    joining: bool,
     pub(crate) items: ItemQueue,
     pub(crate) seeds: Seeds,
     pub(crate) push: Vec<crate::PushTarget>,
@@ -117,8 +116,10 @@ pub const TICKET_LIFE: u64 = 7 * 24 * 60 * 60;
 struct PendingRollover {
     statement: Rollover,
     list: DeviceList,
-    waiting: BTreeSet<PersonId>,
+    followed: BTreeSet<PersonId>,
 }
+
+const PENDING_ROLLOVERS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seen {
@@ -142,6 +143,7 @@ impl Circle {
             me: None,
             synced: 0,
             rollovers: Vec::new(),
+            joining: false,
             items: ItemQueue::default(),
             seeds: Seeds::default(),
             push: Vec::new(),
@@ -154,27 +156,22 @@ impl Circle {
         &self.finding
     }
 
-    pub(crate) fn for_new_device(&self) -> Circle {
-        let mut circle = self.clone();
-        for friend in circle.friends.values_mut() {
-            friend.told = None;
-            friend.outbox.clear();
-            friend.next_letter = 1;
-            friend.seen.clear();
-            friend.ack_due.clear();
-            friend.push.clear();
-        }
-        circle.synced = 0;
-        circle.items = ItemQueue::default();
-        circle.seeds = Seeds::default();
-        circle.push.clear();
-        circle.own_push.clear();
-        circle.access = crate::access::Access::default();
+    pub(crate) fn joining() -> Circle {
+        let mut circle = Circle::new();
+        circle.joining = true;
         circle
+    }
+
+    pub(crate) fn local_person(&self) -> Option<PersonId> {
+        self.me
     }
 
     pub(crate) fn away_long(&self, now: u64) -> bool {
         self.synced != 0 && now.saturating_sub(self.synced) > AWAY
+    }
+
+    pub(crate) fn is_joining(&self) -> bool {
+        self.joining
     }
 
     pub(crate) fn set_own(&mut self, list: Option<&DeviceList>) {
@@ -334,27 +331,13 @@ impl Circle {
         self.finding = Keyed::fresh(self.own);
         let own = self.own;
         for friend in self.friends.values_mut() {
-            (friend.mine, friend.theirs, friend.finding, friend.told) = (Keyed::fresh(own), None, None, None);
+            (friend.mine, friend.theirs, friend.finding) = (Keyed::fresh(own), None, None);
         }
         self.revision += 1;
     }
 
     pub(crate) fn keys_for(&self, person: &PersonId) -> Option<(Keyed, Keyed)> {
-        let friend = self.friends.get(person)?;
-        let keys = (self.finding, friend.mine);
-        (friend.told != Some(keys)).then_some(keys)
-    }
-
-    pub(crate) fn untold(&mut self, person: &PersonId) {
-        if let Some(friend) = self.friends.get_mut(person) {
-            friend.told = None;
-        }
-    }
-
-    pub(crate) fn told(&mut self, person: &PersonId, keys: (Keyed, Keyed)) {
-        if let Some(friend) = self.friends.get_mut(person) {
-            friend.told = Some(keys);
-        }
+        Some((self.finding, self.friends.get(person)?.mine))
     }
 
     pub(crate) fn learn_keys(&mut self, person: &PersonId, finding: Keyed, half: Keyed) {
@@ -372,10 +355,6 @@ impl Circle {
     }
 
     fn forget(&mut self, person: &PersonId) -> Option<Friend> {
-        for pending in &mut self.rollovers {
-            pending.waiting.remove(person);
-        }
-        self.rollovers.retain(|p| !p.waiting.is_empty());
         let friend = self.friends.remove(person)?;
         self.revision += 1;
         let endpoints: Vec<_> = friend.list.devices().iter().map(|e| e.device.endpoint).collect();
@@ -455,29 +434,29 @@ impl Circle {
     }
 
     pub(crate) fn start_rollover(&mut self, statement: Rollover, list: DeviceList) {
-        let waiting = self.friends.keys().copied().collect();
-        self.rollovers.push(PendingRollover { statement, list, waiting });
+        if self.rollovers.iter().any(|p| p.statement == statement) {
+            return;
+        }
+        if self.rollovers.len() >= PENDING_ROLLOVERS {
+            self.rollovers.remove(0);
+        }
+        self.rollovers.push(PendingRollover { statement, list, followed: BTreeSet::new() });
     }
 
     pub(crate) fn rollovers_for(&self, person: &PersonId) -> Vec<(Rollover, DeviceList)> {
-        self.rollovers.iter().filter(|p| p.waiting.contains(person)).map(|p| (p.statement.clone(), p.list.clone())).collect()
+        self.rollovers.iter().filter(|p| !p.followed.contains(person)).map(|p| (p.statement.clone(), p.list.clone())).collect()
     }
 
     pub(crate) fn rollover_followed(&mut self, person: &PersonId, to: &PersonId) {
         for pending in self.rollovers.iter_mut().filter(|p| &p.statement.to() == to) {
-            pending.waiting.remove(person);
+            pending.followed.insert(*person);
         }
-        self.rollovers.retain(|p| !p.waiting.is_empty());
-    }
-
-    pub(crate) fn moving_to(&self, statement: &Rollover, list: &DeviceList) -> bool {
-        self.rollovers.iter().any(|p| p.statement == *statement && p.list == *list)
-            && self.finding.version == list.version()
-            && self.friends.values().all(|f| f.mine.version == list.version())
+        let friends: BTreeSet<PersonId> = self.friends.keys().copied().collect();
+        self.rollovers.retain(|p| !friends.is_subset(&p.followed));
     }
 
     pub(crate) fn waiting_for_rollover(&self) -> Vec<PersonId> {
-        self.rollovers.iter().flat_map(|p| p.waiting.iter().copied()).collect::<BTreeSet<_>>().into_iter().collect()
+        self.friends.keys().filter(|person| self.rollovers.iter().any(|p| !p.followed.contains(person))).copied().collect()
     }
 
     pub(crate) fn roll_over(&mut self, rollover: &Rollover, list: &DeviceList, now: u64) -> Result<PersonId, CryptoError> {
@@ -488,7 +467,7 @@ impl Circle {
         if list.person() != rollover.to() || list.key() != rollover.new_key() {
             return Err(CryptoError::Signature);
         }
-        let friend = Friend { list: list.clone(), finding: None, theirs: None, told: None, ..friend.clone() };
+        let friend = Friend { list: list.clone(), finding: None, theirs: None, ..friend.clone() };
         self.friends.remove(&old);
         self.moved.insert(old, rollover.to());
         self.friends.insert(rollover.to(), friend);

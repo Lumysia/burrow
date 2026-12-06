@@ -101,6 +101,7 @@ impl BurrowMeeting {
             return Err(error.into());
         }
         node.node.adopt(&joined).await?;
+        self.meeting.live().await;
         Ok(())
     }
 }

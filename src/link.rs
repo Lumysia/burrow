@@ -24,11 +24,12 @@ const OFFER_TIME: Duration = Duration::from_secs(600);
 #[derive(Serialize, Deserialize)]
 enum LinkMessage {
     Token([u8; 32]),
-    Grant { lists: Vec<DeviceList>, circle: Vec<u8> },
-    Handover { devices: Vec<DeviceEntry>, circle: Vec<u8>, at: u64 },
+    Grant { lists: Vec<DeviceList> },
+    Handover { devices: Vec<DeviceEntry>, at: u64 },
     Confirmed,
     Stored { list: Box<DeviceList>, accepted: Box<Tagged> },
-    Moved { statement: Box<Rollover>, circle: Vec<u8> },
+    Moved(Box<Rollover>),
+    Live,
 }
 
 fn normalize(code: &str) -> String {
@@ -162,7 +163,7 @@ impl Meeting {
         say(&self.session, &LinkMessage::Confirmed).await?;
         let names = |list: &DeviceList| list.find(&me.endpoint).map(|e| &e.device) == Some(me);
         match hear(&self.session, CONFIRM_TIME).await? {
-            LinkMessage::Grant { lists, circle } => {
+            LinkMessage::Grant { lists } => {
                 let list = lists.last().cloned().ok_or_else(|| Error::Handshake("an empty grant".into()))?;
                 if lists.windows(2).any(|pair| !pair[1].follows(&pair[0], crate::now())) {
                     return Err(Error::Handshake("lists that do not form a chain".into()));
@@ -171,19 +172,17 @@ impl Meeting {
                 if Some(list.person()) != self.session.peer().person() || !names(&list) {
                     return Err(Error::Handshake("a list that does not name this device".into()));
                 }
-                let circle = Circle::from_bytes(&circle).map_err(|_| Error::Handshake("a malformed circle".into()))?;
-                Ok(Joined { list, lists, circle, root: None, accepted: None })
+                Ok(Joined { list, lists, circle: Circle::joining(), root: None, accepted: None })
             }
-            LinkMessage::Handover { devices, circle, at } => {
+            LinkMessage::Handover { devices, at } => {
                 let old = self.session.peer().list.as_ref().ok_or_else(|| Error::Handshake("the keeper showed no list".into()))?;
                 let next = Identity::generate();
                 let list = next.list(devices);
                 if !names(&list) {
                     return Err(Error::Handshake("a list that does not name this device".into()));
                 }
-                let circle = Circle::from_bytes(&circle).map_err(|_| Error::Handshake("a malformed circle".into()))?;
                 let accepted = Some(next.accept_rollover(old.key(), at));
-                Ok(Joined { list: list.clone(), lists: vec![list], circle, root: Some(next), accepted })
+                Ok(Joined { list: list.clone(), lists: vec![list], circle: Circle::joining(), root: Some(next), accepted })
             }
             _ => Err(Error::Handshake("not a grant".into())),
         }
@@ -192,20 +191,20 @@ impl Meeting {
     pub async fn stored(&self, joined: &mut Joined) -> Result<(), Error> {
         let accepted = joined.accepted.clone().ok_or_else(|| Error::Handshake("not a handover".into()))?;
         say(&self.session, &LinkMessage::Stored { list: Box::new(joined.list.clone()), accepted: Box::new(accepted) }).await?;
-        let LinkMessage::Moved { statement, circle } = hear(&self.session, ANSWER_TIME).await? else {
+        let LinkMessage::Moved(statement) = hear(&self.session, ANSWER_TIME).await? else {
             return Err(Error::Handshake("the keeper did not say it moved".into()));
         };
-        let circle = Circle::from_bytes(&circle).map_err(|_| Error::Handshake("the circle does not read".into()))?;
         let old = self.session.peer().list.as_ref().ok_or_else(|| Error::Handshake("the keeper showed no list".into()))?;
         statement.follows(old, crate::now()).map_err(|_| Error::Handshake("a move the keeper's person did not sign".into()))?;
         if statement.to() != joined.list.person() || statement.new_key() != joined.list.key() {
             return Err(Error::Handshake("a move to another identity".into()));
         }
-        if !circle.moving_to(&statement, &joined.list) {
-            return Err(Error::Handshake("a circle without the move".into()));
-        }
-        joined.circle = circle;
+        joined.circle.start_rollover(*statement, joined.list.clone());
         Ok(())
+    }
+
+    pub async fn live(&self) {
+        let _ = say(&self.session, &LinkMessage::Live).await;
     }
 }
 
@@ -243,7 +242,7 @@ impl Linking {
                 }
             };
             let lists: Vec<DeviceList> = node.history().into_iter().filter(|l| l.version() <= list.version()).collect();
-            let granted = say(&self.session, &LinkMessage::Grant { lists, circle: node.circle().for_new_device().to_bytes() }).await;
+            let granted = say(&self.session, &LinkMessage::Grant { lists }).await;
             if let Err(error) = granted {
                 node.unlist(identity, &self.device).await;
                 return Err(error);
@@ -253,8 +252,7 @@ impl Linking {
         let head = node.own_list().ok_or_else(|| Error::Handshake("this device has no list".into()))?;
         let devices = with_new(&head);
         let at = crate::now();
-        let circle = node.circle().for_new_device().to_bytes();
-        say(&self.session, &LinkMessage::Handover { devices: devices.clone(), circle, at }).await?;
+        say(&self.session, &LinkMessage::Handover { devices: devices.clone(), at }).await?;
         let LinkMessage::Stored { list, accepted } = hear(&self.session, CONFIRM_TIME).await? else {
             return Err(Error::Handshake("the device did not keep the new identity".into()));
         };
@@ -268,9 +266,11 @@ impl Linking {
             self.session.close(1, b"the device list changed meanwhile; link again");
             return Err(error);
         }
-        let circle = node.circle().for_new_device().to_bytes();
-        let _ = say(&self.session, &LinkMessage::Moved { statement: Box::new(statement), circle }).await;
-        Ok(*list)
+        say(&self.session, &LinkMessage::Moved(Box::new(statement))).await?;
+        match hear(&self.session, ANSWER_TIME).await {
+            Ok(LinkMessage::Live) => Ok(*list),
+            _ => Err(Error::Handshake("moved to the new identity, but the new device did not say it took over; open it to finish".into())),
+        }
     }
 }
 
