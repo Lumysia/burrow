@@ -59,7 +59,7 @@ pub enum Error {
     Publish(String),
     #[error("the handshake failed: {0}")]
     Handshake(String),
-    #[error("a message did not go through: {0}")]
+    #[error("{0}")]
     Stream(String),
     #[error("{0}")]
     Refused(String),

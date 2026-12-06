@@ -51,14 +51,18 @@ fn room_secret(secret: &str) -> [u8; 32] {
     RecordKey::room("burrow cli room", secret).secret()
 }
 
-struct Typed(std::sync::Mutex<Vec<String>>);
+struct Shown {
+    words: std::sync::Mutex<Vec<String>>,
+    to: tokio::sync::mpsc::UnboundedSender<Vec<String>>,
+}
 
 #[async_trait::async_trait]
-impl BurrowLinkUi for Typed {
+impl BurrowLinkUi for Shown {
     fn show_code(&self, _code: String, _link: String) {}
 
     async fn confirm_words(&self, words: Vec<String>) -> bool {
-        *self.0.lock().expect("words") = words;
+        *self.words.lock().expect("words") = words.clone();
+        let _ = self.to.send(words);
         true
     }
 }
@@ -84,6 +88,19 @@ pub fn text<E: std::fmt::Display>(error: E) -> String {
 }
 
 impl Daemon {
+    pub async fn device_link(
+        &self,
+        target: String,
+        label: String,
+        keeper: bool,
+        to: tokio::sync::mpsc::UnboundedSender<Vec<String>>,
+    ) -> Result<Value, String> {
+        let shown = Arc::new(Shown { words: std::sync::Mutex::default(), to });
+        let list = self.app.add_device(&target, label, keeper, shown.clone()).await.map_err(text)?;
+        let words = shown.words.lock().expect("words").clone();
+        Ok(json!({ "words": words, "version": list.version(), "keeper_moved": keeper }))
+    }
+
     pub async fn act(&self, request: Request) -> Result<Value, String> {
         let app = &self.app;
         let node = app.network();
@@ -110,12 +127,6 @@ impl Daemon {
                     .map(|d| json!({ "device": d.device, "label": d.label, "this": d.this, "keeper": d.keeper }))
                     .collect();
                 Ok(json!({ "version": version, "devices": devices }))
-            }
-            Request::DeviceLink { target, label, keeper } => {
-                let typed = Arc::new(Typed(std::sync::Mutex::default()));
-                let list = app.add_device(&target, label, keeper, typed.clone()).await.map_err(text)?;
-                let words = typed.0.lock().expect("words").clone();
-                Ok(json!({ "words": words, "version": list.version(), "keeper_moved": keeper }))
             }
             Request::DeviceRemove { endpoint } => {
                 app.remove_device(&endpoint).await.map_err(text)?;
@@ -216,7 +227,9 @@ impl Daemon {
             | Request::MomentComment { .. }
             | Request::MomentLike { .. }
             | Request::MomentDelete { .. } => self.act_groups(request).await,
-            Request::Inbox { .. } | Request::RoomEvents { .. } | Request::Stop => Err("handled by the connection".into()),
+            Request::Inbox { .. } | Request::RoomEvents { .. } | Request::Stop | Request::DeviceLink { .. } => {
+                Err("handled by the connection".into())
+            }
             Request::Conversations => {
                 let conversations: Vec<Value> = app
                     .conversations()

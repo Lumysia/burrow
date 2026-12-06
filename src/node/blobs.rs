@@ -25,7 +25,8 @@ use crate::{
 
 pub type Progress = Arc<dyn Fn(u64, u64) + Send + Sync>;
 
-const SWEEP: Duration = Duration::from_secs(10 * 60);
+const SWEEP: Duration = Duration::from_secs(60);
+const AWAY_DIAL: Duration = Duration::from_secs(10);
 pub const DEFAULT_STORAGE: u64 = 2 * 1024 * 1024 * 1024;
 pub const MAX_IN_MEMORY: u64 = 64 * 1024 * 1024;
 
@@ -383,13 +384,18 @@ impl Node {
                 live.push(*source);
             }
         }
-        let away = sources.iter().filter(|s| !live.contains(s) && people.contains(&s.1)).copied();
-        let order: Vec<(EndpointId, PersonId)> = live.iter().copied().chain(away).collect();
+        let away: Vec<(EndpointId, PersonId)> = sources.iter().filter(|s| !live.contains(s) && people.contains(&s.1)).copied().collect();
         let mut fetched = Err(Error::Stream("the sender is not reachable and no friend who holds it is either; try again later".into()));
-        for (endpoint, person) in order {
+        for (endpoint, person) in live {
             if self.fetch_from(endpoint, person, hash, total, progress.clone()).await.is_ok() {
                 fetched = Ok(());
                 break;
+            }
+        }
+        if fetched.is_err() && !away.is_empty() {
+            let dials = away.iter().map(|(endpoint, person)| Box::pin(self.dial_blobs(*endpoint, *person)));
+            if let Ok(Ok((session, _))) = tokio::time::timeout(AWAY_DIAL, futures_util::future::select_ok(dials)).await {
+                fetched = self.fetch_over(session, hash, total, progress.clone()).await;
             }
         }
         if fetched.is_ok() && !(self.shared.blobs.complete(hash).await && self.shared.blobs.size(hash).await == total) {
@@ -438,11 +444,20 @@ impl Node {
         total: u64,
         progress: Option<Progress>,
     ) -> Result<(), Error> {
+        let session = self.dial_blobs(endpoint, person).await?;
+        self.fetch_over(session, hash, total, progress).await
+    }
+
+    async fn dial_blobs(&self, endpoint: EndpointId, person: PersonId) -> Result<Session, Error> {
         let session = self.dial(endpoint.into(), Purpose::Blobs).await?;
         if session.peer().person() != Some(person) {
             session.close(0, b"not who was asked for");
             return Err(Error::Handshake("the device belongs to someone else".into()));
         }
+        Ok(session)
+    }
+
+    async fn fetch_over(&self, session: Session, hash: Hash, total: u64, progress: Option<Progress>) -> Result<(), Error> {
         let mut items = std::pin::pin!(self.shared.blobs.store().remote().fetch(session.connection().clone(), hash).stream());
         let mut result = Err(Error::Stream("the transfer stopped".into()));
         while let Some(item) = items.next().await {

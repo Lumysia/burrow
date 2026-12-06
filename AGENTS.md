@@ -25,6 +25,7 @@ Burrow is a friends circle with no servers: a Rust library (`burrow`) with a Swi
 - Nothing about a person is readable by someone they did not let in: DHT records are sealed and published under keys only friends can derive.
 - Code that runs during a connection must fit a 512 KiB stack (iOS secondary threads): box large keys rather than keeping them by value in futures.
 - Untrusted bytes are decoded strictly (no trailing bytes) and sizes are checked before work is done for an unauthenticated peer.
+- Group entries need the signer's Devices op first; load only bundles, never people lists, before applying a local op.
 
 ## Working on the project
 
@@ -61,6 +62,7 @@ Do the work yourself by default: design, code, fixes and review. A subagent star
 - No backward compatibility while there are no users of a release: when a format or name changes, change it everywhere and delete the old one. After a release, the changelog says what breaks.
 - No comments in code. Names and structure explain it; keep one only when the code cannot be understood without it, or a file header must carry it (licence, tool directive, shebang). This includes `///` and `//!` doc comments: API documentation lives in `docs/`. Never add a comment that restates a line, narrates a change or describes the setup.
 - Few general mechanisms, no special cases. No matching on error text or hostnames. Define each list, limit or constant once and derive variants from it.
+- When a test needs an outside service (relay, proxy, Nostr, mDNS), run a real local one (iroh-relay server, fast-socks5, nostr-sdk LocalRelay, a raw listener) and check the test fails with the feature switched off.
 - Reproduce a bug before fixing it; if two fixes built on one assumption fail, the assumption is the bug. If a test can't pass, say why; never loosen or move an assertion to make it green.
 - CI is where the full suites run. Locally, run what you need while writing. Push the branch and open the pull request when the first sizeable part compiles; a newer push cancels the older run. Don't sit watching a run. Write each check once, at the cheapest level that can see it, and extend an existing test before adding one that repeats its setup.
 - Split a file by responsibility before it grows past about 500 lines (generated code and static data excepted).

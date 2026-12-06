@@ -4,6 +4,11 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- CLI: `stop` answers once `run` has closed everything, so `burrow stop F && burrow run F` works. `device link` prints the four words as soon as both sides have them, before anyone types `yes` (a first line `{"words":[...],"confirm":"on the new device"}`). Errors no longer start with "a message did not go through:" (`Error::Stream` shows its text alone).
+- A new device is added to the list only once it says it is ready, so a keeper cut off in the middle of a link leaves no device behind that never ran.
+- A message to a friend none of whose devices is connected is handed to mutual friends at once instead of after three seconds. A fetch whose sender is away tries the sender's devices together and gives up after ten seconds, not one after another. A friend that cannot be reached is looked up under its recovery key at once (at most every five minutes, was hourly and only on catch-up), so friends find a recovered person sooner.
+- Attachments dropped by the storage cap leave the disk within a minute (the store's sweep runs every minute, was ten).
+
 - Friend requests reach the whole person and an answer no longer gets lost. A request now reaches every device of the person at once (it used to wait for some other change to be shared). `accept` and `decline` return at once on any device, even while the requester is away, and the answer goes out when one of their devices is reachable, retried every minute; before, accepting while they were away, or on a device that had not met them, left a friendship only one side knew. An invite works while any device of the person is up, not only the one that made it: each device publishes a `door` record under its live tickets naming the person's devices. Request is wire version 5 and Rejoin version 2, both with a reply secret the asker publishes its address under while the request is open. `remove` returns at once too. Swift: `Message.moved(from:to:)` (was `moved(person:)`, which named the new identity only); the `moved` event's `from` is now the old identity. **Breaking** for apps matching `Message.moved(person:)`: read `from` and `to`.
 - Friendships passed between one's own devices keep the name this person shows to that friend, so a rejoin after recovery asks under that name instead of an empty one.
 

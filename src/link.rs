@@ -272,19 +272,11 @@ impl Linking {
             _ => return Err(Error::Handshake("the new device did not confirm the words; nothing changed".into())),
         }
         let entry = DeviceEntry { device: self.device.clone(), label, added: crate::now() };
-        let mut tries = 0;
-        let list = loop {
-            let current = node.own_list().ok_or_else(|| Error::Handshake("this device has no list".into()))?;
-            let list = current.changed(identity, |devices| {
-                devices.retain(|d| d.device.endpoint != entry.device.endpoint);
-                devices.push(entry.clone());
-            });
-            match node.set_list(list.clone()).await {
-                Ok(()) => break list,
-                Err(error) if tries == 3 => return Err(error),
-                Err(_) => tries += 1,
-            }
-        };
+        let current = node.own_list().ok_or_else(|| Error::Handshake("this device has no list".into()))?;
+        let list = current.changed(identity, |devices| {
+            devices.retain(|d| d.device.endpoint != entry.device.endpoint);
+            devices.push(entry.clone());
+        });
         let circle = node.circle();
         let mut pages = circle.snapshot();
         let history = chain_to(&list, node.history());
@@ -304,9 +296,9 @@ impl Linking {
             Err(error) => Err(error),
         };
         if !matches!(heard, Ok(LinkMessage::Live)) {
-            node.unlist(identity, &self.device).await;
-            return Err(Error::Handshake("the new device did not take the snapshot; it was removed from the list".into()));
+            return Err(Error::Handshake("the new device did not take the snapshot; nothing changed".into()));
         }
+        node.set_list(list.clone()).await?;
         if !keeper {
             return Ok(list);
         }

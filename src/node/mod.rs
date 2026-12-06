@@ -38,7 +38,7 @@ use links::{accept, write};
 use shared::Source;
 
 use crate::{
-    Circle, Device, DeviceEntry, DeviceList, DevicePublic, Error, Identity, Invite, Letter, MAX_LETTER, PersonId, RecordKey, Records,
+    Circle, Device, DeviceEntry, DeviceList, Error, Identity, Invite, Letter, MAX_LETTER, PersonId, RecordKey, Records,
     circle::Keyed,
     circle::Seen,
     messages::{MAX_MESSAGE, Message, Wire},

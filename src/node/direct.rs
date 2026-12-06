@@ -68,6 +68,7 @@ impl Node {
                 circle.access.allow(*blob, person);
             }
         });
+        let connected = self.live(&person).is_some();
         let node = self.clone();
         tokio::spawn(async move {
             let mut theirs = Vec::new();
@@ -83,7 +84,9 @@ impl Node {
                     let _ = handle.await;
                 }
             };
-            let _ = tokio::time::timeout(HOLD_AFTER, reached).await;
+            if connected {
+                let _ = tokio::time::timeout(HOLD_AFTER, reached).await;
+            }
             node.seed_out(person, item, blobs).await;
         });
         Ok(id)
@@ -98,6 +101,11 @@ impl Node {
             return;
         }
         let Ok(session) = self.link(endpoint.into(), Some(owner)).await else {
+            if self.circle().friend(&owner).is_some()
+                && let Some(node) = self.shared.node.get().and_then(std::sync::Weak::upgrade)
+            {
+                tokio::spawn(async move { node.find_recovered(owner).await });
+            }
             let targets = if self.shared.local().list.is_some_and(|l| l.person() == owner) {
                 self.circle().own_push.get(&endpoint).cloned().unwrap_or_default()
             } else {
