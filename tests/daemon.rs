@@ -10,7 +10,7 @@ use iroh::EndpointAddr;
 use tokio::time::timeout;
 
 fn local() -> Settings {
-    Settings { relays: Relays::None, dht: false, bootstrap: Vec::new(), data: None, storage: None }
+    Settings { relays: Relays::None, proxy: None, dht: false, bootstrap: Vec::new(), data: None, storage: None }
 }
 
 fn entry(device: &Device, label: &str) -> DeviceEntry {

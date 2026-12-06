@@ -97,20 +97,19 @@ pub(crate) struct Pusher {
 }
 
 impl Pusher {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(proxy: Option<&url::Url>) -> Self {
         let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
         let tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .with_safe_default_protocol_versions()
             .map(|builder| builder.with_root_certificates(roots).with_no_client_auth());
         let client = tls.ok().and_then(|tls| {
-            reqwest::Client::builder()
-                .tls_backend_preconfigured(tls)
-                .timeout(TIMEOUT)
-                .redirect(reqwest::redirect::Policy::none())
-                .no_proxy()
-                .dns_resolver(PublicOnly)
-                .build()
-                .ok()
+            let builder =
+                reqwest::Client::builder().tls_backend_preconfigured(tls).timeout(TIMEOUT).redirect(reqwest::redirect::Policy::none());
+            let builder = match proxy {
+                Some(proxy) => builder.proxy(reqwest::Proxy::all(proxy.as_str()).ok()?),
+                None => builder.no_proxy().dns_resolver(PublicOnly),
+            };
+            builder.build().ok()
         });
         Self { client, last: Mutex::default() }
     }
@@ -206,7 +205,7 @@ mod tests {
         use reqwest::dns::Resolve;
         let name: reqwest::dns::Name = "localhost".parse().unwrap();
         assert!(PublicOnly.resolve(name).await.is_err());
-        let pusher = Pusher::new();
+        let pusher = Pusher::new(None);
         let client = pusher.client.as_ref().unwrap();
         let error = client.get("https://localhost:9/").send().await.unwrap_err();
         assert!(format!("{error:?}").contains("no public address"), "{error:?}");

@@ -7,6 +7,7 @@ mod items;
 mod link;
 mod messages;
 mod node;
+mod proxy;
 mod push;
 mod records;
 mod room;
@@ -22,6 +23,7 @@ pub use items::{Draft, Item, Opened};
 pub use link::{Handover, Joined, Joining, Linking, Meeting, Offer};
 pub use messages::{Avatar, MAX_PICTURE, Message, Presence, picture_hash};
 pub use node::{MAX_TEXT, Node, Progress, Relays, Settings, recovered};
+pub use proxy::Proxy;
 pub use push::{MAX_TARGETS, PushTarget};
 pub use records::{LETTERS, Letter, MAX_LETTER, PERIOD, RecordKey, Records};
 pub use room::{EVERYONE, HOST, KEEP_PLACE, MAX_DATAGRAM, Member, Room, RoomEvent};
@@ -43,6 +45,8 @@ pub(crate) fn strict<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<T> 
 pub enum Error {
     #[error("not a relay address: {0}")]
     Relay(String),
+    #[error("not a proxy this device can use (http, socks5 or socks5h): {0}")]
+    Proxy(String),
     #[error("could not seal a record")]
     Seal,
     #[error("could not publish a record: {0}")]

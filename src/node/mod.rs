@@ -6,6 +6,7 @@ use std::{
 
 use futures_lite::StreamExt;
 use iroh::address_lookup::MemoryLookup;
+use iroh::endpoint::PortmapperConfig;
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl,
     endpoint::{ConnectOptions, IdleTimeout, IncomingAddr, QuicTransportConfig, presets},
@@ -58,6 +59,7 @@ pub(super) enum Install {
 
 pub struct Settings {
     pub relays: Relays,
+    pub proxy: Option<crate::Proxy>,
     pub dht: bool,
     pub bootstrap: Vec<String>,
     pub data: Option<std::path::PathBuf>,
@@ -66,7 +68,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { relays: Relays::Public, dht: true, bootstrap: Vec::new(), data: None, storage: None }
+        Self { relays: Relays::Public, proxy: None, dht: true, bootstrap: Vec::new(), data: None, storage: None }
     }
 }
 
@@ -87,6 +89,7 @@ const SETTLE_TIME: Duration = Duration::from_secs(20);
 
 pub struct Node {
     endpoint: Endpoint,
+    _bridge: Option<crate::proxy::Bridge>,
     known: MemoryLookup,
     records: Option<Arc<Records>>,
     shared: Arc<Shared>,
@@ -137,13 +140,23 @@ impl Node {
         let crate::Saved { list, history, mut circle } = saved;
         circle.set_own(list.as_ref());
         let known = MemoryLookup::new();
-        let builder = Endpoint::builder(presets::Minimal)
+        let bridge = match &settings.proxy {
+            Some(_) if settings.relays == Relays::None => {
+                return Err(Error::Refused("behind a proxy every connection goes through a relay; choose relays".into()));
+            }
+            Some(proxy) => Some(crate::proxy::Bridge::start(proxy.clone()).await?),
+            None => None,
+        };
+        let mut builder = Endpoint::builder(presets::Minimal)
             .crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .secret_key(device.endpoint_secret().clone())
             .alpns(vec![ALPN.to_vec()])
             .relay_mode(relay_mode(&settings.relays)?)
             .address_lookup(known.clone());
-        let records = match (settings.dht, settings.bootstrap.is_empty()) {
+        if let Some(bridge) = &bridge {
+            builder = builder.clear_ip_transports().portmapper_config(PortmapperConfig::Disabled).proxy_url(bridge.url().clone());
+        }
+        let records = match (settings.dht && bridge.is_none(), settings.bootstrap.is_empty()) {
             (false, _) => None,
             (true, true) => Some(Arc::new(Records::start()?)),
             (true, false) => Some(Arc::new(Records::with_bootstrap(&settings.bootstrap)?)),
@@ -153,7 +166,7 @@ impl Node {
         let blobs = blobs::Blobs::open(settings.data.as_deref(), settings.storage).await?;
         let shared = Arc::new(Shared {
             blobs,
-            pusher: crate::push::Pusher::new(),
+            pusher: crate::push::Pusher::new(bridge.as_ref().map(crate::proxy::Bridge::url)),
             node: std::sync::OnceLock::new(),
             local: RwLock::new(Local { device: device.clone(), list: list.clone(), ticket: None, tickets: Vec::new() }),
             handshakes: tokio::sync::Semaphore::new(HANDSHAKES),
@@ -184,6 +197,7 @@ impl Node {
         let changes = Mutex::new(shared.changes.subscribe());
         let node = Arc::new(Self {
             endpoint,
+            _bridge: bridge,
             known,
             records,
             shared,

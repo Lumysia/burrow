@@ -2,7 +2,7 @@
 
 `burrow` is a Burrow device on the command line, for desktops and servers and for trying Burrow by hand. One folder is one device of one person. A long-running `burrow run <folder>` keeps the device online; every other command is a short request to it, made through a socket in the folder (`socket`, readable by the folder's owner only). Answers are one JSON object per line on standard output; errors go to standard error with exit code 1.
 
-By default a device uses what the apps use: the public Mainline DHT to find people and n0's public relays when a direct connection is not possible. `--relay <url>` (repeatable) uses other relays, `--relay none` direct connections only, and `--no-dht` keeps off the DHT. Without the DHT, devices only find each other when they already know an address, so `--no-dht` is for tests and closed setups; no command takes an address.
+By default a device uses what the apps use: the public Mainline DHT to find people and n0's public relays when a direct connection is not possible. `--relay <url>` (repeatable) uses other relays, `--relay none` direct connections only, and `--no-dht` keeps off the DHT. `--proxy <url>|system` sends everything through an `http://`, `socks5://` or `socks5h://` proxy, or the one the environment names (`ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`); behind a proxy every connection goes through a relay and the DHT is off. Without the DHT, devices only find each other when they already know an address, so `--no-dht` is for tests and closed setups; no command takes an address.
 
 Build it with `cargo build --release --bin burrow`; the binary is `target/release/burrow`.
 
@@ -39,7 +39,7 @@ burrow link <folder>
 Makes this folder a device of a person who already exists. It prints a short code and a link; type the code or give the link to the person's keeper (`burrow device <keeper folder> link <code or link>`). Both sides then print four words; type `yes` here if they match. The keeper sends the person's friends, keys and the rest of their shared state with the device list; `link` checks it all arrived intact and saves it before it finishes. If the keeper hands over the keeper role (`--keeper` on its side), this folder then saves the root, takes the list that names it as keeper, and says so; if that last step fails, this folder holds the root but is not the keeper, and the old keeper stays it.
 
 ```
-burrow run <folder> [--auto-confirm] [--storage <bytes>] [--relay <url>|none]... [--no-dht]
+burrow run <folder> [--auto-confirm] [--storage <bytes>] [--relay <url>|none]... [--proxy <url>|system] [--no-dht]
 ```
 
 Keeps the device online until Ctrl-C, SIGTERM or `burrow stop <folder>`. It prints `Running as <person> (this device <device id>)`, with the device id in the same form every other command uses; `status` shows its current address. A second `run` on the same folder refuses: `burrow is already running on <folder>`. It keeps catching up with friends and the person's other devices, delivers what they could not, and holds items for friends. `--storage` caps the attachments kept (2 GiB by default, 0 for no limit). `--auto-confirm` confirms every direct message as soon as it is saved and fetches its attachments; use it on a server that only relays. Without it, direct messages stay pending until `burrow confirm`, and their senders keep them until then (see Messages).

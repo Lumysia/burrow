@@ -62,7 +62,7 @@ import BurrowKit
 let me = BurrowIdentity.generate()                 // keep me.root() in the Keychain, on this keeper device only
 let device = BurrowDevice.generate()               // keep device.secret() in the Keychain, never synced
 let list = me.firstList(device: device, label: "iPhone")
-let node = try await BurrowNode.start(device: device, list: list, saved: nil, relays: nil, data: folder, storage: nil)   // a folder in Application Support
+let node = try await BurrowNode.start(device: device, list: list, saved: nil, network: BurrowNetwork(), data: folder, storage: nil)   // a folder in Application Support
 // keep node.saved() (and each node.nextSaved()); start with saved: it and list: nil from then on
 
 // Someone's invite link (node.invite(scheme:) makes yours):

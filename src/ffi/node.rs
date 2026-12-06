@@ -41,6 +41,14 @@ pub struct BurrowFriend {
 }
 
 #[derive(uniffi::Record)]
+pub struct BurrowNetwork {
+    #[uniffi(default = None)]
+    pub relays: Option<Vec<String>>,
+    #[uniffi(default = None)]
+    pub proxy: Option<String>,
+}
+
+#[derive(uniffi::Record)]
 pub struct BurrowRequest {
     pub person: String,
     pub name: String,
@@ -57,23 +65,27 @@ impl BurrowNode {
         device: Arc<BurrowDevice>,
         list: Option<Arc<BurrowDeviceList>>,
         saved: Option<Vec<u8>>,
-        relays: Option<Vec<String>>,
+        network: BurrowNetwork,
         data: Option<String>,
         storage: Option<u64>,
     ) -> Result<Arc<Self>, BurrowError> {
-        let relays = match relays {
+        let relays = match network.relays {
             None => Relays::Public,
             Some(urls) if urls.is_empty() => Relays::None,
             Some(urls) => Relays::Own(urls),
         };
+        let proxy = network.proxy.map(|text| crate::Proxy::choose(&text)).transpose()?.flatten();
         let saved = match (saved, list) {
             (Some(bytes), None) => crate::Saved::from_bytes(&bytes).map_err(|e| BurrowError::Key(e.to_string()))?,
             (None, list) => crate::Saved::new(list.map(|l| l.list.clone()), Circle::default()),
             (Some(_), Some(_)) => return Err(BurrowError::Key("a list only on the first start, the saved state after".into())),
         };
-        let node =
-            Node::start(&device.device, saved, &Settings { relays, dht: true, bootstrap: Vec::new(), data: data.map(Into::into), storage })
-                .await?;
+        let node = Node::start(
+            &device.device,
+            saved,
+            &Settings { relays, proxy, dht: true, bootstrap: Vec::new(), data: data.map(Into::into), storage },
+        )
+        .await?;
         Ok(Arc::new(Self { node }))
     }
 

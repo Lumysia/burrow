@@ -7,7 +7,7 @@ use burrow::{
 use tokio::time::timeout;
 
 fn local() -> Settings {
-    Settings { relays: Relays::None, dht: false, bootstrap: Vec::new(), data: None, storage: None }
+    Settings { relays: Relays::None, proxy: None, dht: false, bootstrap: Vec::new(), data: None, storage: None }
 }
 
 fn entry(device: &Device, label: &str) -> DeviceEntry {
@@ -52,7 +52,14 @@ async fn befriend(a: &Person, b: &Person) {
 
 #[test]
 fn a_relay_must_be_an_address() {
-    let settings = Settings { relays: Relays::Own(vec!["not a url".into()]), dht: false, bootstrap: Vec::new(), data: None, storage: None };
+    let settings = Settings {
+        relays: Relays::Own(vec!["not a url".into()]),
+        proxy: None,
+        dht: false,
+        bootstrap: Vec::new(),
+        data: None,
+        storage: None,
+    };
     let started =
         tokio::runtime::Runtime::new().unwrap().block_on(Node::start(&Device::generate(), Saved::new(None, Circle::default()), &settings));
     assert!(matches!(started, Err(burrow::Error::Relay(url)) if url == "not a url"));
