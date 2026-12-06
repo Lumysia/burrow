@@ -343,4 +343,9 @@ async fn every_change_to_the_saved_state_is_reported() {
     assert_eq!((saved.list.as_ref(), saved.history.as_slice()), (Some(&second), [first.clone(), second.clone()].as_slice()));
     assert!(Saved::from_bytes(&saved.to_bytes()).unwrap().to_bytes() == saved.to_bytes());
     assert!(sakura.node.set_list(first.changed(&sakura.identity, |_| {})).await.is_err(), "a list off the newest is refused");
+    let long = second.changed(&sakura.identity, |d| d[0].label = "x".repeat(65));
+    assert!(sakura.node.set_list(long).await.is_err(), "a list that would not verify is refused before it is kept");
+    assert!(Saved::from_bytes(&sakura.node.saved().to_bytes()).is_ok(), "and what is saved still opens");
+    sakura.node.confirm(&[vec![7; 16]]).await;
+    assert!(timeout(Duration::from_millis(300), sakura.node.next_saved()).await.is_err(), "confirming nothing pending changes nothing");
 }

@@ -80,6 +80,7 @@ struct Guest {
 
 struct Shared {
     hosting: bool,
+    node: std::sync::Weak<Node>,
     list: Option<DeviceList>,
     secret: [u8; 32],
     name: String,
@@ -127,7 +128,10 @@ impl Room {
             let mut links = JoinSet::new();
             while let Some(session) = guests.recv().await {
                 let session = Arc::new(session);
-                node_for_guests.guard(&session);
+                if !node_for_guests.guard(&session, None) {
+                    session.close(DENIED, b"no longer a current device");
+                    continue;
+                }
                 let shared = shared.clone();
                 links.spawn(async move { shared.guest_link(session).await });
             }
@@ -175,6 +179,7 @@ impl Room {
         let (events, events_out) = mpsc::channel(256);
         let shared = Arc::new(Shared {
             hosting,
+            node: Arc::downgrade(&node),
             list: node.own_list(),
             secret,
             name,

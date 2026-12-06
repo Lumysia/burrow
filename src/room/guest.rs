@@ -1,7 +1,7 @@
 use super::*;
 
 impl Shared {
-    pub(super) fn take_roster(&self, roster: Control, session: &Session) -> Result<(), Unproven> {
+    pub(super) fn take_roster(&self, roster: Control, session: &Arc<Session>) -> Result<(), Unproven> {
         let Control::Roster { mut members, you, token, host } = roster else { return Err(Unproven::Missing) };
         if !bool::from(token.ct_eq(&host_token(&self.secret, session))) {
             return Err(Unproven::Wrong);
@@ -9,6 +9,9 @@ impl Shared {
         let device = session.peer().device.clone();
         let host = host.filter(|list| list.verify().is_ok() && list.find(&device.endpoint).is_some_and(|e| e.device == device));
         let host = host.ok_or(Unproven::Wrong)?;
+        if !self.node.upgrade().is_some_and(|node| node.guard(session, Some((*host).clone()))) {
+            return Err(Unproven::Wrong);
+        }
         for member in members.iter_mut().filter(|m| m.slot == HOST) {
             (member.person, member.device, member.host) = (host.person(), device.endpoint, true);
         }

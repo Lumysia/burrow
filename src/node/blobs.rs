@@ -105,7 +105,7 @@ impl Blobs {
         }
     }
 
-    async fn size(&self, hash: Hash) -> u64 {
+    pub(super) async fn size(&self, hash: Hash) -> u64 {
         match self.store().status(hash).await {
             Ok(BlobStatus::Complete { size }) => size,
             Ok(BlobStatus::Partial { size }) => size.unwrap_or(0),
@@ -369,6 +369,15 @@ impl Node {
         fetched
     }
 
+    pub(super) async fn fetch_from_sender(&self, from: PersonId, hash: Hash, total: u64) -> Result<(), Error> {
+        self.fetch_from_any(from, hash, total, None).await?;
+        if self.shared.blobs.complete(hash).await && self.shared.blobs.size(hash).await == total {
+            Ok(())
+        } else {
+            Err(Error::Stream("the blob is not the size it was sent as".into()))
+        }
+    }
+
     async fn fetch_from_friends(&self, from: PersonId, hash: Hash, total: u64, progress: Option<Progress>) -> Result<(), Error> {
         let people: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).filter(|p| *p != from).collect();
         for person in people {
@@ -440,7 +449,7 @@ impl Node {
 pub(super) async fn provide(session: Session, shared: Arc<Shared>) {
     let Some(asker) = session.peer().person() else { return };
     let session = Arc::new(session);
-    shared.serve(&session);
+    shared.serve(&session, session.peer().clone());
     let peer = session.peer().clone();
     let mask = EventMask { get: RequestMode::Intercept, get_many: RequestMode::Disabled, ..EventMask::DEFAULT };
     let (events, mut requests) = EventSender::channel(16, mask);

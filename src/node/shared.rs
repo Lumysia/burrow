@@ -130,7 +130,7 @@ impl Shared {
                 .any(|(known, friend)| *known == person || friend.list.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device))
     }
 
-    fn dropped(&self, peer: &Peer) -> bool {
+    pub(super) fn dropped(&self, peer: &Peer) -> bool {
         let Some(person) = peer.person() else { return false };
         let named = |list: &DeviceList| list.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device);
         if let Some(own) = self.local.read().expect("local").list.as_ref().filter(|l| l.person() == person) {
@@ -143,16 +143,17 @@ impl Shared {
         self.own_device(peer) || peer.person().is_some_and(|p| self.circle.read().expect("circle").knows(&p, &peer.device))
     }
 
-    pub(super) fn serve(&self, session: &Arc<Session>) {
+    pub(super) fn serve(&self, session: &Arc<Session>, peer: Peer) {
         let mut serving = self.serving.lock().expect("serving");
-        serving.retain(|s| s.strong_count() > 0);
-        serving.push(Arc::downgrade(session));
+        serving.retain(|(s, _)| s.strong_count() > 0 && !std::ptr::eq(s.as_ptr(), Arc::as_ptr(session)));
+        serving.push((Arc::downgrade(session), peer));
     }
 
     pub(super) fn close_revoked(&self) {
-        let serving: Vec<Arc<Session>> = self.serving.lock().expect("serving").iter().filter_map(std::sync::Weak::upgrade).collect();
-        for session in serving {
-            if self.dropped(session.peer()) || session.peer().purpose == Purpose::Blobs && !self.member(session.peer()) {
+        let serving: Vec<(Arc<Session>, Peer)> =
+            self.serving.lock().expect("serving").iter().filter_map(|(s, peer)| Some((s.upgrade()?, peer.clone()))).collect();
+        for (session, peer) in serving {
+            if self.dropped(&peer) || peer.purpose == Purpose::Blobs && !self.member(&peer) {
                 session.close(REVOKED, b"no longer a current device of this circle");
             }
         }
@@ -200,7 +201,7 @@ impl Shared {
         let person = peer.person()?;
         let list = peer.list.clone()?;
         match wire {
-            Wire::Request { name, ticket, finding, half } => {
+            Wire::Request { name, ticket, half } => {
                 if !self.circle.read().expect("circle").valid_ticket(&ticket, now()) {
                     return None;
                 }
@@ -208,12 +209,12 @@ impl Shared {
                 if asking.len() >= MAX_ASKING && !asking.contains_key(&person) || asking.get(&person).is_some_and(|a| a.half == half) {
                     return None;
                 }
-                asking.insert(person, Asking { name: name.clone(), list, finding, half });
+                asking.insert(person, Asking { name: name.clone(), list, half });
                 Some(Message::Request { name })
             }
             Wire::Accept { name, finding, half } => {
                 let mine = self.asked.lock().expect("asked").remove(&person)?;
-                self.change(|circle| circle.add(name.clone(), list, mine, Some((finding, half))));
+                self.change(|circle| circle.add(name.clone(), list, mine, Some(finding), Some(half)));
                 Some(Message::Accept { name })
             }
             Wire::Keys { finding, half } => {
@@ -254,8 +255,10 @@ impl Shared {
                 let targets: Vec<_> = targets.into_iter().filter(|t| t.valid()).take(crate::MAX_TARGETS).collect();
                 let endpoint = peer.device.endpoint;
                 if self.own_device(peer) {
-                    if self.circle.read().expect("circle").own_push.get(&endpoint).map_or(!targets.is_empty(), |known| *known != targets) {
-                        let ours = self.local().list;
+                    let ours = self.local().list;
+                    let new =
+                        self.circle.read().expect("circle").own_push.get(&endpoint).map_or(!targets.is_empty(), |known| *known != targets);
+                    if new {
                         self.change(|circle| circle.set_own_push(endpoint, targets, ours.as_ref()));
                     }
                 } else if self.circle.read().expect("circle").knows(&person, &peer.device) {

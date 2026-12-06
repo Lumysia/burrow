@@ -192,6 +192,9 @@ impl ItemQueue {
     pub(crate) fn put(&mut self, endpoint: EndpointId, item: Item, now: u64) {
         let queue = self.waiting.entry(endpoint).or_default();
         queue.retain(|(until, _)| *until > now);
+        if queue.iter().any(|(_, queued)| queued.id == item.id) {
+            return;
+        }
         if queue.len() >= QUEUE_PER_DEVICE {
             queue.remove(0);
         }
@@ -242,6 +245,10 @@ impl ItemQueue {
     #[cfg(test)]
     fn heard(&self, id: &[u8; 16]) -> bool {
         self.received.contains_key(id)
+    }
+
+    pub(crate) fn pending(&self, id: &[u8; 16]) -> bool {
+        matches!(self.received.get(id), Some(Received::Pending { .. }))
     }
 
     pub(crate) fn confirmed(&self, id: &[u8; 16]) -> bool {

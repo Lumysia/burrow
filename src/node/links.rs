@@ -257,12 +257,16 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                     continue;
                 }
                 let lists = shared.lists_after(after);
-                let session = session.clone();
+                let (session, shared) = (session.clone(), shared.clone());
                 tokio::spawn(async move {
                     for batch in crate::messages::batches(lists) {
                         if write(&session, &Wire::Lists(batch)).await.is_err() {
                             return;
                         }
+                    }
+                    if let Some(person) = session.peer().person() {
+                        shared.change(|circle| circle.untold(&person));
+                        tell(&session, &shared, &person).await;
                     }
                 });
                 None
