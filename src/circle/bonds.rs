@@ -80,7 +80,8 @@ impl Circle {
 
     pub(crate) fn merge_bonds(&mut self, bonds: Bonds, now: u64) -> Vec<PersonId> {
         let mut changed = false;
-        if bonds.finding > self.finding {
+        let ahead = |stamp: &Stamp| stamp.at > now.saturating_add(crate::identity::SKEW);
+        if bonds.finding.lists <= self.own && bonds.finding > self.finding {
             self.finding = bonds.finding;
             changed = true;
         }
@@ -93,7 +94,7 @@ impl Circle {
         self.tickets.retain(|t| t.expires > now);
         self.tickets.sort_by_key(|t| std::cmp::Reverse(t.expires));
         self.tickets.truncate(MAX_TICKETS);
-        for (person, stamp) in bonds.removed {
+        for (person, stamp) in bonds.removed.into_iter().filter(|(_, stamp)| !ahead(stamp)) {
             changed |= self.take_tombstone(person, stamp);
         }
         for (old, new) in bonds.moved {
@@ -103,8 +104,9 @@ impl Circle {
             }
         }
         let mut wanted = Vec::new();
+        let own = self.own;
         for summary in bonds.friends {
-            if self.buried(&summary) {
+            if self.buried(&summary) || ahead(&summary.stamp) {
                 continue;
             }
             match self.friends.get_mut(&summary.person) {
@@ -112,7 +114,7 @@ impl Circle {
                     if summary.list > friend.list.version() {
                         wanted.push(summary.person);
                     }
-                    changed |= take_summary(friend, &summary);
+                    changed |= take_summary(friend, &summary, own);
                 }
                 None => wanted.push(summary.person),
             }
@@ -126,10 +128,15 @@ impl Circle {
         wanted
     }
 
-    pub(crate) fn merge_bonded(&mut self, entries: Vec<(Summary, DeviceList)>) {
+    pub(crate) fn merge_bonded(&mut self, entries: Vec<(Summary, DeviceList)>, now: u64) {
         let mut changed = false;
+        let own = self.own;
         for (summary, list) in entries {
-            if list.person() != summary.person || list.verify().is_err() || self.buried(&summary) {
+            if list.person() != summary.person
+                || list.verify().is_err()
+                || self.buried(&summary)
+                || summary.stamp.at > now.saturating_add(crate::identity::SKEW)
+            {
                 continue;
             }
             match self.friends.get_mut(&summary.person) {
@@ -138,11 +145,13 @@ impl Circle {
                         friend.list = list;
                         changed = true;
                     }
-                    changed |= take_summary(friend, &summary);
+                    changed |= take_summary(friend, &summary, own);
                 }
                 None => {
-                    let mut friend = Friend::new(summary.name.clone(), list, summary.finding, summary.pair, summary.stamp);
-                    take_summary(&mut friend, &summary);
+                    let bound = own.saturating_add(list.version());
+                    let pair = if summary.pair.lists <= bound { summary.pair } else { Keyed::first(bound, crate::suite::random()) };
+                    let finding = summary.finding.filter(|f| f.lists <= list.version());
+                    let friend = Friend::new(summary.name.clone(), list, finding, pair, summary.stamp);
                     self.friends.insert(summary.person, friend);
                     changed = true;
                 }
@@ -183,18 +192,18 @@ impl Circle {
     }
 }
 
-fn take_summary(friend: &mut Friend, summary: &Summary) -> bool {
+fn take_summary(friend: &mut Friend, summary: &Summary, own: u64) -> bool {
     let mut changed = false;
     if summary.stamp > friend.stamp {
         friend.stamp = summary.stamp;
         friend.name = summary.name.clone();
         changed = true;
     }
-    if summary.pair > friend.pair {
+    if summary.pair.lists <= own.saturating_add(friend.list.version()) && summary.pair > friend.pair {
         friend.pair = summary.pair;
         changed = true;
     }
-    if summary.finding > friend.finding {
+    if summary.finding.is_none_or(|f| f.lists <= friend.list.version()) && summary.finding > friend.finding {
         friend.finding = summary.finding;
         changed = true;
     }

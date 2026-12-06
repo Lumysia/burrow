@@ -337,7 +337,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             }
             Wire::Bonded(entries) => {
                 if shared.own_device(&peer) {
-                    shared.change(|circle| circle.merge_bonded(entries));
+                    shared.change(|circle| circle.merge_bonded(entries, now()));
                 }
                 None
             }
