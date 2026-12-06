@@ -4,6 +4,16 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- **Breaking** Saved state from earlier versions cannot be read (saved and circle format 2: the device list names its keeper, and requests and farewells are kept).
+
+- Friend requests are kept with the saved state and shared with the person's other devices, in both directions: an incoming request survives a restart and can be answered on any device, and the answer to one's own request is taken on any device after a restart. Answering or declining closes it on all of them (`requests()` in Swift, `burrow requests`). `request` refuses someone who is already a friend and one's own invite. Local refusals now say what is wrong instead of starting with "a message did not go through".
+
+- Removing a friend who is away succeeds at once; they are told as soon as one of their devices is reachable (when they connect, on catch-up, or in the hourly upkeep), so they no longer stay in a one-sided friendship.
+
+- A direct message reaches the app once per run of the node, not again each time the sender re-hands it while it is unconfirmed; after a restart an unconfirmed one comes once more.
+
+- A direct message to a friend who is away goes to mutual friends to hold after at most three seconds of trying their devices, instead of only after every attempt timed out, so a sender who closes the lid right away still has it held. Fetching an attachment tries connected devices first (the sender's, one's own, holders), so a holder answers at once when the sender is away, and the error says the sender and holders are unreachable.
+
 - **Breaking** The device list names its keeper (device list format changed). Only the device the newest list names signs list changes, rollovers and links, even if another folder holds the root, so a cut-short handover can no longer leave two keepers whose lists fork. The keeper cannot remove itself. A handover now runs: grant, `Live`, then the list naming the new keeper with the root, `Taken`; in the Swift API `joined` gives `keeper`, and the new device calls `takeKeeper()` then `taken(node:)`; `node.isKeeper()`, `node.removed()` and `list.keeper()` are new. A removed device learns it from a sibling and then refuses to send. `burrow device rename` refuses a device that is not the person's; `status` shows `keeper` from the list, plus `holds_root` and `removed`.
 
 - **Breaking** Linking: the new device says `Live` after every link, not only a handover, and the keeper's `confirm` succeeds only then; without it the keeper takes the device off the list again, so a device that rejected the snapshot is never left enrolled. Apps call `meeting.done()` after saving, always. The snapshot also carries the keeper's earlier own lists, so a new keeper can bring a friend who saw an old version up to date after the old keeper retires. The grant no longer has a transfer id, and the linking slot is free once `confirm` returns.

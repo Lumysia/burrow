@@ -128,17 +128,8 @@ impl Daemon {
                 Ok(json!({ "asked": invite.person.to_text() }))
             }
             Request::Requests => {
-                let circle = node.circle();
-                let mut open: Vec<Value> = Vec::new();
-                for event in self.inbox.all().await {
-                    let from = event["from"].as_str().and_then(PersonId::from_text);
-                    if event["event"] == "request"
-                        && from.is_some_and(|p| circle.friend(&p).is_none())
-                        && !open.iter().any(|o| o["from"] == event["from"])
-                    {
-                        open.push(event);
-                    }
-                }
+                let open: Vec<Value> =
+                    node.circle().requests().into_iter().map(|(person, name)| json!({ "from": person.to_text(), "name": name })).collect();
                 Ok(json!({ "requests": open }))
             }
             Request::Accept { person: who, name } => {

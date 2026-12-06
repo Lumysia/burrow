@@ -9,6 +9,12 @@ impl Node {
 
     pub async fn request(&self, invite: &Invite, name: String) -> Result<(), Error> {
         self.usable()?;
+        if self.circle().friend(&invite.person).is_some() {
+            return Err(Error::Refused("you are already friends".into()));
+        }
+        if self.person() == Some(invite.person) {
+            return Err(Error::Refused("that is your own invite".into()));
+        }
         if self.circle().is_joining() {
             return Err(Error::Stream("this device has not met another of its own yet".into()));
         }
@@ -23,26 +29,27 @@ impl Node {
         self.shared.invitations.lock().expect("invitations").remove(&invite.device);
         let session = session?;
         let half = self.shared.circle.read().expect("circle").half();
-        self.shared.asked.lock().expect("asked").insert(invite.person, half);
+        self.shared.change(|circle| circle.asking(invite.person, half, now()));
         write(&session, &Wire::Request { name, ticket: invite.ticket, half }).await
     }
 
     pub async fn accept(&self, person: PersonId, name: String) -> Result<(), Error> {
         self.usable()?;
-        let asking =
-            self.shared.asking.lock().expect("asking").remove(&person).ok_or_else(|| Error::Stream("no request from them".into()))?;
+        let answered = self.shared.change(|circle| circle.answer_ask(&person, now()));
+        let (their_name, list, theirs) = answered.ok_or_else(|| Error::Refused("no open request from them".into()))?;
         let half = self.shared.circle.read().expect("circle").half();
         let finding = self.shared.change(|circle| {
-            circle.add(asking.name, asking.list, half, None, Some(asking.half));
+            circle.add(their_name, list, half, None, Some(theirs));
             *circle.finding()
         });
         self.deliver(&person, &Wire::Accept { name, finding, half }).await
     }
 
     pub async fn decline(&self, person: PersonId) -> Result<(), Error> {
-        let asking =
-            self.shared.asking.lock().expect("asking").remove(&person).ok_or_else(|| Error::Stream("no request from them".into()))?;
-        self.deliver_to(&asking.list, &Wire::Message(Message::Decline)).await
+        let answered = self.shared.change(|circle| circle.answer_ask(&person, now()));
+        let (_, list, _) = answered.ok_or_else(|| Error::Refused("no open request from them".into()))?;
+        let _ = self.deliver_to(&list, &Wire::Message(Message::Decline)).await;
+        Ok(())
     }
 
     pub async fn post(&self, person: PersonId, body: &[u8]) -> Result<(), Error> {
@@ -92,16 +99,25 @@ impl Node {
 
     pub async fn remove(&self, person: PersonId) -> Result<(), Error> {
         let friend = self.shared.circle.read().expect("circle").friend(&person).cloned();
-        let friend = friend.ok_or_else(|| Error::Stream("not a friend".into()))?;
-        let sent = self.deliver_to(&friend.list, &Wire::Message(Message::Remove)).await;
+        friend.ok_or_else(|| Error::Refused("not a friend".into()))?;
         self.shared.change(|circle| {
             circle.remove(&person);
             circle.rotate_finding();
         });
+        self.say_farewells().await;
         let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
         for person in friends {
             let _ = self.reach(&person).await;
         }
-        sent
+        Ok(())
+    }
+
+    pub(super) async fn say_farewells(&self) {
+        let farewells = self.shared.circle.read().expect("circle").farewells();
+        for list in farewells {
+            if self.deliver_to(&list, &Wire::Message(Message::Remove)).await.is_ok() {
+                self.shared.change(|circle| circle.said_farewell(&list.person()));
+            }
+        }
     }
 }

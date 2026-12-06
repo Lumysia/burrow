@@ -4,7 +4,7 @@ const MAX_TICKETS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Stamp {
-    at: u64,
+    pub(super) at: u64,
     nonce: u64,
 }
 
@@ -51,6 +51,7 @@ pub(crate) struct Bonds {
     moved: Vec<(PersonId, PersonId)>,
     removed: Vec<(PersonId, Stamp)>,
     friends: Vec<Summary>,
+    asks: Vec<(PersonId, super::requests::Ask)>,
 }
 
 fn summary(person: &PersonId, friend: &Friend) -> Summary {
@@ -75,8 +76,15 @@ impl Circle {
             return Vec::new();
         }
         let budget = crate::messages::MAX_MESSAGE / 4;
-        let part =
-            |tickets, rollovers, moved, removed, friends| Bonds { finding: self.finding, tickets, rollovers, moved, removed, friends };
+        let part = |tickets, rollovers, moved, removed, friends| Bonds {
+            finding: self.finding,
+            tickets,
+            rollovers,
+            moved,
+            removed,
+            friends,
+            asks: Vec::new(),
+        };
         let newest_first = self.rollovers.iter().rev().map(|p| (p.statement.clone(), p.list.clone(), p.followed.iter().copied().collect()));
         let mut parts: Vec<Bonds> = newest_first.map(|r| part(Vec::new(), vec![r], Vec::new(), Vec::new(), Vec::new())).collect();
         let summaries = self.friends.iter().map(|(person, friend)| summary(person, friend)).collect();
@@ -86,6 +94,9 @@ impl Circle {
         let mut moved = crate::messages::batches_within(moves, budget).into_iter();
         let mut removed = crate::messages::batches_within(tombstones, budget).into_iter();
         let mut tickets = Some(self.tickets.clone());
+        for asks in crate::messages::batches_within(self.asks(), budget) {
+            parts.push(Bonds { asks, ..part(Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()) });
+        }
         loop {
             let (m, r, f) = (moved.next(), removed.next(), friends.next());
             if m.is_none() && r.is_none() && f.is_none() && tickets.is_none() {
@@ -128,6 +139,7 @@ impl Circle {
         let offered =
             bonds.rollovers.into_iter().map(|(statement, list, followed)| (statement, list, followed.into_iter().collect())).collect();
         changed |= self.take_rollovers(offered);
+        changed |= self.merge_asks(bonds.asks, now);
         for (old, new) in bonds.moved {
             if let std::collections::btree_map::Entry::Vacant(entry) = self.moved.entry(old) {
                 entry.insert(new);

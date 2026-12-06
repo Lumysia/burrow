@@ -140,7 +140,8 @@ impl Shared {
     pub(super) fn related(&self, peer: &Peer) -> bool {
         self.friendly(peer)
             || self.sibling_ahead(peer)
-            || peer.person().is_some_and(|person| self.asked.lock().expect("asked").contains_key(&person))
+            || peer.person().is_some_and(|person| self.circle.read().expect("circle").has_asked(&person))
+            || peer.person().is_some_and(|person| self.circle.read().expect("circle").owes_farewell(&person))
     }
 
     pub(super) fn friendly(&self, peer: &Peer) -> bool {
@@ -245,15 +246,11 @@ impl Shared {
                 if !self.circle.read().expect("circle").valid_ticket(&ticket, now()) {
                     return None;
                 }
-                let mut asking = self.asking.lock().expect("asking");
-                if asking.len() >= MAX_ASKING && !asking.contains_key(&person) || asking.get(&person).is_some_and(|a| a.half == half) {
-                    return None;
-                }
-                asking.insert(person, Asking { name: name.clone(), list, half });
-                Some(Message::Request { name })
+                let fresh = self.change(|circle| circle.asked_by(person, name.clone(), list, half, now()));
+                fresh.then_some(Message::Request { name })
             }
             Wire::Accept { name, finding, half } => {
-                let mine = self.asked.lock().expect("asked").remove(&person)?;
+                let mine = self.change(|circle| circle.answered(&person, now()))?;
                 self.change(|circle| circle.add(name.clone(), list, mine, Some(finding), Some(half)));
                 Some(Message::Accept { name })
             }
@@ -263,7 +260,7 @@ impl Shared {
                 }
                 None
             }
-            Wire::Message(Message::Decline) => self.asked.lock().expect("asked").remove(&person).map(|_| Message::Decline),
+            Wire::Message(Message::Decline) => self.change(|circle| circle.answered(&person, now())).map(|_| Message::Decline),
             Wire::Message(Message::Remove) => {
                 if !self.circle.read().expect("circle").knows(&person, &peer.device) {
                     return None;
@@ -272,6 +269,7 @@ impl Shared {
                     let removed = circle.remove(&person);
                     if removed {
                         circle.rotate_finding();
+                        circle.said_farewell(&person);
                     }
                     removed
                 });

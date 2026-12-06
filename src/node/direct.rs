@@ -59,12 +59,20 @@ impl Node {
         });
         let node = self.clone();
         tokio::spawn(async move {
-            let mut flushes = tokio::task::JoinSet::new();
+            let mut theirs = Vec::new();
             for (owner, device) in recipients {
-                let node = node.clone();
-                flushes.spawn(async move { node.flush(device.endpoint, owner).await });
+                let flushing = node.clone();
+                let handle = tokio::spawn(async move { flushing.flush(device.endpoint, owner).await });
+                if owner == person {
+                    theirs.push(handle);
+                }
             }
-            while flushes.join_next().await.is_some() {}
+            let reached = async {
+                for handle in theirs {
+                    let _ = handle.await;
+                }
+            };
+            let _ = tokio::time::timeout(HOLD_AFTER, reached).await;
             node.seed_out(person, item, blobs).await;
         });
         Ok(id)
@@ -127,6 +135,7 @@ impl Node {
         while reaching.join_next().await.is_some() {}
         self.reach_own();
         self.flush_all().await;
+        self.say_farewells().await;
     }
 
     pub(super) async fn flush_all(&self) {
@@ -200,6 +209,9 @@ impl Shared {
         if matches!(taken, crate::items::Taken::Kept | crate::items::Taken::Full) {
             return None;
         }
+        if !self.surfaced.lock().expect("surfaced").insert(opened.id) {
+            return None;
+        }
         if mine {
             self.change(|circle| {
                 for (blob, _) in attachments_of(&opened.content) {
@@ -241,6 +253,8 @@ impl Shared {
         }
     }
 }
+
+const HOLD_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
 
 pub(super) async fn send_receipts(session: &Session, shared: &Shared) {
     let endpoint = session.remote();

@@ -353,20 +353,43 @@ impl Node {
     }
 
     pub(super) async fn fetch_blob(&self, from: PersonId, hash: Hash, total: u64, progress: Option<Progress>) -> Result<(), Error> {
-        let mut fetched = self.fetch_from_any(from, hash, total, progress.clone()).await;
-        if fetched.is_err()
-            && let Some(me) = self.person().filter(|me| *me != from)
-            && self.fetch_from_any(me, hash, total, progress.clone()).await.is_ok()
-        {
-            fetched = Ok(());
+        let mut sources: Vec<(EndpointId, PersonId)> = Vec::new();
+        let mut people = vec![from];
+        people.extend(self.person().filter(|me| *me != from));
+        for person in &people {
+            if let Some(list) = self.list_of(person) {
+                sources.extend(list.devices().iter().map(|e| (e.device.endpoint, *person)).filter(|(e, _)| *e != self.id()));
+            }
         }
-        if fetched.is_err() && self.fetch_from_friends(from, hash, total, progress).await.is_ok() {
-            fetched = Ok(());
+        for (person, friend) in self.circle().friends().filter(|(p, _)| !people.contains(p)) {
+            sources.extend(friend.list.devices().iter().map(|e| (e.device.endpoint, *person)));
+        }
+        let mut live = Vec::new();
+        for source in &sources {
+            if self.cached(&source.0, Some(source.1)).await.is_some() {
+                live.push(*source);
+            }
+        }
+        let away = sources.iter().filter(|s| !live.contains(s) && people.contains(&s.1)).copied();
+        let order: Vec<(EndpointId, PersonId)> = live.iter().copied().chain(away).collect();
+        let mut fetched = Err(Error::Stream("the sender is not reachable and no friend who holds it is either; try again later".into()));
+        for (endpoint, person) in order {
+            if self.fetch_from(endpoint, person, hash, total, progress.clone()).await.is_ok() {
+                fetched = Ok(());
+                break;
+            }
         }
         if fetched.is_ok() && !(self.shared.blobs.complete(hash).await && self.shared.blobs.size(hash).await == total) {
             fetched = Err(Error::Stream("the blob is not the size it was sent as".into()));
         }
         fetched
+    }
+
+    fn list_of(&self, person: &PersonId) -> Option<DeviceList> {
+        match self.own_list().filter(|list| list.person() == *person) {
+            Some(list) => Some(list),
+            None => self.circle().friend(person).map(|f| f.list.clone()),
+        }
     }
 
     pub(super) async fn fetch_from_sender(&self, from: PersonId, hash: Hash, total: u64) -> Result<(), Error> {
@@ -376,17 +399,6 @@ impl Node {
         } else {
             Err(Error::Stream("the blob is not the size it was sent as".into()))
         }
-    }
-
-    async fn fetch_from_friends(&self, from: PersonId, hash: Hash, total: u64, progress: Option<Progress>) -> Result<(), Error> {
-        let people: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).filter(|p| *p != from).collect();
-        for person in people {
-            let Some(session) = self.live(&person) else { continue };
-            if self.fetch_from(session.remote(), person, hash, total, progress.clone()).await.is_ok() {
-                return Ok(());
-            }
-        }
-        Err(Error::Stream("no friend has it".into()))
     }
 
     async fn fetch_from_any(&self, from: PersonId, hash: Hash, total: u64, progress: Option<Progress>) -> Result<(), Error> {
