@@ -49,9 +49,9 @@ Free functions: `readInvite(link:) -> BurrowInvite?` (`person`, `device`, to sho
 
 ### Adding a device
 
-On the new device, start a node with no list (`list: nil`), then `node.offerLink(device:scheme:)` gives an offer (`code` to type, `link` for a QR code) and a `BurrowJoining`. `joining.meet()` waits for the keeper and gives a `BurrowMeeting` whose `words()` the screen shows; `meeting.joined(node:)` puts the new list, the device lists before it and the circle on the node, and gives `list`, `circle` and, when the keeper role moved here, `identity`: a fresh identity whose recovery phrase this device should show now, since the old phrase no longer counts. Keep them.
+On the new device, start a node with no list (`list: nil`), then `node.offerLink(device:scheme:)` gives an offer (`code` to type, `link` for a QR code) and a `BurrowJoining`. `joining.meet()` waits for the keeper and gives a `BurrowMeeting` whose `words()` the screen shows. Once a keeper has met, no other is let in, and an offer nobody met ends after ten minutes. Call `meeting.joined(node:)` only after the person has confirmed the words: it tells the keeper so, waits for the grant, puts the new list, the device lists before it and the circle on the node, and gives `list`, `circle` and, when the keeper role moved here, `identity`: a fresh identity whose recovery phrase this device should show now, since the old phrase no longer counts. Keep them.
 
-On the keeper, `node.linkDevice(codeOrLink:)` finds the new device and gives a `BurrowLinking` whose `words()` must match the other screen; `confirm(node:identity:label:makeKeeper:)` signs the new list, hands it over and tells friends. With `makeKeeper` the person moves to a fresh identity that only the new device holds; friends follow it (also those offline now, when they are next met), and this device's old root and the old recovery phrase stop counting. `node.stopLinking()` stops waiting on the new device.
+On the keeper, `node.linkDevice(codeOrLink:)` finds the new device and gives a `BurrowLinking` whose `words()` must match the other screen; `confirm(node:identity:label:makeKeeper:)`, called once the person has confirmed the words here, waits until they have confirmed them on the new device too, then signs the new list, hands it over and tells friends. With `makeKeeper` the person moves to a fresh identity that only the new device holds; friends follow it (also those offline now, when they are next met), and this device's old root and the old recovery phrase stop counting. `node.stopLinking()` stops waiting on the new device.
 
 ## BurrowNode
 
@@ -102,4 +102,4 @@ A few people's devices sharing datagrams and streams through the one that hosts 
 
 `BurrowStream`: `send(data:)`, `receive() -> Data?` (nil once the other side finished), `finish()`.
 
-Room secrets: `roomSecret(topic:passphrase:)` for a room found by its passphrase (slow on purpose), `newRoomSecret()` for one shared by link. The host sees the room's traffic.
+Room secrets: `roomSecret(topic:passphrase:)` for a room found by its passphrase (slow on purpose, and it throws if the stretching could not run), `newRoomSecret()` for one shared by link. The host sees the room's traffic.

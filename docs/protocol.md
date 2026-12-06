@@ -40,6 +40,8 @@ Every connection uses the ALPN `h3`, so a QUIC Initial does not name Burrow. Bef
 3. Dialler: checks that the listener picked the best suite both offered, opens the proof and checks it, adds it to the transcript (`"transcript listener"`), and sends its own proof sealed with `"dialler proof"`.
 4. Listener: checks the dialler's proof, adds it (`"transcript dialler"`), decides whether to let the dialler in, and if so sends its own device list (`Option<DeviceList>`) sealed with `"admitted"`, finishes the stream and adds it (`"transcript admitted"`). A dialler that hears nothing was refused. So the listener's person is only shown to a dialler that has proven itself and been let in.
 
+A listener limits how many connections a source may start a minute: by IP address (an IPv6 address by its /64) for direct ones, by endpoint for relayed ones, and again by endpoint once the QUIC handshake is done. Devices on its own list or a friend's have their own pool of handshakes and 15 seconds to finish one; anyone else shares a smaller pool and has 5 seconds.
+
 A `Proof` is `{ body, signature }`, where `body` is `ProofBody { device, list, capabilities, purpose }` and the signature is the device's, under `"handshake listener"` or `"handshake dialler"`, over `transcript ‖ body`. It holds when the device is the endpoint on the other end of the QUIC connection, its signing and KEM keys and its list's key are of the chosen suite, the signature verifies, and the list (when there is one) is signed by its person and names this device with these keys. A device with no list is one that is not part of a person yet; only linking accepts it.
 
 `purpose` is what the dialler wants: `Friends`, `Room` or `Link`. `capabilities` maps feature names to versions (`friends`, `profiles`, `rooms`, `link`), so newer and older builds can tell what the other side does.
@@ -56,9 +58,10 @@ The new device makes a ten-character code from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789
 Over that session, each message on its own unidirectional stream, postcard-encoded `LinkMessage`:
 
 1. Keeper: `Token(derive(suite, "link keeper", [code secret, binding]))`, where the code secret is `derive_key("burrow link code", code)` and `binding` is the session's.
-2. New device: checks it, answers `Token(derive(suite, "link device", ...))`. A wrong token ends the session on either side.
+2. New device: checks it, answers `Token(derive(suite, "link device", ...))`. A wrong token, or none within 10 seconds, ends the session on either side. Once one keeper's token checks out, the new device lets no other keeper in; the offer also ends after ten minutes.
 3. Both show four BIP 39 words from `derive(suite, "link words", [binding])`, 11 bits each. The person compares them.
-4. Keeper, once confirmed: `Grant { lists, circle, root }`: the device lists ending with the next one, which has the new device in it, and the circle. When the keeper role moves, the keeper rolls the person over to a fresh identity, the list is that identity's first, and `root` is the fresh root, which only the new keeper ever holds. The new device checks the lists form a chain and that the last names it with its own keys, signed by the person it is talking to or by the root it was given.
+4. New device, once the person has confirmed the words on it: `Confirmed`.
+5. Keeper, once confirmed on its side too and after `Confirmed`: `Grant { lists, circle, root }`: the device lists ending with the next one, which has the new device in it, and the circle. When the keeper role moves, the keeper rolls the person over to a fresh identity, the list is that identity's first, and `root` is the fresh root, which only the new keeper ever holds. The new device checks the lists form a chain and that the last names it with its own keys, signed by the person it is talking to or by the root it was given.
 
 ## Messages between friends
 
@@ -85,7 +88,7 @@ Request, Accept and Decline come from anyone; Accept and Decline count only afte
 
 A guest dials the host with the purpose `Room`; the node lets it in only while it hosts a room. Over that session:
 
-- The guest's first unidirectional stream carries `0 ‖ Hello { name, token }`, where `token = derive(suite, "room token", [room secret, binding])` and `binding = derive(suite, "binding", [handshake, transcript])` from the session. The host closes the connection with code 1 on a wrong token, and with code 0 when the room closes; a guest does not dial again after either.
+- The guest's first unidirectional stream carries `0 ‖ Hello { name, token }`, where `token = derive(suite, "room token", [room secret, binding])` and `binding = derive(suite, "binding", [handshake, transcript])` from the session. The host closes the connection with code 1 on a wrong token, on no hello within 30 seconds, or when every slot is taken, and with code 0 when the room closes; a guest does not dial again after either.
 - The host answers, and repeats whenever the room changes, with `0 ‖ Roster { members, you, token }` on a unidirectional stream, where `token = derive(suite, "room host token", [room secret, binding])`; a guest leaves a room whose host's token is wrong. Slots are the host's 0, guests from 1; a guest who comes back gets its slot back.
 - Datagrams are `slot (u16, big-endian) ‖ data`: to the host, the slot it is for (65535 is everyone); from the host, the slot it came from. One too big for the path goes on a unidirectional stream as `1 ‖ slot ‖ data`.
 - A stream to a member is a bidirectional stream whose first frame is `Open { to }` from a guest or `Opened { from }` from the host. The host passes a guest's stream on to its target frame by frame.

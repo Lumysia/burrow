@@ -13,7 +13,7 @@ use crate::{Device, DeviceEntry, DeviceList, Identity, PersonId};
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 #[uniffi(flat_error)]
 pub enum BurrowError {
-    #[error("not a player's key: {0}")]
+    #[error("not a key: {0}")]
     Key(String),
     #[error(transparent)]
     Inner(#[from] crate::Error),
@@ -186,4 +186,10 @@ pub fn max_picture() -> u64 {
 
 pub(crate) fn endpoint(id: &str) -> Result<EndpointId, BurrowError> {
     EndpointId::from_z32(id).map_err(|_| BurrowError::Key(id.into()))
+}
+
+pub(crate) async fn stretched(topic: String, passphrase: String) -> Result<crate::RecordKey, BurrowError> {
+    tokio::task::spawn_blocking(move || crate::RecordKey::room(&topic, &passphrase))
+        .await
+        .map_err(|_| BurrowError::Inner(crate::Error::Handshake("the passphrase could not be stretched".into())))
 }

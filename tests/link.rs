@@ -91,3 +91,22 @@ async fn a_short_code_finds_the_new_device_and_the_keeper_role_can_move() {
     assert_ne!(root.recovery_phrase(), sakura.recovery_phrase());
     assert_eq!(keeper.own_list().map(|l| l.person()), Some(root.id()), "the old keeper is a plain device of the new identity");
 }
+
+#[tokio::test]
+async fn one_keeper_meets_and_nothing_is_granted_until_the_device_confirms() {
+    let (sakura, _, keeper) = person(None).await;
+    let (_, _, other) = person(None).await;
+    let laptop = Device::generate();
+    let fresh = Node::start(&laptop, None, Circle::new(), &settings(None)).await.unwrap();
+    let (offer, joining) = fresh.offer_link().await.unwrap();
+    let target = offer.link("burrow-test");
+    let (linking, meeting) = tokio::join!(keeper.link_device(&target), joining.meet());
+    let (linking, meeting) = (linking.unwrap(), meeting.unwrap());
+    assert!(timeout(Duration::from_secs(20), other.link_device(&target)).await.unwrap().is_err(), "a second keeper is not met");
+
+    let before = keeper.own_list();
+    drop(meeting);
+    let refused = timeout(Duration::from_secs(20), linking.confirm(&keeper, &sakura, "Laptop".into(), false)).await.unwrap();
+    assert!(refused.is_err(), "the words were never confirmed");
+    assert_eq!(keeper.own_list(), before, "the list did not change");
+}

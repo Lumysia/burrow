@@ -4,7 +4,7 @@ use tokio::sync::Mutex;
 
 use super::{BurrowError, BurrowNode, endpoint};
 use crate::{
-    EVERYONE, RecordKey, Room, RoomEvent,
+    EVERYONE, Room, RoomEvent,
     session::{Receiver, Sender},
     suite::random,
 };
@@ -63,8 +63,8 @@ pub fn new_room_secret() -> Vec<u8> {
 }
 
 #[uniffi::export(async_runtime = "tokio")]
-pub async fn room_secret(topic: String, passphrase: String) -> Vec<u8> {
-    tokio::task::spawn_blocking(move || RecordKey::room(&topic, &passphrase).secret().to_vec()).await.expect("derives")
+pub async fn room_secret(topic: String, passphrase: String) -> Result<Vec<u8>, BurrowError> {
+    Ok(super::stretched(topic, passphrase).await?.secret().to_vec())
 }
 
 fn secret(bytes: Vec<u8>) -> Result<[u8; 32], BurrowError> {

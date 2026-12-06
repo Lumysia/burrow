@@ -10,6 +10,7 @@ use std::{
 use futures_lite::StreamExt;
 use iroh::{EndpointAddr, EndpointId, endpoint::ConnectionError};
 use serde::{Deserialize, Serialize};
+use subtle::ConstantTimeEq;
 use tokio::{sync::mpsc, task::JoinSet};
 
 use crate::{
@@ -23,6 +24,7 @@ pub const EVERYONE: u16 = u16::MAX;
 pub const HOST: u16 = 0;
 const RETRY_FIRST: Duration = Duration::from_millis(250);
 const RETRY_MOST: Duration = Duration::from_secs(4);
+const HELLO_TIME: Duration = Duration::from_secs(30);
 pub const MAX_DATAGRAM: usize = 65535;
 const MAX_CONTROL: usize = 64 * 1024;
 const MAX_NAME: usize = 32;
@@ -347,11 +349,14 @@ impl Shared {
     }
 
     async fn guest_link(self: Arc<Self>, session: Arc<Session>) {
-        let Ok(mut hello) = session.accept_uni().await else { return };
-        let Ok(bytes) = hello.read_all(MAX_CONTROL).await else { return };
+        let read = async { session.accept_uni().await?.read_all(MAX_CONTROL).await };
+        let Ok(Ok(bytes)) = tokio::time::timeout(HELLO_TIME, read).await else {
+            session.close(DENIED, b"no hello");
+            return;
+        };
         let Some((&UNI_CONTROL, rest)) = bytes.split_first() else { return };
         let Some(Control::Hello { name, token: theirs }) = crate::strict(rest) else { return };
-        if theirs != token(&self.secret, &session) {
+        if !bool::from(theirs.ct_eq(&token(&self.secret, &session))) {
             session.close(DENIED, b"wrong room secret");
             return;
         }
@@ -360,7 +365,11 @@ impl Shared {
         let (slot, back) = {
             let mut guests = self.guests.lock().expect("guests");
             let kept = guests.iter().find(|(_, g)| g.device == device).map(|(s, _)| *s);
-            let slot = kept.unwrap_or_else(|| (1..EVERYONE).find(|s| !guests.contains_key(s)).expect("a free slot"));
+            let Some(slot) = kept.or_else(|| (1..EVERYONE).find(|s| !guests.contains_key(s))) else {
+                drop(guests);
+                session.close(DENIED, b"the room is full");
+                return;
+            };
             if let Some(old) = guests.get(&slot).and_then(|g| g.session.clone()) {
                 old.close(CLOSED, b"replaced");
             }
@@ -404,7 +413,7 @@ impl Shared {
                             if let Some(Control::Roster { members, you, token }) = crate::strict(rest)
                                 && !shared.hosting
                             {
-                                if token != host_token(&shared.secret, &session) {
+                                if !bool::from(token.ct_eq(&host_token(&shared.secret, &session))) {
                                     session.close(DENIED, b"the host does not know the room's secret");
                                     return;
                                 }
