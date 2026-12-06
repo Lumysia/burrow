@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Item, PersonId,
+    PersonId,
     records::PERIOD,
     suite::{SUITE_1, derive},
 };
@@ -14,6 +14,8 @@ pub(crate) type DropNotice = ([u8; 32], [u8; 16]);
 pub const LOOK_BACK: u64 = 14;
 pub const MAX_LIFE: u64 = LOOK_BACK * PERIOD;
 const MAX_HELD: usize = 4096;
+pub const ITEMS_PER_FRIEND: usize = 64;
+pub const ITEM_BYTES_PER_FRIEND: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct SeedPolicy {
@@ -31,10 +33,17 @@ impl Default for SeedPolicy {
 struct Held {
     from: PersonId,
     tag: [u8; 32],
-    item: Item,
-    blobs: Vec<[u8; 32]>,
-    size: u64,
+    entry: Entry,
     expires: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Entry {
+    pub(crate) id: [u8; 16],
+    pub(crate) item: [u8; 32],
+    pub(crate) item_size: u64,
+    pub(crate) blobs: Vec<[u8; 32]>,
+    pub(crate) blob_size: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,30 +76,43 @@ impl Seeds {
         self.policy = Some(SeedPolicy { life: policy.life.min(MAX_LIFE), ..policy });
     }
 
-    pub(crate) fn hold(&mut self, from: PersonId, tag: [u8; 32], item: Item, blobs: Vec<[u8; 32]>, size: u64, now: u64) -> Option<u64> {
+    pub(crate) fn hold(&mut self, from: PersonId, tag: [u8; 32], entry: Entry, now: u64) -> Option<u64> {
         let policy = self.policy();
-        if policy.per_friend == 0 || policy.life == 0 || size > policy.per_friend || self.held.iter().any(|h| h.item.id == item.id) {
+        let fits = entry.blob_size <= policy.per_friend && entry.item_size <= ITEM_BYTES_PER_FRIEND;
+        if policy.per_friend == 0 || policy.life == 0 || !fits || self.held.iter().any(|h| h.entry.id == entry.id) {
             return None;
         }
-        let expires = now.saturating_add(policy.life);
-        self.held.push(Held { from, tag, item, blobs, size, expires });
-        let mut used: u64 = self.held.iter().filter(|h| h.from == from).map(|h| h.size).sum();
-        while used > policy.per_friend {
+        let (expires, id) = (now.saturating_add(policy.life), entry.id);
+        self.held.push(Held { from, tag, entry, expires });
+        loop {
+            let theirs = self.held.iter().filter(|h| h.from == from);
+            let (count, items, blobs) = theirs.fold((0usize, 0u64, 0u64), |(c, i, b), h| {
+                (c + 1, i.saturating_add(h.entry.item_size), b.saturating_add(h.entry.blob_size))
+            });
+            if count <= ITEMS_PER_FRIEND && items <= ITEM_BYTES_PER_FRIEND && blobs <= policy.per_friend {
+                break;
+            }
             let Some(oldest) = self.held.iter().position(|h| h.from == from) else { break };
-            used -= self.held.remove(oldest).size;
+            self.held.remove(oldest);
         }
-        if self.held.len() > MAX_HELD {
-            self.held.remove(0);
+        while self.held.len() > MAX_HELD {
+            let mut counts: BTreeMap<PersonId, usize> = BTreeMap::new();
+            for held in &self.held {
+                *counts.entry(held.from).or_default() += 1;
+            }
+            let Some((most, _)) = counts.into_iter().max_by_key(|(_, count)| *count) else { break };
+            let Some(oldest) = self.held.iter().position(|h| h.from == most) else { break };
+            self.held.remove(oldest);
         }
-        Some(expires)
+        self.held.iter().any(|h| h.entry.id == id).then_some(expires)
     }
 
-    pub(crate) fn matching(&self, tags: &[[u8; 32]], now: u64) -> Vec<Item> {
-        self.held.iter().filter(|h| h.expires > now && tags.contains(&h.tag)).map(|h| h.item.clone()).collect()
+    pub(crate) fn matching(&self, tags: &[[u8; 32]], now: u64) -> Vec<[u8; 32]> {
+        self.held.iter().filter(|h| h.expires > now && tags.contains(&h.tag)).map(|h| h.entry.item).collect()
     }
 
     pub(crate) fn dropped(&mut self, from: &PersonId, tag: &[u8; 32], ids: &[[u8; 16]]) {
-        self.held.retain(|h| !(h.from == *from && h.tag == *tag && ids.contains(&h.item.id)));
+        self.held.retain(|h| !(h.from == *from && h.tag == *tag && ids.contains(&h.entry.id)));
     }
 
     pub(crate) fn expire(&mut self, now: u64) {
@@ -109,7 +131,7 @@ impl Seeds {
     }
 
     pub(crate) fn blobs_held(&self) -> BTreeSet<[u8; 32]> {
-        self.held.iter().flat_map(|h| h.blobs.iter().copied()).collect()
+        self.held.iter().flat_map(|h| h.entry.blobs.iter().copied().chain(std::iter::once(h.entry.item))).collect()
     }
 
     pub(crate) fn days_to_ask(&self, holder: &PersonId, today: u64) -> std::ops::RangeInclusive<u64> {
@@ -146,12 +168,12 @@ impl Seeds {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Device, Draft, Identity};
+    use crate::Identity;
 
-    fn item(size: usize) -> Item {
-        let (person, device) = (Identity::generate(), Device::generate());
-        let draft = Draft { from: person.id(), to: person.id(), sent: 0, kind: 1, content: &vec![0; size] };
-        Item::seal(&device, draft, &[device.public()]).unwrap()
+    fn entry(n: u32, item_size: u64, blob_size: u64) -> Entry {
+        let mut id = [0u8; 16];
+        id[..4].copy_from_slice(&n.to_be_bytes());
+        Entry { id, item: blake3::hash(&id).into(), item_size, blobs: if blob_size > 0 { vec![[n as u8; 32]] } else { vec![] }, blob_size }
     }
 
     #[test]
@@ -159,21 +181,34 @@ mod tests {
         let (a, b) = (Identity::generate().id(), Identity::generate().id());
         let mut seeds = Seeds::default();
         seeds.set_policy(SeedPolicy { per_friend: 2500, life: 100 });
-        let (one, two, three) = (item(10), item(10), item(10));
-        assert!(seeds.hold(a, [1; 32], one.clone(), vec![], 1000, 0).is_some());
-        assert!(seeds.hold(a, [1; 32], two.clone(), vec![], 1000, 1).is_some());
-        assert!(seeds.hold(a, [2; 32], three.clone(), vec![[9; 32]], 1000, 2).is_some());
-        assert_eq!(seeds.matching(&[[1; 32]], 3), vec![two.clone()], "the oldest from that friend went over the cap");
-        assert!(seeds.hold(b, [1; 32], item(10), vec![], 3000, 3).is_none(), "one larger than the whole cap is not held");
-        assert!(seeds.hold(a, [1; 32], two.clone(), vec![], 1000, 3).is_none(), "nor twice");
-        assert_eq!(seeds.blobs_held(), BTreeSet::from([[9; 32]]));
+        assert!(seeds.hold(a, [1; 32], entry(1, 10, 1000), 0).is_some());
+        assert!(seeds.hold(a, [1; 32], entry(2, 10, 1000), 1).is_some());
+        assert!(seeds.hold(a, [2; 32], entry(3, 10, 1000), 2).is_some());
+        assert_eq!(seeds.matching(&[[1; 32]], 3), vec![entry(2, 0, 0).item], "the oldest from that friend went over the cap");
+        assert!(seeds.hold(b, [1; 32], entry(4, 10, 3000), 3).is_none(), "one larger than the whole cap is not held");
+        assert!(seeds.hold(b, [1; 32], entry(5, ITEM_BYTES_PER_FRIEND + 1, 0), 3).is_none());
+        assert!(seeds.hold(a, [1; 32], entry(2, 10, 1000), 3).is_none(), "nor twice");
+        assert!(seeds.blobs_held().contains(&[3; 32]) && seeds.blobs_held().contains(&entry(3, 0, 0).item));
 
-        seeds.dropped(&b, &[2; 32], &[three.id]);
+        seeds.dropped(&b, &[2; 32], &[entry(3, 0, 0).id]);
         assert_eq!(seeds.matching(&[[2; 32]], 3).len(), 1, "only the one who handed it can drop it");
-        seeds.dropped(&a, &[2; 32], &[three.id]);
+        seeds.dropped(&a, &[2; 32], &[entry(3, 0, 0).id]);
         assert!(seeds.matching(&[[2; 32]], 3).is_empty());
         seeds.expire(200);
         assert!(seeds.matching(&[[1; 32]], 200).is_empty(), "expired");
+    }
+
+    #[test]
+    fn one_friend_flooding_holds_keeps_to_its_own_share() {
+        let (flooder, other) = (Identity::generate().id(), Identity::generate().id());
+        let mut seeds = Seeds::default();
+        assert!(seeds.hold(other, [9; 32], entry(0, 1000, 0), 0).is_some());
+        for n in 1..=5000 {
+            seeds.hold(flooder, [7; 32], entry(n, 1000, 0), n as u64);
+        }
+        assert_eq!(seeds.matching(&[[9; 32]], 1), vec![entry(0, 0, 0).item], "the other friend's hold survives");
+        assert_eq!(seeds.matching(&[[7; 32]], 1).len(), ITEMS_PER_FRIEND);
+        assert!(postcard::to_stdvec(&seeds).unwrap().len() < 16 * 1024, "the circle stays small");
     }
 
     #[test]
