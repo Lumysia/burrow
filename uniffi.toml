@@ -1,0 +1,4 @@
+[bindings.swift]
+ffi_module_name = "BurrowFFI"
+ffi_module_filename = "BurrowFFI"
+module_name = "BurrowKit"
