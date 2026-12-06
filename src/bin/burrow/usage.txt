@@ -1,0 +1,47 @@
+burrow: a Burrow device on the command line. One folder is one device.
+
+Start a device
+  burrow init <folder> [--label <name>] [--no-root]   a new person; this device is the keeper
+  burrow recover <folder> [--label <name>]            the person from their recovery phrase
+  burrow link <folder>                                become a device of an existing person
+  burrow run <folder> [--auto-confirm] [--storage <bytes>] [--relay <url>|none]... [--no-dht]
+                                                      stay online; every command below talks to it
+
+The person's devices (keeper only for changes)
+  burrow devices <folder>
+  burrow device <folder> link <code|link> [--label <name>] [--keeper]
+  burrow device <folder> remove <device>
+  burrow device <folder> rename <device> <label>
+
+Friends
+  burrow invite <folder>
+  burrow request <folder> <invite> --name <name they see>
+  burrow requests <folder>
+  burrow accept <folder> <person> --name <name they see>
+  burrow decline <folder> <person>
+  burrow remove <folder> <person>
+  burrow friends <folder>
+
+Messages
+  burrow send <folder> <person> <text...> [--reply <id>] [--attach <file>]...
+  burrow inbox <folder> [--follow]
+  burrow confirm <folder> <id>...
+  burrow fetch <folder> <person> <attachment> <file>
+  burrow post <folder> <person> <text...>
+  burrow letters <folder>
+
+Rooms
+  burrow room <folder> host --secret <words> [--name <name>]
+  burrow room <folder> join <host device> --secret <words> [--name <name>]
+  burrow room <folder> say <text...> [--to <slot>]
+  burrow room <folder> members
+  burrow room <folder> events [--follow]
+  burrow room <folder> leave
+
+Other
+  burrow status <folder>
+  burrow push <folder> set <ntfy:url|webhook:url|unifiedpush:url>...
+  burrow storage <folder> [--cap <bytes>]
+  burrow stop <folder>
+
+Answers are one JSON object per line. docs/cli.md has the details and a walkthrough.

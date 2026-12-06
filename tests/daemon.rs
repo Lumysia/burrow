@@ -83,7 +83,7 @@ async fn an_always_on_device_delivers_what_the_phone_could_not() {
     assert!(linking.0.wait().unwrap().success());
     assert_eq!(listed.devices().len(), 2);
 
-    let (running, out) = spawn(&["run", dir, "--relay", "none", "--no-dht"]);
+    let (running, out) = spawn(&["run", dir, "--auto-confirm", "--relay", "none", "--no-dht"]);
     let address = line(&out, "Address ");
     let bytes = data_encoding::BASE32_NOPAD.decode(address.to_uppercase().as_bytes()).unwrap();
     let daemon: EndpointAddr = postcard::from_bytes(&bytes).unwrap();
@@ -91,7 +91,7 @@ async fn an_always_on_device_delivers_what_the_phone_could_not() {
     on_phone.catch_up().await;
     let knows_haru = || {
         let out = Command::new(env!("CARGO_BIN_EXE_burrow")).args(["status", dir]).output().unwrap();
-        String::from_utf8_lossy(&out.stdout).contains("1 friends")
+        String::from_utf8_lossy(&out.stdout).contains("\"friends\":1")
     };
     timeout(Duration::from_secs(10), async {
         while !knows_haru() {

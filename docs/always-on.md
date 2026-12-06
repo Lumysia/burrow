@@ -1,5 +1,7 @@
 # An always-on device
 
+This is the `burrow` command used as an always-on device; [cli.md](cli.md) describes every command.
+
 `burrow` is a small program that makes a computer that is always on (a home server, a NAS, a VPS) one more device of a person. It has no root key and never becomes the keeper. While it runs it:
 
 - gets a copy of every direct message its person sends, and delivers it to friends whose devices the phone could not reach;
@@ -20,7 +22,7 @@ It prints a short code (and a link). On the person's keeper, add a device and ty
 ## Running
 
 ```sh
-burrow run /var/lib/burrow [--storage <bytes>] [--relay <url>]... [--no-dht]
+burrow run /var/lib/burrow --auto-confirm [--storage <bytes>] [--relay <url>]... [--no-dht]
 ```
 
 The folder holds the device's own secret keys (`device`, unencrypted on disk), `state` (the person's device list and the lists before it, and the circle, as one snapshot written in one step), and the attachments (`blobs/`). `burrow` creates it, or narrows it, to be readable by its owner only, and writes its files that way. Back it up as a whole, or not at all: a copy of `device` is a copy of the device. If the device is lost or the machine is no longer trusted, remove the device on the keeper.
@@ -38,7 +40,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/burrow run /var/lib/burrow
+ExecStart=/usr/local/bin/burrow run /var/lib/burrow --auto-confirm
 DynamicUser=yes
 StateDirectory=burrow
 Restart=on-failure
@@ -84,7 +86,7 @@ CMD ["run", "/data"]
 ```sh
 docker build -t burrow .
 docker run -it --rm -v burrow:/data burrow link /data
-docker run -d --restart unless-stopped --network host -v burrow:/data burrow run /data --storage 20000000000
+docker run -d --restart unless-stopped --network host -v burrow:/data burrow run /data --auto-confirm --storage 20000000000
 ```
 
 Host networking lets it take direct connections; without it, it still works through relays.

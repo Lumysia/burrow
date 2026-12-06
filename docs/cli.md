@@ -1,0 +1,229 @@
+# The `burrow` command
+
+`burrow` is a Burrow device on the command line, for desktops and servers and for trying Burrow by hand. One folder is one device of one person. A long-running `burrow run <folder>` keeps the device online; every other command is a short request to it, made through a socket in the folder (`socket`, readable by the folder's owner only). Answers are one JSON object per line on standard output; errors go to standard error with exit code 1.
+
+By default a device uses what the apps use: the public Mainline DHT to find people and n0's public relays when a direct connection is not possible. `--relay <url>` (repeatable) uses other relays, `--relay none` direct connections only, and `--no-dht` keeps off the DHT (friends then need the address `run` prints).
+
+Build it with `cargo build --release --bin burrow`; the binary is `target/release/burrow`.
+
+## What is in a folder
+
+| File | What |
+| --- | --- |
+| `device` | This device's secret keys. Never copy it to another machine |
+| `root` | The person's root, only on the keeper device. Whoever has it can speak for the person |
+| `state` | The person's device lists, friends and keys, written in one step after every change |
+| `blobs/` | Attachments |
+| `socket` | Where `run` listens while it runs |
+
+The folder is created with mode 0700. If `state` does not read, `run` refuses to start rather than overwrite it.
+
+## Starting a device
+
+```
+burrow init <folder> [--label <name>] [--no-root]
+```
+
+Makes a new person with this device as its only device and prints the person id and the 24-word recovery phrase. Without `--no-root` the folder keeps the root, so this device is the keeper (it can add, rename and remove devices); a line says so, because anyone who copies the folder can then speak for the person. With `--no-root` the root exists only in the printed phrase: write it down, because this device cannot change the device list and nothing else can recover the person.
+
+```
+burrow recover <folder> [--label <name>]
+```
+
+Asks for the recovery phrase on standard input and makes this folder the person's keeper with a fresh device list that names only this device. Friends take that list when they next meet a device of the person.
+
+```
+burrow link <folder>
+```
+
+Makes this folder a device of a person who already exists. It prints a short code and a link; type the code or give the link to the person's keeper (`burrow device <keeper folder> link <code or link>`). Both sides then print four words; type `yes` here if they match. The device then takes the person's friends and keys from their other devices and only finishes once it has all of them. If the keeper hands over the keeper role (`--keeper` on its side), this folder gets the root and says so.
+
+```
+burrow run <folder> [--auto-confirm] [--storage <bytes>] [--relay <url>|none]... [--no-dht]
+```
+
+Keeps the device online until Ctrl-C, SIGTERM or `burrow stop <folder>`. It prints `Running as <person> (<device>)` and `Address <address>`. It keeps catching up with friends and the person's other devices, delivers what they could not, and holds items for friends. `--storage` caps the attachments kept (2 GiB by default, 0 for no limit). `--auto-confirm` confirms every direct message as soon as it is saved and fetches its attachments; use it on a server that only relays. Without it, direct messages stay pending until `burrow confirm`, and their senders keep them until then (see Messages).
+
+Only one `run` per folder: a second one refuses to start.
+
+## The person's devices
+
+```
+burrow devices <folder>
+```
+
+`{"version":N,"devices":[{"device":"<id>","label":"...","this":true|false}]}`.
+
+The rest need the keeper (the folder with `root`):
+
+```
+burrow device <folder> link <code or link> [--label <name>] [--keeper]
+```
+
+Finds a device waiting in `burrow link` and hands it the next device list once the person has typed `yes` on the new device after comparing the four words (they are in this command's answer and on the new device's screen; running this command is the keeper's side of the confirmation). Answers `{"words":[...],"version":N,"keeper_moved":false}` once the new device has the list. With `--keeper` the root goes to the new device too; the answer comes only once the new device has all of the person's friends and keys and says it is ready, and then this folder's `root` is deleted. If the new device never says so, the command fails and this folder keeps its root.
+
+```
+burrow device <folder> remove <device>
+burrow device <folder> rename <device> <label>
+```
+
+Signs the next list without that device, or with the new label. Removing a device gives every friend new keys at once.
+
+## Friends
+
+```
+burrow invite <folder>
+```
+
+`{"invite":"burrow://friend/..."}`: a link that works for seven days. Whoever has it can find this person's devices and ask to be friends.
+
+```
+burrow request <folder> <invite> --name <name they see>
+```
+
+Asks the person the invite names. `{"asked":"<person>"}`. Fails if the invite is wrong or expired, or if this device has not finished joining its person yet.
+
+```
+burrow requests <folder>
+burrow accept <folder> <person> --name <name they see>
+burrow decline <folder> <person>
+burrow remove <folder> <person>
+```
+
+`requests` lists requests from people who are not friends yet, newest last, from what this `run` has received. `remove` ends a friendship and tells them.
+
+```
+burrow friends <folder>
+```
+
+`{"friends":[{"person":"...","name":"...","devices":[...],"keys_ready":true|false}]}`. `keys_ready` is false until both sides' keys for the friendship have arrived; letters wait until then.
+
+## Messages
+
+```
+burrow send <folder> <person> <text...> [--reply <message id>] [--attach <file>]...
+```
+
+A direct message to a friend's devices (and this person's other devices), up to 16 KiB of text and 16 attachments of any size. `{"id":"<message id>"}`. If the friend is away it waits, and is handed to mutual friends to hold.
+
+```
+burrow inbox <folder> [--follow]
+```
+
+Everything this `run` has received, one event per line (the last thousand), then exits; with `--follow` it then keeps printing new events until interrupted. Events:
+
+| `event` | Fields |
+| --- | --- |
+| `request` | `from`, `device`, `name` |
+| `accepted`, `declined`, `removed` | `from` (and `name` for accepted) |
+| `direct` | `id`, `with` (the friend), `mine` (sent from another device of this person), `sent`, `text`, `reply_to`, `attachments` (`id`, `name`, `mime`, `size`) |
+| `letter` | `from`, `sent`, `text` |
+| `presence`, `profile`, `moved`, `picture` | `from` and what changed |
+
+```
+burrow confirm <folder> <message id>...
+```
+
+Says these direct messages are kept. Only then does the sender count them as delivered. A direct message that is not confirmed is handed over again whenever the devices meet, so after a restart it shows up in `inbox` again; that is how an app makes sure nothing is lost between arrival and storage.
+
+```
+burrow fetch <folder> <person> <attachment id> <file>
+```
+
+Fetches an attachment from the message's sender (or whoever holds it) and writes it to the file. `<person>` is the message's `with`.
+
+```
+burrow post <folder> <person> <text...>
+burrow letters <folder>
+```
+
+A letter is up to 240 bytes, left on the DHT when the friend is away and kept there until they have read it. `post` succeeds once the letter is kept; running it again sends a second letter. `letters` reads the letters friends left on the DHT for this person.
+
+## Rooms
+
+```
+burrow room <folder> host --secret <words> [--name <name>]
+burrow room <folder> join <host device> --secret <words> [--name <name>]
+```
+
+A room is a live group around one host: anyone with the same secret who can reach the host's device joins. `host` answers `{"hosting":"<device>"}`; give that device id and the secret to the others. `join` answers `{"joined":...,"slot":N}`; the host is slot 0.
+
+```
+burrow room <folder> say <text...> [--to <slot>]
+burrow room <folder> members
+burrow room <folder> events [--follow]
+burrow room <folder> leave
+```
+
+`say` sends to everyone, or one slot. `events` prints what was said (`{"event":"said","from":slot,"text":...}`) and who came, left or reconnected. One room at a time per device.
+
+## Other
+
+```
+burrow status <folder>
+```
+
+While `run` runs: `{"person","device","keeper","address","friends","storage_used"}`. Otherwise it reads the folder and prints the person, devices and friends as plain text.
+
+```
+burrow push <folder> set <target>...
+```
+
+Where to wake this device when a message waits for it: `ntfy:<url>`, `webhook:<url>` or `unifiedpush:<url>`. No targets clears them.
+
+```
+burrow storage <folder> [--cap <bytes>]
+burrow stop <folder>
+```
+
+## Walkthrough: two people from nothing
+
+Each person needs a folder and a terminal running it.
+
+```
+burrow init ./alice --label "Alice laptop"      # prints Alice's id and recovery phrase
+burrow init ./bob --label "Bob phone"
+burrow run ./alice &                            # in its own terminal
+burrow run ./bob &
+```
+
+Alice invites Bob; Bob asks; Alice accepts:
+
+```
+burrow invite ./alice                           # {"invite":"burrow://friend/..."}
+burrow request ./bob 'burrow://friend/...' --name Bob
+burrow requests ./alice                         # Bob's request, with his person id
+burrow accept ./alice <bob's person> --name Alice
+burrow friends ./bob                            # Alice, with "keys_ready":true
+```
+
+A direct message with a file, read and confirmed:
+
+```
+burrow send ./bob <alice's person> 'here is the photo' --attach photo.jpg
+burrow inbox ./alice                            # a "direct" event with id and attachments
+burrow fetch ./alice <bob's person> <attachment id> got.jpg
+burrow confirm ./alice <message id>
+```
+
+A letter, and a room:
+
+```
+burrow post ./alice <bob's person> 'see you at eight'
+burrow room ./alice host --secret 'tea time' --name Alice    # {"hosting":"<alice's device>"}
+burrow room ./bob join <alice's device> --secret 'tea time' --name Bob
+burrow room ./bob say hello
+burrow room ./alice events
+```
+
+A second device for Alice, then the keeper role moved to it:
+
+```
+burrow link ./alice-desktop                     # prints a code and a link; leave it waiting
+burrow device ./alice link <code or link> --label "Alice desktop"
+                                                # both print four words; type yes in the link terminal
+burrow device ./alice link <code of a third device> --label "Alice new phone" --keeper
+                                                # afterwards ./alice has no root; the new device is the keeper
+```
+
+The first `request` can fail for a few seconds after `run` starts, while the address record reaches the DHT; try again.
