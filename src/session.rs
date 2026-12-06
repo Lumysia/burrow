@@ -21,7 +21,7 @@ const PROTOCOL: u16 = 1;
 const MAX_HANDSHAKE: usize = 256 * 1024;
 pub const MAX_FRAME: usize = 1024 * 1024;
 const HANDSHAKE_TIME: Duration = Duration::from_secs(15);
-const DELIVERY_TIME: Duration = Duration::from_secs(30);
+const DELIVERY_TIME: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Purpose {
@@ -281,8 +281,8 @@ impl Session {
         Ok(Self { connection, peer, keys: keys(&handshake, &transcript, true), datagrams: AtomicU64::new(0), seen: Default::default() })
     }
 
-    pub async fn accept(connection: Connection, local: &Local, admit: impl FnOnce(&Peer) -> bool) -> Result<Self, Error> {
-        tokio::time::timeout(HANDSHAKE_TIME, Self::accept_inner(connection, local, admit)).await.map_err(|_| fail("timed out"))?
+    pub async fn accept(connection: Connection, local: &Local, time: Duration, admit: impl FnOnce(&Peer) -> bool) -> Result<Self, Error> {
+        tokio::time::timeout(time, Self::accept_inner(connection, local, admit)).await.map_err(|_| fail("timed out"))?
     }
 
     async fn accept_inner(connection: Connection, local: &Local, admit: impl FnOnce(&Peer) -> bool) -> Result<Self, Error> {
@@ -520,7 +520,7 @@ mod tests {
             let (b, listener) = (b.clone(), listener.clone());
             tokio::spawn(async move {
                 let connection = b.accept().await.unwrap().await.unwrap();
-                Session::accept(connection, &listener, |_| admit).await
+                Session::accept(connection, &listener, HANDSHAKE_TIME, |_| admit).await
             })
         };
         let connection = a.connect(b.addr(), ALPN).await.unwrap();

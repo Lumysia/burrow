@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::{BurrowDevice, BurrowDeviceList, BurrowError, BurrowIdentity};
-use crate::{Circle, Invite, Message, Node, PersonId, RecordKey, Relays, Settings, session::Peer};
+use crate::{Circle, Invite, Message, Node, PersonId, Relays, Settings, session::Peer};
 
 #[derive(uniffi::Object)]
 pub struct BurrowNode {
@@ -122,12 +122,12 @@ impl BurrowNode {
     }
 
     pub async fn publish_room(&self, topic: String, passphrase: String) -> Result<(), BurrowError> {
-        let key = tokio::task::spawn_blocking(move || RecordKey::room(&topic, &passphrase)).await.expect("derives");
+        let key = super::stretched(topic, passphrase).await?;
         Ok(self.node.publish_room(&key).await?)
     }
 
     pub async fn find_room(&self, topic: String, passphrase: String) -> Option<String> {
-        let key = tokio::task::spawn_blocking(move || RecordKey::room(&topic, &passphrase)).await.expect("derives");
+        let key = super::stretched(topic, passphrase).await.ok()?;
         self.node.find_room(&key).await.map(|id| id.to_z32())
     }
 

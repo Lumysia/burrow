@@ -8,7 +8,7 @@ use futures_lite::StreamExt;
 use iroh::address_lookup::MemoryLookup;
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl,
-    endpoint::{ConnectOptions, IdleTimeout, QuicTransportConfig, presets},
+    endpoint::{ConnectOptions, IdleTimeout, IncomingAddr, QuicTransportConfig, presets},
 };
 use n0_watcher::Watcher;
 use tokio::sync::{Mutex, mpsc};
@@ -43,8 +43,12 @@ impl Default for Settings {
 }
 
 const HANDSHAKES: usize = 32;
+const KNOWN_HANDSHAKES: usize = 16;
+const STRANGER_TIME: Duration = Duration::from_secs(5);
+const KNOWN_TIME: Duration = Duration::from_secs(15);
 const RATE_PER_SOURCE: u32 = 30;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
+const CONNECT_TIME: Duration = Duration::from_secs(10);
 
 const REPUBLISH: Duration = Duration::from_secs(45 * 60);
 const HISTORY: usize = 64;
@@ -62,7 +66,8 @@ pub struct Node {
 struct Shared {
     local: RwLock<Local>,
     handshakes: tokio::sync::Semaphore,
-    recent: std::sync::Mutex<HashMap<EndpointId, (std::time::Instant, u32)>>,
+    known_handshakes: tokio::sync::Semaphore,
+    recent: std::sync::Mutex<HashMap<Source, (std::time::Instant, u32)>>,
     circle: RwLock<Circle>,
     history: RwLock<Vec<DeviceList>>,
     changes: tokio::sync::watch::Sender<u64>,
@@ -83,8 +88,32 @@ struct Asking {
 const MAX_STRANGERS: usize = 256;
 const MAX_ASKING: usize = 64;
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Source {
+    Ip(std::net::IpAddr),
+    Endpoint(EndpointId),
+}
+
+impl Source {
+    fn of(addr: &IncomingAddr) -> Option<Self> {
+        match addr {
+            IncomingAddr::Ip(addr) => Some(Self::Ip(match addr.ip().to_canonical() {
+                std::net::IpAddr::V6(ip) => std::net::IpAddr::V6((u128::from(ip) & !0u128 << 64).into()),
+                ip => ip,
+            })),
+            IncomingAddr::Relay { endpoint_id, .. } => Some(Self::Endpoint(*endpoint_id)),
+            _ => None,
+        }
+    }
+}
+
 impl Shared {
-    fn allowed(&self, from: EndpointId) -> bool {
+    fn known(&self, endpoint: &EndpointId) -> bool {
+        let own = self.local.read().expect("local").list.as_ref().is_some_and(|list| list.find(endpoint).is_some());
+        own || self.circle.read().expect("circle").friends().any(|(_, friend)| friend.list.find(endpoint).is_some())
+    }
+
+    fn allowed(&self, from: Source) -> bool {
         let mut recent = self.recent.lock().expect("recent");
         let now = std::time::Instant::now();
         recent.retain(|_, (since, _)| now.duration_since(*since) < RATE_WINDOW);
@@ -221,6 +250,7 @@ impl Node {
         let shared = Arc::new(Shared {
             local: RwLock::new(Local { device: device.clone(), list: list.clone() }),
             handshakes: tokio::sync::Semaphore::new(HANDSHAKES),
+            known_handshakes: tokio::sync::Semaphore::new(KNOWN_HANDSHAKES),
             recent: std::sync::Mutex::default(),
             history: RwLock::new(list.iter().cloned().collect()),
             changes: tokio::sync::watch::Sender::new(0),
@@ -449,7 +479,9 @@ impl Node {
     }
 
     pub(crate) async fn dial(&self, to: EndpointAddr, purpose: Purpose) -> Result<Session, Error> {
-        let connection = self.endpoint.connect(to, ALPN).await?;
+        let connection = tokio::time::timeout(CONNECT_TIME, self.endpoint.connect(to, ALPN))
+            .await
+            .map_err(|_| Error::Handshake("no answer".into()))??;
         Session::dial(connection, &self.shared.local(), purpose).await
     }
 
@@ -510,25 +542,40 @@ impl Node {
                 self.locate(finding, &endpoint).await;
                 session = self.link(endpoint.into(), Some(list.person())).await;
             }
-            let sent = match (session, wire) {
+            let connected = session.is_ok();
+            let mut sent = match (session, wire) {
                 (Ok(_), Wire::Nothing) => Ok(()),
                 (Ok(session), wire) => write(&session, wire).await,
                 (Err(error), _) => Err(error),
             };
+            if connected && sent.is_err() {
+                self.forget(&endpoint).await;
+                sent = match self.link(endpoint.into(), Some(list.person())).await {
+                    Ok(session) if matches!(wire, Wire::Nothing) => {
+                        drop(session);
+                        Ok(())
+                    }
+                    Ok(session) => write(&session, wire).await,
+                    Err(error) => Err(error),
+                };
+            }
             match sent {
                 Ok(()) => delivered = true,
-                Err(error) => {
-                    self.links.lock().await.remove(&entry.device.endpoint);
-                    last = error;
-                }
+                Err(error) => last = error,
             }
         }
         if delivered { Ok(()) } else { Err(last) }
     }
 
+    async fn forget(&self, endpoint: &EndpointId) {
+        if let Some(session) = self.links.lock().await.remove(endpoint) {
+            session.close(0, b"gone quiet");
+        }
+        self.shared.sessions.lock().expect("sessions").remove(endpoint);
+    }
+
     async fn link(&self, to: EndpointAddr, person: Option<PersonId>) -> Result<Arc<Session>, Error> {
-        let mut links = self.links.lock().await;
-        if let Some(session) = links.get(&to.id).filter(|s| s.connection().close_reason().is_none())
+        if let Some(session) = self.links.lock().await.get(&to.id).filter(|s| s.connection().close_reason().is_none())
             && person.is_none_or(|p| session.peer().person() == Some(p))
         {
             return Ok(session.clone());
@@ -539,8 +586,7 @@ impl Node {
         {
             return Ok(session);
         }
-        let connection = self.endpoint.connect(to.clone(), ALPN).await?;
-        let session = Session::dial(connection, &self.shared.local(), Purpose::Friends).await?;
+        let session = self.dial(to.clone(), Purpose::Friends).await?;
         if person.is_some_and(|p| session.peer().person() != Some(p)) {
             session.close(0, b"not who was asked for");
             return Err(Error::Handshake("the device belongs to someone else".into()));
@@ -550,7 +596,9 @@ impl Node {
             return Err(Error::Handshake("not a current device of a person".into()));
         }
         let session = Arc::new(session);
-        links.insert(to.id, session.clone());
+        if let Some(old) = self.links.lock().await.insert(to.id, session.clone()) {
+            old.close(0, b"replaced");
+        }
         tokio::spawn(serve(session.clone(), self.sender.clone(), self.shared.clone()));
         Ok(session)
     }
@@ -600,17 +648,24 @@ async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Message)>, share
         let sender = sender.clone();
         let shared = shared.clone();
         tokio::spawn(async move {
+            if Source::of(&incoming.remote_addr()).is_some_and(|source| !shared.allowed(source)) {
+                incoming.refuse();
+                return;
+            }
             let Ok(accepting) = incoming.accept() else {
                 return;
             };
-            let Ok(connection) = accepting.await else {
+            let Ok(Ok(connection)) = tokio::time::timeout(STRANGER_TIME, accepting).await else {
                 return;
             };
-            if !shared.allowed(connection.remote_id()) {
+            let remote = connection.remote_id();
+            if !shared.allowed(Source::Endpoint(remote)) {
                 connection.close(2u32.into(), b"slow down");
                 return;
             }
-            let Ok(permit) = shared.handshakes.try_acquire() else {
+            let known = shared.known(&remote);
+            let (pool, time) = if known { (&shared.known_handshakes, KNOWN_TIME) } else { (&shared.handshakes, STRANGER_TIME) };
+            let Ok(permit) = pool.try_acquire() else {
                 connection.close(2u32.into(), b"busy");
                 return;
             };
@@ -619,12 +674,12 @@ async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Message)>, share
             let admit = |peer: &Peer| {
                 let wanted = match peer.purpose {
                     Purpose::Friends => true,
-                    Purpose::Room => room.is_some(),
-                    Purpose::Link => linking.is_some(),
+                    Purpose::Room => room.as_ref().is_some_and(|r| !r.is_closed()),
+                    Purpose::Link => linking.as_ref().is_some_and(|l| !l.is_closed()),
                 };
                 wanted && shared.current(peer)
             };
-            let session = Session::accept(connection, &shared.local(), admit).await;
+            let session = Session::accept(connection, &shared.local(), time, admit).await;
             drop(permit);
             let Ok(session) = session else {
                 return;

@@ -1,7 +1,8 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use iroh::{EndpointAddr, EndpointId};
 use serde::{Deserialize, Serialize};
+use subtle::ConstantTimeEq;
 use tokio::sync::{Mutex, mpsc};
 
 use crate::{
@@ -15,12 +16,16 @@ const CODE: usize = 10;
 const WORDS: usize = 4;
 const MAX_GRANT: usize = 512 * 1024;
 const TOPIC: &str = "burrow device link";
-const ANSWER_TIME: std::time::Duration = std::time::Duration::from_secs(30);
+const ANSWER_TIME: Duration = Duration::from_secs(30);
+const TOKEN_TIME: Duration = Duration::from_secs(10);
+const CONFIRM_TIME: Duration = Duration::from_secs(300);
+const OFFER_TIME: Duration = Duration::from_secs(600);
 
 #[derive(Serialize, Deserialize)]
 enum LinkMessage {
     Token([u8; 32]),
     Grant { lists: Vec<DeviceList>, circle: Vec<u8>, root: Option<[u8; 32]> },
+    Confirmed,
 }
 
 fn normalize(code: &str) -> String {
@@ -47,9 +52,23 @@ async fn say(session: &Session, message: &LinkMessage) -> Result<(), Error> {
     stream.finish().await
 }
 
-async fn hear(session: &Session) -> Result<LinkMessage, Error> {
-    let bytes = session.accept_uni().await?.read_all(MAX_GRANT).await?;
-    crate::strict(&bytes).ok_or_else(|| Error::Handshake("not a link message".into()))
+async fn hear(session: &Session, time: Duration) -> Result<LinkMessage, Error> {
+    let read = async {
+        let bytes = session.accept_uni().await?.read_all(MAX_GRANT).await?;
+        crate::strict(&bytes).ok_or_else(|| Error::Handshake("not a link message".into()))
+    };
+    tokio::time::timeout(time, read).await.map_err(|_| Error::Handshake("the other device did not answer".into()))?
+}
+
+fn same(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    a.ct_eq(b).into()
+}
+
+async fn room_key(code: &str) -> Result<RecordKey, Error> {
+    let code = code.to_owned();
+    tokio::task::spawn_blocking(move || RecordKey::room(TOPIC, &code))
+        .await
+        .map_err(|_| Error::Handshake("the code could not be stretched".into()))
 }
 
 pub struct Offer {
@@ -82,6 +101,7 @@ fn read_target(text: &str) -> (String, Option<EndpointAddr>) {
 pub struct Joining {
     code: String,
     sessions: Mutex<mpsc::Receiver<Session>>,
+    until: tokio::time::Instant,
 }
 
 pub struct Meeting {
@@ -98,15 +118,22 @@ pub struct Joined {
 
 impl Joining {
     pub async fn meet(&self) -> Result<Meeting, Error> {
+        let mut sessions = self.sessions.lock().await;
         loop {
-            let session = self.sessions.lock().await.recv().await.ok_or_else(|| Error::Handshake("no longer linking".into()))?;
-            let Ok(LinkMessage::Token(theirs)) = hear(&session).await else {
+            let next = tokio::time::timeout_at(self.until, sessions.recv()).await;
+            let Ok(Some(session)) = next else {
+                sessions.close();
+                return Err(Error::Handshake("no longer linking".into()));
+            };
+            let Ok(LinkMessage::Token(theirs)) = hear(&session, TOKEN_TIME).await else {
+                session.close(1, b"no code");
                 continue;
             };
-            if theirs != token(&self.code, "keeper", &session) {
+            if !same(&theirs, &token(&self.code, "keeper", &session)) {
                 session.close(1, b"wrong code");
                 continue;
             }
+            sessions.close();
             say(&session, &LinkMessage::Token(token(&self.code, "device", &session))).await?;
             let words = words(&session);
             return Ok(Meeting { session, words });
@@ -116,7 +143,8 @@ impl Joining {
 
 impl Meeting {
     pub async fn joined(&self, me: &DevicePublic) -> Result<Joined, Error> {
-        let LinkMessage::Grant { lists, circle, root } = hear(&self.session).await? else {
+        say(&self.session, &LinkMessage::Confirmed).await?;
+        let LinkMessage::Grant { lists, circle, root } = hear(&self.session, CONFIRM_TIME).await? else {
             return Err(Error::Handshake("not a grant".into()));
         };
         let list = lists.last().cloned().ok_or_else(|| Error::Handshake("an empty grant".into()))?;
@@ -149,6 +177,9 @@ impl Linking {
         let current = node.own_list().ok_or_else(|| Error::Handshake("this device has no list".into()))?;
         if current.key() != &identity.public() {
             return Err(Error::Handshake("not this person's identity".into()));
+        }
+        if !matches!(hear(&self.session, CONFIRM_TIME).await?, LinkMessage::Confirmed) {
+            return Err(Error::Handshake("the device did not confirm the words".into()));
         }
         let entry = DeviceEntry { device: self.device.clone(), label, added: crate::now() };
         let mut devices: Vec<DeviceEntry> =
@@ -186,15 +217,10 @@ impl Node {
         self.take_links(Some(sender));
         let offer = Offer { code: code.clone(), addr: self.addr() };
         if self.has_dht() {
-            let key = tokio::task::spawn_blocking({
-                let code = code.clone();
-                move || RecordKey::room(TOPIC, &code)
-            })
-            .await
-            .expect("derives");
-            self.publish_room(&key).await?;
+            self.publish_room(&room_key(&code).await?).await?;
         }
-        Ok((offer, Joining { code, sessions: Mutex::new(sessions) }))
+        let until = tokio::time::Instant::now() + OFFER_TIME;
+        Ok((offer, Joining { code, sessions: Mutex::new(sessions), until }))
     }
 
     pub fn stop_linking(&self) {
@@ -210,21 +236,14 @@ impl Node {
                 id
             }
             None => {
-                let key = tokio::task::spawn_blocking({
-                    let code = code.clone();
-                    move || RecordKey::room(TOPIC, &code)
-                })
-                .await
-                .expect("derives");
+                let key = room_key(&code).await?;
                 self.find_room(&key).await.ok_or_else(|| Error::Handshake("no device is waiting with this code".into()))?
             }
         };
         let session = self.dial(to.into(), Purpose::Link).await?;
         say(&session, &LinkMessage::Token(token(&code, "keeper", &session))).await?;
-        let answer =
-            tokio::time::timeout(ANSWER_TIME, hear(&session)).await.map_err(|_| Error::Handshake("the device did not answer".into()))?;
-        match answer? {
-            LinkMessage::Token(theirs) if theirs == token(&code, "device", &session) => {}
+        match hear(&session, ANSWER_TIME).await? {
+            LinkMessage::Token(theirs) if same(&theirs, &token(&code, "device", &session)) => {}
             _ => return Err(Error::Handshake("the device does not know the code".into())),
         }
         if session.peer().list.is_some() {
