@@ -5,12 +5,16 @@ use chacha20poly1305::{
     KeyInit, XChaCha20Poly1305, XNonce,
     aead::{Aead, Payload},
 };
-use futures_lite::StreamExt;
+use futures_util::future::join_all;
 use iroh::{EndpointAddr, EndpointId};
-use n0_mainline::{Dht, MutableItem, SigningKey};
+use n0_mainline::SigningKey;
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, PersonId, RecoveryKey, RecoverySecret, now};
+use crate::{
+    Error, PersonId, RecoveryKey, RecoverySecret,
+    board::{Board, Dht, Found, Nostr},
+    now,
+};
 
 const ROOM_AGE: u64 = 24 * 60 * 60;
 pub const PERIOD: u64 = 24 * 60 * 60;
@@ -23,7 +27,7 @@ const MAX_ADDRESS: usize = PADDED - HEADER;
 const LETTER_AGE: u64 = 30 * 24 * 60 * 60;
 
 pub struct Records {
-    dht: Dht,
+    boards: Vec<Box<dyn Board>>,
     last: std::sync::atomic::AtomicI64,
 }
 
@@ -107,11 +111,32 @@ fn cipher(key: &[u8; 32]) -> XChaCha20Poly1305 {
 
 impl Records {
     pub fn start() -> Result<Self, Error> {
-        Ok(Self { dht: Dht::client()?, last: Default::default() })
+        Self::with_bootstrap(&[])
     }
 
     pub fn with_bootstrap(bootstrap: &[String]) -> Result<Self, Error> {
-        Ok(Self { dht: Dht::builder().bootstrap(bootstrap).build()?, last: Default::default() })
+        Ok(Self::on(vec![Box::new(Dht::start(bootstrap)?)]))
+    }
+
+    pub fn on_nostr(relays: &[String], proxy: Option<crate::Proxy>) -> Result<Self, Error> {
+        Ok(Self::on(vec![Box::new(Nostr::new(relays, proxy)?)]))
+    }
+
+    pub(crate) fn on(boards: Vec<Box<dyn Board>>) -> Self {
+        Self { boards, last: Default::default() }
+    }
+
+    async fn put(&self, signer: &SigningKey, salt: Option<&[u8]>, value: &[u8]) -> Result<(), Error> {
+        let seq = self.next_seq();
+        let results = join_all(self.boards.iter().map(|board| board.put(signer, salt, seq, value))).await;
+        let mut failure = None;
+        for result in results {
+            match result {
+                Ok(()) => return Ok(()),
+                Err(error) => failure = Some(error),
+            }
+        }
+        Err(failure.unwrap_or_else(|| Error::Publish("nowhere to publish".into())))
     }
 
     fn next_seq(&self) -> i64 {
@@ -123,29 +148,22 @@ impl Records {
     }
 
     pub async fn publish(&self, key: &RecordKey, value: &[u8]) -> Result<(), Error> {
-        let item = MutableItem::new(&key.signer, &key.seal(value)?, self.next_seq(), None);
-        self.dht.put_mutable(item, None).await.map_err(|e| Error::Publish(e.to_string()))?;
-        Ok(())
+        self.put(&key.signer, None, &key.seal(value)?).await
     }
 
     pub async fn read(&self, key: &RecordKey) -> Option<Vec<u8>> {
         let newest = self.newest(key.signer.verifying_key().as_bytes(), None).await?;
-        key.open(newest.value())
+        key.open(&newest.value)
     }
 
-    async fn newest(&self, signer: &[u8; 32], salt: Option<&[u8]>) -> Option<MutableItem> {
-        let mut items = self.dht.get_mutable(signer, salt, None).await.ok()?;
-        let mut newest: Option<MutableItem> = None;
+    async fn newest(&self, signer: &[u8; 32], salt: Option<&[u8]>) -> Option<Found> {
         let latest = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_micros() as i64) + 86_400_000_000;
-        while let Some(item) = items.next().await {
-            if item.seq() > latest {
-                continue;
-            }
-            if newest.as_ref().is_none_or(|n| (item.seq(), item.value()) > (n.seq(), n.value())) {
-                newest = Some(item);
-            }
-        }
-        newest
+        join_all(self.boards.iter().map(|board| board.get(signer, salt)))
+            .await
+            .into_iter()
+            .flatten()
+            .filter(|found| found.seq <= latest)
+            .max_by(|a, b| (a.seq, &a.value).cmp(&(b.seq, &b.value)))
     }
 
     pub async fn announce_recovery(
@@ -159,14 +177,12 @@ impl Records {
         let signer = SigningKey::from_bytes(&secret.signer);
         let value = postcard::to_stdvec(&(FORMAT, to, rollover, at)).map_err(|_| Error::Seal)?;
         let sealed = seal_value(&secret.seal, signer.verifying_key().as_bytes(), &value)?;
-        let item = MutableItem::new(&signer, &sealed, self.next_seq(), Some(&day.to_be_bytes()));
-        self.dht.put_mutable(item, None).await.map_err(|e| Error::Publish(e.to_string()))?;
-        Ok(())
+        self.put(&signer, Some(&day.to_be_bytes()), &sealed).await
     }
 
     pub async fn find_recovery(&self, key: &RecoveryKey, day: u64) -> Option<(PersonId, [u8; 32], EndpointAddr)> {
         let newest = self.newest(&key.signer, Some(&day.to_be_bytes())).await?;
-        let value = open_value(&key.seal, &key.signer, newest.value())?;
+        let value = open_value(&key.seal, &key.signer, &newest.value)?;
         let (format, to, rollover, at): (u8, PersonId, [u8; 32], EndpointAddr) = crate::strict(&value)?;
         (format == FORMAT).then_some((to, rollover, at))
     }

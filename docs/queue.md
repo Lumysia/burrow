@@ -11,4 +11,3 @@ Known gaps and rare issues, in no particular order.
 - The app layer's inbox is per device too: a message sent before a device was linked is not on it, and read marks do not sync.
 - Spam defence, after groups (design.md, Spam). No network-wide bans or default block lists. Invites: revoke one, single-use and limited-use invites, a rate limit on requests per invite. Groups: admins remove members, and a permission for who may add members. A local block list, synced across one's own devices, that refuses sessions, requests and group items from a person id. Later, opt-in: following a friend's block list.
 - Direct UDP behind a SOCKS5 proxy (UDP ASSOCIATE) as an iroh custom transport, once iroh's custom transports are stable; until then a proxied node relays everything over TCP.
-- Nostr relays as the fallback discovery source: the same sealed pointers as events on public relays over 443, behind the discovery interface (design.md, Discovery).

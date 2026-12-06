@@ -7,7 +7,15 @@ use tokio::time::timeout;
 async fn person(bootstrap: &[String]) -> (Identity, Device, Arc<Node>) {
     let (identity, device) = (Identity::generate(), Device::generate());
     let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
-    let settings = Settings { relays: Relays::None, proxy: None, dht: true, bootstrap: bootstrap.to_vec(), data: None, storage: None };
+    let settings = Settings {
+        relays: Relays::None,
+        proxy: None,
+        dht: true,
+        bootstrap: bootstrap.to_vec(),
+        nostr: Vec::new(),
+        data: None,
+        storage: None,
+    };
     let node = Node::start(&device, Saved::new(Some(list), Circle::new()), &settings).await.unwrap();
     (identity, device, node)
 }
@@ -64,8 +72,15 @@ async fn friends_find_each_other_and_leave_letters_through_the_dht() {
     sakura.post(haru_id.id(), b"see you at eight").await.unwrap();
     sakura.post(haru_id.id(), b"bring the cards").await.unwrap();
 
-    let settings =
-        Settings { relays: Relays::None, proxy: None, dht: true, bootstrap: testnet.bootstrap.clone(), data: None, storage: None };
+    let settings = Settings {
+        relays: Relays::None,
+        proxy: None,
+        dht: true,
+        bootstrap: testnet.bootstrap.clone(),
+        nostr: Vec::new(),
+        data: None,
+        storage: None,
+    };
     let haru = Node::start(&haru_device, Saved::new(list, saved), &settings).await.unwrap();
     let letters = haru.collect().await;
     let bodies: Vec<&[u8]> = letters.iter().map(|(_, l)| l.body.as_slice()).collect();
@@ -78,8 +93,15 @@ async fn friends_find_each_other_and_leave_letters_through_the_dht() {
 #[tokio::test]
 async fn devices_started_cold_find_each_other_and_a_new_invite_is_found_at_once() {
     let testnet = Testnet::new(5).await.unwrap();
-    let settings =
-        Settings { relays: Relays::None, proxy: None, dht: true, bootstrap: testnet.bootstrap.clone(), data: None, storage: None };
+    let settings = Settings {
+        relays: Relays::None,
+        proxy: None,
+        dht: true,
+        bootstrap: testnet.bootstrap.clone(),
+        nostr: Vec::new(),
+        data: None,
+        storage: None,
+    };
     let (sakura, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
     let entry = |device: &Device, label: &str| DeviceEntry { device: device.public(), label: label.into(), added: 0 };
     let both = sakura.list(vec![entry(&phone, "Phone"), entry(&laptop, "Laptop")]);

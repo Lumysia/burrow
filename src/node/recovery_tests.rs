@@ -5,7 +5,7 @@ use crate::circle::recovery::Announce;
 use crate::{Device, Identity, Relays, Saved};
 
 fn dht(bootstrap: &[String]) -> Settings {
-    Settings { relays: Relays::None, proxy: None, dht: true, bootstrap: bootstrap.to_vec(), data: None, storage: None }
+    Settings { relays: Relays::None, proxy: None, dht: true, bootstrap: bootstrap.to_vec(), nostr: Vec::new(), data: None, storage: None }
 }
 
 async fn person(bootstrap: &[String]) -> (Identity, Arc<Node>) {

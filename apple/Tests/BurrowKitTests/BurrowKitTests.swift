@@ -14,7 +14,7 @@ final class BurrowKitTests: XCTestCase {
         let person = BurrowIdentity.generate()
         let device = BurrowDevice.generate()
         XCTAssertEqual(try BurrowDevice.fromSecret(secret: device.secret()).endpoint(), device.endpoint())
-        let node = try await BurrowNode.start(device: device, list: person.firstList(device: device, label: "Phone"), saved: nil, network: BurrowNetwork(relays: []), data: nil, storage: nil)
+        let node = try await BurrowNode.start(device: device, list: person.firstList(device: device, label: "Phone"), saved: nil, network: BurrowNetwork(relays: [], nostr: []), data: nil, storage: nil)
         let invite = readInvite(link: try XCTUnwrap(node.invite(scheme: "burrow-test")))
         XCTAssertEqual(invite?.person, person.id())
         XCTAssertEqual(invite?.device, device.endpoint())
@@ -46,7 +46,7 @@ final class BurrowKitTests: XCTestCase {
 
     func testAnAppSetsUpOnceAndOpensReadyAfter() async throws {
         let storage = Memory()
-        let config = BurrowConfig(network: BurrowNetwork(relays: []))
+        let config = BurrowConfig(network: BurrowNetwork(relays: [], nostr: []))
         guard case .needsSetup(let setup) = try await openBurrow(storage: storage, events: Quiet(), config: config) else {
             return XCTFail("a fresh storage needs setup")
         }

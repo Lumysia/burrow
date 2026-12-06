@@ -7,7 +7,7 @@ use burrow::{
 use tokio::time::timeout;
 
 fn local() -> Settings {
-    Settings { relays: Relays::None, proxy: None, dht: false, bootstrap: Vec::new(), data: None, storage: None }
+    Settings { relays: Relays::None, proxy: None, dht: false, bootstrap: Vec::new(), nostr: Vec::new(), data: None, storage: None }
 }
 
 fn entry(device: &Device, label: &str) -> DeviceEntry {
@@ -57,6 +57,7 @@ fn a_relay_must_be_an_address() {
         proxy: None,
         dht: false,
         bootstrap: Vec::new(),
+        nostr: Vec::new(),
         data: None,
         storage: None,
     };

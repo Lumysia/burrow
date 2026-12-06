@@ -46,6 +46,8 @@ pub struct BurrowNetwork {
     pub relays: Option<Vec<String>>,
     #[uniffi(default = None)]
     pub proxy: Option<String>,
+    #[uniffi(default = None)]
+    pub nostr: Option<Vec<String>>,
 }
 
 impl BurrowNetwork {
@@ -56,6 +58,10 @@ impl BurrowNetwork {
             Some(urls) => Relays::Own(urls.clone()),
         };
         settings.proxy = self.proxy.as_deref().map(crate::Proxy::choose).transpose()?.flatten();
+        settings.nostr = match &self.nostr {
+            None => crate::NOSTR_RELAYS.iter().map(|url| url.to_string()).collect(),
+            Some(urls) => urls.clone(),
+        };
         Ok(())
     }
 }
