@@ -28,7 +28,7 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - A person's devices keep their friendships the same: a friend added or removed on one device, new keys, tickets and the finding secret reach the others when they meet or as it happens, through new message kinds 23 to 25. Before, a device only had the friends it was linked with, and kept a removed friend. Queues, pushes and letters stay per device.
 
-- Removing a device gives every friend new keys: the keeper makes a new finding secret and new pair secrets, a friend that sees a device leave a list makes a new pair secret too, and they go out with the new list. Secrets shared beyond one device carry an epoch, and of two the larger wins. Message kind 13 is now `Keys` (version 2) and `Accept` is version 2.
+- Removing a device gives every friend new keys: the keeper makes a new finding secret and new pair secrets, a friend that sees a device leave a list makes a new pair secret too, and they go out with the new list. Secrets shared beyond one device carry an epoch, and of two the larger wins. Message kind 13 is now `Keys` (version 2) and `Accept` is version 2. Shared secrets are ordered by the signed list versions they were made under, so no device can set one beyond the next list change.
 
 - Revocation: sessions with a device that leaves a friend's list or one's own, or with a removed friend, are closed at once, and removing a friendship, the finding secret, letters and blobs go only to devices that are current at that moment, not to whoever the session was opened with.
 
