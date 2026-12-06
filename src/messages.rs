@@ -79,10 +79,10 @@ pub(crate) enum Wire {
     Nothing,
     Message(Message),
     Request { name: String, ticket: [u8; 32], pair: [u8; 32] },
-    Finding([u8; 32]),
+    Keys { finding: crate::circle::Keyed, pair: crate::circle::Keyed },
     Letters(Vec<Letter>),
     LettersRead { up_to: u64 },
-    Accept { name: String, finding: [u8; 32] },
+    Accept { name: String, finding: crate::circle::Keyed },
     Rollover(Box<(Rollover, DeviceList)>),
     Followed(crate::PersonId),
     Item(Box<crate::Item>),
@@ -109,7 +109,7 @@ impl Wire {
             Wire::Push(targets) => (21, encoded(targets)),
             Wire::Took(ids) => (22, encoded(ids)),
             Wire::Request { name, ticket, pair } => (1, encoded(&(name, ticket, pair))),
-            Wire::Finding(finding) => (13, encoded(finding)),
+            Wire::Keys { finding, pair } => (13, encoded(&(finding, pair))),
             Wire::Letters(letters) => (14, encoded(letters)),
             Wire::LettersRead { up_to } => (15, encoded(up_to)),
             Wire::Accept { name, finding } => (2, encoded(&(name, finding))),
@@ -118,7 +118,8 @@ impl Wire {
             Wire::Lists(lists) => (11, encoded(lists)),
             Wire::ListsWanted { after } => (12, encoded(after)),
         };
-        Some(encoded(&Envelope { id: u64::from_le_bytes(crate::suite::random()), kind, version: 1, body }))
+        let version = if [2, 13].contains(&kind) { 2 } else { 1 };
+        Some(encoded(&Envelope { id: u64::from_le_bytes(crate::suite::random()), kind, version, body }))
     }
 
     pub(crate) fn id(bytes: &[u8]) -> Option<u64> {
@@ -131,7 +132,7 @@ impl Wire {
             let (name, ticket, pair) = crate::strict(&body)?;
             return Some(Wire::Request { name, ticket, pair });
         }
-        if version == 1 && kind == 2 {
+        if version == 2 && kind == 2 {
             let (name, finding) = crate::strict(&body)?;
             return Some(Wire::Accept { name, finding });
         }
@@ -166,8 +167,9 @@ impl Wire {
         if version == 1 && kind == 15 {
             return Some(Wire::LettersRead { up_to: crate::strict(&body)? });
         }
-        if version == 1 && kind == 13 {
-            return Some(Wire::Finding(crate::strict(&body)?));
+        if version == 2 && kind == 13 {
+            let (finding, pair) = crate::strict(&body)?;
+            return Some(Wire::Keys { finding, pair });
         }
         if version == 1 && kind == 11 {
             return Some(Wire::Lists(crate::strict(&body)?));

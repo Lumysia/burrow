@@ -177,9 +177,9 @@ impl Shared {
                 self.change(|circle| circle.add(name.clone(), list, Some(finding), pair));
                 Some(Message::Accept { name })
             }
-            Wire::Finding(finding) => {
+            Wire::Keys { finding, pair } => {
                 if self.circle.read().expect("circle").knows(&person, &peer.device) {
-                    self.change(|circle| circle.learn_finding(&person, finding));
+                    self.change(|circle| circle.learn_keys(&person, finding, pair));
                 }
                 None
             }

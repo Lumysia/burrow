@@ -29,7 +29,9 @@ Everything decoded from the network is decoded strictly: trailing bytes make it 
 - A device list names a person's devices (signing key, KEM key, endpoint id, label, when added), carries a version (1 for the first, one more each change), the hash of the list it replaces (`derive(suite, "device list", [list])`), the time it was issued, and is signed by the identity key under the context `"device list"`. A list follows a known one when its version is exactly one higher, it names the known list's hash, and it was issued no more than a day ahead of the reader's clock and not more than a day before the known one. A list further ahead is taken only with every list between, each following the one before: the reader asks the device that showed it (`ListsWanted`) and checks the chain from what it knows. Devices keep the last 64 lists of their person. Readers keep the newest list per person and refuse devices left out of it.
 - A rollover moves a person to new identity keys: old key, new key and the time, signed by both under `"rollover"`. A friend follows it when the old key is the one on the list it keeps, the keys differ, and the time is within a day of now and not more than a day before that list. The first one followed wins; the old person's lists are refused after it.
 - Invite links: `<scheme>://friend/<person id>/<endpoint id in z-base-32>/<ticket, lower-case base32>`. A ticket is a random secret that lives seven days: it lets the holder find the person's devices for that long and send them one friend request. A device reuses a ticket while it has more than half its life left.
-- The finding secret is the person's, shared by all their devices and given to friends only, after a request is accepted. A person makes a new one whenever a friendship ends and passes it to the remaining friends (`Finding`), so an ex-friend loses track of them from the next day's records.
+- The finding secret is the person's, shared by all their devices and given to friends only, after a request is accepted. A person makes a new one whenever a friendship ends and passes it to the remaining friends (`Keys`), so an ex-friend loses track of them from the next day's records.
+- Every secret that is shared beyond one device has an epoch: `Keyed { epoch: u64, secret: [u8; 32] }`. Of two, the larger `(epoch, secret)` wins, so devices that change one at the same time end on the same.
+- When a device leaves a person's list, the device that installs that list (the keeper) makes a new finding secret and a new pair secret with every friend, each one epoch up. A friend that sees a list that dropped a device makes a new pair secret with that person too. Either way the new keys go out in the session that shows the new list (`Keys`), and nothing new is published under the old ones, which the removed device knows. A friend away during this learns the new keys the next time either side reaches the other, through the other's finding secret or a known address. The removed device still knows its person's friends' finding secrets, so it can look up their addresses until each of them makes a new one (when one of their own friendships ends or one of their own devices is removed).
 
 ## Connections
 
@@ -81,8 +83,8 @@ One message per unidirectional stream, as one frame: `Envelope { id: u64, kind: 
 | Kind | Message | Body (version 1) |
 | --- | --- | --- |
 | 1 | Request | name, the ticket from the invite, a fresh 32-byte pair secret. Ignored without a live ticket |
-| 2 | Accept | name, the sender's finding secret |
-| 13 | Finding | the sender's current finding secret, sent after an Accept and after every new one |
+| 2 | Accept | version 2: name, the sender's finding secret as `Keyed` |
+| 13 | Keys | version 2: `(finding, pair)`, both `Keyed`: the sender's current finding secret and the pair secret it holds with the receiver. Sent at the start of a session and after either changes, until sent once; a receiver keeps the larger of each, and answers with its own when the sender's pair is older |
 | 3 | Decline | empty |
 | 4 | Remove | empty |
 | 5 | Presence | `Offline`, `Online` or `Playing { title_id, game, room }` |
