@@ -197,3 +197,29 @@ async fn a_new_device_goes_live_only_once_the_keeper_has_moved() {
     assert!(haru.2.circle().friend(&identity.id()).is_some());
     assert!(haru.2.circle().friend(&joined.list.person()).is_none());
 }
+
+#[tokio::test]
+async fn a_handover_fails_when_the_list_changed_while_it_waited() {
+    let (sakura, phone, keeper) = person(None).await;
+    let stolen = Device::generate();
+    let first = keeper.own_list().unwrap();
+    let with_stolen = first.changed(&sakura, |d| d.push(DeviceEntry { device: stolen.public(), label: "Tablet".into(), added: 0 }));
+    keeper.set_list(with_stolen.clone()).await.unwrap();
+    let laptop = Device::generate();
+    let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(None)).await.unwrap();
+    let (offer, joining) = fresh.offer_link().await.unwrap();
+    let target = offer.link("burrow-test");
+    let (linking, meeting) = tokio::join!(keeper.link_device(&target), joining.meet());
+    let (linking, meeting) = (linking.unwrap(), meeting.unwrap());
+    let me = laptop.public();
+    let without_stolen = with_stolen.changed(&sakura, |d| d.retain(|e| e.device.endpoint == phone.endpoint()));
+    let (handed, stored) = tokio::join!(linking.confirm(&keeper, &sakura, "Laptop".into(), true), async {
+        let mut joined = meeting.joined(&me).await.unwrap();
+        assert!(joined.list.find(&stolen.endpoint()).is_some(), "built from the list before the removal");
+        keeper.set_list(without_stolen.clone()).await.unwrap();
+        meeting.stored(&mut joined).await
+    });
+    assert!(handed.is_err(), "the keeper does not move to a list that brings the stolen tablet back");
+    assert!(stored.is_err());
+    assert_eq!(keeper.own_list(), Some(without_stolen));
+}

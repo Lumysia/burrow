@@ -12,6 +12,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - A new invite or finding secret is published at once, not at the next address change or hourly round. Every dial to one's own or a friend's device (catching up, deliveries, attachments) looks the address up on the DHT when it has none, so two devices started from saved state alone find each other.
 
+- Linking: a new device gets the person's friendships and keys but none of the keeper's own letters, receipts, queues or push targets. A keeper handover is built from the list as it is once the device confirmed and fails ("link again") if the list changed before the move, so a removed device cannot come back with it. If the grant cannot be sent, the keeper takes the device off its list again.
+
 - **Breaking** A stranger must show a live invite in the handshake (protocol 2, a proof bound to the connection) to be let in for friendship; without one it is refused before the listener's person and devices are shown. `request` with a dead or wrong ticket now throws. Device list history goes only to one's own devices and friends.
 
 - **Breaking** A direct message counts as delivered only once the receiving app has kept it: call `node.confirm(ids:)` after storing `.direct` messages. Until then the sender keeps it queued and hands it over again, and the receiving node gives it to the app again, so nothing is lost to a crash between arrival and storage. The daemon confirms at once. Seeding is used only for devices an item could not be handed to. A received message is either pending or kept, never in between; when too many are pending, new ones are refused (and stay with their sender) until the app confirms. The daemon saves its state before it confirms.

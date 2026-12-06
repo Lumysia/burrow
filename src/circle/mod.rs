@@ -142,6 +142,25 @@ impl Circle {
         &self.finding
     }
 
+    pub(crate) fn for_new_device(&self) -> Circle {
+        let mut circle = self.clone();
+        for friend in circle.friends.values_mut() {
+            friend.told = None;
+            friend.outbox.clear();
+            friend.next_letter = 1;
+            friend.seen.clear();
+            friend.ack_due.clear();
+            friend.push.clear();
+        }
+        circle.rollovers.clear();
+        circle.items = ItemQueue::default();
+        circle.seeds = Seeds::default();
+        circle.push.clear();
+        circle.own_push.clear();
+        circle.access = crate::access::Access::default();
+        circle
+    }
+
     pub(crate) fn set_own(&mut self, version: u64) {
         self.own = version;
     }
