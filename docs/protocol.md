@@ -103,7 +103,7 @@ An item is something one person sends that only named devices can read: a direct
 
 A recipient checks the signature against the sender's device on the sender's list (a friend's, or its own person's), and takes an item only when it is to its person from a friend, or from its own person to a friend. Ids already taken (the last 4096) are dropped.
 
-Kind 1 is a direct message: `content` is `Direct { text, reply_to: Option<id>, attachments }`, text at most 16 KiB, at most 16 attachments. It is sealed for the friend's devices and the sender's other devices, and handed to each over its session. A device that cannot be reached gets it when it is next met; items wait at most 30 days and 256 per device, and those for a removed friend are dropped.
+Kind 1 is a direct message: `content` is `Direct { text, reply_to: Option<id>, attachments }`, text at most 16 KiB, at most 16 attachments. It is sealed for the friend's devices and the sender's other devices, and handed to each over its session. A device that cannot be reached gets it when it is next met; items wait at most 30 days and 256 per device, and those for a removed friend are dropped. The sender's other devices, which get their own copy, queue it for the friend's devices too, so whichever of them meets the friend first delivers it; the friend drops the copies by id. Attachments are fetched from the sender's devices, then from this person's own other devices, then from friends who have them.
 
 ## Seeding
 

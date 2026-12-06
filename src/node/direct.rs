@@ -174,6 +174,9 @@ impl Shared {
         if !self.change(|circle| circle.items.first_time(opened.id)) {
             return None;
         }
+        if mine {
+            self.cover(with, item);
+        }
         Some(Message::Direct {
             id: opened.id.to_vec(),
             with: with.to_text(),
@@ -183,5 +186,27 @@ impl Shared {
             reply_to: direct.reply_to.map(|r| r.to_vec()),
             attachments: direct.attachments,
         })
+    }
+}
+
+impl Shared {
+    fn cover(&self, friend: PersonId, item: &Item) {
+        let endpoints: Vec<EndpointId> = {
+            let circle = self.circle.read().expect("circle");
+            let Some(found) = circle.friend(&friend) else { return };
+            found.list.devices().iter().map(|e| e.device.endpoint).collect()
+        };
+        self.change(|circle| {
+            for endpoint in &endpoints {
+                circle.items.put(*endpoint, item.clone(), now());
+            }
+        });
+        if let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade) {
+            tokio::spawn(async move {
+                for endpoint in endpoints {
+                    node.flush(endpoint, friend).await;
+                }
+            });
+        }
     }
 }

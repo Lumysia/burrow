@@ -254,10 +254,16 @@ impl Node {
     }
 
     pub(super) async fn fetch_blob(&self, from: PersonId, hash: Hash, total: u64, progress: Option<Progress>) -> Result<(), Error> {
-        let fetched = match self.fetch_from_any(from, hash, total, progress.clone()).await {
-            Ok(()) => Ok(()),
-            Err(error) => self.fetch_from_friends(from, hash, total, progress).await.map_err(|_| error),
-        };
+        let mut fetched = self.fetch_from_any(from, hash, total, progress.clone()).await;
+        if fetched.is_err()
+            && let Some(me) = self.person().filter(|me| *me != from)
+            && self.fetch_from_any(me, hash, total, progress.clone()).await.is_ok()
+        {
+            fetched = Ok(());
+        }
+        if fetched.is_err() && self.fetch_from_friends(from, hash, total, progress).await.is_ok() {
+            fetched = Ok(());
+        }
         self.shared.blobs.keep_within_cap(Some(hash)).await?;
         fetched
     }
