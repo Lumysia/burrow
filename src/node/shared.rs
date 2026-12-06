@@ -131,16 +131,30 @@ impl Shared {
         result
     }
 
-    pub(super) fn change_if(&self, f: impl FnOnce(&mut Circle) -> bool) {
-        if f(&mut self.circle.write().expect("circle")) {
+    pub(super) fn change_if(&self, f: impl FnOnce(&mut Circle) -> bool) -> bool {
+        let changed = f(&mut self.circle.write().expect("circle"));
+        if changed {
             self.changed();
         }
+        changed
     }
 
     pub(super) fn changed(&self) {
         self.changes.send_modify(|count| *count += 1);
         self.close_revoked();
         self.share_bonds();
+    }
+
+    pub(super) fn surface_letters(&self, person: &PersonId, from: EndpointId, letters: Vec<Letter>) -> Vec<([u8; 16], Letter)> {
+        let fresh = self.circle.read().expect("circle").receive_letters(person, from, letters);
+        let mut surfaced = self.letters.lock().expect("letters");
+        fresh
+            .into_iter()
+            .filter_map(|letter| {
+                let id = letter_ref(&from, letter.number);
+                surfaced.insert(id, (*person, from, letter.number)).is_none().then_some((id, letter))
+            })
+            .collect()
     }
 
     pub(super) fn welcome(&self, person: &PersonId) -> Option<Wire> {
@@ -260,7 +274,11 @@ impl Shared {
                     return None;
                 }
                 let fresh = self.change(|circle| {
-                    circle.asked_by(person, crate::circle::Asked { name: name.clone(), list, half, recovery, reply }, now())
+                    circle.asked_by(
+                        person,
+                        crate::circle::Asked { name: name.clone(), list, half, recovery, reply, ticket: Some(ticket) },
+                        now(),
+                    )
                 });
                 fresh.then_some(Message::Request { name })
             }
@@ -366,4 +384,11 @@ impl Shared {
             }
         }
     }
+}
+
+pub(super) fn letter_ref(from: &EndpointId, number: u64) -> [u8; 16] {
+    let mut hasher = blake3::Hasher::new_derive_key("burrow letter ref");
+    hasher.update(from.as_bytes());
+    hasher.update(&number.to_le_bytes());
+    hasher.finalize().as_bytes()[..16].try_into().expect("16 bytes")
 }

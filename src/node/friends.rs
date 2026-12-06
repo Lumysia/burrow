@@ -22,7 +22,10 @@ impl Node {
             Ok(session) => Ok(session),
             Err(error) => self.through_door(invite).await.ok_or(error),
         };
-        let session = session?;
+        let session = session.map_err(|error| match error {
+            Error::Refused(_) => Error::Refused("this invite is used up, expired or revoked; ask for a new one".into()),
+            error => error,
+        })?;
         let half = self.shared.circle.read().expect("circle").half();
         let reply = self.shared.change(|circle| circle.asking(invite.person, half, name.clone(), None, now()));
         let recovery = self.shared.circle.read().expect("circle").recovery_key();
@@ -55,7 +58,7 @@ impl Node {
     pub async fn accept(&self, person: PersonId, name: String) -> Result<(), Error> {
         self.usable()?;
         let answered = self.shared.change(|circle| circle.answer_ask(&person, now()));
-        let crate::circle::Asked { name: their_name, list, half: theirs, recovery: their_recovery, reply } =
+        let crate::circle::Asked { name: their_name, list, half: theirs, recovery: their_recovery, reply, .. } =
             answered.ok_or_else(|| Error::Refused("no open request from them".into()))?;
         let half = self.shared.circle.read().expect("circle").half();
         self.shared.change(|circle| {
@@ -126,7 +129,7 @@ impl Node {
         Ok(())
     }
 
-    pub async fn collect(&self) -> Vec<(PersonId, Letter)> {
+    pub async fn collect(&self) -> Vec<(PersonId, [u8; 16], Letter)> {
         let Some(records) = &self.records else {
             return Vec::new();
         };
@@ -138,8 +141,8 @@ impl Node {
             for device in list.devices().iter().map(|e| e.device.endpoint) {
                 let letters = records.letters(&pair, &device).await;
                 if !letters.is_empty() {
-                    let new = self.shared.change(|circle| circle.receive_letters(&person, device, letters));
-                    fresh.extend(new.into_iter().map(|letter| (person, letter)));
+                    let new = self.shared.surface_letters(&person, device, letters);
+                    fresh.extend(new.into_iter().map(|(id, letter)| (person, id, letter)));
                 }
             }
             for (device, up_to) in self.circle().ack_due(&person) {

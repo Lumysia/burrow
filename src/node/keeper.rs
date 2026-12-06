@@ -34,4 +34,32 @@ impl Node {
         }
         self.install_list(list, Install::Follow(Vec::new())).await
     }
+
+    pub(crate) async fn unlist(self: &Arc<Self>, identity: &Identity, device: &DevicePublic) {
+        for _ in 0..3 {
+            let Some(head) = self.own_list().filter(|l| l.find(&device.endpoint).is_some_and(|e| e.device == *device)) else { break };
+            let without = head.changed(identity, |d| d.retain(|e| e.device != *device));
+            if self.set_list(without).await.is_ok() {
+                break;
+            }
+        }
+        self.shared.change_if(|circle| {
+            let ours = circle.probation().is_some_and(|p| p == *device);
+            if ours {
+                circle.on_probation(None);
+            }
+            ours
+        });
+    }
+
+    pub(crate) fn put_on_probation(&self, device: Option<DevicePublic>) {
+        self.shared.change(|circle| circle.on_probation(device));
+    }
+
+    pub(crate) async fn settle_probation(self: &Arc<Self>, identity: &Identity) {
+        let probation = self.shared.circle.read().expect("circle").probation();
+        if let Some(device) = probation {
+            self.unlist(identity, &device).await;
+        }
+    }
 }

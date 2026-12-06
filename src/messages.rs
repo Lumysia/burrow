@@ -29,6 +29,7 @@ pub enum Message {
         to: String,
     },
     Letter {
+        id: Vec<u8>,
         sent: u64,
         body: Vec<u8>,
     },

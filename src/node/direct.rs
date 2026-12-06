@@ -141,6 +141,20 @@ impl Node {
 
     pub async fn confirm(&self, ids: &[Vec<u8>]) {
         let ids: Vec<[u8; 16]> = ids.iter().filter_map(|id| id.as_slice().try_into().ok()).collect();
+        let letters: Vec<(PersonId, EndpointId, u64)> = {
+            let mut surfaced = self.shared.letters.lock().expect("letters");
+            ids.iter().filter_map(|id| surfaced.remove(id)).collect()
+        };
+        for (person, device, number) in letters {
+            if self.shared.change_if(|circle| circle.keep_letter(&person, device, number))
+                && let Some(session) = self.shared.sessions.lock().expect("sessions").get(&device).and_then(|live| live.session.upgrade())
+            {
+                tokio::spawn({
+                    let shared = self.shared.clone();
+                    async move { super::links::acknowledge(&session, &shared, &person).await }
+                });
+            }
+        }
         let pending = ids.iter().any(|id| self.shared.circle.read().expect("circle").items.pending(id));
         if !pending {
             return;

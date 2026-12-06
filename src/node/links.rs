@@ -124,10 +124,15 @@ pub(super) async fn send(session: &Session, bytes: Option<&[u8]>) -> Result<(), 
     let Some(bytes) = bytes else {
         return Ok(());
     };
-    let mut stream = session.open_uni().await?;
-    stream.send(bytes).await?;
-    stream.finish().await
+    let sending = async {
+        let mut stream = session.open_uni().await?;
+        stream.send(bytes).await?;
+        stream.finish().await
+    };
+    tokio::time::timeout(WRITE_TIME, sending).await.map_err(|_| Error::Stream("the other device stopped taking messages".into()))?
 }
+
+const WRITE_TIME: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub(super) async fn write(session: &Session, wire: &Wire) -> Result<(), Error> {
     let bytes = wire.encode().ok_or_else(|| Error::Stream("not a message that travels".into()))?;
@@ -413,10 +418,10 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 let Some(person) = peer.person().filter(|p| shared.circle.read().expect("circle").knows(p, &peer.device)) else {
                     continue;
                 };
-                let fresh = shared.change(|circle| circle.receive_letters(&person, session.remote(), letters));
-                acknowledge(&session, &shared, &person).await;
-                for letter in fresh {
-                    if sender.send((peer.clone(), Message::Letter { sent: letter.sent, body: letter.body })).await.is_err() {
+                let fresh = shared.surface_letters(&person, session.remote(), letters);
+                for (id, letter) in fresh {
+                    if sender.send((peer.clone(), Message::Letter { id: id.to_vec(), sent: letter.sent, body: letter.body })).await.is_err()
+                    {
                         return;
                     }
                 }

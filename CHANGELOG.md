@@ -4,6 +4,12 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- Letters are acknowledged to the friend only after the app has kept them: `Message.letter(id:sent:body:)` and `BurrowLetter.id` are confirmed with `confirm(ids:)` like direct messages (the app layer does it after storing). **Breaking** for node users: confirm letters, or they come again after a restart and the friend keeps republishing them.
+- A link whose new device never says it is ready signs a list without the device again (as protocol.md says), and the keeper remembers a device it is still waiting for, so one cut off mid-link takes the device off the list when the app starts again.
+- One invite can hold at most 16 open requests, so a leaked link cannot fill the request table. A spent, expired or revoked invite says so ("this invite is used up, expired or revoked; ask for a new one") instead of "the handshake failed: refused".
+- A friend device that stops taking messages no longer stalls the sender: every write gives up after ten seconds, and asking a friend for their profile picture no longer holds up the messages behind it.
+- CLI: output piped into a program that stops reading (`| head`) ends quietly instead of printing "Broken pipe".
+
 - Nostr records can no longer be buried by strangers: an event's author is derived from the record's sealing key, so only those who can read a record know it, and readers ask relays for that author alone. Before, anyone who saw a record's `d` tag could post 16 newer junk events under it and hide it, which behind a proxy left a device unfindable.
 
 - Delivery state. `InboxEntry.delivered` (Swift `delivered`) is false for an own direct message until a device of the friend has taken it, and the new event `.delivered(person:ids:)` says when that happens (node: `Message.delivered(ids:)`). **Breaking**: inbox pages written by 0.3 do not read; clear the app's storage.

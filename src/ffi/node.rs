@@ -28,6 +28,7 @@ pub struct BurrowMessage {
 
 #[derive(uniffi::Record)]
 pub struct BurrowLetter {
+    pub id: Vec<u8>,
     pub from: String,
     pub sent: u64,
     pub body: Vec<u8>,
@@ -249,7 +250,10 @@ impl BurrowNode {
 
     pub async fn collect(&self) -> Vec<BurrowLetter> {
         let letters = self.node.collect().await;
-        letters.into_iter().map(|(from, l)| BurrowLetter { from: from.to_text(), sent: l.sent, body: l.body }).collect()
+        letters
+            .into_iter()
+            .map(|(from, id, l)| BurrowLetter { id: id.to_vec(), from: from.to_text(), sent: l.sent, body: l.body })
+            .collect()
     }
 
     pub async fn publish_room(&self, topic: String, passphrase: String) -> Result<(), BurrowError> {

@@ -68,6 +68,8 @@ async fn befriend(a: &Arc<App>, b: &Arc<App>, b_heard: &mut Heard, a_heard: &mut
     let asking = b_heard.until(|e| matches!(e, BurrowEvent::Request { .. }).then(|| a.me().unwrap().person)).await;
     b.accept(&asking, "Haru".into()).await.unwrap();
     a_heard.until(|e| matches!(e, BurrowEvent::Accepted { .. }).then_some(())).await;
+    assert_eq!(a.friends()[0].name, "Haru", "the asker knows the friend by the name the friend gave");
+    assert_eq!(b.friends()[0].name, "Sakura", "and the friend knows the asker by the asker's");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -252,7 +254,8 @@ async fn a_single_use_invite_lets_one_person_ask_and_a_block_keeps_them_out() {
     let sakura_id = sakura.me().unwrap().person;
     haru_heard.until(|e| matches!(e, BurrowEvent::Request { person, .. } if person == &sakura_id).then_some(())).await;
     assert_eq!(haru.invites().iter().find(|i| i.id == once.id).map(|i| i.used), None, "a used-up invite is not listed as open");
-    assert!(carol.request(&once.link, "Carol".into()).await.is_err(), "the invite was for one person");
+    let spent = carol.request(&once.link, "Carol".into()).await.unwrap_err().to_string();
+    assert_eq!(spent, "this invite is used up, expired or revoked; ask for a new one", "the invite was for one person");
 
     haru.block(&sakura_id).await.unwrap();
     assert!(haru.requests().is_empty(), "blocking closes their open request");

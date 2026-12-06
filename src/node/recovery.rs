@@ -167,7 +167,8 @@ pub(super) fn take_rejoin(
     if shared.circle.read().expect("circle").friend(&person).is_some() {
         return None;
     }
-    let fresh =
-        shared.change(|circle| circle.asked_by(person, crate::circle::Asked { name: name.clone(), list, half, recovery, reply }, now()));
+    let fresh = shared.change(|circle| {
+        circle.asked_by(person, crate::circle::Asked { name: name.clone(), list, half, recovery, reply, ticket: None }, now())
+    });
     fresh.then_some(Message::Request { name })
 }

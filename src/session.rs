@@ -299,7 +299,11 @@ impl Session {
         write_frame(&mut send, &aead_seal(&derive(choice.suite, "dialler proof", &[&handshake]), 0, &transcript.hash, &mine)).await?;
         send.finish().map_err(|e| Error::Stream(e.to_string()))?;
         transcript.add("dialler", &[&mine]);
-        let admitted = read_frame(&mut receive, MAX_HANDSHAKE).await.ok().flatten().ok_or_else(|| fail("refused"))?;
+        let admitted = read_frame(&mut receive, MAX_HANDSHAKE)
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(|| Error::Refused("the other device did not let this one in".into()))?;
         let admitted =
             aead_open(&derive(choice.suite, "admitted", &[&handshake]), 0, &transcript.hash, &admitted).map_err(|_| fail("refused"))?;
         let list: Option<DeviceList> = decode(&admitted)?;
