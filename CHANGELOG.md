@@ -10,6 +10,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - Items: a commitment to the content key, so every recipient opens the same plaintext; wrap keys also bind the encapsulation and the recipient's endpoint; items come only from friends' or one's own devices, are dropped before any work if their id was already taken, and are refused when more than 45 days old or a day ahead. Item format changed.
 
+- `burrow run` refuses to start when the circle, device list or history does not read, instead of starting empty and overwriting it; it saves and closes on SIGTERM as on SIGINT; its folder is kept readable by its owner only. always-on.md says the device reads its person's messages and keeps its keys unencrypted, and adds systemd hardening and a non-root Docker user.
+
 - Push: names are resolved by the node and only public addresses are connected to, so a target name that resolves to a private address reaches nothing; more reserved ranges are refused (0/8, 198.18/15, 240/4, multicast, NAT64, 6to4, Teredo, site-local), and system proxies are not used. A person's own devices tell each other their push targets and wake each other like friends do.
 
 - Seeding: held items live in the blob store instead of the circle, at most 64 items and 4 MiB of items per friend, and a friend who hands over many no longer pushes out other friends' items. A sender hands an item to at most three friends. design.md says what a holder learns once the recipient asks.

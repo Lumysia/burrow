@@ -7,7 +7,7 @@
 - fetches the attachments sent to its person, so their other devices and friends can get them from it;
 - follows its person's device list as the keeper changes it.
 
-It never shows anyone's messages; it only holds and passes on what is sealed.
+It shows no one anything, but it is a full device of its person: it opens and checks every direct message to and from them, as their phone does. Whoever controls the machine (its owner, a hosting company, anyone who breaks in) can read those messages and act as that device. Run it only on a machine you would trust with your phone unlocked. Items it holds for friends' friends stay sealed to it.
 
 ## Linking
 
@@ -23,7 +23,11 @@ It prints a short code (and a link). On the person's keeper, add a device and ty
 burrow run /var/lib/burrow [--storage <bytes>] [--relay <url>]... [--no-dht]
 ```
 
-The folder holds the device's own keys (`device`, readable only by its owner), the person's device list and history, the circle, and the attachments (`blobs/`). Back it up as a whole, or not at all: a copy of `device` is a copy of the device. `--storage` caps the attachments kept: 2 GiB unless set, 0 for no limit. Set it to what the disk can spare. `status` shows whose device it is, the devices and the friends.
+The folder holds the device's own secret keys (`device`, unencrypted on disk), the person's device list and history, the circle, and the attachments (`blobs/`). `burrow` creates it, or narrows it, to be readable by its owner only, and writes its files that way. Back it up as a whole, or not at all: a copy of `device` is a copy of the device. If the device is lost or the machine is no longer trusted, remove the device on the keeper.
+
+Set `--storage` to what the disk can spare. It caps the attachments kept: 2 GiB unless set, 0 for no limit.
+
+If the circle, the device list or its history does not read, `burrow run` stops with an error instead of starting with an empty one that would overwrite it on the next save; restore the file from a backup. It saves and closes cleanly on SIGINT and SIGTERM, so `systemctl stop` and `docker stop` lose nothing. `status` shows whose device it is, the devices and the friends.
 
 ### systemd
 
@@ -38,10 +42,20 @@ ExecStart=/usr/local/bin/burrow run /var/lib/burrow
 DynamicUser=yes
 StateDirectory=burrow
 Restart=on-failure
+UMask=0077
 NoNewPrivileges=yes
+CapabilityBoundingSet=
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallFilter=@system-service
+MemoryDenyWriteExecute=yes
+LockPersonality=yes
 
 [Install]
 WantedBy=multi-user.target
@@ -58,8 +72,10 @@ COPY . .
 RUN cargo build --release --bin burrow
 
 FROM debian:stable-slim
-RUN apt-get update && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --home-dir /data burrow && mkdir -m 0700 /data && chown burrow /data
 COPY --from=build /src/target/release/burrow /usr/local/bin/burrow
+USER burrow
 VOLUME /data
 ENTRYPOINT ["burrow"]
 CMD ["run", "/data"]
@@ -68,7 +84,7 @@ CMD ["run", "/data"]
 ```sh
 docker build -t burrow .
 docker run -it --rm -v burrow:/data burrow link /data
-docker run -d --restart unless-stopped --network host -v burrow:/data burrow
+docker run -d --restart unless-stopped --network host -v burrow:/data burrow run /data --storage 20000000000
 ```
 
 Host networking lets it take direct connections; without it, it still works through relays.

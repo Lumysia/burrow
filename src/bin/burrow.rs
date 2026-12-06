@@ -32,6 +32,17 @@ impl Folder {
         std::fs::read(self.0.join(name)).ok()
     }
 
+    fn load<T>(&self, name: &str, decode: impl FnOnce(&[u8]) -> Option<T>) -> Result<Option<T>, String> {
+        let bytes = match std::fs::read(self.0.join(name)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(format!("{name}: {error}")),
+        };
+        decode(&bytes).map(Some).ok_or_else(|| {
+            format!("{name} in {} does not read; not starting, so nothing is overwritten. Restore it from a backup.", self.0.display())
+        })
+    }
+
     fn write(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         let path = self.0.join(name);
         let partial = self.0.join(format!(".{name}.part"));
@@ -54,16 +65,16 @@ impl Folder {
         Ok(device)
     }
 
-    fn list(&self) -> Option<DeviceList> {
-        postcard::from_bytes(&self.read("list")?).ok()
+    fn list(&self) -> Result<Option<DeviceList>, String> {
+        self.load("list", |b| postcard::from_bytes(b).ok())
     }
 
-    fn history(&self) -> Vec<DeviceList> {
-        self.read("history").and_then(|b| postcard::from_bytes(&b).ok()).unwrap_or_default()
+    fn history(&self) -> Result<Vec<DeviceList>, String> {
+        Ok(self.load("history", |b| postcard::from_bytes(b).ok())?.unwrap_or_default())
     }
 
-    fn circle(&self) -> Circle {
-        self.read("circle").and_then(|b| Circle::from_bytes(&b).ok()).unwrap_or_default()
+    fn circle(&self) -> Result<Circle, String> {
+        Ok(self.load("circle", |b| Circle::from_bytes(b).ok())?.unwrap_or_default())
     }
 
     fn save(&self, node: &Node) -> io::Result<()> {
@@ -103,7 +114,13 @@ fn options(args: &[String]) -> Result<Options, String> {
         [none] if none == "none" => Relays::None,
         _ => Relays::Own(relays),
     };
-    std::fs::create_dir_all(folder).map_err(|e| format!("{folder}: {e}"))?;
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(folder).map_err(|e| format!("{folder}: {e}"))?;
+    #[cfg(unix)]
+    std::fs::set_permissions(folder, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(|e| format!("{folder}: {e}"))?;
     Ok(Options { folder: Folder(PathBuf::from(folder)), relays, storage, dht })
 }
 
@@ -125,7 +142,7 @@ async fn ask(question: &str) -> String {
 
 async fn link(options: Options) -> Result<(), String> {
     let folder = &options.folder;
-    if folder.list().is_some() {
+    if folder.list()?.is_some() {
         return Err("this folder already belongs to a person".into());
     }
     let device = folder.device().map_err(|e| e.to_string())?;
@@ -159,11 +176,12 @@ fn about(direct: &Message, me: PersonId) -> Option<(PersonId, Vec<burrow::Attach
 
 async fn run(options: Options) -> Result<(), String> {
     let folder = &options.folder;
-    let list = folder.list().ok_or("link this folder to a person first")?;
+    let list = folder.list()?.ok_or("link this folder to a person first")?;
+    let (circle, history) = (folder.circle()?, folder.history()?);
     let device = folder.device().map_err(|e| e.to_string())?;
     let me = list.person();
-    let node = Node::start(&device, Some(list), folder.circle(), &settings(&options)).await.map_err(|e| e.to_string())?;
-    node.set_history(folder.history());
+    let node = Node::start(&device, Some(list), circle, &settings(&options)).await.map_err(|e| e.to_string())?;
+    node.set_history(history);
     println!("Running as {} ({})", me.to_text(), node.id());
     let address = data_encoding::BASE32_NOPAD.encode(&postcard::to_stdvec(&node.addr()).expect("an address encodes")).to_lowercase();
     println!("Address {address}");
@@ -205,9 +223,10 @@ async fn run(options: Options) -> Result<(), String> {
             }
         })
     };
-    let _ = tokio::signal::ctrl_c().await;
+    stopped().await;
     for task in [saving, catching_up, fetching] {
         task.abort();
+        let _ = task.await;
     }
     folder.save(&node).map_err(|e| e.to_string())?;
     node.close().await;
@@ -215,14 +234,29 @@ async fn run(options: Options) -> Result<(), String> {
     Ok(())
 }
 
+async fn stopped() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
 fn status(folder: &Path) -> Result<(), String> {
     let folder = Folder(folder.to_path_buf());
-    let list = folder.list().ok_or("this folder is not linked to a person")?;
+    let list = folder.list()?.ok_or("this folder is not linked to a person")?;
     println!("Person {}", list.person().to_text());
     for entry in list.devices() {
         println!("  device {} {}", entry.device.endpoint, entry.label);
     }
-    let circle = folder.circle();
+    let circle = folder.circle()?;
     println!("{} friends", circle.friends().count());
     for (_, friend) in circle.friends() {
         println!("  {}", friend.name);
