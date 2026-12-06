@@ -32,6 +32,8 @@ jobs:
             shared: &shared
               - Cargo.toml
               - Cargo.lock
+              - 'crates/**'
+              - 'vendor/**'
               - .github/workflows/ci.yml
             rust:
               - *shared
@@ -63,6 +65,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - run: cargo test --locked -p p2panda-encryption -p p2panda-auth --all-features
 
   apple:
     name: BurrowKit (apple.sh, swift test)

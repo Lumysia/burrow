@@ -1,0 +1,22 @@
+[package]
+name = "p2panda-auth"
+version = "0.8.2"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "p2panda_auth"
+path = "src/lib.rs"
+
+[features]
+default = []
+serde = []
+test = ["test_utils"]
+test_utils = ["serde"]
+
+[dependencies]
+ciborium = "0.2"
+petgraph = { version = "0.8.3", features = ["serde-1"] }
+serde = { version = "1.0.228", features = ["derive"] }
+thiserror = "2.0.18"

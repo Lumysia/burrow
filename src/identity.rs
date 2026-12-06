@@ -201,6 +201,10 @@ impl Device {
     pub(crate) fn sign(&self, context: &str, message: &[u8]) -> Tagged {
         self.signing.sign(context, message)
     }
+
+    pub(crate) fn seeds(&self) -> (&[u8; 32], &[u8; 32]) {
+        (self.kem.seed(), self.signing.seed())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
