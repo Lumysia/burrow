@@ -8,6 +8,8 @@ use crate::suite::{CryptoError, Digest, KemPublic, KemSecret, SUITE_1, SigningKe
 const DEVICE_LIST: &str = "device list";
 const ROLLOVER: &str = "rollover";
 pub const SKEW: u64 = 24 * 60 * 60;
+pub const MAX_DEVICES: usize = 16;
+pub const MAX_LABEL: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct PersonId(pub Digest);
@@ -246,6 +248,9 @@ impl DeviceList {
         if self.body.person != PersonId::of(&self.key) {
             return Err(CryptoError::Signature);
         }
+        if self.body.devices.len() > MAX_DEVICES || self.body.devices.iter().any(|e| e.label.len() > MAX_LABEL) {
+            return Err(CryptoError::Malformed);
+        }
         self.key.verify(DEVICE_LIST, &postcard::to_stdvec(&self.body).expect("encodes"), &self.signature)
     }
 
@@ -349,6 +354,22 @@ mod tests {
 
     fn entry(device: &Device, label: &str) -> DeviceEntry {
         DeviceEntry { device: device.public(), label: label.into(), added: 0 }
+    }
+
+    #[test]
+    fn a_list_holds_at_most_sixteen_devices_with_short_labels_and_always_fits_a_message() {
+        let identity = Identity::generate();
+        let full: Vec<DeviceEntry> = (0..MAX_DEVICES).map(|_| entry(&Device::generate(), &"x".repeat(MAX_LABEL))).collect();
+        let list = identity.list(full.clone());
+        list.verify().unwrap();
+        let wire = crate::messages::Wire::Lists(vec![list.clone()]).encode().unwrap();
+        assert!(wire.len() <= crate::messages::MAX_MESSAGE, "{}", wire.len());
+        let mut more = full.clone();
+        more.push(entry(&Device::generate(), "one more"));
+        assert_eq!(identity.list(more).verify(), Err(CryptoError::Malformed));
+        let mut long = full;
+        long[0].label = "x".repeat(MAX_LABEL + 1);
+        assert_eq!(identity.list(long).verify(), Err(CryptoError::Malformed));
     }
 
     #[test]

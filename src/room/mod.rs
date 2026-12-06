@@ -16,7 +16,7 @@ use tokio::{sync::mpsc, task::JoinSet};
 mod guest;
 
 use crate::{
-    Error, Node, PersonId,
+    DeviceList, Error, Node, PersonId,
     session::{Receiver, Sender, Session},
     suite::derive,
 };
@@ -61,7 +61,7 @@ pub enum RoomEvent {
 #[derive(Serialize, Deserialize)]
 enum Control {
     Hello { name: String, token: [u8; 32] },
-    Roster { members: Vec<Member>, you: u16, token: [u8; 32] },
+    Roster { members: Vec<Member>, you: u16, token: [u8; 32], host: Option<Box<DeviceList>> },
     Open { to: u16 },
     Opened { from: u16 },
 }
@@ -80,6 +80,7 @@ struct Guest {
 
 struct Shared {
     hosting: bool,
+    list: Option<DeviceList>,
     secret: [u8; 32],
     name: String,
     me: Member,
@@ -155,15 +156,6 @@ impl Room {
         let host = host.into();
         let session = Arc::new(node.dial_room(host.clone()).await?);
         let room = Self::start(node.clone(), false, name, secret, EVERYONE)?;
-        let host_member = Member {
-            slot: HOST,
-            person: session.peer().person().expect("the node only admits people"),
-            device: session.remote(),
-            name: String::new(),
-            host: true,
-            connected: true,
-        };
-        room.shared.members.lock().expect("members").insert(0, host_member);
         if let Err(unproven) = room.shared.prove(&session).await {
             session.close(DENIED, unproven.reason());
             return Err(Error::Handshake(String::from_utf8_lossy(unproven.reason()).into_owned()));
@@ -181,6 +173,7 @@ impl Room {
         let (events, events_out) = mpsc::channel(256);
         let shared = Arc::new(Shared {
             hosting,
+            list: node.own_list(),
             secret,
             name,
             members: Mutex::new(vec![me.clone()]),
@@ -314,7 +307,8 @@ impl Shared {
             self.guests.lock().expect("guests").iter().filter_map(|(slot, g)| Some((*slot, g.session.clone()?))).collect();
         for (slot, session) in sessions {
             let token = host_token(&self.secret, &session);
-            send_control(session, Control::Roster { members: members.clone(), you: slot, token });
+            let host = self.list.clone().map(Box::new);
+            send_control(session, Control::Roster { members: members.clone(), you: slot, token, host });
         }
     }
 

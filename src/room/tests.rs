@@ -112,17 +112,18 @@ async fn raw(session: &Session, bytes: &[u8]) {
 #[tokio::test]
 async fn a_guest_takes_nothing_from_a_host_until_it_proves_the_secret() {
     let host_node = node().await;
+    let impostor_list = host_node.own_list().map(Box::new);
     let (sender, mut sessions) = mpsc::channel(4);
     host_node.take_rooms(Some(sender));
     let early = [[UNI_DATAGRAM].as_slice(), &HOST.to_be_bytes(), b"too early"].concat();
     let impostor = tokio::spawn(async move {
         let session = sessions.recv().await.unwrap();
         raw(&session, &early).await;
-        let roster = Control::Roster { members: Vec::new(), you: 1, token: [0; 32] };
+        let roster = Control::Roster { members: Vec::new(), you: 1, token: [0; 32], host: None };
         raw(&session, &[[UNI_CONTROL].as_slice(), &encode(&roster)].concat()).await;
         let session = sessions.recv().await.unwrap();
         raw(&session, &early).await;
-        let roster = Control::Roster { members: Vec::new(), you: 1, token: host_token(&SECRET, &session) };
+        let roster = Control::Roster { members: Vec::new(), you: 1, token: host_token(&SECRET, &session), host: impostor_list.clone() };
         raw(&session, &[[UNI_CONTROL].as_slice(), &encode(&roster)].concat()).await;
         raw(&session, &[[UNI_DATAGRAM].as_slice(), &HOST.to_be_bytes(), b"in time"].concat()).await;
         session

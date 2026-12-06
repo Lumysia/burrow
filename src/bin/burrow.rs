@@ -57,8 +57,13 @@ impl Folder {
     }
 
     fn device(&self) -> io::Result<Device> {
-        if let Some(bytes) = self.read("device") {
-            return Device::from_bytes(&bytes).map_err(|_| io::Error::other("the device file does not read"));
+        let bytes = self.read("device").ok_or_else(|| io::Error::other("this folder has no device key"))?;
+        Device::from_bytes(&bytes).map_err(|_| io::Error::other("the device file does not read"))
+    }
+
+    fn new_device(&self) -> io::Result<Device> {
+        if self.read("device").is_some() {
+            return self.device();
         }
         let device = Device::generate();
         self.write("device", &device.to_bytes())?;
@@ -133,7 +138,7 @@ async fn link(options: Options) -> Result<(), String> {
     if folder.saved()?.is_some_and(|saved| saved.list.is_some()) {
         return Err("this folder already belongs to a person".into());
     }
-    let device = folder.device().map_err(|e| e.to_string())?;
+    let device = folder.new_device().map_err(|e| e.to_string())?;
     let node = Node::start(&device, Saved::new(None, Circle::default()), &settings(&options)).await.map_err(|e| e.to_string())?;
     let (offer, joining) = node.offer_link().await.map_err(|e| e.to_string())?;
     println!("On the person's keeper, add a device and type {}", offer.display_code());

@@ -417,12 +417,16 @@ impl Node {
             .max_idle_timeout(Some(IdleTimeout::try_from(Duration::from_secs(15)).expect("15 s is a valid idle timeout")))
             .build();
         let options = ConnectOptions::new().with_transport_config(config);
-        let connection = self.endpoint.connect_with_opts(to, ALPN, options).await?.await?;
-        let session = Session::dial(connection, &self.shared.local(), Purpose::Room).await?;
-        if !self.shared.whole(session.peer()) {
-            return Err(Error::Handshake("not a current device of a person".into()));
-        }
-        Ok(session)
+        let to: EndpointAddr = to.into();
+        let id = to.id;
+        let connection = match self.endpoint.connect_with_opts(to, ALPN, options.clone()).await {
+            Ok(connecting) => connecting.await?,
+            Err(error) => match self.finding_for(&id) {
+                Some(finding) if self.locate(&finding, &id).await => self.endpoint.connect_with_opts(id, ALPN, options).await?.await?,
+                _ => return Err(error.into()),
+            },
+        };
+        Session::dial(connection, &self.shared.local(), Purpose::Room).await
     }
 
     pub async fn close(&self) {
@@ -439,7 +443,12 @@ async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>)
     let mut addresses = endpoint.watch_addr().stream();
     let mut circle = shared.changes.subscribe();
     let mut last: Option<(EndpointAddr, Vec<[u8; 32]>)> = None;
+    let mut refresh = tokio::time::Instant::now() + jittered(REPUBLISH);
     loop {
+        if tokio::time::Instant::now() >= refresh {
+            last = None;
+            refresh = tokio::time::Instant::now() + jittered(REPUBLISH);
+        }
         let addr = endpoint.addr();
         let secrets: Vec<[u8; 32]> = {
             let circle = shared.circle.read().expect("circle");
@@ -466,7 +475,7 @@ async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>)
                     return;
                 }
             }
-            _ = tokio::time::sleep(jittered(REPUBLISH)) => last = None,
+            _ = tokio::time::sleep_until(refresh) => {}
         }
     }
 }

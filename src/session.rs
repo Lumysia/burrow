@@ -292,6 +292,9 @@ impl Session {
             check_list(list, &peer.device)?;
         }
         transcript.add("admitted", &[&admitted]);
+        if purpose == Purpose::Room && list.is_some() {
+            return Err(fail("a room host shows its person only inside the room"));
+        }
         let peer = Peer { purpose, list, ..peer };
         Ok(Self { connection, peer, keys: keys(&handshake, &transcript, true), datagrams: AtomicU64::new(0), seen: Default::default() })
     }
@@ -334,7 +337,7 @@ impl Session {
             connection.close(0u32.into(), b"refused");
             return Err(fail("refused"));
         }
-        let admitted = encode(&local.list);
+        let admitted = encode(&if peer.purpose == Purpose::Room { None } else { local.list.clone() });
         write_frame(&mut send, &aead_seal(&derive(suite, "admitted", &[&handshake]), 0, &transcript.hash, &admitted)).await?;
         send.finish().map_err(|e| Error::Stream(e.to_string()))?;
         transcript.add("admitted", &[&admitted]);
@@ -546,7 +549,8 @@ mod tests {
     async fn talk() {
         let Pair { dialled, accepted, dialler, listener, _endpoints } = pair(true).await;
         let (dialled, accepted) = (dialled.unwrap(), accepted.unwrap());
-        assert_eq!(dialled.peer().person(), listener.list.as_ref().map(DeviceList::person));
+        assert_eq!(dialled.peer().person(), None, "a room host shows its person only inside the room");
+        assert_eq!(dialled.peer().device, listener.device.public());
         assert_eq!(accepted.peer().person(), dialler.list.as_ref().map(DeviceList::person));
         assert_eq!(accepted.peer().purpose, Purpose::Room);
         assert_eq!(dialled.peer().capabilities, capabilities());
