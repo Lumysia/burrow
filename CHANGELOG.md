@@ -4,7 +4,7 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
-Landed for 0.2:
+## 0.2.0
 
 - **Breaking** Burrow is licensed under the Mozilla Public License 2.0 from this release on. 0.1.0 and 0.1.1 stay MIT.
 - **Breaking** A person and a device instead of a player. `BurrowIdentity` is the person: one 32-byte root kept on each of their devices (`root()`, `fromRoot(root:)`), written out as 24 recovery words (`recoveryPhrase()`, `fromRecoveryPhrase(phrase:)`), with an `id()` that is a hash of the identity key and a `friendCode()`. `BurrowDevice` is this device's own keys (`secret()`, `fromSecret(secret:)`, `endpoint()`), never shared. `BurrowPlayer` is gone. To migrate, a 0.1 player's secret becomes the root (`BurrowIdentity.fromRoot(root: player.secret())`) and the device gets new keys (`BurrowDevice.generate()`).
