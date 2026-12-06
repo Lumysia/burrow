@@ -27,6 +27,7 @@ enum LinkMessage {
     Grant { lists: Vec<DeviceList>, circle: Vec<u8>, root: Option<[u8; 32]> },
     Confirmed,
     Stored,
+    Moved,
 }
 
 fn normalize(code: &str) -> String {
@@ -167,7 +168,11 @@ impl Meeting {
     }
 
     pub async fn stored(&self) -> Result<(), Error> {
-        say(&self.session, &LinkMessage::Stored).await
+        say(&self.session, &LinkMessage::Stored).await?;
+        match hear(&self.session, ANSWER_TIME).await? {
+            LinkMessage::Moved => Ok(()),
+            _ => Err(Error::Handshake("the keeper did not say it moved".into())),
+        }
     }
 }
 
@@ -200,14 +205,16 @@ impl Linking {
         }
         let next = Identity::generate();
         let list = next.list(devices);
+        let statement = identity.roll_over(&next);
         let mut circle = node.circle();
-        circle.start_rollover(identity.roll_over(&next), list.clone());
+        circle.start_rollover(statement.clone(), list.clone());
         let grant = LinkMessage::Grant { lists: vec![list.clone()], circle: circle.to_bytes(), root: Some(*next.root()) };
         say(&self.session, &grant).await?;
         if !matches!(hear(&self.session, CONFIRM_TIME).await?, LinkMessage::Stored) {
             return Err(Error::Handshake("the device did not keep the new identity".into()));
         }
-        node.move_to(identity, &next, list.clone()).await?;
+        node.move_to(statement, list.clone()).await?;
+        let _ = say(&self.session, &LinkMessage::Moved).await;
         Ok(list)
     }
 }

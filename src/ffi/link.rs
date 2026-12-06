@@ -19,6 +19,7 @@ pub struct BurrowJoining {
 pub struct BurrowMeeting {
     meeting: Meeting,
     device: Arc<BurrowDevice>,
+    handover: std::sync::Mutex<Option<crate::Joined>>,
 }
 
 #[derive(uniffi::Record)]
@@ -61,7 +62,11 @@ pub struct BurrowJoiningOffer {
 #[uniffi::export(async_runtime = "tokio")]
 impl BurrowJoining {
     pub async fn meet(&self) -> Result<Arc<BurrowMeeting>, BurrowError> {
-        Ok(Arc::new(BurrowMeeting { meeting: self.joining.meet().await?, device: self.device.clone() }))
+        Ok(Arc::new(BurrowMeeting {
+            meeting: self.joining.meet().await?,
+            device: self.device.clone(),
+            handover: std::sync::Mutex::default(),
+        }))
     }
 }
 
@@ -73,7 +78,12 @@ impl BurrowMeeting {
 
     pub async fn joined(&self, node: Arc<BurrowNode>) -> Result<BurrowJoined, BurrowError> {
         let joined = self.meeting.joined(&self.device.device.public()).await?;
-        node.node.adopt(&joined).await;
+        if joined.root.is_some() {
+            let kept = crate::Joined { list: joined.list.clone(), lists: joined.lists.clone(), circle: joined.circle.clone(), root: None };
+            *self.handover.lock().expect("handover") = Some(kept);
+        } else {
+            node.node.adopt(&joined).await;
+        }
         Ok(BurrowJoined {
             list: Arc::new(BurrowDeviceList { list: joined.list }),
             circle: joined.circle.to_bytes(),
@@ -81,8 +91,13 @@ impl BurrowMeeting {
         })
     }
 
-    pub async fn stored(&self) -> Result<(), BurrowError> {
-        Ok(self.meeting.stored().await?)
+    pub async fn stored(&self, node: Arc<BurrowNode>) -> Result<(), BurrowError> {
+        self.meeting.stored().await?;
+        let kept = self.handover.lock().expect("handover").take();
+        if let Some(joined) = kept {
+            node.node.adopt(&joined).await;
+        }
+        Ok(())
     }
 }
 

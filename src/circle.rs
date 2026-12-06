@@ -201,6 +201,10 @@ impl Circle {
     }
 
     pub(crate) fn remove(&mut self, person: &PersonId) -> bool {
+        for pending in &mut self.rollovers {
+            pending.waiting.remove(person);
+        }
+        self.rollovers.retain(|p| !p.waiting.is_empty());
         self.friends.remove(person).is_some()
     }
 
@@ -252,8 +256,8 @@ impl Circle {
         self.rollovers.iter().filter(|p| p.waiting.contains(person)).map(|p| (p.statement.clone(), p.list.clone())).collect()
     }
 
-    pub(crate) fn rollover_delivered(&mut self, person: &PersonId, statement: &Rollover) {
-        if let Some(pending) = self.rollovers.iter_mut().find(|p| &p.statement == statement) {
+    pub(crate) fn rollover_followed(&mut self, person: &PersonId, to: &PersonId) {
+        for pending in self.rollovers.iter_mut().filter(|p| &p.statement.to() == to) {
             pending.waiting.remove(person);
         }
         self.rollovers.retain(|p| !p.waiting.is_empty());

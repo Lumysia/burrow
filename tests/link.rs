@@ -8,6 +8,15 @@ fn settings(bootstrap: Option<&[String]>) -> Settings {
     Settings { relays: Relays::None, dht: bootstrap.is_some(), bootstrap: bootstrap.unwrap_or_default().to_vec() }
 }
 
+async fn befriend(a: &(Identity, Device, Arc<Node>), b: &(Identity, Device, Arc<Node>)) {
+    a.2.learn(b.2.addr());
+    b.2.learn(a.2.addr());
+    a.2.request(&b.2.invite().unwrap(), "A".into()).await.unwrap();
+    b.2.next_message().await.unwrap();
+    b.2.accept(a.0.id(), "B".into()).await.unwrap();
+    a.2.next_message().await.unwrap();
+}
+
 async fn person(bootstrap: Option<&[String]>) -> (Identity, Device, Arc<Node>) {
     let (identity, device) = (Identity::generate(), Device::generate());
     let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
@@ -35,7 +44,7 @@ async fn link(
     let (list, joined) = tokio::join!(linking.confirm(keeper, identity, "Laptop".into(), hand_over), async {
         let joined = meeting.joined(&me).await;
         if joined.as_ref().is_ok_and(|j| j.root.is_some()) {
-            meeting.stored().await.unwrap();
+            meeting.stored().await.expect("the keeper moved");
         }
         joined
     });
@@ -140,4 +149,33 @@ async fn a_handover_that_is_never_stored_keeps_the_old_identity() {
     let renamed = list.changed(&sakura, |devices| devices[0].label = "Old phone".into());
     renamed.verify().unwrap();
     assert_eq!(keeper.circle().to_bytes(), before, "no rollover is waiting to go out");
+}
+
+#[tokio::test]
+async fn a_new_device_goes_live_only_once_the_keeper_has_moved() {
+    let sakura = person(None).await;
+    let haru = person(None).await;
+    befriend(&sakura, &haru).await;
+    let (identity, keeper) = (&sakura.0, &sakura.2);
+    let laptop = Device::generate();
+    let fresh = Node::start(&laptop, None, Circle::new(), &settings(None)).await.unwrap();
+    let (offer, joining) = fresh.offer_link().await.unwrap();
+    let target = offer.link("burrow-test");
+    let (linking, meeting) = tokio::join!(keeper.link_device(&target), joining.meet());
+    let (linking, meeting) = (linking.unwrap(), meeting.unwrap());
+    let me = laptop.public();
+    let confirming = linking.confirm(keeper, identity, "Laptop".into(), true);
+    let (handed, joined) = tokio::join!(confirming, async {
+        let joined = meeting.joined(&me).await.unwrap();
+        keeper.close().await;
+        (joined, meeting.stored().await)
+    });
+    let (joined, stored) = joined;
+    assert!(joined.root.is_some());
+    assert!(stored.is_err(), "the keeper never said it moved");
+    assert!(handed.is_err());
+    assert!(fresh.own_list().is_none(), "the new device stayed offline");
+    assert!(haru.2.circle().friend(&identity.id()).is_some(), "no friend moved");
+    let moved = timeout(Duration::from_millis(500), haru.2.next_message()).await;
+    assert!(!matches!(moved, Ok(Some((_, Message::Moved { .. })))));
 }

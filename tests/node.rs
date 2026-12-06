@@ -265,3 +265,13 @@ async fn a_letter_to_a_friend_who_is_here_arrives_once() {
     }
     assert!(timeout(Duration::from_millis(500), haru.node.next_message()).await.is_err(), "nothing repeated");
 }
+
+#[tokio::test]
+async fn every_change_to_the_circle_is_reported() {
+    let sakura = person().await;
+    sakura.node.invite().unwrap();
+    timeout(Duration::from_secs(2), sakura.node.next_circle()).await.expect("the first change");
+    sakura.node.invite().unwrap();
+    timeout(Duration::from_secs(2), sakura.node.next_circle()).await.expect("a change made while the last was saved");
+    assert!(timeout(Duration::from_millis(300), sakura.node.next_circle()).await.is_err(), "nothing else changed");
+}

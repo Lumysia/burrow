@@ -149,7 +149,7 @@ impl Records {
     }
 
     pub async fn open_room(&self, room: &RecordKey, host: &EndpointAddr) -> Result<(), Error> {
-        let value = postcard::to_stdvec(&RoomRecord { host: host.clone(), opened: now() }).expect("encodes");
+        let value = postcard::to_stdvec(&RoomRecord { version: 1, host: host.clone(), opened: now(), signature: None }).expect("encodes");
         self.publish(room, &value).await
     }
 
@@ -188,8 +188,10 @@ impl Records {
 
 #[derive(Serialize, Deserialize)]
 struct RoomRecord {
+    version: u8,
     host: EndpointAddr,
     opened: u64,
+    signature: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
