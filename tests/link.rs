@@ -50,9 +50,7 @@ async fn link(
     let (list, joined) = tokio::join!(linking.confirm(keeper, identity, "Laptop".into(), hand_over), async {
         let joined = meeting.joined(&me).await.unwrap();
         fresh.adopt(&joined).await.unwrap();
-        if joined.root.is_some() {
-            meeting.live().await.unwrap();
-        }
+        meeting.live().await.unwrap();
         joined
     });
     let list = list.unwrap();
@@ -210,6 +208,14 @@ async fn a_friend_two_identities_behind_follows_the_whole_chain_from_a_synced_de
     keeper.learn(fresh.addr());
     fresh.learn(keeper.addr());
     link(keeper, a, &laptop, &fresh, |offer| offer.link("burrow-test"), false).await;
+    for _ in 0..50 {
+        if haru.2.circle().friend(&a.id()).is_some_and(|f| f.list.find(&laptop.public().endpoint).is_some()) {
+            break;
+        }
+        keeper.catch_up().await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(haru.2.circle().friend(&a.id()).is_some_and(|f| f.list.find(&laptop.public().endpoint).is_some()), "haru knows the laptop");
 
     let saved = haru.2.saved();
     haru.2.close().await;
@@ -240,4 +246,45 @@ async fn a_friend_two_identities_behind_follows_the_whole_chain_from_a_synced_de
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     assert!(back.circle().friend(&c.id()).is_some(), "haru followed A to B to C through the laptop, with the keeper gone");
+}
+
+#[tokio::test]
+async fn a_device_that_never_says_it_is_ready_is_taken_off_the_list() {
+    let (sakura, _, keeper) = person(None).await;
+    let laptop = Device::generate();
+    let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(None)).await.unwrap();
+    let (offer, joining) = fresh.offer_link().await.unwrap();
+    let target = offer.link("burrow-test");
+    let (linking, meeting) = tokio::join!(keeper.link_device(&target), joining.meet());
+    let (linking, meeting) = (linking.unwrap(), meeting.unwrap());
+    let me = laptop.public();
+    let (confirmed, joined) = tokio::join!(linking.confirm(&keeper, &sakura, "Laptop".into(), false), async move {
+        let joined = meeting.joined(&me).await;
+        drop(meeting);
+        joined
+    });
+    assert!(joined.is_ok(), "the snapshot arrived");
+    assert!(confirmed.is_err(), "without Live the link failed");
+    let list = keeper.own_list().unwrap();
+    assert!(list.find(&laptop.public().endpoint).is_none(), "the device was taken off again");
+    assert_eq!(list.version(), 3);
+    assert!(keeper.link_device("burrow-test://link/nothing").await.is_err_and(|e| !e.to_string().contains("another device")));
+}
+
+#[tokio::test]
+async fn a_new_keeper_holds_the_lists_before_it_so_a_friend_far_behind_can_chain() {
+    let (sakura, phone, keeper) = person(None).await;
+    for label in ["Tablet", "Phone"] {
+        let list = keeper.own_list().unwrap().changed(&sakura, |devices| {
+            devices.retain(|d| d.device.endpoint == phone.public().endpoint);
+            devices[0].label = label.into();
+        });
+        keeper.set_list(list).await.unwrap();
+    }
+    let laptop = Device::generate();
+    let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(None)).await.unwrap();
+    let joined = link(&keeper, &sakura, &laptop, &fresh, |offer| offer.link("burrow-test"), true).await;
+    assert_eq!(joined.list.version(), 4);
+    let versions: Vec<u64> = fresh.history().iter().map(|l| l.version()).collect();
+    assert_eq!(versions, [1, 2, 3, 4]);
 }

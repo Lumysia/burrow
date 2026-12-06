@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- **Breaking** Linking: the new device says `Live` after every link, not only a handover, and the keeper's `confirm` succeeds only then; without it the keeper takes the device off the list again, so a device that rejected the snapshot is never left enrolled. Apps call `meeting.done()` after saving, always. The snapshot also carries the keeper's earlier own lists, so a new keeper can bring a friend who saw an old version up to date after the old keeper retires. The grant no longer has a transfer id, and the linking slot is free once `confirm` returns.
+
 - The `burrow` command is a full client: make or recover a person, link and manage devices and hand over the keeper role, invite and answer friends, send direct messages with attachments, confirm and fetch them, leave letters, and host or join rooms, each as a short command talking to a running `burrow run` over a socket in the folder, with JSON answers. `burrow run --auto-confirm` is the always-on server mode. See docs/cli.md.
 
 - A device gives a friend an attachment only if the friend was sent it, sent it, or asked for the seeded item it belongs to; one's own devices may have anything. Before, any friend who knew a hash could fetch it.
