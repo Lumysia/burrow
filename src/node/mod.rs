@@ -79,6 +79,7 @@ const RATE_WINDOW: Duration = Duration::from_secs(60);
 const CONNECT_TIME: Duration = Duration::from_secs(10);
 const GATE_TIME: Duration = Duration::from_secs(2);
 
+const SUPERSEDED_GRACE: Duration = Duration::from_secs(5);
 const REPUBLISH: Duration = Duration::from_secs(45 * 60);
 const HISTORY: usize = 64;
 const REVOKED: u32 = 3;
@@ -99,7 +100,6 @@ pub struct Node {
 pub(super) struct Live {
     session: std::sync::Weak<Session>,
     member: bool,
-    told: Option<(Keyed, Keyed, Option<crate::RecoveryKey>)>,
 }
 
 struct Shared {
@@ -114,6 +114,7 @@ struct Shared {
     history: RwLock<Vec<DeviceList>>,
     changes: tokio::sync::watch::Sender<u64>,
     shared_revision: std::sync::atomic::AtomicU64,
+    opened: std::sync::atomic::AtomicU64,
     settled: tokio::sync::watch::Sender<bool>,
     heard: std::sync::Mutex<std::collections::VecDeque<u64>>,
     sessions: std::sync::Mutex<HashMap<EndpointId, Live>>,
@@ -161,6 +162,7 @@ impl Node {
             history: RwLock::new(if history.is_empty() { list.iter().cloned().collect() } else { history }),
             changes: tokio::sync::watch::Sender::new(0),
             shared_revision: std::sync::atomic::AtomicU64::new(0),
+            opened: std::sync::atomic::AtomicU64::new(0),
             settled: tokio::sync::watch::Sender::new(false),
             heard: std::sync::Mutex::default(),
             sessions: std::sync::Mutex::default(),
@@ -284,8 +286,14 @@ impl Node {
             local.list = Some(list);
         }
         self.shared.changed();
-        self.links.lock().await.clear();
-        self.shared.sessions.lock().expect("sessions").clear();
+        let mut superseded: Vec<Arc<Session>> = self.links.lock().await.drain().map(|(_, session)| session).collect();
+        superseded.extend(self.shared.sessions.lock().expect("sessions").drain().filter_map(|(_, live)| live.session.upgrade()));
+        tokio::spawn(async move {
+            tokio::time::sleep(SUPERSEDED_GRACE).await;
+            for session in superseded {
+                session.close(0, b"the device list changed");
+            }
+        });
         let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
         for person in friends {
             let node = self.clone();
@@ -331,6 +339,10 @@ impl Node {
 
     pub(crate) async fn adopt_lists(self: &Arc<Self>, list: DeviceList, lists: Vec<DeviceList>) -> Result<(), Error> {
         self.install_list(list, Install::Adopted(lists)).await
+    }
+
+    pub fn sessions_opened(&self) -> u64 {
+        self.shared.opened.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn saved(&self) -> crate::Saved {

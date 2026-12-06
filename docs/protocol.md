@@ -97,7 +97,7 @@ One message per unidirectional stream, as one frame: `Envelope { id: u64, kind: 
 | --- | --- | --- |
 | 1 | Request | version 4: name, the ticket from the invite, the sender's half as `Keyed`, the sender's person's recovery key if its device has it, at most its list (shown in the handshake). Ignored without a live ticket. The finding secret goes only after acceptance, in `Keys` |
 | 2 | Accept | version 4: name, the sender's finding secret and its half, both `Keyed`, and its person's recovery key if its device has it |
-| 13 | Keys | version 4: `(finding, half, recovery)`: the sender's person's finding secret and its half of the pair with the receiver, both `Keyed`, and its person's recovery key if the device has it (so friendships from before recovery keys get one). Sent at the start of a session, after either changes until sent once, and again after answering `ListsWanted`; a receiver takes each by the rule above. Until both halves are there, the two have no pair: letters and seed tags wait |
+| 13 | Keys | version 4: `(finding, half, recovery)`: the sender's person's finding secret and its half of the pair with the receiver, both `Keyed`, and its person's recovery key if the device has it (so friendships from before recovery keys get one). Sent at the start of a session, after either changes until sent once on that session (each session remembers what it was sent, so two sessions with one device each get them once), and again after answering `ListsWanted`; a receiver takes each by the rule above. Until both halves are there, the two have no pair: letters and seed tags wait |
 | 3 | Decline | empty |
 | 4 | Remove | empty |
 | 5 | Presence | `Offline`, `Online` or `Playing { title_id, game, room }` |

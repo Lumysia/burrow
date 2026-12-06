@@ -209,7 +209,8 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
         let member = shared.member(&peer);
         let mut sessions = shared.sessions.lock().expect("sessions");
         sessions.retain(|_, live| live.session.strong_count() > 0);
-        sessions.insert(session.remote(), super::Live { session: Arc::downgrade(&session), member, told: None });
+        sessions.insert(session.remote(), super::Live { session: Arc::downgrade(&session), member });
+        shared.opened.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     if let Some(person) = peer.person() {
         let known = shared.circle.read().expect("circle").friend(&person).map(|f| f.list.version());
@@ -284,7 +285,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                         }
                     }
                     if let Some(person) = session.peer().person() {
-                        shared.untold(&session);
+                        session.set_told(None);
                         tell(&session, &shared, &person).await;
                     }
                 });
@@ -343,7 +344,12 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             }
             Wire::Bonds(bonds) => {
                 if shared.own_device(&peer) {
-                    let wanted = shared.change(|circle| circle.merge_bonds(*bonds, now()));
+                    let mut wanted = Vec::new();
+                    shared.change_if(|circle| {
+                        let before = circle.revision();
+                        wanted = circle.merge_bonds(*bonds, now());
+                        circle.revision() != before
+                    });
                     shared.settled.send_replace(true);
                     if !wanted.is_empty() {
                         let session = session.clone();
@@ -408,7 +414,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             }
             Wire::Followed(to) => {
                 let message = shared.take(&peer, Wire::Followed(to));
-                shared.untold(&session);
+                session.set_told(None);
                 message
             }
             wire => shared.take(&peer, wire),
@@ -442,18 +448,13 @@ pub(super) async fn tell(session: &Session, shared: &Shared, person: &PersonId) 
         return;
     }
     let Some((finding, half)) = shared.circle.read().expect("circle").keys_for(person) else { return };
-    let keys = (finding, half, shared.circle.read().expect("circle").recovery_key());
-    let told = |sessions: &HashMap<EndpointId, super::Live>| {
-        sessions.get(&session.remote()).filter(|live| std::ptr::eq(live.session.as_ptr(), session)).map(|live| live.told)
-    };
-    if told(&shared.sessions.lock().expect("sessions")) == Some(Some(keys)) {
+    let recovery = shared.circle.read().expect("circle").recovery_key();
+    let encoded = postcard::to_stdvec(&(finding, half, recovery)).expect("keys encode");
+    let told = crate::suite::derive(crate::suite::SUITE_1, "told keys", &[&encoded]);
+    if session.told() == Some(told) {
         return;
     }
-    let (finding, half, recovery) = keys;
-    if write(session, &Wire::Keys { finding, half, recovery }).await.is_ok()
-        && let Some(live) = shared.sessions.lock().expect("sessions").get_mut(&session.remote())
-        && std::ptr::eq(live.session.as_ptr(), session)
-    {
-        live.told = Some(keys);
+    if write(session, &Wire::Keys { finding, half, recovery }).await.is_ok() {
+        session.set_told(Some(told));
     }
 }

@@ -215,6 +215,7 @@ pub struct Session {
     keys: Keys,
     datagrams: AtomicU64,
     seen: std::sync::Mutex<Window>,
+    told: std::sync::Mutex<Option<[u8; 32]>>,
 }
 
 const WINDOW: u64 = 128;
@@ -250,6 +251,14 @@ impl Window {
 }
 
 impl Session {
+    pub(crate) fn told(&self) -> Option<[u8; 32]> {
+        *self.told.lock().expect("told")
+    }
+
+    pub(crate) fn set_told(&self, told: Option<[u8; 32]>) {
+        *self.told.lock().expect("told") = told;
+    }
+
     pub async fn dial(connection: Connection, local: &Local, purpose: Purpose) -> Result<Self, Error> {
         tokio::time::timeout(HANDSHAKE_TIME, Self::dial_inner(connection, local, purpose)).await.map_err(|_| fail("timed out"))?
     }
@@ -298,7 +307,14 @@ impl Session {
             return Err(fail("a room host shows its person only inside the room"));
         }
         let peer = Peer { purpose, list, ..peer };
-        Ok(Self { connection, peer, keys: keys(&handshake, &transcript, true), datagrams: AtomicU64::new(0), seen: Default::default() })
+        Ok(Self {
+            connection,
+            peer,
+            keys: keys(&handshake, &transcript, true),
+            datagrams: AtomicU64::new(0),
+            seen: Default::default(),
+            told: Default::default(),
+        })
     }
 
     pub async fn accept(connection: Connection, local: &Local, time: Duration, admit: impl FnOnce(&Peer) -> bool) -> Result<Self, Error> {
@@ -343,7 +359,14 @@ impl Session {
         write_frame(&mut send, &aead_seal(&derive(suite, "admitted", &[&handshake]), 0, &transcript.hash, &admitted)).await?;
         send.finish().map_err(|e| Error::Stream(e.to_string()))?;
         transcript.add("admitted", &[&admitted]);
-        Ok(Self { connection, peer, keys: keys(&handshake, &transcript, false), datagrams: AtomicU64::new(0), seen: Default::default() })
+        Ok(Self {
+            connection,
+            peer,
+            keys: keys(&handshake, &transcript, false),
+            datagrams: AtomicU64::new(0),
+            seen: Default::default(),
+            told: Default::default(),
+        })
     }
 
     pub fn peer(&self) -> &Peer {

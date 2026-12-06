@@ -205,6 +205,11 @@ impl ItemQueue {
         self.waiting.get(endpoint).into_iter().flatten().filter(|(until, _)| *until > now).map(|(_, item)| item.clone()).collect()
     }
 
+    pub(crate) fn unreached_for(&self, endpoint: &EndpointId, now: u64) -> Vec<Item> {
+        let waiting = self.waiting.get(endpoint).into_iter().flatten().filter(|(until, _)| *until > now);
+        waiting.filter(|(_, item)| !self.reached.contains(&(*endpoint, item.id))).map(|(_, item)| item.clone()).collect()
+    }
+
     pub(crate) fn holds(&self, endpoint: &EndpointId, id: &[u8; 16]) -> bool {
         self.waiting.get(endpoint).is_some_and(|queue| queue.iter().any(|(_, item)| &item.id == id))
     }
@@ -283,6 +288,14 @@ impl ItemQueue {
         }
         self.received.insert(id, Received::Kept { sent });
         true
+    }
+
+    pub(crate) fn heard_from(&self, id: &[u8; 16], from: Option<EndpointId>) -> bool {
+        match self.received.get(id) {
+            Some(Received::Pending { from: senders, .. }) => from.is_none_or(|f| senders.contains(&f)),
+            Some(Received::Kept { .. }) => true,
+            None => false,
+        }
     }
 
     pub(crate) fn take(&mut self, id: [u8; 16], sent: u64, from: Option<EndpointId>, now: u64) -> Taken {

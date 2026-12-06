@@ -117,13 +117,22 @@ pub async fn run(folder: Folder, node: Arc<Node>, running: Running) -> Result<()
     {
         let (node, folder) = (node.clone(), Folder(folder.path().to_path_buf()));
         tasks.spawn(async move {
+            let mut written: Option<Vec<u8>> = None;
             loop {
                 let ids = tokio::select! {
                     _ = node.next_saved() => Vec::new(),
                     Some(id) = to_confirm.recv() => vec![id],
                 };
-                match folder.save(&node.saved()) {
-                    Ok(()) => node.confirm(&ids).await,
+                let bytes = node.saved().to_bytes();
+                if written.as_ref() == Some(&bytes) {
+                    node.confirm(&ids).await;
+                    continue;
+                }
+                match folder.save_bytes(&bytes) {
+                    Ok(()) => {
+                        written = Some(bytes);
+                        node.confirm(&ids).await;
+                    }
                     Err(error) => eprintln!("could not save: {error}"),
                 }
             }
