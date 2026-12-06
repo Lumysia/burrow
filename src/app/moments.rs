@@ -57,6 +57,12 @@ pub(crate) struct Moments {
     held: BTreeMap<Vec<u8>, Moment>,
 }
 
+impl Moments {
+    pub(crate) fn named(&self, hashes: &std::collections::HashSet<Vec<u8>>) -> Vec<Vec<u8>> {
+        self.held.values().flat_map(|m| &m.attachments).filter(|a| hashes.contains(&a.hash)).map(|a| a.hash.clone()).collect()
+    }
+}
+
 fn key(id: &[u8]) -> String {
     keys::moment(&data_encoding::HEXLOWER.encode(id))
 }

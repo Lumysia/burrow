@@ -134,12 +134,17 @@ impl App {
             Some(id) => Some(<[u8; 16]>::try_from(id.as_slice()).map_err(|_| Error::Refused("not a message id".into()))?),
             None => None,
         };
-        let id = self.node.send_direct(person(who)?, &text, reply, attachments.clone()).await?;
+        let to = person(who)?;
+        let id = self.node.send_direct(to, &text, reply, attachments.clone()).await?;
         let me = self.node.person().map(|p| p.to_text()).unwrap_or_default();
         let mut entry = own_entry(id.to_vec(), InboxEntryKind::Direct, me, crate::now(), text);
         entry.reply_to = reply_to;
         entry.attachments = attachments;
-        self.keep_own(who, entry).await
+        let mut kept = self.keep_own(who, entry).await?;
+        if self.node.taken_by(&to, &id) && !self.inbox.delivered(who, &[id.to_vec()]).await?.is_empty() {
+            kept.delivered = true;
+        }
+        Ok(kept)
     }
 
     pub async fn post(&self, who: &str, text: String) -> Result<InboxEntry, Error> {

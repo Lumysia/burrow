@@ -145,6 +145,12 @@ async fn the_inbox_keeps_what_the_retention_allows_and_pages_newest_first() {
     let older = haru.messages(&sakura_id, Some(newest.last().unwrap().seq), 100).await.unwrap();
     assert_eq!(older.len(), 40);
     assert_eq!(older.last().unwrap().text, "note 30");
+    let last = sakura.messages(&haru_id, None, 1).await.unwrap().remove(0);
+    assert_eq!(last.text, "note 99");
+    if !last.delivered {
+        sakura_heard.until(|e| matches!(e, BurrowEvent::Delivered { ids, .. } if ids.contains(&last.id)).then_some(())).await;
+    }
+    assert!(sakura.messages(&haru_id, None, 1).await.unwrap()[0].delivered, "the sender sees its message arrived");
     haru.close().await.unwrap();
     sakura.close().await.unwrap();
 }

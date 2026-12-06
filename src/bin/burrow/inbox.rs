@@ -31,6 +31,7 @@ pub fn entry(person: &str, entry: &InboxEntry) -> Value {
         "seq": entry.seq,
         "id": hex(&entry.id),
         "mine": entry.mine,
+        "delivered": entry.delivered,
         "sent": entry.sent,
         "text": entry.text,
         "reply_to": entry.reply_to.as_deref().map(hex),
@@ -68,6 +69,9 @@ fn describe(event: &BurrowEvent) -> Value {
         BurrowEvent::Declined { person } => json!({ "event": "declined", "from": person }),
         BurrowEvent::Removed { person } => json!({ "event": "removed", "from": person }),
         BurrowEvent::Moved { from, to } => json!({ "event": "moved", "from": from, "to": to }),
+        BurrowEvent::Delivered { person, ids } => {
+            json!({ "event": "delivered", "to": person, "ids": ids.iter().map(|id| hex(id)).collect::<Vec<_>>() })
+        }
         BurrowEvent::Profile { person, profile } => json!({ "event": "profile", "from": person, "name": profile.name }),
         BurrowEvent::Presence { person, device, presence } => {
             json!({ "event": "presence", "from": person, "device": device, "presence": format!("{presence:?}").to_lowercase() })

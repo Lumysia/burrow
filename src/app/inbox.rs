@@ -12,6 +12,7 @@ const PAGE: u64 = 64;
 const SEEN: usize = 4096;
 const DAY: u64 = 24 * 60 * 60;
 const CACHED_PAGES: usize = 256;
+const DELIVERY_PAGES: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum InboxEntryKind {
@@ -32,6 +33,7 @@ pub struct InboxEntry {
     pub text: String,
     pub reply_to: Option<Vec<u8>>,
     pub attachments: Vec<Attachment>,
+    pub delivered: bool,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -269,6 +271,44 @@ impl Inbox {
         meta.unread = meta.unread.saturating_sub(read - meta.read).min(meta.next - read);
         meta.read = read;
         self.store.later(keys::INBOX, encode(&loaded.index), StorageKind::State);
+    }
+
+    pub async fn delivered(&self, person: &str, ids: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, Error> {
+        let mut loaded = self.loaded.lock().await;
+        let Some(meta) = loaded.index.get(person).copied() else { return Ok(Vec::new()) };
+        let mut marked = Vec::new();
+        let first = meta.first / PAGE;
+        for page in (first..meta.next.div_ceil(PAGE)).rev().take(DELIVERY_PAGES) {
+            let entries = loaded.page(&self.store, person, page).await?;
+            let mut changed = false;
+            for entry in entries.iter_mut().filter(|e| e.mine && !e.delivered && ids.contains(&e.id)) {
+                entry.delivered = true;
+                marked.push(entry.id.clone());
+                changed = true;
+            }
+            if changed {
+                self.write_page(&loaded, person, page);
+            }
+            if marked.len() == ids.len() {
+                break;
+            }
+        }
+        Ok(marked)
+    }
+
+    pub async fn named(&self, hashes: &std::collections::HashSet<Vec<u8>>) -> Result<std::collections::HashSet<Vec<u8>>, Error> {
+        let mut named = std::collections::HashSet::new();
+        let mut loaded = self.loaded.lock().await;
+        let conversations: Vec<(String, u64, u64)> =
+            loaded.index.iter().map(|(p, m)| (p.clone(), m.first / PAGE, m.next.div_ceil(PAGE))).collect();
+        for (person, first, next) in conversations {
+            for page in first..next {
+                let entries = loaded.page(&self.store, &person, page).await?;
+                named.extend(entries.iter().flat_map(|e| &e.attachments).filter(|a| hashes.contains(&a.hash)).map(|a| a.hash.clone()));
+            }
+            loaded.trim();
+        }
+        Ok(named)
     }
 
     pub async fn forget(&self, person: &str) -> Result<Vec<Attachment>, Error> {

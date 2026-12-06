@@ -187,10 +187,37 @@ enum Change {
     Delete,
 }
 
+impl Change {
+    fn hash(&self) -> Option<blake3::Hash> {
+        match self {
+            Change::Put(value, _) => Some(blake3::hash(value)),
+            Change::Delete => None,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Pending {
     changes: HashMap<String, Change>,
-    written: HashMap<String, blake3::Hash>,
+    written: HashMap<String, Option<blake3::Hash>>,
+    writing: HashMap<String, Option<blake3::Hash>>,
+}
+
+impl Pending {
+    fn on_disk_soon(&self, key: &str) -> Option<Option<blake3::Hash>> {
+        self.writing.get(key).or_else(|| self.written.get(key)).copied()
+    }
+}
+
+struct Writing<'a> {
+    pending: &'a Mutex<Pending>,
+    key: String,
+}
+
+impl Drop for Writing<'_> {
+    fn drop(&mut self) {
+        self.pending.lock().expect("pending").writing.remove(&self.key);
+    }
 }
 
 pub(crate) struct Store {
@@ -218,7 +245,7 @@ impl Store {
 
     pub fn later(&self, key: &str, value: Vec<u8>, kind: StorageKind) {
         let mut pending = self.pending.lock().expect("pending");
-        if pending.written.get(key) == Some(&blake3::hash(&value)) {
+        if pending.on_disk_soon(key) == Some(Some(blake3::hash(&value))) {
             pending.changes.remove(key);
             return;
         }
@@ -244,16 +271,28 @@ impl Store {
 
     pub async fn flush(&self) -> Result<(), Error> {
         let _flushing = self.flushing.lock().await;
-        let changes: Vec<(String, Change)> = self.pending.lock().expect("pending").changes.drain().collect();
+        let mut tried = std::collections::HashSet::new();
         let mut first_error = None;
-        for (key, change) in changes {
-            let hash = match &change {
-                Change::Put(value, _) => Some(blake3::hash(value)),
-                Change::Delete => None,
+        loop {
+            let next = {
+                let mut pending = self.pending.lock().expect("pending");
+                let next = pending.changes.iter().find(|(key, _)| !tried.contains(*key)).map(|(k, c)| (k.clone(), c.clone()));
+                if let Some((key, change)) = &next
+                    && change.hash().is_some()
+                    && pending.written.get(key) == Some(&change.hash())
+                {
+                    pending.changes.remove(key);
+                    tried.insert(key.clone());
+                    continue;
+                }
+                if let Some((key, change)) = &next {
+                    pending.writing.insert(key.clone(), change.hash());
+                }
+                next
             };
-            if hash.is_some() && self.pending.lock().expect("pending").written.get(&key) == hash.as_ref() {
-                continue;
-            }
+            let Some((key, change)) = next else { break };
+            tried.insert(key.clone());
+            let writing = Writing { pending: &self.pending, key: key.clone() };
             let (storage, target, attempt) = (self.storage.clone(), key.clone(), change.clone());
             let done = tokio::task::spawn_blocking(move || match attempt {
                 Change::Put(value, kind) => storage.put(target, value, kind),
@@ -263,19 +302,20 @@ impl Store {
             .map_err(|e| Error::Storage(e.to_string()))
             .and_then(|done| done.map_err(Error::from));
             let mut pending = self.pending.lock().expect("pending");
-            match (done, hash) {
-                (Ok(()), Some(hash)) => {
-                    pending.written.insert(key, hash);
+            match done {
+                Ok(()) => {
+                    pending.written.insert(key.clone(), change.hash());
+                    if pending.changes.get(&key).is_some_and(|now| now.hash() == change.hash()) {
+                        pending.changes.remove(&key);
+                    }
                 }
-                (Ok(()), None) => {
+                Err(error) => {
                     pending.written.remove(&key);
-                }
-                (Err(error), _) => {
-                    pending.written.remove(&key);
-                    pending.changes.entry(key).or_insert(change);
                     first_error.get_or_insert(error);
                 }
             }
+            drop(pending);
+            drop(writing);
         }
         first_error.map_or(Ok(()), Err)
     }
@@ -313,6 +353,47 @@ mod tests {
         store.later("v1/state", vec![9], StorageKind::State);
         store.flush().await.unwrap();
         assert_eq!(memory.puts(), 1);
+    }
+
+    struct Slow(MemoryStorage);
+
+    impl BurrowStorage for Slow {
+        fn get(&self, key: String) -> Result<Option<Vec<u8>>, StorageError> {
+            self.0.get(key)
+        }
+
+        fn put(&self, key: String, value: Vec<u8>, kind: StorageKind) -> Result<(), StorageError> {
+            std::thread::sleep(Duration::from_millis(100));
+            self.0.put(key, value, kind)
+        }
+
+        fn delete(&self, key: String) -> Result<(), StorageError> {
+            self.0.delete(key)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_flush_cut_off_halfway_loses_nothing_and_a_quick_revert_lands() {
+        let slow = Arc::new(Slow(MemoryStorage::default()));
+        let store = Store::new(slow.clone());
+        for key in ["v1/a", "v1/b", "v1/c"] {
+            store.later(key, vec![1], StorageKind::State);
+        }
+        let _ = tokio::time::timeout(Duration::from_millis(150), store.flush()).await;
+        store.flush().await.unwrap();
+        for key in ["v1/a", "v1/b", "v1/c"] {
+            assert_eq!(slow.0.get(key.into()).unwrap(), Some(vec![1]), "{key} was written");
+        }
+        let writing = {
+            let store = store.clone();
+            store.later("v1/a", vec![2], StorageKind::State);
+            tokio::spawn(async move { store.flush().await })
+        };
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        store.later("v1/a", vec![1], StorageKind::State);
+        writing.await.unwrap().unwrap();
+        store.flush().await.unwrap();
+        assert_eq!(slow.0.get("v1/a".into()).unwrap(), Some(vec![1]), "the value went back while the other was being written");
     }
 
     #[test]
