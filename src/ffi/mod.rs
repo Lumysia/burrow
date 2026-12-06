@@ -114,6 +114,10 @@ impl BurrowDeviceList {
         postcard::to_stdvec(&self.list).expect("encodes")
     }
 
+    pub fn keeper(&self) -> Option<String> {
+        self.list.keeper().map(|endpoint| endpoint.to_z32())
+    }
+
     pub fn person(&self) -> String {
         self.list.person().to_text()
     }

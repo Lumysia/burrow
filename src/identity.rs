@@ -91,15 +91,21 @@ impl Identity {
     }
 
     pub fn list(&self, devices: Vec<DeviceEntry>) -> DeviceList {
-        self.list_after(None, devices)
+        let keeper = devices.first().map(|e| e.device.endpoint);
+        self.list_after(None, keeper, devices)
     }
 
-    fn list_after(&self, previous: Option<&DeviceList>, devices: Vec<DeviceEntry>) -> DeviceList {
+    pub fn list_kept_by(&self, keeper: EndpointId, devices: Vec<DeviceEntry>) -> DeviceList {
+        self.list_after(None, Some(keeper), devices)
+    }
+
+    fn list_after(&self, previous: Option<&DeviceList>, keeper: Option<EndpointId>, devices: Vec<DeviceEntry>) -> DeviceList {
         let body = DeviceListBody {
             person: self.id(),
             version: previous.map_or(1, |p| p.body.version.saturating_add(1)),
             previous: previous.map(DeviceList::digest),
             issued: crate::now(),
+            keeper,
             devices,
         };
         let signature = self.sign(DEVICE_LIST, &postcard::to_stdvec(&body).expect("encodes"));
@@ -206,6 +212,7 @@ struct DeviceListBody {
     version: u64,
     previous: Option<Digest>,
     issued: u64,
+    keeper: Option<EndpointId>,
     devices: Vec<DeviceEntry>,
 }
 
@@ -248,7 +255,10 @@ impl DeviceList {
         if self.body.person != PersonId::of(&self.key) {
             return Err(CryptoError::Signature);
         }
-        if self.body.devices.len() > MAX_DEVICES || self.body.devices.iter().any(|e| e.label.len() > MAX_LABEL) {
+        if self.body.devices.len() > MAX_DEVICES
+            || self.body.devices.iter().any(|e| e.label.len() > MAX_LABEL)
+            || self.body.keeper.is_none_or(|keeper| self.find(&keeper).is_none())
+        {
             return Err(CryptoError::Malformed);
         }
         self.key.verify(DEVICE_LIST, &postcard::to_stdvec(&self.body).expect("encodes"), &self.signature)
@@ -274,10 +284,18 @@ impl DeviceList {
         self.body.devices.iter().find(|d| d.device.endpoint == *endpoint)
     }
 
+    pub fn keeper(&self) -> Option<EndpointId> {
+        self.body.keeper
+    }
+
     pub fn changed(&self, identity: &Identity, change: impl FnOnce(&mut Vec<DeviceEntry>)) -> DeviceList {
         let mut devices = self.body.devices.clone();
         change(&mut devices);
-        identity.list_after(Some(self), devices)
+        identity.list_after(Some(self), self.body.keeper, devices)
+    }
+
+    pub fn handed_to(&self, identity: &Identity, keeper: EndpointId) -> DeviceList {
+        identity.list_after(Some(self), Some(keeper), self.body.devices.clone())
     }
 }
 
@@ -365,7 +383,7 @@ mod tests {
         let wire = crate::messages::Wire::Lists(vec![list.clone()]).encode().unwrap();
         assert!(wire.len() <= crate::messages::MAX_MESSAGE, "{}", wire.len());
         let next = Identity::generate();
-        let moved = next.list(list.devices().to_vec());
+        let moved = next.list_after(None, list.keeper(), list.devices().to_vec());
         let wire = crate::messages::Wire::Rollover(Box::new((identity.roll_over(&next), moved))).encode().unwrap();
         assert!(wire.len() + 4096 <= crate::messages::MAX_MESSAGE, "a rollover with a full list fits too: {}", wire.len());
         let mut more = full.clone();

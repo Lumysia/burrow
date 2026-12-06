@@ -8,6 +8,7 @@ impl Node {
     }
 
     pub async fn request(&self, invite: &Invite, name: String) -> Result<(), Error> {
+        self.usable()?;
         if self.circle().is_joining() {
             return Err(Error::Stream("this device has not met another of its own yet".into()));
         }
@@ -27,6 +28,7 @@ impl Node {
     }
 
     pub async fn accept(&self, person: PersonId, name: String) -> Result<(), Error> {
+        self.usable()?;
         let asking =
             self.shared.asking.lock().expect("asking").remove(&person).ok_or_else(|| Error::Stream("no request from them".into()))?;
         let half = self.shared.circle.read().expect("circle").half();
@@ -44,6 +46,7 @@ impl Node {
     }
 
     pub async fn post(&self, person: PersonId, body: &[u8]) -> Result<(), Error> {
+        self.usable()?;
         if body.len() > MAX_LETTER {
             return Err(Error::Publish("a letter is too long".into()));
         }

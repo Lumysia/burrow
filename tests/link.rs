@@ -37,7 +37,7 @@ async fn link(
     fresh: &Arc<Node>,
     target: impl Fn(&burrow::Offer) -> String,
     hand_over: bool,
-) -> burrow::Joined {
+) -> (burrow::Joined, Option<Identity>) {
     let (offer, joining) = fresh.offer_link().await.unwrap();
     let target = target(&offer);
     let (linking, meeting) =
@@ -51,11 +51,19 @@ async fn link(
         let joined = meeting.joined(&me).await.unwrap();
         fresh.adopt(&joined).await.unwrap();
         meeting.live().await.unwrap();
-        joined
+        assert_eq!(joined.keeper, hand_over);
+        let root = if joined.keeper {
+            let handover = meeting.handover(&joined, &me).await.unwrap();
+            meeting.taken(fresh, &handover).await.unwrap();
+            Some(handover.identity)
+        } else {
+            None
+        };
+        (joined, root)
     });
     let list = list.unwrap();
-    assert_eq!(joined.list, list);
-    joined
+    assert_eq!(fresh.own_list().as_ref(), Some(&list), "both sides hold the same newest list");
+    (joined.0, joined.1)
 }
 
 #[tokio::test]
@@ -68,8 +76,8 @@ async fn a_new_device_joins_its_person_from_a_qr_code_and_takes_its_friends() {
     let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(None)).await.unwrap();
     keeper.learn(fresh.addr());
     fresh.learn(keeper.addr());
-    let joined = link(keeper, identity, &laptop, &fresh, |offer| offer.link("burrow-test"), false).await;
-    assert!(joined.root.is_none(), "the root stays on the keeper");
+    let (_, root) = link(keeper, identity, &laptop, &fresh, |offer| offer.link("burrow-test"), false).await;
+    assert!(root.is_none(), "the root stays on the keeper");
     assert!(fresh.circle().friend(&haru.0.id()).is_some(), "the friends came from the keeper");
     assert_eq!(fresh.finding_secret(), keeper.finding_secret());
 
@@ -102,8 +110,11 @@ async fn the_keeper_role_moves_with_the_root_and_the_person_stays_the_same() {
     let (sakura, _, keeper) = person(Some(&testnet.bootstrap)).await;
     let laptop = Device::generate();
     let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(Some(&testnet.bootstrap))).await.unwrap();
-    let joined = link(&keeper, &sakura, &laptop, &fresh, |offer| offer.display_code().to_lowercase(), true).await;
-    let root = joined.root.expect("the new keeper holds the root");
+    let (_, root) = link(&keeper, &sakura, &laptop, &fresh, |offer| offer.display_code().to_lowercase(), true).await;
+    let root = root.expect("the new keeper holds the root");
+    assert!(fresh.is_keeper() && !keeper.is_keeper(), "the list names the new keeper only");
+    let fork = keeper.own_list().unwrap().changed(&sakura, |d| d[0].label = "fork".into());
+    assert!(keeper.set_list(fork).await.is_err(), "the old device no longer signs, though it still has the root");
     assert_eq!(root.id(), sakura.id(), "the same person");
     assert_eq!(root.recovery_phrase(), sakura.recovery_phrase(), "and the same recovery phrase");
     assert_eq!(fresh.own_list().map(|l| l.person()), Some(sakura.id()));
@@ -283,8 +294,33 @@ async fn a_new_keeper_holds_the_lists_before_it_so_a_friend_far_behind_can_chain
     }
     let laptop = Device::generate();
     let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(None)).await.unwrap();
-    let joined = link(&keeper, &sakura, &laptop, &fresh, |offer| offer.link("burrow-test"), true).await;
+    let (joined, _) = link(&keeper, &sakura, &laptop, &fresh, |offer| offer.link("burrow-test"), true).await;
     assert_eq!(joined.list.version(), 4);
     let versions: Vec<u64> = fresh.history().iter().map(|l| l.version()).collect();
-    assert_eq!(versions, [1, 2, 3, 4]);
+    assert_eq!(versions, [1, 2, 3, 4, 5], "and the list naming it the keeper");
+}
+
+#[tokio::test]
+async fn an_interrupted_handover_leaves_one_keeper() {
+    let (sakura, _, keeper) = person(None).await;
+    let laptop = Device::generate();
+    let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(None)).await.unwrap();
+    let (offer, joining) = fresh.offer_link().await.unwrap();
+    let target = offer.link("burrow-test");
+    let (linking, meeting) = tokio::join!(keeper.link_device(&target), joining.meet());
+    let (linking, meeting) = (linking.unwrap(), meeting.unwrap());
+    let me = laptop.public();
+    let (confirmed, root) = tokio::join!(linking.confirm(&keeper, &sakura, "Laptop".into(), true), async {
+        let joined = meeting.joined(&me).await.unwrap();
+        fresh.adopt(&joined).await.unwrap();
+        meeting.live().await.unwrap();
+        let handover = meeting.handover(&joined, &me).await.unwrap();
+        drop(meeting);
+        handover.identity
+    });
+    assert!(confirmed.is_err(), "the old keeper never heard the role was taken");
+    assert!(keeper.is_keeper() && !fresh.is_keeper(), "one keeper: the list still names the old one");
+    let fork = fresh.own_list().unwrap().changed(&root, |d| d[0].label = "fork".into());
+    assert!(fresh.set_list(fork).await.is_err(), "the new device holds the root but does not sign");
+    assert!(keeper.own_list().unwrap().find(&laptop.endpoint()).is_some(), "it stays linked, as a plain device");
 }

@@ -45,6 +45,12 @@ fn push_target(url: &str) -> Result<PushTarget, String> {
 }
 
 fn keeper(daemon: &Daemon) -> Result<Identity, String> {
+    if daemon.node.removed() {
+        return Err("this device was removed from its person's device list".into());
+    }
+    if !daemon.node.is_keeper() {
+        return Err("only the keeper device can change the device list; the list names another device as keeper".into());
+    }
     let identity = daemon.identity.lock().expect("identity").as_ref().map(|i| Identity::from_root(i.root()));
     identity.ok_or_else(|| "only the keeper device can change the device list; this folder has no root".to_string())
 }
@@ -63,7 +69,9 @@ impl Daemon {
                 Ok(json!({
                     "person": list.person().to_text(),
                     "device": node.id().to_z32(),
-                    "keeper": self.identity.lock().expect("identity").is_some(),
+                    "keeper": node.is_keeper(),
+                    "holds_root": self.identity.lock().expect("identity").is_some(),
+                    "removed": node.removed(),
                     "address": address,
                     "friends": node.circle().friends().count(),
                     "storage_used": node.storage_used().await.map_err(|e| e.to_string())?,
@@ -95,6 +103,9 @@ impl Daemon {
                 if list.find(&target).is_none() {
                     return Err(format!("{text} is not one of this person's devices"));
                 }
+                if target == node.id() {
+                    return Err("this is the keeper; hand the keeper role to another device first (device link --keeper)".into());
+                }
                 node.set_list(list.changed(&identity, |d| d.retain(|e| e.device.endpoint != target))).await.map_err(|e| e.to_string())?;
                 Ok(json!({ "removed": text }))
             }
@@ -102,6 +113,9 @@ impl Daemon {
                 let identity = keeper(self)?;
                 let target = endpoint(&text)?;
                 let list = node.own_list().ok_or("not linked")?;
+                if list.find(&target).is_none() {
+                    return Err(format!("{text} is not one of this person's devices"));
+                }
                 let renamed =
                     list.changed(&identity, |d| d.iter_mut().filter(|e| e.device.endpoint == target).for_each(|e| e.label = label.clone()));
                 node.set_list(renamed).await.map_err(|e| e.to_string())?;

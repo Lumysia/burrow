@@ -16,6 +16,7 @@ use tokio::sync::{Mutex, mpsc};
 mod blobs;
 mod direct;
 mod friends;
+mod keeper;
 mod links;
 mod own;
 mod seed;
@@ -220,6 +221,12 @@ impl Node {
     }
 
     pub async fn set_list(self: &Arc<Self>, list: DeviceList) -> Result<(), Error> {
+        self.keeping()?;
+        if list.find(&self.id()).is_none() {
+            return Err(Error::Refused(
+                "this device is the keeper; hand the keeper role to another device before removing this one".into(),
+            ));
+        }
         self.install_list(list, Install::Change).await
     }
 
@@ -291,11 +298,12 @@ impl Node {
     }
 
     pub async fn roll_over(self: &Arc<Self>, from: &Identity, to: &Identity, devices: Vec<DeviceEntry>) -> Result<DeviceList, Error> {
+        self.keeping()?;
         let old = self.own_list().ok_or_else(|| Error::Handshake("no device list".into()))?;
         if old.key() != &from.public() {
             return Err(Error::Handshake("not this person's identity".into()));
         }
-        let list = to.list(devices);
+        let list = to.list_kept_by(self.id(), devices);
         self.move_to(from.roll_over(to), list.clone(), old).await?;
         Ok(list)
     }
@@ -312,16 +320,6 @@ impl Node {
 
     pub fn history(&self) -> Vec<DeviceList> {
         self.shared.history.read().expect("history").clone()
-    }
-
-    pub(crate) async fn unlist(self: &Arc<Self>, identity: &Identity, device: &DevicePublic) {
-        for _ in 0..3 {
-            let Some(head) = self.own_list().filter(|l| l.find(&device.endpoint).is_some_and(|e| e.device == *device)) else { return };
-            let without = head.changed(identity, |d| d.retain(|e| e.device != *device));
-            if self.set_list(without).await.is_ok() {
-                return;
-            }
-        }
     }
 
     pub(crate) async fn adopt_lists(self: &Arc<Self>, list: DeviceList, lists: Vec<DeviceList>) -> Result<(), Error> {
@@ -365,6 +363,7 @@ impl Node {
     }
 
     pub async fn send(&self, person: PersonId, message: &Message) -> Result<(), Error> {
+        self.usable()?;
         match message {
             Message::Request { .. }
             | Message::Accept { .. }

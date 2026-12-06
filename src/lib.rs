@@ -19,7 +19,7 @@ pub use attachments::{Attachment, MAX_ATTACHMENTS};
 pub use circle::{Circle, Friend};
 pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, Invite, PersonId, Rollover};
 pub use items::{Draft, Item, Opened};
-pub use link::{Joined, Joining, Linking, Meeting, Offer};
+pub use link::{Handover, Joined, Joining, Linking, Meeting, Offer};
 pub use messages::{Avatar, MAX_PICTURE, Message, Presence, picture_hash};
 pub use node::{MAX_TEXT, Node, Progress, Relays, Settings};
 pub use push::{MAX_TARGETS, PushTarget};
@@ -51,6 +51,8 @@ pub enum Error {
     Handshake(String),
     #[error("a message did not go through: {0}")]
     Stream(String),
+    #[error("{0}")]
+    Refused(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
