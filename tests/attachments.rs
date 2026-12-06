@@ -1,0 +1,147 @@
+use std::{sync::Arc, time::Duration};
+
+use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, Relays, Settings};
+use tokio::time::timeout;
+
+fn local() -> Settings {
+    Settings { relays: Relays::None, dht: false, bootstrap: Vec::new(), data: None, storage: None }
+}
+
+fn entry(device: &Device, label: &str) -> DeviceEntry {
+    DeviceEntry { device: device.public(), label: label.into(), added: 0 }
+}
+
+fn introduce(nodes: &[&Arc<Node>]) {
+    for a in nodes {
+        for b in nodes {
+            if !Arc::ptr_eq(a, b) {
+                a.learn(b.addr());
+            }
+        }
+    }
+}
+
+async fn befriend(a: &Arc<Node>, b: &Arc<Node>, b_id: burrow::PersonId, a_id: burrow::PersonId) {
+    a.request(&b.invite().unwrap(), "A".into()).await.unwrap();
+    b.next_message().await.unwrap();
+    b.accept(a_id, "B".into()).await.unwrap();
+    a.next_message().await.unwrap();
+    assert!(a.circle().friend(&b_id).is_some());
+}
+
+#[tokio::test]
+async fn an_attachment_is_fetched_from_the_sender_and_opens() {
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let on_phone = Node::start(&phone, Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default(), &local()).await.unwrap();
+    let on_tablet = Node::start(&tablet, Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default(), &local()).await.unwrap();
+    introduce(&[&on_phone, &on_tablet]);
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+
+    let photo: Vec<u8> = (0..200_000u32).map(|i| (i % 253) as u8).collect();
+    let attachment = on_phone.attach(photo.clone(), "beach.jpg".into(), "image/jpeg".into()).await.unwrap();
+    on_phone.send_direct(haru.id(), "look", None, vec![attachment.clone()]).await.unwrap();
+    let got = timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some((_, Message::Direct { attachments, .. })) = on_tablet.next_message().await {
+                return attachments;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(got, vec![attachment.clone()]);
+    let bytes = timeout(Duration::from_secs(20), on_tablet.fetch_attachment(sakura.id(), &got[0])).await.unwrap().unwrap();
+    assert_eq!(bytes, photo);
+    assert_eq!(on_tablet.fetch_attachment(sakura.id(), &got[0]).await.unwrap(), photo, "the second time it is local");
+
+    let (stranger, laptop) = (Identity::generate(), Device::generate());
+    let on_laptop = Node::start(&laptop, Some(stranger.list(vec![entry(&laptop, "Laptop")])), Circle::default(), &local()).await.unwrap();
+    introduce(&[&on_phone, &on_laptop]);
+    assert!(on_laptop.fetch_attachment(sakura.id(), &attachment).await.is_err(), "a stranger is not a friend");
+}
+
+#[tokio::test]
+async fn attachments_stay_in_the_data_folder_across_a_restart() {
+    let folder = std::env::temp_dir().join(format!("burrow-test-{}", std::process::id()));
+    let settings = Settings { data: Some(folder.clone()), ..local() };
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let list = sakura.list(vec![entry(&phone, "Phone")]);
+    let node = Node::start(&phone, Some(list.clone()), Circle::default(), &settings).await.unwrap();
+    let attachment = node.attach(b"kept".to_vec(), "note.txt".into(), "text/plain".into()).await.unwrap();
+    node.close().await;
+    drop(node);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let again = Node::start(&phone, Some(list), Circle::default(), &settings).await.unwrap();
+    assert_eq!(again.fetch_attachment(sakura.id(), &attachment).await.unwrap(), b"kept");
+    again.close().await;
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+fn folder(name: &str) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("burrow-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+#[tokio::test]
+async fn a_large_file_streams_both_ways_with_progress() {
+    let place = folder("stream");
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let on_phone = Node::start(&phone, Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default(), &local()).await.unwrap();
+    let on_tablet = Node::start(&tablet, Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default(), &local()).await.unwrap();
+    introduce(&[&on_phone, &on_tablet]);
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+
+    let source = place.join("video.bin");
+    let bytes: Vec<u8> = (0..(5 * 1024 * 1024 + 123u32)).map(|i| (i % 249) as u8).collect();
+    std::fs::write(&source, &bytes).unwrap();
+    let sent = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = sent.clone();
+    let progress: burrow::Progress = Arc::new(move |done, total| seen.lock().unwrap().push((done, total)));
+    let attachment = on_phone.attach_file(&source, "video.bin".into(), "video/mp4".into(), Some(progress)).await.unwrap();
+    assert_eq!(attachment.size, bytes.len() as u64);
+    let steps = sent.lock().unwrap().clone();
+    assert!(steps.len() > 10 && steps.windows(2).all(|w| w[0].0 < w[1].0), "progress climbs");
+    assert_eq!(steps.last().map(|(d, t)| d == t), Some(true));
+
+    let target = place.join("got.bin");
+    let fetched = Arc::new(std::sync::Mutex::new(0u64));
+    let last = fetched.clone();
+    let progress: burrow::Progress = Arc::new(move |done, _| *last.lock().unwrap() = done);
+    timeout(Duration::from_secs(60), on_tablet.fetch_attachment_to(sakura.id(), &attachment, &target, Some(progress)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), bytes);
+    assert!(*fetched.lock().unwrap() >= bytes.len() as u64);
+    let _ = std::fs::remove_dir_all(place);
+}
+
+#[tokio::test]
+async fn the_storage_cap_lets_go_of_fetched_attachments_first() {
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let on_phone = Node::start(&phone, Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default(), &local()).await.unwrap();
+    let on_tablet = Node::start(&tablet, Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default(), &local()).await.unwrap();
+    introduce(&[&on_phone, &on_tablet]);
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+    let mut sent = Vec::new();
+    for n in 0..3u8 {
+        sent.push(on_phone.attach(vec![n; 100_000], format!("{n}"), "x".into()).await.unwrap());
+    }
+    for attachment in &sent {
+        on_tablet.fetch_attachment(sakura.id(), attachment).await.unwrap();
+    }
+    let own = on_tablet.attach(vec![9; 100_000], "mine".into(), "x".into()).await.unwrap();
+    assert!(on_tablet.storage_used().await.unwrap() > 400_000);
+    on_tablet.set_storage_cap(Some(250_000)).await.unwrap();
+    assert!(on_tablet.storage_used().await.unwrap() <= 250_000, "kept within the cap");
+    on_phone.close().await;
+    assert_eq!(on_tablet.fetch_attachment(haru.id(), &own).await.unwrap(), vec![9; 100_000], "my own attachment stays");
+    assert_eq!(on_tablet.fetch_attachment(sakura.id(), &sent[2]).await.unwrap(), vec![2; 100_000], "the newest fetched one stays");
+
+    on_tablet.forget_attachment(&own).await.unwrap();
+    assert!(on_tablet.storage_used().await.unwrap() < 150_000);
+}
