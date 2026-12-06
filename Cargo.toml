@@ -18,7 +18,7 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
-argon2 = "0.5"
+argon2 = "0.6"
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "alloc"] }
 bip39 = { version = "3", features = ["zeroize"] }
 blake3 = "1"
