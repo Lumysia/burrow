@@ -149,6 +149,7 @@ async fn link(options: Options) -> Result<(), String> {
         node.close().await;
         return Err("not linked".into());
     }
+    println!("Taking the person's friends and keys from the keeper...");
     let joined = meeting.joined(&device.public()).await.map_err(|e| e.to_string())?;
     node.adopt(&joined).await.map_err(|e| e.to_string())?;
     folder.save(&node.saved())?;
@@ -156,10 +157,6 @@ async fn link(options: Options) -> Result<(), String> {
         folder.keep_identity(root)?;
         println!("The keeper role moved here: this folder now holds the root.");
     }
-    println!("Taking the person's friends from their other devices...");
-    node.catch_up().await;
-    let saved = node.joined().await;
-    folder.save(&saved)?;
     if joined.root.is_some() {
         meeting
             .live()

@@ -215,12 +215,8 @@ fn own_devices_share_friendships_removals_and_keys() {
     assert_eq!(laptop.friend(&haru.id()).map(|f| f.name.clone()), Some("Haru again".into()), "a later friendship outranks the removal");
 }
 
-fn parts_of(from: &Circle) -> Vec<Bonds> {
-    from.bonds_in_parts()
-}
-
 #[test]
-fn a_joining_device_stays_joining_until_it_has_every_friend_and_never_speaks_for_the_person() {
+fn a_joining_device_takes_the_whole_snapshot_and_never_speaks_for_the_person() {
     let mut phone = Circle::new();
     let (_, mine) = me(&mut phone);
     let mut people = Vec::new();
@@ -229,41 +225,45 @@ fn a_joining_device_stays_joining_until_it_has_every_friend_and_never_speaks_for
         phone.add(format!("Friend {n}"), person.list(vec![entry(&device)]), phone.half(), Some(known(1, 1)), Some(known(1, 2)));
         people.push(person.id());
     }
+    let (gone, gone_device) = (Identity::generate(), Device::generate());
+    phone.add("Gone".into(), gone.list(vec![entry(&gone_device)]), phone.half(), None, None);
+    phone.remove(&gone.id());
     phone.queue_letter(&people[0], b"see you".to_vec(), crate::now());
     phone.push = vec![crate::PushTarget::Ntfy { url: "https://ntfy.example.org/mine".into() }];
+
     let mut laptop = Circle::joining(*phone.finding());
     laptop.set_own(Some(&mine));
-    assert!(laptop.bonds_in_parts().is_empty(), "a joining device sends no Bonds");
-    assert_eq!(laptop.finding(), phone.finding(), "the grant's finding secret, no placeholder");
-
-    let parts = parts_of(&phone);
-    for part in parts {
-        let wanted = laptop.merge_bonds(part, crate::now());
-        assert!(laptop.is_joining() || wanted.is_empty());
-        laptop.merge_bonded(phone.bonded(&wanted), crate::now());
+    assert!(laptop.bonds_in_parts().is_empty() && laptop.snapshot().is_empty(), "a joining device speaks for nobody");
+    let pages = phone.snapshot();
+    assert_eq!(digest(&pages), digest(&phone.snapshot()), "the digest is stable");
+    for page in &pages {
+        assert!(postcard::to_stdvec(page).unwrap().len() + 1024 <= crate::messages::MAX_MESSAGE, "every page fits one message");
     }
-    assert!(!laptop.is_joining(), "every friend arrived");
+    laptop.take_snapshot(pages, crate::now());
+    assert!(!laptop.is_joining());
     for person in &people {
         assert_eq!(laptop.pair(person), phone.pair(person));
     }
+    assert_eq!(laptop.removed_count(), 1, "tombstones come with it");
     assert!(laptop.outbox(&people[0]).is_empty() && laptop.push.is_empty(), "nothing of the phone's own comes along");
 }
 
 #[test]
-fn a_new_round_restarts_the_count_when_the_sibling_changes_mid_sync() {
-    let mut phone = Circle::new();
-    let (_, mine) = me(&mut phone);
+fn the_same_bonds_twice_change_nothing() {
+    let (old, new, phone_device) = (Identity::generate(), Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
+    let moved = new.list(vec![entry(&phone_device)]);
+    let mut phone = Circle::new();
+    phone.set_own(Some(&moved));
     phone.add("Haru".into(), haru.list(vec![entry(&tablet)]), phone.half(), None, None);
-    let mut laptop = Circle::joining(*phone.finding());
-    laptop.set_own(Some(&mine));
-    let first = parts_of(&phone);
-    let wanted = laptop.merge_bonds(first.into_iter().last().unwrap(), crate::now());
-    assert!(laptop.is_joining(), "Haru's list has not come yet");
-    phone.remove(&haru.id());
-    let _ = wanted;
+    phone.start_rollover(old.roll_over(&new), moved.clone());
+    let mut laptop = Circle::new();
+    laptop.set_own(Some(&moved));
     sync(&phone, &mut laptop);
-    assert!(!laptop.is_joining(), "the new round counts zero friends and ends");
+    let revision = laptop.revision();
+    sync(&phone, &mut laptop);
+    sync(&phone, &mut laptop);
+    assert_eq!(laptop.revision(), revision, "a replay of unchanged state is not a change, so siblings do not resync in a loop");
 }
 
 #[test]
