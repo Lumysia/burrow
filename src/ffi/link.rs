@@ -71,8 +71,9 @@ impl BurrowMeeting {
         self.meeting.words.clone()
     }
 
-    pub async fn joined(&self) -> Result<BurrowJoined, BurrowError> {
+    pub async fn joined(&self, node: Arc<BurrowNode>) -> Result<BurrowJoined, BurrowError> {
         let joined = self.meeting.joined(&self.device.device.public()).await?;
+        node.node.adopt(&joined).await;
         Ok(BurrowJoined {
             list: Arc::new(BurrowDeviceList { list: joined.list }),
             circle: joined.circle.to_bytes(),

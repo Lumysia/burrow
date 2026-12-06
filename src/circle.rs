@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +17,14 @@ pub struct Circle {
     finding: [u8; 32],
     friends: BTreeMap<PersonId, Friend>,
     moved: BTreeMap<PersonId, PersonId>,
+    rollover: Option<PendingRollover>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct PendingRollover {
+    statement: Rollover,
+    list: DeviceList,
+    waiting: BTreeSet<PersonId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,12 +32,13 @@ pub enum Seen {
     Stranger,
     Current,
     Updated,
+    Gap(u64),
     Stale,
 }
 
 impl Circle {
     pub fn new() -> Self {
-        Self { finding: crate::suite::random(), friends: BTreeMap::new(), moved: BTreeMap::new() }
+        Self { finding: crate::suite::random(), friends: BTreeMap::new(), moved: BTreeMap::new(), rollover: None }
     }
 
     pub(crate) fn finding(&self) -> &[u8; 32] {
@@ -82,14 +91,52 @@ impl Circle {
         if friend.list == *list {
             return Seen::Current;
         }
-        if list.supersedes(&friend.list, now) {
+        if list.follows(&friend.list, now) {
             friend.list = list.clone();
             return Seen::Updated;
+        }
+        if list.version() > friend.list.version() && list.issued() <= now.saturating_add(crate::identity::SKEW) {
+            return Seen::Gap(friend.list.version());
         }
         match friend.list.find(&device.endpoint) {
             Some(entry) if entry.device == *device => Seen::Current,
             _ => Seen::Stale,
         }
+    }
+
+    pub(crate) fn extend(&mut self, presented: &DeviceList, between: &[DeviceList], now: u64) -> bool {
+        let Some(friend) = self.friends.get_mut(&presented.person()) else {
+            return false;
+        };
+        if !presented.follows_through(&friend.list, between, now) {
+            return false;
+        }
+        friend.list = presented.clone();
+        true
+    }
+
+    pub(crate) fn knows(&self, person: &PersonId, device: &DevicePublic) -> bool {
+        self.friends.get(person).and_then(|f| f.list.find(&device.endpoint)).is_some_and(|e| e.device == *device)
+    }
+
+    pub(crate) fn start_rollover(&mut self, statement: Rollover, list: DeviceList) {
+        let waiting = self.friends.keys().copied().collect();
+        self.rollover = Some(PendingRollover { statement, list, waiting });
+    }
+
+    pub(crate) fn rollover_for(&self, person: &PersonId) -> Option<(Rollover, DeviceList)> {
+        let pending = self.rollover.as_ref()?;
+        pending.waiting.contains(person).then(|| (pending.statement.clone(), pending.list.clone()))
+    }
+
+    pub(crate) fn rollover_delivered(&mut self, person: &PersonId) {
+        if let Some(pending) = &mut self.rollover {
+            pending.waiting.remove(person);
+        }
+    }
+
+    pub(crate) fn waiting_for_rollover(&self) -> Vec<PersonId> {
+        self.rollover.as_ref().map(|p| p.waiting.iter().copied().collect()).unwrap_or_default()
     }
 
     pub(crate) fn roll_over(&mut self, rollover: &Rollover, list: &DeviceList, now: u64) -> Result<PersonId, CryptoError> {
@@ -146,10 +193,27 @@ mod tests {
         let first = identity.list(vec![entry(&phone)]);
         let second = first.changed(&identity, |_| {});
         let now = crate::now();
-        assert!(second.supersedes(&first, now));
-        assert!(!second.supersedes(&first, now - 2 * crate::identity::SKEW), "issued in the future");
+        assert!(second.follows(&first, now));
+        assert!(!second.follows(&first, now - 2 * crate::identity::SKEW), "issued in the future");
         let stray = identity.list(vec![entry(&phone)]).changed(&identity, |_| {});
-        assert!(!stray.supersedes(&first, now), "version 2 that does not name version 1");
+        assert!(!stray.follows(&first, now), "version 2 that does not name version 1");
+    }
+
+    #[test]
+    fn a_jump_is_taken_only_with_every_list_between() {
+        let (identity, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
+        let first = identity.list(vec![entry(&phone)]);
+        let second = first.changed(&identity, |d| d.push(entry(&laptop)));
+        let third = second.changed(&identity, |d| d.retain(|e| e.device.endpoint == phone.endpoint()));
+        let mut circle = Circle::new();
+        circle.add("Haru".into(), first.clone(), [1; 32], [2; 32]);
+        let now = crate::now();
+        assert_eq!(circle.see(&third, &phone.public(), now), Seen::Gap(1));
+        let forged = identity.list(vec![entry(&phone), entry(&laptop)]).changed(&identity, |_| {}).changed(&identity, |_| {});
+        assert!(!circle.extend(&forged, &[], now), "version 3 with no link to version 1");
+        assert!(!circle.extend(&third, &[], now), "the list between is missing");
+        assert!(circle.extend(&third, &[second], now));
+        assert_eq!(circle.friend(&identity.id()).map(|f| f.list.clone()), Some(third));
     }
 
     #[test]

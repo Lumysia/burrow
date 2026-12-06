@@ -94,7 +94,8 @@ impl BurrowNode {
     }
 
     pub async fn roll_over(&self, from: Arc<BurrowIdentity>, to: Arc<BurrowIdentity>) -> Result<Arc<BurrowDeviceList>, BurrowError> {
-        let list = self.node.roll_over(&from.identity, &to.identity).await?;
+        let devices = self.node.own_list().map(|l| l.devices().to_vec()).unwrap_or_default();
+        let list = self.node.roll_over(&from.identity, &to.identity, devices).await?;
         Ok(Arc::new(BurrowDeviceList { list }))
     }
 

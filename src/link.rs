@@ -20,7 +20,7 @@ const ANSWER_TIME: std::time::Duration = std::time::Duration::from_secs(30);
 #[derive(Serialize, Deserialize)]
 enum LinkMessage {
     Token([u8; 32]),
-    Grant { list: Box<DeviceList>, circle: Vec<u8>, root: Option<[u8; 32]> },
+    Grant { lists: Vec<DeviceList>, circle: Vec<u8>, root: Option<[u8; 32]> },
 }
 
 fn normalize(code: &str) -> String {
@@ -91,6 +91,7 @@ pub struct Meeting {
 
 pub struct Joined {
     pub list: DeviceList,
+    pub lists: Vec<DeviceList>,
     pub circle: Circle,
     pub root: Option<Identity>,
 }
@@ -115,20 +116,25 @@ impl Joining {
 
 impl Meeting {
     pub async fn joined(&self, me: &DevicePublic) -> Result<Joined, Error> {
-        let LinkMessage::Grant { list, circle, root } = hear(&self.session).await? else {
+        let LinkMessage::Grant { lists, circle, root } = hear(&self.session).await? else {
             return Err(Error::Handshake("not a grant".into()));
         };
-        let list = *list;
+        let list = lists.last().cloned().ok_or_else(|| Error::Handshake("an empty grant".into()))?;
+        if lists.windows(2).any(|pair| !pair[1].follows(&pair[0], crate::now())) {
+            return Err(Error::Handshake("lists that do not form a chain".into()));
+        }
         list.verify().map_err(|_| Error::Handshake("a list its person did not sign".into()))?;
-        if Some(list.person()) != self.session.peer().person() || list.find(&me.endpoint).map(|e| &e.device) != Some(me) {
+        let root = root.map(|root| Identity::from_root(&root));
+        let person = match &root {
+            Some(root) if root.public() == *list.key() => Some(root.id()),
+            Some(_) => return Err(Error::Handshake("a root of another person".into())),
+            None => self.session.peer().person(),
+        };
+        if Some(list.person()) != person || list.find(&me.endpoint).map(|e| &e.device) != Some(me) {
             return Err(Error::Handshake("a list that does not name this device".into()));
         }
         let circle = Circle::from_bytes(&circle).map_err(|_| Error::Handshake("a malformed circle".into()))?;
-        let root = root.map(|root| Identity::from_root(&root));
-        if root.as_ref().is_some_and(|r| r.public() != *list.key()) {
-            return Err(Error::Handshake("a root of another person".into()));
-        }
-        Ok(Joined { list, circle, root })
+        Ok(Joined { list, lists, circle, root })
     }
 }
 
@@ -145,19 +151,35 @@ impl Linking {
             return Err(Error::Handshake("not this person's identity".into()));
         }
         let entry = DeviceEntry { device: self.device.clone(), label, added: crate::now() };
-        let list = current.changed(identity, |devices| {
-            devices.retain(|d| d.device.endpoint != entry.device.endpoint);
-            devices.push(entry);
-        });
-        let grant =
-            LinkMessage::Grant { list: Box::new(list.clone()), circle: node.circle().to_bytes(), root: keeper.then(|| *identity.root()) };
+        let mut devices: Vec<DeviceEntry> =
+            current.devices().iter().filter(|d| d.device.endpoint != entry.device.endpoint).cloned().collect();
+        devices.push(entry);
+        let (list, lists, root) = if keeper {
+            let next = Identity::generate();
+            let list = node.roll_over(identity, &next, devices).await?;
+            (list.clone(), vec![list], Some(*next.root()))
+        } else {
+            let list = current.changed(identity, |d| *d = devices);
+            let mut lists = node.history();
+            lists.push(list.clone());
+            (list, lists, None)
+        };
+        let grant = LinkMessage::Grant { lists, circle: node.circle().to_bytes(), root };
         say(&self.session, &grant).await?;
-        node.set_list(list.clone()).await;
+        if !keeper {
+            node.set_list(list.clone()).await;
+        }
         Ok(list)
     }
 }
 
 impl Node {
+    pub async fn adopt(self: &Arc<Self>, joined: &Joined) {
+        self.set_history(joined.lists.clone());
+        self.set_circle(joined.circle.clone());
+        self.set_list(joined.list.clone()).await;
+    }
+
     pub async fn offer_link(&self) -> Result<(Offer, Joining), Error> {
         let code: String = random::<CODE>().iter().map(|b| ALPHABET[usize::from(b & 31)] as char).collect();
         let (sender, sessions) = mpsc::channel(4);

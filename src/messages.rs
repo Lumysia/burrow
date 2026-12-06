@@ -53,6 +53,8 @@ pub(crate) enum Wire {
     Request { name: String, finding: [u8; 32], pair: [u8; 32] },
     Accept { name: String, finding: [u8; 32] },
     Rollover(Box<(Rollover, DeviceList)>),
+    Lists(Vec<DeviceList>),
+    ListsWanted { after: u64 },
 }
 
 impl Wire {
@@ -63,6 +65,8 @@ impl Wire {
             Wire::Accept { name, finding } => (2, encoded(&(name, finding))),
             Wire::Message(message) => return message.encode(),
             Wire::Nothing => return None,
+            Wire::Lists(lists) => (11, encoded(lists)),
+            Wire::ListsWanted { after } => (12, encoded(after)),
         };
         Some(encoded(&Envelope { kind, version: 1, body }))
     }
@@ -76,6 +80,12 @@ impl Wire {
         if version == 1 && kind == 2 {
             let (name, finding) = crate::strict(&body)?;
             return Some(Wire::Accept { name, finding });
+        }
+        if version == 1 && kind == 11 {
+            return Some(Wire::Lists(crate::strict(&body)?));
+        }
+        if version == 1 && kind == 12 {
+            return Some(Wire::ListsWanted { after: crate::strict(&body)? });
         }
         if kind == 9 && version == 1 {
             return Some(Wire::Rollover(Box::new(crate::strict(&body)?)));

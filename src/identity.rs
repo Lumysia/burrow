@@ -95,7 +95,7 @@ impl Identity {
     fn list_after(&self, previous: Option<&DeviceList>, devices: Vec<DeviceEntry>) -> DeviceList {
         let body = DeviceListBody {
             person: self.id(),
-            version: previous.map_or(1, |p| p.body.version + 1),
+            version: previous.map_or(1, |p| p.body.version.saturating_add(1)),
             previous: previous.map(DeviceList::digest),
             issued: crate::now(),
             devices,
@@ -206,12 +206,23 @@ impl DeviceList {
         self.body.issued
     }
 
-    pub fn supersedes(&self, known: &DeviceList, now: u64) -> bool {
+    pub fn follows(&self, known: &DeviceList, now: u64) -> bool {
         self.body.person == known.body.person
-            && self.body.version > known.body.version
+            && known.body.version.checked_add(1) == Some(self.body.version)
+            && self.body.previous == Some(known.digest())
             && self.body.issued <= now.saturating_add(SKEW)
             && self.body.issued.saturating_add(SKEW) >= known.body.issued
-            && (self.body.version != known.body.version + 1 || self.body.previous == Some(known.digest()))
+    }
+
+    pub fn follows_through(&self, known: &DeviceList, between: &[DeviceList], now: u64) -> bool {
+        let mut last = known;
+        for list in between.iter().chain(std::iter::once(self)) {
+            if list.verify().is_err() || !list.follows(last, now) {
+                return false;
+            }
+            last = list;
+        }
+        true
     }
 
     pub fn verify(&self) -> Result<(), CryptoError> {
