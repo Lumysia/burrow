@@ -80,6 +80,10 @@ impl BurrowMeeting {
             identity: joined.root.map(|identity| Arc::new(BurrowIdentity { identity })),
         })
     }
+
+    pub async fn stored(&self) -> Result<(), BurrowError> {
+        Ok(self.meeting.stored().await?)
+    }
 }
 
 #[uniffi::export(async_runtime = "tokio")]

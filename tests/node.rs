@@ -210,6 +210,31 @@ async fn a_friend_offline_during_a_rollover_follows_it_later() {
 }
 
 #[tokio::test]
+async fn a_friend_offline_during_two_rollovers_follows_both() {
+    let (sakura, haru) = (person().await, person().await);
+    befriend(&sakura, &haru).await;
+    let saved = haru.node.circle();
+    let haru_again = restart(&haru, saved).await;
+    haru_again.close().await;
+
+    let (middle, last) = (Identity::generate(), Identity::generate());
+    let devices = sakura.node.own_list().unwrap().devices().to_vec();
+    sakura.node.roll_over(&sakura.identity, &middle, devices.clone()).await.unwrap();
+    sakura.node.roll_over(&middle, &last, devices).await.unwrap();
+
+    let haru_back = Node::start(&haru.device, haru.node.own_list(), haru_again.circle(), &local()).await.unwrap();
+    introduce(&[&sakura.node, &haru_back]);
+    sakura.node.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.ok();
+    timeout(Duration::from_secs(10), async {
+        while haru_back.circle().friend(&last.id()).is_none() {
+            haru_back.next_message().await;
+        }
+    })
+    .await
+    .expect("both rollovers arrived in order");
+}
+
+#[tokio::test]
 async fn a_request_needs_a_live_ticket_and_friendship_is_saved_through_changes() {
     let (sakura, haru) = (person().await, person().await);
     introduce(&[&sakura.node, &haru.node]);

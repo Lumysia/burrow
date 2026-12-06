@@ -26,7 +26,7 @@ pub struct Circle {
     tickets: Vec<Ticket>,
     friends: BTreeMap<PersonId, Friend>,
     moved: BTreeMap<PersonId, PersonId>,
-    rollover: Option<PendingRollover>,
+    rollovers: Vec<PendingRollover>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,7 +61,7 @@ impl Circle {
             tickets: Vec::new(),
             friends: BTreeMap::new(),
             moved: BTreeMap::new(),
-            rollover: None,
+            rollovers: Vec::new(),
         }
     }
 
@@ -245,22 +245,22 @@ impl Circle {
 
     pub(crate) fn start_rollover(&mut self, statement: Rollover, list: DeviceList) {
         let waiting = self.friends.keys().copied().collect();
-        self.rollover = Some(PendingRollover { statement, list, waiting });
+        self.rollovers.push(PendingRollover { statement, list, waiting });
     }
 
-    pub(crate) fn rollover_for(&self, person: &PersonId) -> Option<(Rollover, DeviceList)> {
-        let pending = self.rollover.as_ref()?;
-        pending.waiting.contains(person).then(|| (pending.statement.clone(), pending.list.clone()))
+    pub(crate) fn rollovers_for(&self, person: &PersonId) -> Vec<(Rollover, DeviceList)> {
+        self.rollovers.iter().filter(|p| p.waiting.contains(person)).map(|p| (p.statement.clone(), p.list.clone())).collect()
     }
 
-    pub(crate) fn rollover_delivered(&mut self, person: &PersonId) {
-        if let Some(pending) = &mut self.rollover {
+    pub(crate) fn rollover_delivered(&mut self, person: &PersonId, statement: &Rollover) {
+        if let Some(pending) = self.rollovers.iter_mut().find(|p| &p.statement == statement) {
             pending.waiting.remove(person);
         }
+        self.rollovers.retain(|p| !p.waiting.is_empty());
     }
 
     pub(crate) fn waiting_for_rollover(&self) -> Vec<PersonId> {
-        self.rollover.as_ref().map(|p| p.waiting.iter().copied().collect()).unwrap_or_default()
+        self.rollovers.iter().flat_map(|p| p.waiting.iter().copied()).collect::<BTreeSet<_>>().into_iter().collect()
     }
 
     pub(crate) fn roll_over(&mut self, rollover: &Rollover, list: &DeviceList, now: u64) -> Result<PersonId, CryptoError> {
