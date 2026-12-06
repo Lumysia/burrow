@@ -49,6 +49,7 @@ pub(super) enum Install {
     Change,
     Follow(Vec<DeviceList>),
     Moved { lists: Vec<DeviceList>, from: Box<DeviceList>, statement: Box<crate::Rollover> },
+    Followed { from: Box<DeviceList>, statement: Box<crate::Rollover> },
     Adopted(Vec<DeviceList>),
 }
 
@@ -116,6 +117,7 @@ struct Shared {
     strangers: RwLock<HashMap<PersonId, DeviceList>>,
     asked: std::sync::Mutex<HashMap<PersonId, Keyed>>,
     serving: std::sync::Mutex<Vec<(std::sync::Weak<Session>, Peer)>>,
+    own_rollovers: std::sync::Mutex<Vec<(crate::Rollover, DeviceList)>>,
     asking: std::sync::Mutex<HashMap<PersonId, Asking>>,
     invitations: std::sync::Mutex<HashMap<EndpointId, [u8; 32]>>,
     rooms: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
@@ -168,6 +170,7 @@ impl Node {
             strangers: RwLock::default(),
             asked: std::sync::Mutex::default(),
             serving: std::sync::Mutex::default(),
+            own_rollovers: std::sync::Mutex::default(),
             asking: std::sync::Mutex::default(),
             invitations: std::sync::Mutex::default(),
             rooms: std::sync::Mutex::new(None),
@@ -236,6 +239,14 @@ impl Node {
                 (Install::Moved { lists, from, .. }, Some(current)) if current == from.as_ref() && lists.last() == Some(&list) => {
                     history.clear()
                 }
+                (Install::Followed { from, statement }, Some(current))
+                    if current == from.as_ref()
+                        && statement.follows(current, now()).is_ok()
+                        && list.person() == statement.to()
+                        && list.key() == statement.new_key() =>
+                {
+                    history.clear()
+                }
                 (Install::Adopted(lists), None) if lists.last() == Some(&list) => *history = lists[..lists.len() - 1].to_vec(),
                 (Install::Change | Install::Follow(_), _) => {
                     return Err(Error::Handshake("a list that does not follow this device's newest".into()));
@@ -253,6 +264,10 @@ impl Node {
                 Install::Change if dropped => circle.rekey(),
                 Install::Moved { statement, .. } => {
                     circle.fresh_keys();
+                    circle.start_rollover(*statement, list.clone());
+                }
+                Install::Followed { statement, .. } => {
+                    circle.forget_halves();
                     circle.start_rollover(*statement, list.clone());
                 }
                 _ => {}
@@ -316,6 +331,16 @@ impl Node {
         let history = self.shared.history.read().expect("history");
         let circle = self.shared.circle.read().expect("circle");
         crate::Saved { list: local.list.clone(), history: history.clone(), circle: circle.clone() }
+    }
+
+    pub async fn joined(&self) -> crate::Saved {
+        let mut changes = self.shared.changes.subscribe();
+        while self.shared.circle.read().expect("circle").is_joining() {
+            if changes.changed().await.is_err() {
+                break;
+            }
+        }
+        self.saved()
     }
 
     pub async fn next_saved(&self) -> crate::Saved {
@@ -410,6 +435,11 @@ impl Node {
             ..self.shared.local()
         };
         Session::dial(connection, &local, purpose).await
+    }
+
+    #[doc(hidden)]
+    pub fn finding_secret(&self) -> [u8; 32] {
+        self.shared.circle.read().expect("circle").finding().secret
     }
 
     #[doc(hidden)]

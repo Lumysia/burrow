@@ -67,10 +67,34 @@ impl Shared {
             .is_some_and(|l| peer.person() == Some(l.person()) && l.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device))
     }
 
+    pub(super) fn sibling_behind(&self, peer: &Peer) -> bool {
+        let Some(person) = peer.person() else { return false };
+        let named = self
+            .local
+            .read()
+            .expect("local")
+            .list
+            .as_ref()
+            .is_some_and(|l| l.person() != person && l.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device));
+        named && self.circle.read().expect("circle").moved_from(&person)
+    }
+
+    pub(super) fn sibling_ahead(&self, peer: &Peer) -> bool {
+        let (Some(theirs), local) = (&peer.list, self.local.read().expect("local")) else { return false };
+        let Some(ours) = &local.list else { return false };
+        let me = local.device.public();
+        theirs.person() != ours.person()
+            && ours.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device)
+            && theirs.find(&me.endpoint).is_some_and(|e| e.device == me)
+    }
+
     pub(super) fn standing(&self, peer: &Peer) -> Option<bool> {
         let Some(list) = &peer.list else {
             return None;
         };
+        if self.sibling_behind(peer) || self.sibling_ahead(peer) {
+            return Some(true);
+        }
         if let Some(own) = self.own_standing(peer, list) {
             return own;
         }
@@ -114,7 +138,9 @@ impl Shared {
     }
 
     pub(super) fn related(&self, peer: &Peer) -> bool {
-        self.friendly(peer) || peer.person().is_some_and(|person| self.asked.lock().expect("asked").contains_key(&person))
+        self.friendly(peer)
+            || self.sibling_ahead(peer)
+            || peer.person().is_some_and(|person| self.asked.lock().expect("asked").contains_key(&person))
     }
 
     pub(super) fn friendly(&self, peer: &Peer) -> bool {

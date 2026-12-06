@@ -221,7 +221,11 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             let _ = write(&session, &Wire::Letters(outbox)).await;
         }
         acknowledge(&session, &shared, &person).await;
-        let pending = shared.circle.read().expect("circle").rollovers_for(&person);
+        let pending = if shared.own_device(&peer) || shared.sibling_behind(&peer) {
+            shared.circle.read().expect("circle").own_rollovers()
+        } else {
+            shared.circle.read().expect("circle").rollovers_for(&person)
+        };
         for rollover in pending {
             if write(&session, &Wire::Rollover(Box::new(rollover))).await.is_err() {
                 break;
@@ -367,6 +371,10 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 {
                     shared.change(|circle| circle.acked(&person, up_to));
                 }
+                None
+            }
+            Wire::Rollover(rollover) if shared.local().list.is_some_and(|l| l.person() == rollover.0.from()) => {
+                shared.follow_own_rollover(*rollover);
                 None
             }
             Wire::Rollover(rollover) => {

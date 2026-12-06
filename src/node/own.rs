@@ -18,6 +18,32 @@ impl Shared {
         (presented.person() == ours.person() && presented.version() > ours.version()).then_some(ours.version())
     }
 
+    pub(super) fn follow_own_rollover(&self, rollover: (crate::Rollover, DeviceList)) {
+        let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade) else { return };
+        let mut queue = self.own_rollovers.lock().expect("own rollovers");
+        queue.push(rollover);
+        if queue.len() > 1 {
+            return;
+        }
+        drop(queue);
+        tokio::spawn(async move {
+            loop {
+                let next = node.shared.own_rollovers.lock().expect("own rollovers").first().cloned();
+                let Some((statement, list)) = next else { return };
+                let current = node.own_list();
+                if let Some(from) = current.filter(|l| l.person() == statement.from()) {
+                    let how = super::Install::Followed { from: Box::new(from), statement: Box::new(statement) };
+                    let _ = node.install_list(list, how).await;
+                }
+                let mut queue = node.shared.own_rollovers.lock().expect("own rollovers");
+                queue.remove(0);
+                if queue.is_empty() {
+                    return;
+                }
+            }
+        });
+    }
+
     pub(super) fn follow_own(&self, presented: &DeviceList, lists: Vec<DeviceList>) {
         let (ours, me) = {
             let local = self.local.read().expect("local");
@@ -46,11 +72,11 @@ impl Shared {
 impl Node {
     pub(super) fn reach_own(self: &Arc<Self>) {
         let Some(list) = self.own_list() else { return };
-        let (me, mine) = (list.person(), self.id());
+        let mine = self.id();
         for entry in list.devices().iter().filter(|e| e.device.endpoint != mine) {
             let (node, endpoint) = (self.clone(), entry.device.endpoint);
             tokio::spawn(async move {
-                let _ = node.link(endpoint.into(), Some(me)).await;
+                let _ = node.link(endpoint.into(), None).await;
             });
         }
     }
