@@ -156,6 +156,37 @@ async fn the_storage_cap_lets_go_of_fetched_attachments_first() {
 }
 
 #[tokio::test]
+async fn automatic_fetches_make_room_first_and_never_pass_the_cap() {
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let on_phone =
+        Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default()), &local()).await.unwrap();
+    let on_tablet =
+        Node::start(&tablet, Saved::new(Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default()), &local()).await.unwrap();
+    introduce(&[&on_phone, &on_tablet]);
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+    on_tablet.set_storage_cap(Some(250_000)).await.unwrap();
+    let big = on_phone.attach(vec![7; 300_000], "big".into(), "x".into()).await.unwrap();
+    on_phone.send_direct(haru.id(), "x", None, vec![big.clone()]).await.unwrap();
+    assert!(on_tablet.prefetch_attachment(sakura.id(), &big).await.is_err(), "larger than the whole cap");
+    assert_eq!(on_tablet.storage_used().await.unwrap(), 0, "and nothing of it stays");
+
+    let mut sent = Vec::new();
+    for n in 0..4u8 {
+        sent.push(on_phone.attach(vec![n; 100_000], format!("{n}"), "x".into()).await.unwrap());
+        on_phone.send_direct(haru.id(), "x", None, vec![sent[n as usize].clone()]).await.unwrap();
+    }
+    let mut fetching = tokio::task::JoinSet::new();
+    for attachment in sent {
+        let (node, from) = (on_tablet.clone(), sakura.id());
+        fetching.spawn(async move { node.prefetch_attachment(from, &attachment).await });
+    }
+    let fetched = fetching.join_all().await;
+    assert!(fetched.iter().filter(|f| f.is_ok()).count() >= 2, "{fetched:?}");
+    assert!(on_tablet.storage_used().await.unwrap() <= 250_000, "never above the cap");
+}
+
+#[tokio::test]
 async fn a_blob_larger_than_its_attachment_claims_is_refused_and_not_kept() {
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());

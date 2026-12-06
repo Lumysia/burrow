@@ -46,12 +46,15 @@ impl Node {
         drop(temp);
         for (hash, size) in blobs {
             let hash = iroh_blobs::Hash::from_bytes(hash);
+            let Ok(reservation) = self.shared.blobs.reserve(size).await else { continue };
             if self.shared.blobs.keep_seed(hash, expires).await.is_err() {
                 return;
             }
             if self.fetch_blob(from, hash, size, None).await.is_err() {
                 let _ = self.shared.blobs.release(hash).await;
             }
+            drop(reservation);
+            let _ = self.shared.blobs.keep_within_cap(Some(hash)).await;
         }
     }
 

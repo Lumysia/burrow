@@ -29,9 +29,26 @@ const SWEEP: Duration = Duration::from_secs(10 * 60);
 pub const DEFAULT_STORAGE: u64 = 2 * 1024 * 1024 * 1024;
 pub const MAX_IN_MEMORY: u64 = 64 * 1024 * 1024;
 
+const AUTOMATIC_FETCHES: usize = 4;
+
 pub(super) struct Blobs {
     store: Kept,
     pub(super) cap: AtomicU64,
+    reserved: Arc<AtomicU64>,
+    admitting: tokio::sync::Mutex<()>,
+    fetching: Arc<tokio::sync::Semaphore>,
+}
+
+pub(super) struct Reservation {
+    size: u64,
+    reserved: Arc<AtomicU64>,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.reserved.fetch_sub(self.size, Ordering::Relaxed);
+    }
 }
 
 enum Kept {
@@ -72,7 +89,13 @@ impl Blobs {
                 Kept::Files(FsStore::load_with_opts(root.join("blobs.db"), options).await.map_err(blob_error)?)
             }
         };
-        Ok(Self { store, cap: AtomicU64::new(cap.unwrap_or(DEFAULT_STORAGE)) })
+        Ok(Self {
+            store,
+            cap: AtomicU64::new(cap.unwrap_or(DEFAULT_STORAGE)),
+            reserved: Arc::default(),
+            admitting: tokio::sync::Mutex::new(()),
+            fetching: Arc::new(tokio::sync::Semaphore::new(AUTOMATIC_FETCHES)),
+        })
     }
 
     pub(super) fn store(&self) -> &Store {
@@ -107,11 +130,34 @@ impl Blobs {
         Ok((tags, held, total))
     }
 
+    pub(super) async fn reserve(&self, size: u64) -> Result<Reservation, Error> {
+        let permit = self.fetching.clone().acquire_owned().await.map_err(|_| Error::Stream("closing".into()))?;
+        let _admitting = self.admitting.lock().await;
+        let cap = self.cap.load(Ordering::Relaxed);
+        if cap != 0 {
+            if size > cap {
+                return Err(Error::Stream("larger than the storage kept for attachments".into()));
+            }
+            let room = self.reserved.load(Ordering::Relaxed).saturating_add(size);
+            self.keep_within(cap.saturating_sub(room), None).await?;
+            let (_, _, used) = self.held().await?;
+            if used.saturating_add(room) > cap {
+                return Err(Error::Stream("no room left for attachments".into()));
+            }
+        }
+        self.reserved.fetch_add(size, Ordering::Relaxed);
+        Ok(Reservation { size, reserved: self.reserved.clone(), _permit: permit })
+    }
+
     pub(super) async fn keep_within_cap(&self, spare: Option<Hash>) -> Result<(), Error> {
         let cap = self.cap.load(Ordering::Relaxed);
         if cap == 0 {
             return Ok(());
         }
+        self.keep_within(cap.saturating_sub(self.reserved.load(Ordering::Relaxed)), spare).await
+    }
+
+    async fn keep_within(&self, cap: u64, spare: Option<Hash>) -> Result<(), Error> {
         let (tags, mut held, mut total) = self.held().await?;
         let seeds = tags.iter().filter(|t| t.name.as_ref().starts_with(b"seed/"));
         for tag in seeds.chain(tags.iter().filter(|t| t.name.as_ref().starts_with(b"got/"))) {
@@ -249,8 +295,11 @@ impl Node {
             return Ok(());
         }
         let total = sealed_size(attachment.size).ok_or_else(|| Error::Stream("not an attachment".into()))?;
+        let reservation = blobs.reserve(total).await?;
         blobs.got_once(hash).await?;
         let fetched = self.fetch_blob(from, hash, total, None).await;
+        drop(reservation);
+        blobs.keep_within_cap(Some(hash)).await?;
         match &fetched {
             Ok(()) => self.shared.change(|circle| circle.access.allow(*hash.as_bytes(), from)),
             Err(_) => {
@@ -294,6 +343,7 @@ impl Node {
                 return Err(error);
             }
             self.shared.change(|circle| circle.access.allow(*hash.as_bytes(), from));
+            blobs.keep_within_cap(Some(hash)).await?;
         } else if let Some(progress) = &progress {
             progress(total, total);
         }
@@ -316,7 +366,6 @@ impl Node {
         if fetched.is_ok() && !(self.shared.blobs.complete(hash).await && self.shared.blobs.size(hash).await == total) {
             fetched = Err(Error::Stream("the blob is not the size it was sent as".into()));
         }
-        self.shared.blobs.keep_within_cap(Some(hash)).await?;
         fetched
     }
 
