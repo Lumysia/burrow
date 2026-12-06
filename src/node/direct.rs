@@ -13,6 +13,11 @@ struct Direct {
     attachments: Vec<crate::Attachment>,
 }
 
+enum Surfaced {
+    Direct(Direct),
+    Moment(Vec<super::moments::MomentNote>),
+}
+
 impl Node {
     pub async fn send_direct(
         self: &Arc<Self>,
@@ -28,7 +33,14 @@ impl Node {
         if attachments.len() > crate::MAX_ATTACHMENTS {
             return Err(Error::Refused(format!("too many attachments: at most {}", crate::MAX_ATTACHMENTS)));
         }
+        let content = postcard::to_stdvec(&Direct { text: text.to_owned(), reply_to, attachments }).expect("a message encodes");
+        self.send_item(person, DIRECT, content, true).await
+    }
+
+    pub(super) async fn send_item(self: &Arc<Self>, person: PersonId, kind: u16, content: Vec<u8>, own: bool) -> Result<[u8; 16], Error> {
+        self.usable()?;
         let me = self.person().ok_or_else(|| Error::Refused("this device has no person yet".into()))?;
+        let copies = own;
         let own = self.own_list().ok_or_else(|| Error::Refused("this device has no list".into()))?;
         let friend = self.circle().friend(&person).cloned().ok_or_else(|| Error::Refused("not a friend".into()))?;
         let mine = self.id();
@@ -37,10 +49,9 @@ impl Node {
             .devices()
             .iter()
             .map(|e| (person, e.device.clone()))
-            .chain(own.devices().iter().filter(|e| e.device.endpoint != mine).map(|e| (me, e.device.clone())))
+            .chain(own.devices().iter().filter(|e| copies && e.device.endpoint != mine).map(|e| (me, e.device.clone())))
             .collect();
-        let content = postcard::to_stdvec(&Direct { text: text.to_owned(), reply_to, attachments }).expect("a message encodes");
-        let draft = Draft { from: me, to: person, sent: now(), kind: DIRECT, content: &content };
+        let draft = Draft { from: me, to: person, sent: now(), kind, content: &content };
         let devices: Vec<DevicePublic> = recipients.iter().map(|(_, d)| d.clone()).collect();
         let item =
             Item::seal(&self.shared.local().device, draft, &devices).map_err(|_| Error::Stream("too many devices or too long".into()))?;
@@ -51,7 +62,7 @@ impl Node {
                 circle.items.put(device.endpoint, item.clone(), now());
             }
         });
-        let blobs: Vec<crate::seeds::BlobRef> = attachments_of(&content);
+        let blobs: Vec<crate::seeds::BlobRef> = attachments_of(kind, &content);
         self.shared.change(|circle| {
             for (blob, _) in &blobs {
                 circle.access.allow(*blob, person);
@@ -165,7 +176,10 @@ pub(super) async fn hand_over(session: &Session, shared: &Shared, waiting: Vec<I
     }
 }
 
-fn attachments_of(content: &[u8]) -> Vec<crate::seeds::BlobRef> {
+fn attachments_of(kind: u16, content: &[u8]) -> Vec<crate::seeds::BlobRef> {
+    if kind == super::moments::MOMENTS {
+        return super::moments::attachments(content);
+    }
     let Some(direct) = crate::strict::<Direct>(content) else { return Vec::new() };
     direct
         .attachments
@@ -205,10 +219,12 @@ impl Shared {
             return None;
         }
         let with = if mine { opened.to } else { opened.from };
-        if opened.kind != DIRECT || self.circle.read().expect("circle").friend(&with).is_none() {
-            return None;
-        }
-        let direct: Direct = crate::strict(&opened.content)?;
+        self.circle.read().expect("circle").friend(&with)?;
+        let surfaced = match opened.kind {
+            DIRECT => Surfaced::Direct(crate::strict(&opened.content)?),
+            super::moments::MOMENTS => Surfaced::Moment(self.moment_notes(&opened)?),
+            _ => return None,
+        };
         if !crate::items::in_window(opened.sent, now()) {
             return None;
         }
@@ -226,20 +242,23 @@ impl Shared {
         }
         if mine {
             self.change(|circle| {
-                for (blob, _) in attachments_of(&opened.content) {
+                for (blob, _) in attachments_of(opened.kind, &opened.content) {
                     circle.access.allow(blob, with);
                 }
             });
             self.cover(with, item);
         }
-        Some(Message::Direct {
-            id: opened.id.to_vec(),
-            with: with.to_text(),
-            mine,
-            sent: opened.sent,
-            text: direct.text,
-            reply_to: direct.reply_to.map(|r| r.to_vec()),
-            attachments: direct.attachments,
+        Some(match surfaced {
+            Surfaced::Direct(direct) => Message::Direct {
+                id: opened.id.to_vec(),
+                with: with.to_text(),
+                mine,
+                sent: opened.sent,
+                text: direct.text,
+                reply_to: direct.reply_to.map(|r| r.to_vec()),
+                attachments: direct.attachments,
+            },
+            Surfaced::Moment(notes) => Message::Moment { id: opened.id.to_vec(), with: with.to_text(), mine, notes },
         })
     }
 }

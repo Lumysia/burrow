@@ -342,7 +342,12 @@ impl Shared {
             | Wire::Letters(_)
             | Wire::LettersRead { .. }
             | Wire::Message(
-                Message::Moved { .. } | Message::Request { .. } | Message::Accept { .. } | Message::Letter { .. } | Message::Direct { .. },
+                Message::Moved { .. }
+                | Message::Request { .. }
+                | Message::Accept { .. }
+                | Message::Letter { .. }
+                | Message::Direct { .. }
+                | Message::Moment { .. },
             ) => None,
             Wire::Message(message) => self.circle.read().expect("circle").knows(&person, &peer.device).then_some(message),
             Wire::Rollover(rollover) => {

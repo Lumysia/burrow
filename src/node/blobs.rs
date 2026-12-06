@@ -368,6 +368,15 @@ impl Node {
         for (person, friend) in self.circle().friends().filter(|(p, _)| !people.contains(p)) {
             sources.extend(friend.list.devices().iter().map(|e| (e.device.endpoint, *person)));
         }
+        for holder in self.shared.groups.holders(hash.as_bytes()) {
+            if !sources.contains(&holder) {
+                if people.contains(&holder.1) {
+                    sources.insert(0, holder);
+                } else {
+                    sources.push(holder);
+                }
+            }
+        }
         let mut live = Vec::new();
         for source in &sources {
             if self.cached(&source.0, Some(source.1)).await.is_some() {
@@ -475,7 +484,8 @@ pub(super) async fn provide(session: Session, shared: Arc<Shared>) {
             if let ProviderMessage::GetRequestReceived(request) = request {
                 let hash = *request.inner.request.hash.as_bytes();
                 let allowed = checking.own_device(&peer)
-                    || (checking.member(&peer) && checking.circle.read().expect("circle").access.allowed(&hash, &asker));
+                    || (checking.member(&peer) && checking.circle.read().expect("circle").access.allowed(&hash, &asker))
+                    || checking.groups.serves(&peer.device.endpoint, &hash);
                 let _ = request.tx.send(if allowed { Ok(()) } else { Err(AbortReason::Permission) }).await;
             }
         }

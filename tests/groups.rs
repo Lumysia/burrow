@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use burrow::{
     Relays, Settings,
-    app::{self, App, BurrowEvent, BurrowEvents, Config, MemoryStorage, Opening, Retention},
+    app::{self, App, BurrowEvent, BurrowEvents, Config, MemoryStorage, MomentAudience, MomentInfo, Opening, Retention},
     groups::Role,
 };
 use tokio::{sync::mpsc, time::timeout};
@@ -126,15 +126,27 @@ async fn members_who_are_not_friends_talk_while_the_one_who_links_them_is_away()
     assert_eq!(cy_heard.group_line(&group).await, (ada_id.clone(), "hi cy, bo is away".into()));
     cy.send_to_group(&group, "hi ada".into(), None, Vec::new()).await.unwrap();
     assert_eq!(ada_heard.group_line(&group).await, (cy_id.clone(), "hi ada".into()));
+    let map = vec![42u8; 100_000];
+    let attached = ada.network().attach(map.clone(), "map.png".into(), "image/png".into()).await.unwrap();
+    ada.send_to_group(&group, "the map".into(), None, vec![attached]).await.unwrap();
+    let conversation = format!("group-{group}");
+    let entry = cy_heard
+        .until(|e| match e {
+            BurrowEvent::Message { person, entry, .. } if person == &conversation && !entry.attachments.is_empty() => Some(entry.clone()),
+            _ => None,
+        })
+        .await;
+    let author = burrow::PersonId::from_text(&entry.author).unwrap();
+    assert_eq!(cy.network().fetch_attachment(author, &entry.attachments[0]).await.unwrap(), map);
 
     let (Opening::Ready(bo), mut bo_heard) = open(&bo_storage).await else { panic!("a set-up storage is ready") };
     introduce(&[&ada, &bo, &cy]);
     let mut caught_up = Vec::new();
-    while caught_up.len() < 2 {
+    while caught_up.len() < 3 {
         caught_up.push(bo_heard.group_line(&group).await.1);
     }
     caught_up.sort();
-    assert_eq!(caught_up, ["hi ada", "hi cy, bo is away"]);
+    assert_eq!(caught_up, ["hi ada", "hi cy, bo is away", "the map"]);
 
     bo.remove_from_group(&group, &cy_id).await.unwrap();
     cy_heard.until(|e| matches!(e, BurrowEvent::GroupLeft { .. }).then_some(())).await;
@@ -147,6 +159,63 @@ async fn members_who_are_not_friends_talk_while_the_one_who_links_them_is_away()
     let seen = cy.messages(&format!("group-{group}"), None, 50).await.unwrap();
     assert!(seen.iter().all(|entry| entry.text != "just us now"));
     for app in [ada, bo, cy] {
+        app.close().await.unwrap();
+    }
+}
+
+async fn moment(heard: &mut Heard, wanted: impl Fn(&MomentInfo) -> bool) -> MomentInfo {
+    heard
+        .until(|e| match e {
+            BurrowEvent::Moment { moment } if wanted(moment) => Some(moment.clone()),
+            _ => None,
+        })
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn moments_reach_their_audience_and_comments_show_between_mutual_friends() {
+    let (_, ada, mut ada_heard) = person("Phone").await;
+    let (_, bo, mut bo_heard) = person("Phone").await;
+    let (_, cy, mut cy_heard) = person("Phone").await;
+    let (_, dee, mut dee_heard) = person("Phone").await;
+    introduce(&[&ada, &bo, &cy, &dee]);
+    befriend(&ada, &bo, &mut ada_heard, &mut bo_heard).await;
+    befriend(&cy, &bo, &mut cy_heard, &mut bo_heard).await;
+    befriend(&dee, &bo, &mut dee_heard, &mut bo_heard).await;
+    befriend(&dee, &ada, &mut dee_heard, &mut ada_heard).await;
+    let (ada_id, bo_id, cy_id) = (ada.me().unwrap().person, bo.me().unwrap().person, cy.me().unwrap().person);
+
+    let posted = bo.post_moment("sunrise on the ridge".into(), Vec::new(), MomentAudience::Friends { people: Vec::new() }).await.unwrap();
+    for heard in [&mut ada_heard, &mut cy_heard, &mut dee_heard] {
+        let seen = moment(heard, |m| m.moment == posted.moment).await;
+        assert_eq!((seen.owner.as_str(), seen.text.as_str()), (bo_id.as_str(), "sunrise on the ridge"));
+    }
+
+    ada.comment_moment(posted.moment.clone(), "so early!".into()).await.unwrap();
+    cy.like_moment(posted.moment.clone(), true).await.unwrap();
+    let at_bo = moment(&mut bo_heard, |m| m.comments.len() == 1 && m.likes.len() == 1).await;
+    assert_eq!((at_bo.comments[0].by.as_str(), at_bo.likes[0].as_str()), (ada_id.as_str(), cy_id.as_str()));
+    let at_dee = moment(&mut dee_heard, |m| !m.comments.is_empty()).await;
+    assert_eq!(at_dee.comments[0].text, "so early!");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let at_cy = cy.moments(None, 10).await;
+    assert!(at_cy[0].comments.is_empty(), "cy does not know ada, so her comment stays hidden");
+    assert_eq!(at_cy[0].likes.as_slice(), std::slice::from_ref(&cy_id));
+    assert!(ada.moments(None, 10).await[0].likes.is_empty(), "nor does ada see cy's like");
+
+    let group = create(&bo, "Ridge runners", vec![ada_id.clone(), cy_id.clone()]).await;
+    joined(&mut ada_heard).await;
+    joined(&mut cy_heard).await;
+    let in_group = bo.post_moment("route for sunday".into(), Vec::new(), MomentAudience::Group { group: group.clone() }).await.unwrap();
+    moment(&mut cy_heard, |m| m.moment == in_group.moment).await;
+    cy.comment_moment(in_group.moment.clone(), "count me in".into()).await.unwrap();
+    let at_ada = moment(&mut ada_heard, |m| m.moment == in_group.moment && !m.comments.is_empty()).await;
+    assert_eq!((at_ada.comments[0].by.as_str(), at_ada.group.as_deref()), (cy_id.as_str(), Some(group.as_str())));
+
+    bo.delete_moment(posted.moment.clone()).await.unwrap();
+    dee_heard.until(|e| matches!(e, BurrowEvent::MomentDeleted { moment } if moment == &posted.moment).then_some(())).await;
+    assert!(dee.moments(None, 10).await.iter().all(|m| m.moment != posted.moment));
+    for app in [ada, bo, cy, dee] {
         app.close().await.unwrap();
     }
 }

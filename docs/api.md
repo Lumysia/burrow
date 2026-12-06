@@ -35,6 +35,7 @@ Calls that need a person exist only on `Burrow`, so nothing can be sent before s
 | `.presence(person:device:presence:)` | A friend's device is online, offline or playing |
 | `.devices`, `.thisDeviceRemoved` | This person's device list changed; this device was taken off it |
 | `.room(event:)`, `.roomOpenedAgain` | Room membership; a room this device hosted was opened again after a restart (`room()`) |
+| `.moment(moment:)`, `.momentDeleted(moment:)` | A moment arrived or got a comment or like (the whole `MomentInfo` again); it was deleted |
 | `.groupJoined(group:)`, `.groupChanged(group:)`, `.groupLeft(group:)` | This person was added to a group (it is in `groups()` now); its members, roles or name changed; this person left it or was removed |
 | `.notKept(person:id:attachment:reason:)` | An attachment `prefetch` should have kept could not be fetched |
 | `.trouble(reason:)` | Something could not be saved; Burrow keeps retrying |
@@ -53,7 +54,7 @@ Calls that need a person exist only on `Burrow`, so nothing can be sent before s
 | `block(person:)`, `unblock(person:)`, `mute(person:muted:)`, `blocked() -> [MarkInfo]` | Blocking ends a friendship with them and refuses everything from them; muting keeps their messages but `.message` events come with `muted: true` and `FriendInfo.muted`, `Conversation.muted` say so. Synced across this person's devices |
 | `send(person:text:attachments:replyTo:) -> InboxEntry` | A direct message, stored in the inbox as `mine` and returned. Attachments come from `attachFile(path:name:mime:progress:)` or `attach(bytes:name:mime:)` |
 | `post(person:text:) -> InboxEntry` | A letter (up to 240 bytes) left for a friend who is away |
-| `fetch(person:attachment:path:progress:)` | An attachment of a message, into a file. `person` is the conversation |
+| `fetch(person:attachment:path:progress:)` | An attachment of a message or moment, into a file. `person` is who wrote it (`entry.author`, a moment's `owner`) |
 | `conversations() -> [Conversation]` | One per friend, newest first: `person`, `count`, `unread`, `last`, `muted` |
 | `messages(person:before:limit:) -> [InboxEntry]` | Newest first; pass the last `seq` as `before` for the next page |
 | `markRead(person:upTo:)`, `forgetConversation(person:)` | Everything up to that `seq` is read; drop a conversation and the attachments only it named |
@@ -69,6 +70,9 @@ Calls that need a person exist only on `Burrow`, so nothing can be sent before s
 | `addToGroup(group:person:role:)`, `removeFromGroup(group:person:)`, `setGroupRole(group:person:role:)` | Admins add with any role, remove and change roles; inviters add friends as readers or members |
 | `leaveGroup(group:)`, `renameGroup(group:name:)` | |
 | `sendToGroup(group:text:attachments:replyTo:) -> InboxEntry` | A group message, stored in the group's conversation as `mine`. Members read it in `messages(person: "group-<id>")` |
+| `moments(before:limit:) -> [MomentInfo]` | Moments this person can see, newest first (`before` is a `sent`): `moment` (its id), `owner`, `mine`, `sent`, `text`, `attachments`, `group` (nil for friends), `comments` (`by`, `sent`, `text`), `likes`. Kept 30 days |
+| `postMoment(text:attachments:audience:) -> MomentInfo` | `MomentAudience.friends(people:)` (empty for all friends) or `.group(group:)` |
+| `commentMoment(moment:text:)`, `likeMoment(moment:liked:)`, `deleteMoment(moment:)` | A friend's comments and likes reach the author, who passes them on; each reader sees those of people they know. Only the author deletes |
 | `setPush(targets:)`, `setSeeding(policy:)`, `storageUsed()`, `setStorageCap(cap:)`, `catchUp()` | As on the node; call `catchUp()` when a wake-up arrives or the app comes to the foreground |
 | `node() -> BurrowNode` | The node underneath, for what the app layer does not cover |
 | `close()` | Saves what is pending and goes offline |

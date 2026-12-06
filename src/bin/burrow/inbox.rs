@@ -79,6 +79,15 @@ fn describe(event: &BurrowEvent) -> Value {
         BurrowEvent::GroupJoined { group } => json!({ "event": "group_joined", "group": group }),
         BurrowEvent::GroupChanged { group } => json!({ "event": "group_changed", "group": group }),
         BurrowEvent::GroupLeft { group } => json!({ "event": "group_left", "group": group }),
+        BurrowEvent::Moment { moment } => json!({
+            "event": "moment",
+            "moment": hex(&moment.moment),
+            "owner": moment.owner,
+            "text": moment.text,
+            "comments": moment.comments.len(),
+            "likes": moment.likes.len(),
+        }),
+        BurrowEvent::MomentDeleted { moment } => json!({ "event": "moment_deleted", "moment": hex(moment) }),
         BurrowEvent::NotKept { person, id, attachment, reason } => {
             json!({ "event": "not_kept", "with": person, "id": hex(id), "attachment": attachment, "reason": reason })
         }

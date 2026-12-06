@@ -108,10 +108,19 @@ A group does not split when the member who links two others is offline:
 - Group sessions: a device dials a member who is not its friend with the `Group` purpose. The listener admits only devices on the current lists of its groups' people, and the dialler proves it holds one of the group's two newest secrets with a token bound to the session. Such a session carries only that group's entries and closes when the device leaves the group.
 - Group addresses: each device publishes its address record under a key derived from its group's newest secret, the same sealed record as a friend's address, so members find each other without a common friend online. Removing a member rotates the secret, so a removed member can neither read new entries nor find the others' new records. What members do learn about each other is inherent to being in a group with someone: person ids, device lists and device addresses, while they are members.
 
-Before adding a person, the adder needs a prekey bundle for each of their devices: friends and one person's devices hand theirs to each other when they meet.
+Before adding a person, the adder needs a prekey bundle for each of their devices: friends and one person's devices hand theirs to each other when they meet. Attachments in a group are fetched with the `Blobs` purpose from the author's devices or any member's who has them: a listener lets in the devices of its groups' people and serves a blob only to members of a group it was sent in.
+
+## Moments
+
+A moment is a post (a line of text and attachments) for an audience the author picks, with comments and likes. There are two kinds, by audience:
+
+- **To friends** (all of them, or some): the author signs a note, `Post`, and sends it to each friend in the audience as an item of its own (kind 2), the way a direct message travels, so it waits for devices that are away and is seeded by mutual friends. A friend's comment or like is a note too, signed by their device and sent to the author. The author's device that posted the moment passes each reaction on to the rest of the audience. A reader shows a reaction only if it can check the note's signature, that is, only if the reactor is the reader's friend or the reader themselves: as in other friends circles, people see the comments and likes of mutual friends and nothing of strangers, and the audience is never shown to anyone. The author can delete a moment (`Delete`).
+- **To a group**: a `Post` in the group's data, and comments, likes and deletes as group data naming it. Every member sees everything, as in the group's chat.
+
+Moments are kept 30 days. Their attachments are fetched from the author's devices, or for a group from any member who has them.
 
 ## What this does not cover yet
 
 - A secret's recipients are what its writer claims; a member who lies about them only hurts their own group's healing.
 - A device away for more than 30 days misses what was written while it was away beyond that window.
-- Attachments in group messages are fetched like direct messages' attachments, from devices of friends or one's own; a member who is not the sender's friend cannot fetch them yet.
+- The device that posted a friends moment passes reactions on; if that device is gone, reactions reach only the author.

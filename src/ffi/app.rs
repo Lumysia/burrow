@@ -9,7 +9,7 @@ use crate::{
     Attachment, PushTarget, SeedPolicy, Settings,
     app::{
         self, App, BurrowEvents, BurrowLinkUi, BurrowStorage, Config, Conversation, DeviceInfo, FriendInfo, GroupInfo, GroupMemberInfo,
-        InboxEntry, InviteInfo, MarkInfo, Me, NewAvatar, Profile, RequestInfo, Retention, Setup,
+        InboxEntry, InviteInfo, MarkInfo, Me, MomentAudience, MomentInfo, NewAvatar, Profile, RequestInfo, Retention, Setup,
     },
     groups::Role,
 };
@@ -340,6 +340,31 @@ impl Burrow {
         reply_to: Option<Vec<u8>>,
     ) -> Result<InboxEntry, BurrowError> {
         Ok(self.app.send_to_group(&group, text, reply_to, attachments).await?)
+    }
+
+    pub async fn moments(&self, before: Option<u64>, limit: u32) -> Vec<MomentInfo> {
+        self.app.moments(before, limit).await
+    }
+
+    pub async fn post_moment(
+        &self,
+        text: String,
+        attachments: Vec<Attachment>,
+        audience: MomentAudience,
+    ) -> Result<MomentInfo, BurrowError> {
+        Ok(self.app.post_moment(text, attachments, audience).await?)
+    }
+
+    pub async fn comment_moment(&self, moment: Vec<u8>, text: String) -> Result<(), BurrowError> {
+        Ok(self.app.comment_moment(moment, text).await?)
+    }
+
+    pub async fn like_moment(&self, moment: Vec<u8>, liked: bool) -> Result<(), BurrowError> {
+        Ok(self.app.like_moment(moment, liked).await?)
+    }
+
+    pub async fn delete_moment(&self, moment: Vec<u8>) -> Result<(), BurrowError> {
+        Ok(self.app.delete_moment(moment).await?)
     }
 
     pub async fn close(&self) -> Result<(), BurrowError> {

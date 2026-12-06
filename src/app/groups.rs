@@ -69,7 +69,7 @@ pub(crate) fn conversation(group: GroupId) -> String {
     format!("group-{}", group.to_text())
 }
 
-fn group_id(text: &str) -> Result<GroupId, Error> {
+pub(crate) fn group_id(text: &str) -> Result<GroupId, Error> {
     GroupId::from_text(text.trim().trim_start_matches("group-")).ok_or_else(|| Error::Refused(format!("not a group: {text}")))
 }
 
@@ -77,11 +77,11 @@ fn refused(error: GroupError) -> Error {
     Error::Refused(error.to_string())
 }
 
-fn data_id(id: DataId) -> Vec<u8> {
+pub(crate) fn data_id(id: DataId) -> Vec<u8> {
     [id.device.0.as_slice(), &id.number.to_be_bytes()].concat()
 }
 
-fn read_data_id(bytes: &[u8]) -> Result<DataId, Error> {
+pub(crate) fn read_data_id(bytes: &[u8]) -> Result<DataId, Error> {
     let (device, number) = bytes.split_at_checked(32).ok_or_else(|| Error::Refused("not a group message id".into()))?;
     Ok(DataId {
         device: crate::groups::DeviceId(device.try_into().map_err(|_| Error::Refused("not a group message id".into()))?),
@@ -187,6 +187,17 @@ impl App {
         drop(groups);
         self.send_out(Outgoing { to, wires: GroupWire::batches(entries), dial: true });
         Ok(info)
+    }
+
+    pub(crate) async fn send_group_payload(&self, id: &str, payload: Payload) -> Result<DataId, Error> {
+        let mut sent = None;
+        self.act(id, |group, device, keys, _, _| {
+            let (data, entries) = group.send(device, keys, &payload, crate::now()).map_err(refused)?;
+            sent = Some(data);
+            Ok(entries)
+        })
+        .await?;
+        Ok(sent.expect("sent"))
     }
 
     async fn act(
@@ -481,6 +492,7 @@ impl App {
                 Event::Joined => self.emit(BurrowEvent::GroupJoined { group: name.clone() }),
                 Event::Left => self.emit(BurrowEvent::GroupLeft { group: name.clone() }),
                 Event::Member { .. } | Event::Devices { .. } => changed = true,
+                Event::Data { author, .. } if self.node.circle().blocked(&author) => {}
                 Event::Data { id: data, author, sent, payload } => match payload {
                     Payload::Info { .. } => changed = true,
                     Payload::Message { text, reply_to, attachments } => {
@@ -489,7 +501,7 @@ impl App {
                         entry.attachments = attachments;
                         incoming.push(Incoming { person: conversation(id), entry });
                     }
-                    Payload::Post { .. } | Payload::Comment { .. } | Payload::Like { .. } | Payload::Unlike { .. } => {}
+                    payload => self.take_group_moment(id, data, author, sent, payload).await,
                 },
             }
         }
@@ -506,6 +518,7 @@ impl App {
                 }
                 self.forget_attachments(dropped).await;
                 for Incoming { person, entry } in stored {
+                    self.prefetch(&person, &entry);
                     let muted = self.is_muted(&entry.author);
                     self.emit(BurrowEvent::Message { person, entry, muted });
                 }

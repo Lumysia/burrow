@@ -80,6 +80,7 @@ pub enum Payload {
     Comment { on: DataId, text: String },
     Like { on: DataId },
     Unlike { on: DataId },
+    Delete { on: DataId },
 }
 
 impl Entry {
