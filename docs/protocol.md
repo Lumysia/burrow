@@ -63,10 +63,11 @@ Over that session, each message on its own unidirectional stream, postcard-encod
 4. New device, once the person has confirmed the words on it: `Confirmed`.
 5. Keeper, once confirmed on its side too and after `Confirmed`: `Grant { lists, circle, root }`: the device lists ending with the next one, which has the new device in it, and the circle. When the keeper role moves, the keeper rolls the person over to a fresh identity, the list is that identity's first, and `root` is the fresh root, which only the new keeper ever holds. The new device checks the lists form a chain and that the last names it with its own keys, signed by the person it is talking to or by the root it was given. When the keeper role moves, the circle in the grant already holds the rollover, so the new keeper offers it to friends too.
 6. New device, when it was given a root and has stored it: `Stored`. Only then does the keeper roll the person over; until it hears `Stored`, it keeps the old identity.
+7. Keeper, once it has rolled over: `Moved`. The new device takes its list and circle, and talks to friends, only after `Moved`. The rollover statement in the grant's circle is the same one the keeper sends.
 
 ## Messages between friends
 
-One message per unidirectional stream, as one frame: `Envelope { kind: u16, version: u16, body }`. A kind or version a build does not know is skipped. Messages are at most 65 KiB.
+One message per unidirectional stream, as one frame: `Envelope { id: u64, kind: u16, version: u16, body }`. `id` is random; a message sent again after a stalled connection keeps it, and a receiver drops an id it has heard among the last 1024. A kind or version a build does not know is skipped. Messages are at most 65 KiB.
 
 | Kind | Message | Body (version 1) |
 | --- | --- | --- |
@@ -79,7 +80,8 @@ One message per unidirectional stream, as one frame: `Envelope { kind: u16, vers
 | 6 | Profile | name, avatar (`Animal { name }` or `Picture { hash }`) |
 | 7 | PictureAsk | BLAKE3 hash |
 | 8 | Picture | hash, bytes (at most 64 KiB) |
-| 9 | Rollover | the rollover statement and the new device list. Sent to every friend, and again whenever a friend who has not had it is met, until each has. A friend who missed several gets them oldest first |
+| 9 | Rollover | the rollover statement and the new device list. Sent to every friend, and again whenever a friend who has not had it is met, until each has. A friend who missed several gets them oldest first. A rollover counts as delivered to a friend only when they answer `Followed` |
+| 16 | Followed | the person id the sender now follows the other side as, sent after taking a rollover (or on getting one already taken) |
 | 11 | Lists | device lists of the sender's person, oldest first |
 | 12 | ListsWanted | the version the asker knows; the answer is `Lists` with every later list |
 
@@ -87,7 +89,7 @@ Request, Accept and Decline come from anyone; Accept and Decline count only afte
 
 ## Rooms
 
-A guest dials the host with the purpose `Room`; the node lets it in only while it hosts a room. Over that session:
+A guest dials the host with the purpose `Room`; the node lets it in only while it hosts a room, and only when the guest's device list is one it has the whole chain to (a list ahead of the chain waits until the lists between are fetched). Over that session:
 
 - The guest's first unidirectional stream carries `0 ‖ Hello { name, token }`, where `token = derive(suite, "room token", [room secret, binding])` and `binding = derive(suite, "binding", [handshake, transcript])` from the session. The host closes the connection with code 1 on a wrong token, on no hello within 30 seconds, or when every slot is taken, and with code 0 when the room closes; a guest does not dial again after either.
 - The host answers, and repeats whenever the room changes, with `0 ‖ Roster { members, you, token }` on a unidirectional stream, where `token = derive(suite, "room host token", [room secret, binding])`; a guest leaves a room whose host's token is wrong. Slots are the host's 0, guests from 1; a guest who comes back gets its slot back.
@@ -104,6 +106,6 @@ Every record is a BEP 44 mutable item. Its Ed25519 signing key, and a 32-byte se
 | --- | --- | --- |
 | `address` | finding secret or a live ticket ‖ day (u64, days since 1970) ‖ endpoint id | the device's `EndpointAddr` (relay URL and direct addresses, dropping addresses until it fits) |
 | `letter` | pair secret ‖ day ‖ sender's person id | the sender's last three unread letters to that friend, each `Letter { number, sent, body }`, bodies at most 240 bytes |
-| `room` | Argon2id of the passphrase (see Rooms) | `RoomRecord { host: EndpointAddr, opened }`, ignored after a day |
+| `room` | Argon2id of the passphrase (see Rooms) | `RoomRecord { version: 1, host: EndpointAddr, opened, signature: Option<bytes> }`, ignored after a day. Readers take the host from any version; `signature` is empty for now and kept for a host's signature later |
 
 Readers look under today's key and yesterday's. A device publishes its address under its person's finding secret and live tickets whenever its addresses change. Letters go straight to a friend who is connected (`Letters`, kind 14); otherwise the sender publishes them and republishes them with the other records until the friend acknowledges them (`LettersRead`, kind 15, with the highest number read), whether it read them from the DHT or was handed them when the two met. Readers remember the numbers they have seen, so a letter is shown once.

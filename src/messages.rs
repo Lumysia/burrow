@@ -39,6 +39,7 @@ pub(crate) const MAX_MESSAGE: usize = MAX_PICTURE + 1024;
 
 #[derive(Serialize, Deserialize)]
 struct Envelope {
+    id: u64,
     kind: u16,
     version: u16,
     body: Vec<u8>,
@@ -57,6 +58,7 @@ pub(crate) enum Wire {
     LettersRead { up_to: u64 },
     Accept { name: String, finding: [u8; 32] },
     Rollover(Box<(Rollover, DeviceList)>),
+    Followed(crate::PersonId),
     Lists(Vec<DeviceList>),
     ListsWanted { after: u64 },
 }
@@ -65,6 +67,7 @@ impl Wire {
     pub(crate) fn encode(&self) -> Option<Vec<u8>> {
         let (kind, body) = match self {
             Wire::Rollover(rollover) => (9, encoded(rollover.as_ref())),
+            Wire::Followed(person) => (16, encoded(person)),
             Wire::Request { name, ticket, pair } => (1, encoded(&(name, ticket, pair))),
             Wire::Finding(finding) => (13, encoded(finding)),
             Wire::Letters(letters) => (14, encoded(letters)),
@@ -75,11 +78,15 @@ impl Wire {
             Wire::Lists(lists) => (11, encoded(lists)),
             Wire::ListsWanted { after } => (12, encoded(after)),
         };
-        Some(encoded(&Envelope { kind, version: 1, body }))
+        Some(encoded(&Envelope { id: u64::from_le_bytes(crate::suite::random()), kind, version: 1, body }))
+    }
+
+    pub(crate) fn id(bytes: &[u8]) -> Option<u64> {
+        crate::strict::<Envelope>(bytes).map(|envelope| envelope.id)
     }
 
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
-        let Envelope { kind, version, body } = crate::strict(bytes)?;
+        let Envelope { kind, version, body, .. } = crate::strict(bytes)?;
         if version == 1 && kind == 1 {
             let (name, ticket, pair) = crate::strict(&body)?;
             return Some(Wire::Request { name, ticket, pair });
@@ -87,6 +94,9 @@ impl Wire {
         if version == 1 && kind == 2 {
             let (name, finding) = crate::strict(&body)?;
             return Some(Wire::Accept { name, finding });
+        }
+        if version == 1 && kind == 16 {
+            return Some(Wire::Followed(crate::strict(&body)?));
         }
         if version == 1 && kind == 14 {
             return Some(Wire::Letters(crate::strict(&body)?));
@@ -121,11 +131,11 @@ impl Message {
             Message::PictureAsk { hash } => (7, encoded(hash)),
             Message::Picture { hash, bytes } => (8, encoded(&(hash, bytes))),
         };
-        Some(encoded(&Envelope { kind, version: 1, body }))
+        Some(encoded(&Envelope { id: u64::from_le_bytes(crate::suite::random()), kind, version: 1, body }))
     }
 
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
-        let Envelope { kind, version, body } = crate::strict(bytes)?;
+        let Envelope { kind, version, body, .. } = crate::strict(bytes)?;
         if version != 1 {
             return None;
         }
@@ -169,8 +179,16 @@ mod tests {
 
     #[test]
     fn unknown_kinds_and_versions_are_skipped() {
-        assert_eq!(Message::decode(&encoded(&Envelope { kind: 999, version: 1, body: vec![] })), None);
-        assert_eq!(Message::decode(&encoded(&Envelope { kind: 3, version: 2, body: vec![] })), None);
-        assert_eq!(Message::decode(&encoded(&Envelope { kind: 3, version: 1, body: vec![] })), Some(Message::Decline));
+        assert_eq!(Message::decode(&encoded(&Envelope { id: 0, kind: 999, version: 1, body: vec![] })), None);
+        assert_eq!(Message::decode(&encoded(&Envelope { id: 0, kind: 3, version: 2, body: vec![] })), None);
+        assert_eq!(Message::decode(&encoded(&Envelope { id: 0, kind: 3, version: 1, body: vec![] })), Some(Message::Decline));
+    }
+
+    #[test]
+    fn every_message_gets_its_own_id() {
+        let message = Message::Presence(Presence::Online);
+        let (a, b) = (message.encode().unwrap(), message.encode().unwrap());
+        assert_ne!(Wire::id(&a), Wire::id(&b));
+        assert_eq!(Message::decode(&a), Message::decode(&b));
     }
 }
