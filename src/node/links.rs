@@ -200,6 +200,7 @@ pub(super) async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Messa
 
 pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Message)>, shared: Arc<Shared>) {
     let peer = session.peer().clone();
+    shared.serve(&session, peer.clone());
     if shared.own_person(&peer) && shared.dropped(&peer) {
         super::own::tell_removed(session, shared).await;
         return;
