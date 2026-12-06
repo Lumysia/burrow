@@ -92,11 +92,15 @@ impl BurrowMeeting {
     }
 
     pub async fn stored(&self, node: Arc<BurrowNode>) -> Result<(), BurrowError> {
-        self.meeting.stored().await?;
         let kept = self.handover.lock().expect("handover").take();
-        if let Some(joined) = kept {
-            node.node.adopt(&joined).await;
+        let Some(mut joined) = kept else {
+            return Err(BurrowError::Inner(crate::Error::Handshake("no identity was handed over".into())));
+        };
+        if let Err(error) = self.meeting.stored(&mut joined).await {
+            *self.handover.lock().expect("handover") = Some(joined);
+            return Err(error.into());
         }
+        node.node.adopt(&joined).await;
         Ok(())
     }
 }

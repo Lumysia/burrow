@@ -6,7 +6,7 @@ use subtle::ConstantTimeEq;
 use tokio::sync::{Mutex, mpsc};
 
 use crate::{
-    Circle, DeviceEntry, DeviceList, DevicePublic, Error, Identity, Node, RecordKey,
+    Circle, DeviceEntry, DeviceList, DevicePublic, Error, Identity, Node, RecordKey, Rollover,
     session::{Purpose, Session},
     suite::{derive, random},
 };
@@ -27,7 +27,7 @@ enum LinkMessage {
     Grant { lists: Vec<DeviceList>, circle: Vec<u8>, root: Option<[u8; 32]> },
     Confirmed,
     Stored,
-    Moved,
+    Moved(Box<Rollover>),
 }
 
 fn normalize(code: &str) -> String {
@@ -167,12 +167,18 @@ impl Meeting {
         Ok(Joined { list, lists, circle, root })
     }
 
-    pub async fn stored(&self) -> Result<(), Error> {
+    pub async fn stored(&self, joined: &mut Joined) -> Result<(), Error> {
         say(&self.session, &LinkMessage::Stored).await?;
-        match hear(&self.session, ANSWER_TIME).await? {
-            LinkMessage::Moved => Ok(()),
-            _ => Err(Error::Handshake("the keeper did not say it moved".into())),
+        let LinkMessage::Moved(statement) = hear(&self.session, ANSWER_TIME).await? else {
+            return Err(Error::Handshake("the keeper did not say it moved".into()));
+        };
+        let old = self.session.peer().list.as_ref().ok_or_else(|| Error::Handshake("the keeper showed no list".into()))?;
+        statement.follows(old, crate::now()).map_err(|_| Error::Handshake("a move the keeper's person did not sign".into()))?;
+        if statement.to() != joined.list.person() || statement.new_key() != joined.list.key() {
+            return Err(Error::Handshake("a move to another identity".into()));
         }
+        joined.circle.start_rollover(*statement, joined.list.clone());
+        Ok(())
     }
 }
 
@@ -206,15 +212,13 @@ impl Linking {
         let next = Identity::generate();
         let list = next.list(devices);
         let statement = identity.roll_over(&next);
-        let mut circle = node.circle();
-        circle.start_rollover(statement.clone(), list.clone());
-        let grant = LinkMessage::Grant { lists: vec![list.clone()], circle: circle.to_bytes(), root: Some(*next.root()) };
+        let grant = LinkMessage::Grant { lists: vec![list.clone()], circle: node.circle().to_bytes(), root: Some(*next.root()) };
         say(&self.session, &grant).await?;
         if !matches!(hear(&self.session, CONFIRM_TIME).await?, LinkMessage::Stored) {
             return Err(Error::Handshake("the device did not keep the new identity".into()));
         }
-        node.move_to(statement, list.clone()).await?;
-        let _ = say(&self.session, &LinkMessage::Moved).await;
+        node.move_to(statement.clone(), list.clone()).await?;
+        let _ = say(&self.session, &LinkMessage::Moved(Box::new(statement))).await;
         Ok(list)
     }
 }
