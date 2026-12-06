@@ -215,44 +215,85 @@ fn own_devices_share_friendships_removals_and_keys() {
     assert_eq!(laptop.friend(&haru.id()).map(|f| f.name.clone()), Some("Haru again".into()), "a later friendship outranks the removal");
 }
 
-#[test]
-fn a_joining_device_starts_empty_and_takes_the_person_from_a_sibling() {
-    let (haru, tablet) = (Identity::generate(), Device::generate());
-    let mut phone = Circle::new();
-    let (_, mine) = me(&mut phone);
-    phone.add("Haru".into(), haru.list(vec![entry(&tablet)]), phone.half(), Some(known(1, 1)), Some(known(1, 2)));
-    phone.queue_letter(&haru.id(), b"see you".to_vec(), crate::now());
-    phone.push = vec![crate::PushTarget::Ntfy { url: "https://ntfy.example.org/mine".into() }];
-    let mut laptop = Circle::joining();
-    laptop.set_own(Some(&mine));
-    assert!(laptop.is_joining() && laptop.friend(&haru.id()).is_none());
-    sync(&phone, &mut laptop);
-    assert!(!laptop.is_joining(), "the first sync ends joining");
-    assert_eq!(laptop.pair(&haru.id()), phone.pair(&haru.id()));
-    assert_eq!(laptop.finding(), phone.finding());
-    assert!(laptop.outbox(&haru.id()).is_empty() && laptop.push.is_empty(), "nothing of the phone's own comes along");
+fn parts_of(from: &Circle) -> Vec<Bonds> {
+    from.bonds_in_parts()
 }
 
 #[test]
-fn a_pending_rollover_is_shared_with_siblings_and_ends_once_every_friend_followed() {
-    let (old, new, phone) = (Identity::generate(), Identity::generate(), Device::generate());
+fn a_joining_device_stays_joining_until_it_has_every_friend_and_never_speaks_for_the_person() {
+    let mut phone = Circle::new();
+    let (_, mine) = me(&mut phone);
+    let mut people = Vec::new();
+    for n in 0..3u8 {
+        let (person, device) = (Identity::generate(), Device::generate());
+        phone.add(format!("Friend {n}"), person.list(vec![entry(&device)]), phone.half(), Some(known(1, 1)), Some(known(1, 2)));
+        people.push(person.id());
+    }
+    phone.queue_letter(&people[0], b"see you".to_vec(), crate::now());
+    phone.push = vec![crate::PushTarget::Ntfy { url: "https://ntfy.example.org/mine".into() }];
+    let mut laptop = Circle::joining(*phone.finding());
+    laptop.set_own(Some(&mine));
+    assert!(laptop.bonds_in_parts().is_empty(), "a joining device sends no Bonds");
+    assert_eq!(laptop.finding(), phone.finding(), "the grant's finding secret, no placeholder");
+
+    let parts = parts_of(&phone);
+    for part in parts {
+        let wanted = laptop.merge_bonds(part, crate::now());
+        assert!(laptop.is_joining() || wanted.is_empty());
+        laptop.merge_bonded(phone.bonded(&wanted), crate::now());
+    }
+    assert!(!laptop.is_joining(), "every friend arrived");
+    for person in &people {
+        assert_eq!(laptop.pair(person), phone.pair(person));
+    }
+    assert!(laptop.outbox(&people[0]).is_empty() && laptop.push.is_empty(), "nothing of the phone's own comes along");
+}
+
+#[test]
+fn a_new_round_restarts_the_count_when_the_sibling_changes_mid_sync() {
+    let mut phone = Circle::new();
+    let (_, mine) = me(&mut phone);
     let (haru, tablet) = (Identity::generate(), Device::generate());
-    let (mio, watch) = (Identity::generate(), Device::generate());
-    let moved = new.list(vec![entry(&phone)]);
-    let rollover = old.roll_over(&new);
+    phone.add("Haru".into(), haru.list(vec![entry(&tablet)]), phone.half(), None, None);
+    let mut laptop = Circle::joining(*phone.finding());
+    laptop.set_own(Some(&mine));
+    let first = parts_of(&phone);
+    let wanted = laptop.merge_bonds(first.into_iter().last().unwrap(), crate::now());
+    assert!(laptop.is_joining(), "Haru's list has not come yet");
+    phone.remove(&haru.id());
+    let _ = wanted;
+    sync(&phone, &mut laptop);
+    assert!(!laptop.is_joining(), "the new round counts zero friends and ends");
+}
+
+#[test]
+fn a_chain_of_rollovers_reaches_a_friend_on_the_first_identity() {
+    let (a, b, c, phone) = (Identity::generate(), Identity::generate(), Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let (on_b, on_c) = (b.list(vec![entry(&phone)]), c.list(vec![entry(&phone)]));
     let mut keeper = Circle::new();
-    keeper.set_own(Some(&moved));
+    keeper.set_own(Some(&on_c));
     keeper.add("Haru".into(), haru.list(vec![entry(&tablet)]), keeper.half(), None, None);
-    keeper.add("Mio".into(), mio.list(vec![entry(&watch)]), keeper.half(), None, None);
-    keeper.start_rollover(rollover.clone(), moved.clone());
-    keeper.rollover_followed(&haru.id(), &new.id());
-    let mut laptop = Circle::joining();
-    laptop.set_own(Some(&moved));
+    keeper.start_rollover(a.roll_over(&b), on_b.clone());
+    keeper.start_rollover(b.roll_over(&c), on_c.clone());
+    let mut laptop = Circle::joining(*keeper.finding());
+    laptop.set_own(Some(&on_c));
     sync(&keeper, &mut laptop);
-    assert!(laptop.rollovers_for(&haru.id()).is_empty(), "Haru already followed");
-    assert_eq!(laptop.rollovers_for(&mio.id()).len(), 1, "Mio still gets it from the new device");
-    laptop.rollover_followed(&mio.id(), &new.id());
-    assert!(laptop.waiting_for_rollover().is_empty());
+    let sent = laptop.rollovers_for(&haru.id());
+    assert_eq!(
+        sent.iter().map(|(r, _)| (r.from(), r.to())).collect::<Vec<_>>(),
+        vec![(a.id(), b.id()), (b.id(), c.id())],
+        "the whole chain, in order"
+    );
+    assert!(laptop.rollovers_for(&Identity::generate().id()).is_empty(), "nothing for someone who is not a friend");
+
+    let stray = Identity::generate();
+    let mut other = keeper.clone();
+    other.start_rollover(stray.roll_over(&Identity::generate()), on_b);
+    sync(&other, &mut laptop);
+    assert_eq!(laptop.rollovers_for(&haru.id()).len(), 2, "a rollover that does not lead here is dropped");
+    laptop.rollover_followed(&haru.id(), &c.id());
+    assert!(laptop.waiting_for_rollover().is_empty(), "following the last link follows the chain");
 }
 
 #[test]

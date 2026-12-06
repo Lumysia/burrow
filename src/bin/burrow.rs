@@ -156,6 +156,10 @@ async fn link(options: Options) -> Result<(), String> {
     }
     node.adopt(&joined).await.map_err(|e| e.to_string())?;
     folder.save(&node.saved()).map_err(|e| e.to_string())?;
+    println!("Taking the person's friends from the keeper...");
+    node.catch_up().await;
+    let saved = node.joined().await;
+    folder.save(&saved).map_err(|e| e.to_string())?;
     println!("Linked as a device of {}. Name it on the keeper, for example \"home server\".", joined.list.person().to_text());
     node.close().await;
     Ok(())

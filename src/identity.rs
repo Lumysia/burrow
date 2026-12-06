@@ -8,7 +8,7 @@ use crate::suite::{CryptoError, Digest, KemPublic, KemSecret, SUITE_1, SigningKe
 const DEVICE_LIST: &str = "device list";
 const ROLLOVER: &str = "rollover";
 pub const SKEW: u64 = 24 * 60 * 60;
-pub const MAX_DEVICES: usize = 16;
+pub const MAX_DEVICES: usize = 12;
 pub const MAX_LABEL: usize = 64;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -357,13 +357,17 @@ mod tests {
     }
 
     #[test]
-    fn a_list_holds_at_most_sixteen_devices_with_short_labels_and_always_fits_a_message() {
+    fn a_list_holds_at_most_twelve_devices_with_short_labels_and_always_fits_a_message() {
         let identity = Identity::generate();
         let full: Vec<DeviceEntry> = (0..MAX_DEVICES).map(|_| entry(&Device::generate(), &"x".repeat(MAX_LABEL))).collect();
         let list = identity.list(full.clone());
         list.verify().unwrap();
         let wire = crate::messages::Wire::Lists(vec![list.clone()]).encode().unwrap();
         assert!(wire.len() <= crate::messages::MAX_MESSAGE, "{}", wire.len());
+        let next = Identity::generate();
+        let moved = next.list(list.devices().to_vec());
+        let wire = crate::messages::Wire::Rollover(Box::new((identity.roll_over(&next), moved))).encode().unwrap();
+        assert!(wire.len() + 4096 <= crate::messages::MAX_MESSAGE, "a rollover with a full list fits too: {}", wire.len());
         let mut more = full.clone();
         more.push(entry(&Device::generate(), "one more"));
         assert_eq!(identity.list(more).verify(), Err(CryptoError::Malformed));

@@ -19,13 +19,11 @@ pub struct BurrowJoining {
 pub struct BurrowMeeting {
     meeting: Meeting,
     device: Arc<BurrowDevice>,
-    handover: std::sync::Mutex<Option<crate::Joined>>,
 }
 
 #[derive(uniffi::Record)]
 pub struct BurrowJoined {
     pub list: Arc<BurrowDeviceList>,
-    pub saved: Vec<u8>,
     pub identity: Option<Arc<BurrowIdentity>>,
 }
 
@@ -62,11 +60,7 @@ pub struct BurrowJoiningOffer {
 #[uniffi::export(async_runtime = "tokio")]
 impl BurrowJoining {
     pub async fn meet(&self) -> Result<Arc<BurrowMeeting>, BurrowError> {
-        Ok(Arc::new(BurrowMeeting {
-            meeting: self.joining.meet().await?,
-            device: self.device.clone(),
-            handover: std::sync::Mutex::default(),
-        }))
+        Ok(Arc::new(BurrowMeeting { meeting: self.joining.meet().await?, device: self.device.clone() }))
     }
 }
 
@@ -78,31 +72,19 @@ impl BurrowMeeting {
 
     pub async fn joined(&self, node: Arc<BurrowNode>) -> Result<BurrowJoined, BurrowError> {
         let joined = self.meeting.joined(&self.device.device.public()).await?;
-        if joined.root.is_some() {
-            *self.handover.lock().expect("handover") = Some(joined.without_root());
-        } else {
-            node.node.adopt(&joined).await?;
-        }
+        node.node.adopt(&joined).await?;
         Ok(BurrowJoined {
-            list: Arc::new(BurrowDeviceList { list: joined.list.clone() }),
-            saved: crate::Saved { list: Some(joined.list.clone()), history: joined.lists.clone(), circle: joined.circle.clone() }
-                .to_bytes(),
+            list: Arc::new(BurrowDeviceList { list: joined.list }),
             identity: joined.root.map(|identity| Arc::new(BurrowIdentity { identity })),
         })
     }
 
-    pub async fn stored(&self, node: Arc<BurrowNode>) -> Result<(), BurrowError> {
-        let kept = self.handover.lock().expect("handover").take();
-        let Some(mut joined) = kept else {
-            return Err(BurrowError::Inner(crate::Error::Handshake("no identity was handed over".into())));
-        };
-        if let Err(error) = self.meeting.stored(&mut joined).await {
-            *self.handover.lock().expect("handover") = Some(joined);
-            return Err(error.into());
-        }
-        node.node.adopt(&joined).await?;
-        self.meeting.live().await;
-        Ok(())
+    pub async fn ready(&self, node: Arc<BurrowNode>) -> Vec<u8> {
+        node.node.joined().await.to_bytes()
+    }
+
+    pub async fn done(&self) -> Result<(), BurrowError> {
+        Ok(self.meeting.live().await?)
     }
 }
 

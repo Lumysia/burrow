@@ -28,6 +28,8 @@ pub(crate) struct Summary {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Bonds {
+    round: u64,
+    total: usize,
     finding: Keyed,
     tickets: Vec<Ticket>,
     rollovers: Vec<(Rollover, DeviceList, Vec<PersonId>)>,
@@ -53,57 +55,42 @@ impl Circle {
         self.revision
     }
 
-    fn bonds(&self) -> Bonds {
-        Bonds {
-            finding: self.finding,
-            tickets: self.tickets.clone(),
-            rollovers: self.rollovers.iter().map(|p| (p.statement.clone(), p.list.clone(), p.followed.iter().copied().collect())).collect(),
-            moved: self.moved.iter().map(|(old, new)| (*old, *new)).collect(),
-            removed: self.removed.iter().map(|(person, stamp)| (*person, *stamp)).collect(),
-            friends: self.friends.iter().map(|(person, friend)| summary(person, friend)).collect(),
-        }
-    }
-
     pub(crate) fn bonds_in_parts(&self) -> Vec<Bonds> {
-        let Bonds { finding, tickets, rollovers, moved, removed, friends } = self.bonds();
+        if self.joining.is_some() {
+            return Vec::new();
+        }
         let budget = crate::messages::MAX_MESSAGE / 4;
-        let (mut friends, mut moved, mut removed) = (
-            crate::messages::batches_within(friends, budget).into_iter(),
-            crate::messages::batches_within(moved, budget).into_iter(),
-            crate::messages::batches_within(removed, budget).into_iter(),
-        );
-        let mut parts: Vec<Bonds> = rollovers
-            .into_iter()
-            .map(|rollover| Bonds {
-                finding,
-                tickets: Vec::new(),
-                rollovers: vec![rollover],
-                moved: Vec::new(),
-                removed: Vec::new(),
-                friends: Vec::new(),
-            })
-            .collect();
-        parts.push(Bonds {
-            finding,
+        let part = |tickets, rollovers, moved, removed, friends| Bonds {
+            round: self.revision,
+            total: self.friends.len(),
+            finding: self.finding,
             tickets,
-            rollovers: Vec::new(),
-            moved: moved.next().unwrap_or_default(),
-            removed: removed.next().unwrap_or_default(),
-            friends: friends.next().unwrap_or_default(),
-        });
+            rollovers,
+            moved,
+            removed,
+            friends,
+        };
+        let newest_first = self.rollovers.iter().rev().map(|p| (p.statement.clone(), p.list.clone(), p.followed.iter().copied().collect()));
+        let mut parts: Vec<Bonds> = newest_first.map(|r| part(Vec::new(), vec![r], Vec::new(), Vec::new(), Vec::new())).collect();
+        let summaries = self.friends.iter().map(|(person, friend)| summary(person, friend)).collect();
+        let moves = self.moved.iter().map(|(old, new)| (*old, *new)).collect();
+        let tombstones = self.removed.iter().map(|(person, stamp)| (*person, *stamp)).collect();
+        let mut friends = crate::messages::batches_within(summaries, budget).into_iter();
+        let mut moved = crate::messages::batches_within(moves, budget).into_iter();
+        let mut removed = crate::messages::batches_within(tombstones, budget).into_iter();
+        let mut tickets = Some(self.tickets.clone());
         loop {
             let (m, r, f) = (moved.next(), removed.next(), friends.next());
-            if m.is_none() && r.is_none() && f.is_none() {
+            if m.is_none() && r.is_none() && f.is_none() && tickets.is_none() {
                 return parts;
             }
-            parts.push(Bonds {
-                finding,
-                tickets: Vec::new(),
-                rollovers: Vec::new(),
-                moved: m.unwrap_or_default(),
-                removed: r.unwrap_or_default(),
-                friends: f.unwrap_or_default(),
-            });
+            parts.push(part(
+                tickets.take().unwrap_or_default(),
+                Vec::new(),
+                m.unwrap_or_default(),
+                r.unwrap_or_default(),
+                f.unwrap_or_default(),
+            ));
         }
     }
 
@@ -112,11 +99,15 @@ impl Circle {
     }
 
     pub(crate) fn merge_bonds(&mut self, bonds: Bonds, now: u64) -> Vec<PersonId> {
-        let joining = std::mem::take(&mut self.joining);
-        let mut changed = joining;
+        let mut changed = false;
         self.synced = now;
         let ahead = |stamp: &Stamp| stamp.at > now.saturating_add(crate::identity::SKEW);
-        if bonds.finding.version <= self.own && (joining || bonds.finding > self.finding) {
+        if let Some(joining) = &mut self.joining
+            && joining.round != Some(bonds.round)
+        {
+            *joining = Joining { round: Some(bonds.round), total: bonds.total, ..Joining::default() };
+        }
+        if bonds.finding.version <= self.own && bonds.finding > self.finding {
             self.finding = bonds.finding;
             changed = true;
         }
@@ -132,20 +123,9 @@ impl Circle {
         for (person, stamp) in bonds.removed.into_iter().filter(|(_, stamp)| !ahead(stamp)) {
             changed |= self.take_tombstone(person, stamp);
         }
-        for (statement, list, followed) in bonds.rollovers {
-            if statement.to() != list.person() || list.verify().is_err() || statement.verify().is_err() {
-                continue;
-            }
-            if self.local_person().is_none_or(|me| me != statement.to()) {
-                continue;
-            }
-            self.start_rollover(statement.clone(), list);
-            if let Some(pending) = self.rollovers.iter_mut().find(|p| p.statement == statement) {
-                let before = pending.followed.len();
-                pending.followed.extend(followed);
-                changed |= pending.followed.len() != before;
-            }
-        }
+        let offered =
+            bonds.rollovers.into_iter().map(|(statement, list, followed)| (statement, list, followed.into_iter().collect())).collect();
+        changed |= self.take_rollovers(offered);
         for (old, new) in bonds.moved {
             if let std::collections::btree_map::Entry::Vacant(entry) = self.moved.entry(old) {
                 entry.insert(new);
@@ -155,6 +135,9 @@ impl Circle {
         let mut wanted = Vec::new();
         let own = self.own;
         for summary in bonds.friends {
+            if let Some(joining) = &mut self.joining {
+                joining.summaries.insert(summary.person);
+            }
             if self.buried(&summary) || ahead(&summary.stamp) {
                 continue;
             }
@@ -168,7 +151,11 @@ impl Circle {
                 None => wanted.push(summary.person),
             }
         }
+        if let Some(joining) = &mut self.joining {
+            joining.awaiting.extend(wanted.iter().copied());
+        }
         changed |= self.settle_moves();
+        changed |= self.settle_joining();
 
         if changed {
             self.revision += 1;
@@ -180,6 +167,9 @@ impl Circle {
         let mut changed = false;
         let own = self.own;
         for (summary, list) in entries {
+            if let Some(joining) = &mut self.joining {
+                joining.awaiting.remove(&summary.person);
+            }
             if list.person() != summary.person
                 || list.verify().is_err()
                 || list.issued() > now.saturating_add(crate::identity::SKEW)
@@ -206,9 +196,19 @@ impl Circle {
             }
         }
         changed |= self.settle_moves();
+        changed |= self.settle_joining();
         if changed {
             self.revision += 1;
         }
+    }
+
+    fn settle_joining(&mut self) -> bool {
+        let done = self.joining.as_ref().is_some_and(|j| j.round.is_some() && j.summaries.len() >= j.total && j.awaiting.is_empty());
+        if done {
+            self.joining = None;
+            self.settle_rollovers();
+        }
+        done
     }
 
     fn buried(&self, summary: &Summary) -> bool {
