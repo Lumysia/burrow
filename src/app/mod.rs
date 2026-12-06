@@ -66,6 +66,7 @@ pub struct App {
     room: tokio::sync::Mutex<Option<Arc<crate::Room>>>,
     groups: tokio::sync::Mutex<groups::Groups>,
     moments: tokio::sync::Mutex<moments::Moments>,
+    group_quiet: groups::Quiet,
     tasks: Mutex<JoinSet<()>>,
 }
 
@@ -192,6 +193,7 @@ impl App {
             room: tokio::sync::Mutex::new(None),
             groups: tokio::sync::Mutex::new(groups),
             moments: tokio::sync::Mutex::new(moments),
+            group_quiet: groups::Quiet::default(),
             tasks: Mutex::new(JoinSet::new()),
         });
         if let Some(identity) = identity {

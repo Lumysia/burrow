@@ -30,11 +30,15 @@ pub struct GroupMemberInfo {
     pub friend: bool,
 }
 
+const QUIET: std::time::Duration = std::time::Duration::from_secs(120);
+
 pub(crate) struct Groups {
     keys: GroupKeys,
     bundles: BTreeMap<EndpointId, Bundle>,
     groups: BTreeMap<GroupId, Group>,
 }
+
+pub(crate) type Quiet = Arc<std::sync::Mutex<BTreeMap<EndpointId, std::time::Instant>>>;
 
 impl Groups {
     pub(crate) async fn load(store: &Store, device: &Device) -> Result<Self, Error> {
@@ -303,17 +307,25 @@ impl App {
 
     fn send_out(&self, outgoing: Outgoing) {
         let me = self.node.id();
+        let quiet = self.group_quiet.clone();
         for device in outgoing.to.into_iter().filter(|device| *device != me) {
-            if !outgoing.dial && !self.node.connected(&device) {
+            let connected = self.node.connected(&device);
+            let resting = quiet.lock().expect("quiet").get(&device).is_some_and(|since| since.elapsed() < QUIET);
+            let dial = outgoing.dial && !resting;
+            if !dial && !connected {
                 continue;
             }
-            let (node, wires, dial) = (self.node.clone(), outgoing.wires.clone(), outgoing.dial);
+            let (node, wires, quiet) = (self.node.clone(), outgoing.wires.clone(), quiet.clone());
             tokio::spawn(async move {
                 for wire in wires {
                     if node.send_group(device, &wire, dial).await.is_err() {
+                        if dial && !node.connected(&device) {
+                            quiet.lock().expect("quiet").insert(device, std::time::Instant::now());
+                        }
                         return;
                     }
                 }
+                quiet.lock().expect("quiet").remove(&device);
             });
         }
     }
