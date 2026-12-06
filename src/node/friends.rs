@@ -51,9 +51,10 @@ impl Node {
         {
             return Ok(());
         }
-        let records = self.records.as_ref().ok_or_else(|| Error::Publish("the friend is away and the DHT is off".into()))?;
-        let pair = self.circle().pair(&person).ok_or_else(|| Error::Stream("not a friend yet, or keys still on their way".into()))?;
-        records.post(&pair, &self.id(), &outbox).await
+        if let (Some(records), Some(pair)) = (&self.records, self.circle().pair(&person)) {
+            let _ = records.post(&pair, &self.id(), &outbox).await;
+        }
+        Ok(())
     }
 
     pub async fn collect(&self) -> Vec<(PersonId, Letter)> {

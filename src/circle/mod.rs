@@ -164,7 +164,6 @@ impl Circle {
             friend.ack_due.clear();
             friend.push.clear();
         }
-        circle.rollovers.clear();
         circle.synced = 0;
         circle.items = ItemQueue::default();
         circle.seeds = Seeds::default();
@@ -469,6 +468,12 @@ impl Circle {
             pending.waiting.remove(person);
         }
         self.rollovers.retain(|p| !p.waiting.is_empty());
+    }
+
+    pub(crate) fn moving_to(&self, statement: &Rollover, list: &DeviceList) -> bool {
+        self.rollovers.iter().any(|p| p.statement == *statement && p.list == *list)
+            && self.finding.version == list.version()
+            && self.friends.values().all(|f| f.mine.version == list.version())
     }
 
     pub(crate) fn waiting_for_rollover(&self) -> Vec<PersonId> {
