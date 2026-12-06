@@ -40,6 +40,12 @@ pub struct BurrowFriend {
     pub devices: Vec<String>,
 }
 
+#[derive(uniffi::Record)]
+pub struct BurrowRequest {
+    pub person: String,
+    pub name: String,
+}
+
 fn person(id: &str) -> Result<PersonId, BurrowError> {
     PersonId::from_text(id).ok_or_else(|| BurrowError::Key(id.into()))
 }
@@ -89,6 +95,10 @@ impl BurrowNode {
                 devices: friend.list.devices().iter().map(|d| d.device.endpoint.to_z32()).collect(),
             })
             .collect()
+    }
+
+    pub fn requests(&self) -> Vec<BurrowRequest> {
+        self.node.circle().requests().into_iter().map(|(person, name)| BurrowRequest { person: person.to_text(), name }).collect()
     }
 
     pub fn set_circle(&self, circle: Vec<u8>) -> Result<(), BurrowError> {

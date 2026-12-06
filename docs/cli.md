@@ -90,7 +90,7 @@ burrow decline <folder> <person>
 burrow remove <folder> <person>
 ```
 
-`requests` lists requests from people who are not friends yet, newest last, from what this `run` has received. `remove` ends a friendship and tells them.
+`requests` lists open requests from people who are not friends yet, as `{"from","name"}`. They are kept on disk and shared with the person's other devices, so they survive a restart and any device can answer them; an answered or declined request leaves the list on every device. `request` refuses someone who is already a friend, and one's own invite. `remove` ends a friendship at once and succeeds even when they are away: they are told the next time one of their devices is reachable.
 
 ```
 burrow friends <folder>

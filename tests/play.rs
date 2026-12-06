@@ -77,3 +77,45 @@ async fn removing_a_friend_who_is_away_succeeds_and_tells_them_when_they_are_bac
     let error = back.send_direct(sakura.identity.id(), "still friends?", None, Vec::new()).await;
     assert!(error.is_err(), "and does not send into the void");
 }
+
+#[tokio::test]
+async fn a_request_survives_a_restart_and_a_declined_one_is_gone() {
+    let (sakura, haru, kaito) = (person().await, person().await, person().await);
+    sakura.node.learn(haru.node.addr());
+    haru.node.learn(sakura.node.addr());
+    sakura.node.learn(kaito.node.addr());
+    kaito.node.learn(sakura.node.addr());
+    haru.node.request(&sakura.node.invite().unwrap(), "Haru".into()).await.unwrap();
+    kaito.node.request(&sakura.node.invite().unwrap(), "Kaito".into()).await.unwrap();
+    for _ in 0..50 {
+        if sakura.node.circle().requests().len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let saved = sakura.node.saved();
+    sakura.node.close().await;
+    let back = Node::start(&sakura.device, saved, &local()).await.unwrap();
+    let mut open = back.circle().requests();
+    open.sort_by(|a, b| a.1.cmp(&b.1));
+    assert_eq!(open.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), ["Haru", "Kaito"], "both requests came back");
+    back.learn(haru.node.addr());
+    back.learn(kaito.node.addr());
+    back.decline(kaito.identity.id()).await.unwrap();
+    assert_eq!(back.circle().requests().len(), 1, "the declined one left the list");
+    let again = back.accept(kaito.identity.id(), "Sakura".into()).await.unwrap_err().to_string();
+    assert_eq!(again, "no open request from them");
+    back.accept(haru.identity.id(), "Sakura".into()).await.unwrap();
+    assert!(back.circle().requests().is_empty());
+    let accepted = timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some((_, Message::Accept { .. })) = haru.node.next_message().await {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(accepted.is_ok(), "haru took the answer to a request made before the restart");
+    let already = haru.node.request(&back.invite().unwrap(), "Haru".into()).await.unwrap_err().to_string();
+    assert_eq!(already, "you are already friends");
+}

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{DeviceList, DevicePublic, Letter, PersonId, Rollover, items::ItemQueue, records::LETTERS, seeds::Seeds, suite::CryptoError};
 
 mod bonds;
+mod requests;
 
 use bonds::Stamp;
 pub(crate) use bonds::{Bonds, Page, Summary, digest};
@@ -101,6 +102,7 @@ pub struct Circle {
     pub own_push: BTreeMap<iroh::EndpointId, Vec<crate::PushTarget>>,
     pub(crate) access: crate::access::Access,
     farewells: BTreeMap<PersonId, DeviceList>,
+    asks: BTreeMap<PersonId, requests::Ask>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +154,7 @@ impl Circle {
             own_push: BTreeMap::new(),
             access: crate::access::Access::default(),
             farewells: BTreeMap::new(),
+            asks: BTreeMap::new(),
         }
     }
 
