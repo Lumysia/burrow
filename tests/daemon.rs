@@ -108,6 +108,23 @@ async fn an_always_on_device_delivers_what_the_phone_could_not() {
     .await
     .expect("the always-on device delivered it");
     assert_eq!(text, "the server has it");
-    drop(running);
+
+    let mut running = running;
+    assert!(Command::new("kill").args(["-TERM", &running.0.id().to_string()]).status().unwrap().success());
+    assert_eq!(line(&out, "Stopped"), "");
+    assert!(running.0.wait().unwrap().success());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+
+    let circle = folder.join("circle");
+    let mut broken = std::fs::read(&circle).unwrap();
+    broken.truncate(broken.len() / 2);
+    std::fs::write(&circle, &broken).unwrap();
+    let (mut refused, _) = spawn(&["run", dir, "--relay", "none", "--no-dht"]);
+    assert!(!refused.0.wait().unwrap().success());
+    assert_eq!(std::fs::read(&circle).unwrap(), broken);
     let _ = std::fs::remove_dir_all(folder);
 }
