@@ -31,6 +31,7 @@ pub struct Circle {
     pub(crate) items: ItemQueue,
     pub(crate) seeds: Seeds,
     pub(crate) push: Vec<crate::PushTarget>,
+    pub own_push: BTreeMap<iroh::EndpointId, Vec<crate::PushTarget>>,
     pub(crate) access: crate::access::Access,
 }
 
@@ -70,6 +71,7 @@ impl Circle {
             items: ItemQueue::default(),
             seeds: Seeds::default(),
             push: Vec::new(),
+            own_push: BTreeMap::new(),
             access: crate::access::Access::default(),
         }
     }
@@ -277,6 +279,15 @@ impl Circle {
             } else {
                 friend.push.insert(endpoint, targets);
             }
+        }
+    }
+
+    pub(crate) fn set_own_push(&mut self, endpoint: iroh::EndpointId, targets: Vec<crate::PushTarget>, ours: Option<&DeviceList>) {
+        self.own_push.retain(|known, _| ours.is_some_and(|l| l.find(known).is_some()));
+        if targets.is_empty() || ours.is_none_or(|l| l.find(&endpoint).is_none()) {
+            self.own_push.remove(&endpoint);
+        } else {
+            self.own_push.insert(endpoint, targets);
         }
     }
 

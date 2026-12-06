@@ -75,7 +75,11 @@ impl Node {
             return;
         }
         let Ok(session) = self.link(endpoint.into(), Some(owner)).await else {
-            let targets = self.circle().friend(&owner).and_then(|f| f.push.get(&endpoint).cloned()).unwrap_or_default();
+            let targets = if self.shared.local().list.is_some_and(|l| l.person() == owner) {
+                self.circle().own_push.get(&endpoint).cloned().unwrap_or_default()
+            } else {
+                self.circle().friend(&owner).and_then(|f| f.push.get(&endpoint).cloned()).unwrap_or_default()
+            };
             if !targets.is_empty() {
                 self.shared.pusher.wake(endpoint, &targets, now()).await;
             }
@@ -90,10 +94,9 @@ impl Node {
         }
         self.shared.change(|circle| circle.push = targets.clone());
         let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
-        for person in friends {
-            if let Some(session) = self.live(&person) {
-                let _ = write(&session, &Wire::Push(targets.clone())).await;
-            }
+        let sessions = friends.iter().filter_map(|person| self.live(person)).chain(self.live_own());
+        for session in sessions.collect::<Vec<_>>() {
+            let _ = write(&session, &Wire::Push(targets.clone())).await;
         }
         Ok(())
     }

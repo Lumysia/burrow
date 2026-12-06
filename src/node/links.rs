@@ -12,6 +12,15 @@ impl Node {
         })
     }
 
+    pub(super) fn live_own(&self) -> Vec<Arc<Session>> {
+        let sessions = self.shared.sessions.lock().expect("sessions");
+        sessions
+            .values()
+            .filter_map(std::sync::Weak::upgrade)
+            .filter(|s| s.connection().close_reason().is_none() && self.shared.own_device(s.peer()))
+            .collect()
+    }
+
     pub(super) async fn reach(&self, person: &PersonId) -> Result<(), Error> {
         let friend = self.shared.circle.read().expect("circle").friend(person).cloned();
         let friend = friend.ok_or_else(|| Error::Stream("not a friend".into()))?;
@@ -222,6 +231,10 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
         }
         let waiting = shared.circle.read().expect("circle").items.waiting_for(&session.remote(), now());
         super::direct::hand_over(&session, waiting).await;
+        if shared.own_device(&peer) {
+            let push = shared.circle.read().expect("circle").push.clone();
+            let _ = write(&session, &Wire::Push(push)).await;
+        }
         if shared.circle.read().expect("circle").knows(&person, &peer.device) {
             let push = shared.circle.read().expect("circle").push.clone();
             let _ = write(&session, &Wire::Push(push)).await;

@@ -58,15 +58,17 @@ impl Shared {
         self.standing(peer) == Some(true)
     }
 
-    pub(super) fn sends_items(&self, person: &PersonId, peer: &Peer) -> bool {
-        let own = self
-            .local
+    pub(super) fn own_device(&self, peer: &Peer) -> bool {
+        self.local
             .read()
             .expect("local")
             .list
             .as_ref()
-            .is_some_and(|l| l.person() == *person && l.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device));
-        own || self.circle.read().expect("circle").knows(person, &peer.device)
+            .is_some_and(|l| peer.person() == Some(l.person()) && l.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device))
+    }
+
+    pub(super) fn sends_items(&self, person: &PersonId, peer: &Peer) -> bool {
+        self.own_device(peer) || self.circle.read().expect("circle").knows(person, &peer.device)
     }
 
     pub(super) fn standing(&self, peer: &Peer) -> Option<bool> {
@@ -184,9 +186,14 @@ impl Shared {
             }
             Wire::SeedWanted(_) | Wire::Seeded(_) => None,
             Wire::Push(targets) => {
-                if self.circle.read().expect("circle").knows(&person, &peer.device) {
-                    let targets: Vec<_> = targets.into_iter().filter(|t| t.valid()).take(crate::MAX_TARGETS).collect();
-                    let endpoint = peer.device.endpoint;
+                let targets: Vec<_> = targets.into_iter().filter(|t| t.valid()).take(crate::MAX_TARGETS).collect();
+                let endpoint = peer.device.endpoint;
+                if self.own_device(peer) {
+                    if self.circle.read().expect("circle").own_push.get(&endpoint).map_or(!targets.is_empty(), |known| *known != targets) {
+                        let ours = self.local().list;
+                        self.change(|circle| circle.set_own_push(endpoint, targets, ours.as_ref()));
+                    }
+                } else if self.circle.read().expect("circle").knows(&person, &peer.device) {
                     let same = self
                         .circle
                         .read()
