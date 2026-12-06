@@ -136,7 +136,7 @@ impl App {
                     self.forget_profile(&from);
                     Some(BurrowEvent::Removed { person: from })
                 }
-                Message::Moved { person } => Some(BurrowEvent::Moved { from, to: person }),
+                Message::Moved { from, to } => Some(BurrowEvent::Moved { from, to }),
                 Message::Presence(presence) => {
                     Some(BurrowEvent::Presence { person: from, device: peer.device.endpoint.to_z32(), presence })
                 }

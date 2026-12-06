@@ -100,6 +100,7 @@ const GATE_TIME: Duration = Duration::from_secs(2);
 
 const SUPERSEDED_GRACE: Duration = Duration::from_secs(5);
 const REPUBLISH: Duration = Duration::from_secs(45 * 60);
+const OWED_RETRY: Duration = Duration::from_secs(60);
 const HISTORY: usize = 64;
 const REVOKED: u32 = 3;
 const SETTLE_TIME: Duration = Duration::from_secs(20);
@@ -244,6 +245,7 @@ impl Node {
             tokio::spawn(crate::lan::announce(Arc::downgrade(&node), heard.clone()));
         }
         tokio::spawn(upkeep(Arc::downgrade(&node)));
+        tokio::spawn(owed(Arc::downgrade(&node)));
         if !node.circle().announcements(now()).is_empty() {
             let announcing = node.clone();
             tokio::spawn(async move { announcing.announce_recoveries().await });
@@ -502,7 +504,7 @@ impl Node {
             return Vec::new();
         }
         let circle = self.shared.circle.read().expect("circle");
-        std::iter::once(circle.finding().secret).chain(circle.tickets(now())).collect()
+        std::iter::once(circle.finding().secret).chain(circle.tickets(now())).chain(circle.replies()).collect()
     }
 
     pub(crate) fn lan_candidates(&self) -> Vec<(EndpointId, [u8; 32])> {
@@ -526,7 +528,8 @@ impl Node {
         if own {
             return Some(circle.finding().secret);
         }
-        circle.friends().find(|(_, f)| f.list.find(endpoint).is_some()).and_then(|(_, f)| f.finding.map(|k| k.secret))
+        let (person, friend) = circle.friends().find(|(_, f)| f.list.find(endpoint).is_some())?;
+        friend.finding.map(|k| k.secret).or_else(|| circle.welcome_reply(person))
     }
 
     async fn dial_once(&self, to: EndpointAddr, purpose: Purpose) -> Result<Session, Error> {
@@ -609,7 +612,7 @@ async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>)
     let mut addresses = endpoint.watch_addr().stream();
     let mut circle = shared.changes.subscribe();
     let mut grouped = shared.groups.subscribe();
-    let mut last: Option<(EndpointAddr, Vec<[u8; 32]>)> = None;
+    let mut last: Option<(EndpointAddr, Vec<[u8; 32]>, Vec<EndpointId>)> = None;
     let mut refresh = tokio::time::Instant::now() + jittered(REPUBLISH);
     loop {
         if tokio::time::Instant::now() >= refresh {
@@ -617,16 +620,27 @@ async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>)
             refresh = tokio::time::Instant::now() + jittered(REPUBLISH);
         }
         let addr = endpoint.addr();
-        let secrets: Vec<[u8; 32]> = {
+        let (secrets, tickets) = {
             let circle = shared.circle.read().expect("circle");
-            std::iter::once(circle.finding().secret).chain(circle.tickets(now())).chain(shared.groups.addresses()).collect()
+            let tickets = circle.tickets(now());
+            let secrets: Vec<[u8; 32]> = std::iter::once(circle.finding().secret)
+                .chain(tickets.iter().copied())
+                .chain(circle.replies())
+                .chain(shared.groups.addresses())
+                .collect();
+            (secrets, tickets)
         };
-        let current = (addr.clone(), secrets.clone());
+        let devices: Vec<EndpointId> =
+            shared.local().list.map(|list| list.devices().iter().map(|e| e.device.endpoint).collect()).unwrap_or_default();
+        let current = (addr.clone(), secrets.clone(), devices.clone());
         let joining = shared.circle.read().expect("circle").is_joining();
         if !joining && !addr.addrs.is_empty() && last.as_ref() != Some(&current) {
             let mut published = true;
             for secret in &secrets {
                 published &= records.publish_address(secret, &addr).await.is_ok();
+            }
+            for ticket in &tickets {
+                published &= records.publish_door(ticket, &devices).await.is_ok();
             }
             if published {
                 last = Some(current);
@@ -662,7 +676,6 @@ async fn upkeep(node: std::sync::Weak<Node>) {
             let _ = node.reach(&person).await;
         }
         node.flush_all().await;
-        node.say_farewells().await;
         node.announce_recoveries().await;
         node.prune_seeds().await;
         let outboxes = node.shared.circle.read().expect("circle").outboxes();
@@ -670,6 +683,20 @@ async fn upkeep(node: std::sync::Weak<Node>) {
             for (_, pair, letters) in outboxes {
                 let _ = records.post(&pair, &node.id(), &letters).await;
             }
+        }
+    }
+}
+
+async fn owed(node: std::sync::Weak<Node>) {
+    loop {
+        tokio::time::sleep(jittered(OWED_RETRY)).await;
+        let Some(node) = node.upgrade() else { return };
+        let owing = {
+            let circle = node.shared.circle.read().expect("circle");
+            !circle.farewells().is_empty() || !circle.welcomes().is_empty()
+        };
+        if owing {
+            node.say_owed().await;
         }
     }
 }

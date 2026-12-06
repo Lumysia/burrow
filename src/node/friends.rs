@@ -18,34 +18,71 @@ impl Node {
         if self.circle().is_joining() {
             return Err(Error::Stream("this device has not met another of its own yet".into()));
         }
-        self.shared.invitations.lock().expect("invitations").insert(invite.device, invite.ticket);
-        let session = match self.link(invite.device.into(), Some(invite.person)).await {
+        let session = match self.knock(invite, invite.device).await {
             Ok(session) => Ok(session),
-            Err(_) => {
-                self.locate(&invite.ticket, &invite.device).await;
-                self.link(invite.device.into(), Some(invite.person)).await
-            }
+            Err(error) => self.through_door(invite).await.ok_or(error),
         };
-        self.shared.invitations.lock().expect("invitations").remove(&invite.device);
         let session = session?;
         let half = self.shared.circle.read().expect("circle").half();
-        self.shared.change(|circle| circle.asking(invite.person, half, name.clone(), None, now()));
+        let reply = self.shared.change(|circle| circle.asking(invite.person, half, name.clone(), None, now()));
         let recovery = self.shared.circle.read().expect("circle").recovery_key();
-        write(&session, &Wire::Request { name, ticket: invite.ticket, half, recovery }).await
+        write(&session, &Wire::Request { name, ticket: invite.ticket, half, recovery, reply }).await
+    }
+
+    async fn knock(&self, invite: &Invite, device: EndpointId) -> Result<Arc<Session>, Error> {
+        self.shared.invitations.lock().expect("invitations").insert(device, invite.ticket);
+        let session = match self.link(device.into(), Some(invite.person)).await {
+            Ok(session) => Ok(session),
+            Err(_) => {
+                self.locate(&invite.ticket, &device).await;
+                self.link(device.into(), Some(invite.person)).await
+            }
+        };
+        self.shared.invitations.lock().expect("invitations").remove(&device);
+        session
+    }
+
+    async fn through_door(&self, invite: &Invite) -> Option<Arc<Session>> {
+        let devices = self.records.as_ref()?.find_door(&invite.ticket).await;
+        for device in devices.into_iter().filter(|d| *d != invite.device) {
+            if let Ok(session) = self.knock(invite, device).await {
+                return Some(session);
+            }
+        }
+        None
     }
 
     pub async fn accept(&self, person: PersonId, name: String) -> Result<(), Error> {
         self.usable()?;
         let answered = self.shared.change(|circle| circle.answer_ask(&person, now()));
-        let (their_name, list, theirs, their_recovery) = answered.ok_or_else(|| Error::Refused("no open request from them".into()))?;
+        let crate::circle::Asked { name: their_name, list, half: theirs, recovery: their_recovery, reply } =
+            answered.ok_or_else(|| Error::Refused("no open request from them".into()))?;
         let half = self.shared.circle.read().expect("circle").half();
-        let (finding, recovery) = self.shared.change(|circle| {
+        self.shared.change(|circle| {
             circle.add(their_name, list, half, None, Some(theirs));
             circle.friend_recovery(&person, their_recovery);
-            circle.shown_as(&person, name.clone());
-            (*circle.finding(), circle.recovery_key())
+            circle.shown_as(&person, name);
+            circle.owe_welcome(person, reply);
         });
-        self.deliver(&person, &Wire::Accept { name, finding, half, recovery }).await
+        self.settle_owed();
+        Ok(())
+    }
+
+    pub(super) fn settle_owed(&self) {
+        if let Some(node) = self.shared.node.get().and_then(std::sync::Weak::upgrade) {
+            tokio::spawn(async move { node.say_owed().await });
+        }
+    }
+
+    pub(super) async fn say_owed(&self) {
+        self.say_farewells().await;
+        let welcomes = self.shared.circle.read().expect("circle").welcomes();
+        for person in welcomes {
+            let Some(wire) = self.shared.welcome(&person) else { continue };
+            if self.deliver(&person, &wire).await.is_ok() {
+                self.shared.change_if(|circle| circle.welcomed(&person));
+            }
+        }
     }
 
     pub fn set_own_profile(&self, name: String, avatar: crate::Avatar, picture: Option<crate::Attachment>) -> Result<(), Error> {
@@ -62,8 +99,12 @@ impl Node {
 
     pub async fn decline(&self, person: PersonId) -> Result<(), Error> {
         let answered = self.shared.change(|circle| circle.answer_ask(&person, now()));
-        let (_, list, _, _) = answered.ok_or_else(|| Error::Refused("no open request from them".into()))?;
-        let _ = self.deliver_to(&list, &Wire::Message(Message::Decline)).await;
+        let list = answered.ok_or_else(|| Error::Refused("no open request from them".into()))?.list;
+        if let Some(node) = self.shared.node.get().and_then(std::sync::Weak::upgrade) {
+            tokio::spawn(async move {
+                let _ = node.deliver_to(&list, &Wire::Message(Message::Decline)).await;
+            });
+        }
         Ok(())
     }
 
@@ -119,10 +160,14 @@ impl Node {
             circle.remove(&person);
             circle.rotate_finding();
         });
-        self.say_farewells().await;
-        let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
-        for person in friends {
-            let _ = self.reach(&person).await;
+        if let Some(node) = self.shared.node.get().and_then(std::sync::Weak::upgrade) {
+            tokio::spawn(async move {
+                node.say_farewells().await;
+                let friends: Vec<PersonId> = node.circle().friends().map(|(p, _)| *p).collect();
+                for person in friends {
+                    let _ = node.reach(&person).await;
+                }
+            });
         }
         Ok(())
     }

@@ -18,6 +18,7 @@ pub(crate) struct Summary {
     person: PersonId,
     stamp: Stamp,
     name: String,
+    shown_as: String,
     list: u64,
     mine: Keyed,
     theirs: Option<Keyed>,
@@ -62,6 +63,7 @@ fn summary(person: &PersonId, friend: &Friend) -> Summary {
         person: *person,
         stamp: friend.stamp,
         name: friend.name.clone(),
+        shown_as: friend.shown_as.clone(),
         list: friend.list.version(),
         mine: friend.mine,
         theirs: friend.theirs,
@@ -270,6 +272,10 @@ fn take_summary(friend: &mut Friend, summary: &Summary, own: u64) -> bool {
     if summary.stamp > friend.stamp {
         friend.stamp = summary.stamp;
         friend.name = summary.name.clone();
+        friend.shown_as = summary.shown_as.clone();
+        changed = true;
+    } else if friend.shown_as.is_empty() && !summary.shown_as.is_empty() {
+        friend.shown_as = summary.shown_as.clone();
         changed = true;
     }
     changed |= Keyed::take(&mut friend.mine, summary.mine, own);

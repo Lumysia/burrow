@@ -148,7 +148,7 @@ This device online. Its addresses go on the Mainline DHT sealed and under a key 
 | `invite(scheme:) -> String?` | The link (or QR code) that adds this person, under the app's own URL scheme. It works for seven days: whoever has it can find this person's devices and send a request until then |
 | `request(invite:name:)` | Asks the person an invite names to be friends, finding their device on the DHT when needed. Throws when the device is not theirs, when they are already friends, or for one's own invite. The request is kept, so their answer is taken after a restart and on any of the person's devices |
 | `requests() -> [BurrowRequest]` | Open requests from people who are not friends yet (`person`, `name`). They are kept with the saved state and shared with the person's other devices, so a request survives a restart and can be answered on any device |
-| `accept(person:name:)`, `decline(person:)` | Answers an open request, on any of the person's devices; the request is then closed on all of them. Throws "no open request from them" otherwise. `decline` succeeds even when the requester is away |
+| `accept(person:name:)`, `decline(person:)` | Answers an open request, on any of the person's devices; the request is then closed on all of them. Throws "no open request from them" otherwise. Both return at once and succeed even when the requester is away: the device keeps the answer and gives it to the requester when one of their devices is reachable |
 | `remove(person:)` | Ends a friendship at once and succeeds even when they are away; they are told as soon as one of their devices is reachable (on catch-up, when they connect, and in the hourly upkeep) |
 | `send(person:message:)` | Sends a `Message` to a friend's devices. Friendship messages have their own calls |
 | `ownList() -> BurrowDeviceList?` | This device's newest list of its person, nil before it is linked |
@@ -157,7 +157,7 @@ This device online. Its addresses go on the Mainline DHT sealed and under a key 
 | `isKeeper() -> Bool` | Whether the newest list names this device as keeper. Show device management only then, even on a device that holds the root |
 | `removed() -> Bool` | Whether the newest list leaves this device out. It learns that from a sibling; sends then throw "this device was removed from its person's device list" |
 | `setList(list:)` | The next list of this person's devices (only on the device the list names as keeper; it throws for a list without this device: hand the role over first); friends who are reachable learn it at once. Throws unless the list follows the node's newest one, so two changes made at once cannot both win: make the next list from `ownList()` again |
-| `rollOver(from:to:) -> BurrowDeviceList` | Moves this person to new identity keys (keeper only): friends follow, and get `.moved(person:)` |
+| `rollOver(from:to:) -> BurrowDeviceList` | Moves this person to new identity keys (keeper only): friends follow, and get `.moved(from:to:)` |
 | `nextMessage() -> BurrowMessage?` | The next message (`from: BurrowPeer`, `message`), nil once the node is closed. Only friends' messages and friendship messages come through. Read it all the time, in its own task: the node holds at most 64 messages, and while that buffer is full, sessions stop reading what peers send them |
 | `attachFile(path:name:mime:progress:) -> BurrowAttachment` | Encrypts a file of any size under a fresh key as it reads it, and keeps it, to send with `sendDirect`. Only the attachment record, which travels inside the encrypted message, can open it. `progress` (a `BurrowProgress`, optional) hears `progress(done:total:)` as it goes |
 | `attach(bytes:name:mime:) -> BurrowAttachment` | The same for bytes already in memory |
@@ -177,7 +177,7 @@ This device online. Its addresses go on the Mainline DHT sealed and under a key 
 
 A device that is not on its person's newest list is refused, so a removed device stops reaching anyone who has seen the newer list.
 
-`Message`: `.request(name:)`, `.accept(name:)`, `.decline`, `.remove`, `.moved(person:)`, `.letter(sent:body:)`, `.direct(id:with:mine:sent:text:replyTo:attachments:)`, `.presence(Presence)`, `.profile(name:avatar:)`, `.pictureAsk(hash:)`, `.picture(hash:bytes:)`. `Presence`: `.offline`, `.online`, `.playing(titleId:game:room:)`. `Avatar`: `.animal(name:)` or `.picture(hash:)`.
+`Message`: `.request(name:)`, `.accept(name:)`, `.decline`, `.remove`, `.moved(from:to:)`, `.letter(sent:body:)`, `.direct(id:with:mine:sent:text:replyTo:attachments:)`, `.presence(Presence)`, `.profile(name:avatar:)`, `.pictureAsk(hash:)`, `.picture(hash:bytes:)`. `Presence`: `.offline`, `.online`, `.playing(titleId:game:room:)`. `Avatar`: `.animal(name:)` or `.picture(hash:)`.
 
 Pictures: send a profile when two people become friends and whenever the name or avatar changes. A friend who does not have the picture its hash names asks with `.pictureAsk`, and the owner answers with `.picture`. Keep a picture only when `hashPicture(bytes:)` equals the hash, and only up to `maxPicture()` bytes. Cache pictures by hash.
 

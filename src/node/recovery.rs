@@ -125,9 +125,9 @@ impl Node {
             let circle = self.shared.circle.read().expect("circle");
             (circle.half(), circle.friend(&to).map(|f| f.shown_as.clone()).unwrap_or_default())
         };
-        self.shared.change(|circle| circle.asking(to, half, name.clone(), Some(old), now()));
+        let reply = self.shared.change(|circle| circle.asking(to, half, name.clone(), Some(old), now()));
         let recovery = self.shared.circle.read().expect("circle").recovery_key();
-        let _ = write(&session, &Wire::Rejoin { name, half, recovery, proof: rejoin_proof(key, &session) }).await;
+        let _ = write(&session, &Wire::Rejoin { name, half, recovery, proof: rejoin_proof(key, &session), reply }).await;
     }
 }
 
@@ -156,9 +156,9 @@ pub(super) fn take_rejoin(
     session: &Arc<Session>,
     shared: &Shared,
     peer: &Peer,
-    rejoin: (String, Keyed, Option<RecoveryKey>, [u8; 32]),
+    rejoin: (String, Keyed, Option<RecoveryKey>, [u8; 32], [u8; 32]),
 ) -> Option<Message> {
-    let (name, half, recovery, proof) = rejoin;
+    let (name, half, recovery, proof, reply) = rejoin;
     let recovering = shared.circle.read().expect("circle").recovering.clone().filter(|r| r.until > now())?;
     if !bool::from(proof.ct_eq(&rejoin_proof(&recovering.secret.public(), session))) {
         return None;
@@ -167,6 +167,7 @@ pub(super) fn take_rejoin(
     if shared.circle.read().expect("circle").friend(&person).is_some() {
         return None;
     }
-    let fresh = shared.change(|circle| circle.asked_by(person, name.clone(), list, half, recovery, now()));
+    let fresh =
+        shared.change(|circle| circle.asked_by(person, crate::circle::Asked { name: name.clone(), list, half, recovery, reply }, now()));
     fresh.then_some(Message::Request { name })
 }

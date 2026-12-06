@@ -153,7 +153,7 @@ impl Node {
         while reaching.join_next().await.is_some() {}
         self.reach_own();
         self.flush_all().await;
-        self.say_farewells().await;
+        self.say_owed().await;
     }
 
     pub(super) async fn flush_all(&self) {

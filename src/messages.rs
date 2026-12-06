@@ -25,7 +25,8 @@ pub enum Message {
         bytes: Vec<u8>,
     },
     Moved {
-        person: String,
+        from: String,
+        to: String,
     },
     Letter {
         sent: u64,
@@ -84,9 +85,9 @@ fn encoded<T: Serialize>(value: &T) -> Vec<u8> {
 pub(crate) enum Wire {
     Nothing,
     Message(Message),
-    Request { name: String, ticket: [u8; 32], half: crate::circle::Keyed, recovery: Option<crate::RecoveryKey> },
+    Request { name: String, ticket: [u8; 32], half: crate::circle::Keyed, recovery: Option<crate::RecoveryKey>, reply: [u8; 32] },
     Keys { finding: crate::circle::Keyed, half: crate::circle::Keyed, recovery: Option<crate::RecoveryKey> },
-    Rejoin { name: String, half: crate::circle::Keyed, recovery: Option<crate::RecoveryKey>, proof: [u8; 32] },
+    Rejoin { name: String, half: crate::circle::Keyed, recovery: Option<crate::RecoveryKey>, proof: [u8; 32], reply: [u8; 32] },
     Letters(Vec<Letter>),
     LettersRead { device: iroh::EndpointId, up_to: u64 },
     Accept { name: String, finding: crate::circle::Keyed, half: crate::circle::Keyed, recovery: Option<crate::RecoveryKey> },
@@ -140,9 +141,9 @@ impl Wire {
             Wire::Drop(drops) => (20, encoded(drops)),
             Wire::Push(targets) => (21, encoded(targets)),
             Wire::Took(ids) => (22, encoded(ids)),
-            Wire::Request { name, ticket, half, recovery } => (1, encoded(&(name, ticket, half, recovery))),
+            Wire::Request { name, ticket, half, recovery, reply } => (1, encoded(&(name, ticket, half, recovery, reply))),
             Wire::Keys { finding, half, recovery } => (13, encoded(&(finding, half, recovery))),
-            Wire::Rejoin { name, half, recovery, proof } => (26, encoded(&(name, half, recovery, proof))),
+            Wire::Rejoin { name, half, recovery, proof, reply } => (26, encoded(&(name, half, recovery, proof, reply))),
             Wire::Letters(letters) => (14, encoded(letters)),
             Wire::LettersRead { device, up_to } => (15, encoded(&(device, up_to))),
             Wire::Accept { name, finding, half, recovery } => (2, encoded(&(name, finding, half, recovery))),
@@ -157,12 +158,14 @@ impl Wire {
             Wire::Pointers(pointers) => (28, encoded(pointers)),
             Wire::PointersWanted(signers) => (29, encoded(signers)),
         };
-        let version = if [15].contains(&kind) {
+        let version = if [15, 26].contains(&kind) {
             2
         } else if [23].contains(&kind) {
             3
-        } else if [1, 2, 13].contains(&kind) {
+        } else if [2, 13].contains(&kind) {
             4
+        } else if kind == 1 {
+            5
         } else {
             1
         };
@@ -175,17 +178,17 @@ impl Wire {
 
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
         let Envelope { kind, version, body, .. } = crate::strict(bytes)?;
-        if version == 4 && kind == 1 {
-            let (name, ticket, half, recovery) = crate::strict(&body)?;
-            return Some(Wire::Request { name, ticket, half, recovery });
+        if version == 5 && kind == 1 {
+            let (name, ticket, half, recovery, reply) = crate::strict(&body)?;
+            return Some(Wire::Request { name, ticket, half, recovery, reply });
         }
         if version == 4 && kind == 2 {
             let (name, finding, half, recovery) = crate::strict(&body)?;
             return Some(Wire::Accept { name, finding, half, recovery });
         }
-        if version == 1 && kind == 26 {
-            let (name, half, recovery, proof) = crate::strict(&body)?;
-            return Some(Wire::Rejoin { name, half, recovery, proof });
+        if version == 2 && kind == 26 {
+            let (name, half, recovery, proof, reply) = crate::strict(&body)?;
+            return Some(Wire::Rejoin { name, half, recovery, proof, reply });
         }
         if version == 1 && kind == 17 {
             let (tag, item, blobs): ([u8; 32], crate::Item, Vec<crate::seeds::BlobRef>) = crate::strict(&body)?;

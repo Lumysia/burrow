@@ -25,6 +25,7 @@ const FORMAT: u8 = 1;
 const HEADER: usize = 3;
 const MAX_ADDRESS: usize = PADDED - HEADER;
 const LETTER_AGE: u64 = 30 * 24 * 60 * 60;
+const DOOR_DEVICES: usize = 16;
 
 pub struct Records {
     boards: Vec<Box<dyn Board>>,
@@ -54,6 +55,10 @@ impl RecordKey {
             .hash_password_into(normalized.as_bytes(), &salt, &mut stretched)
             .expect("a 32-byte output");
         Self::derive("room", &stretched)
+    }
+
+    pub(crate) fn door(ticket: &[u8; 32], period: u64) -> Self {
+        Self::derive("door", &[ticket.as_slice(), &period.to_be_bytes()].concat())
     }
 
     pub(crate) fn address(finding: &[u8; 32], period: u64, endpoint: &EndpointId) -> Self {
@@ -223,6 +228,22 @@ impl Records {
             }
         }
         None
+    }
+
+    pub async fn publish_door(&self, ticket: &[u8; 32], devices: &[EndpointId]) -> Result<(), Error> {
+        let devices: Vec<EndpointId> = devices.iter().take(DOOR_DEVICES).copied().collect();
+        let value = postcard::to_stdvec(&devices).map_err(|_| Error::Seal)?;
+        self.publish(&RecordKey::door(ticket, now() / PERIOD), &value).await
+    }
+
+    pub async fn find_door(&self, ticket: &[u8; 32]) -> Vec<EndpointId> {
+        let period = now() / PERIOD;
+        for period in [period, period.saturating_sub(1)] {
+            if let Some(devices) = self.read(&RecordKey::door(ticket, period)).await.and_then(|v| crate::strict::<Vec<EndpointId>>(&v)) {
+                return devices.into_iter().take(DOOR_DEVICES).collect();
+            }
+        }
+        Vec::new()
     }
 
     pub async fn open_room(&self, room: &RecordKey, host: &EndpointAddr) -> Result<(), Error> {

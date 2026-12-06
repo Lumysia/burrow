@@ -235,6 +235,11 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 let _ = write(&session, &Wire::ListsWanted { after }).await;
             }
         }
+        if let Some(welcome) = shared.welcome(&person)
+            && write(&session, &welcome).await.is_ok()
+        {
+            shared.change_if(|circle| circle.welcomed(&person));
+        }
         tell(&session, &shared, &person).await;
         let outbox = shared.circle.read().expect("circle").outbox(&person);
         if !outbox.is_empty() && shared.circle.read().expect("circle").knows(&person, &peer.device) {
@@ -441,8 +446,8 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 }
                 moved
             }
-            Wire::Rejoin { name, half, recovery, proof } => {
-                super::recovery::take_rejoin(&session, &shared, &peer, (name, half, recovery, proof))
+            Wire::Rejoin { name, half, recovery, proof, reply } => {
+                super::recovery::take_rejoin(&session, &shared, &peer, (name, half, recovery, proof, reply))
             }
             Wire::Followed(to) => {
                 let message = shared.take(&peer, Wire::Followed(to));

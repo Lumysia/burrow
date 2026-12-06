@@ -111,7 +111,7 @@ burrow decline <folder> <person>
 burrow remove <folder> <person>
 ```
 
-`requests` lists open requests from people who are not friends yet, as `{"from","name"}`. They are kept on disk and shared with the person's other devices, so they survive a restart and any device can answer them; an answered or declined request leaves the list on every device. `request` refuses someone who is already a friend, and one's own invite. `remove` ends a friendship at once and succeeds even when they are away: they are told the next time one of their devices is reachable.
+`requests` lists open requests from people who are not friends yet, as `{"from","name"}`. They are kept on disk and shared with the person's other devices, so they survive a restart and any device can answer them; an answered or declined request leaves the list on every device. `request` refuses someone who is already a friend, and one's own invite. `accept`, `decline` and `remove` answer at once and succeed even when the other person is away: they are told the next time one of their devices is reachable (this device tries every minute while `run` runs).
 
 ```
 burrow friends <folder>

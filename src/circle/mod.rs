@@ -10,6 +10,7 @@ mod marks;
 mod profile;
 pub(crate) mod recovery;
 mod requests;
+pub(crate) use requests::Asked;
 
 use bonds::Stamp;
 pub(crate) use bonds::{Bonds, Page, Summary, digest};
@@ -118,6 +119,7 @@ pub struct Circle {
     pub own_push: BTreeMap<iroh::EndpointId, Vec<crate::PushTarget>>,
     pub(crate) access: crate::access::Access,
     farewells: BTreeMap<PersonId, DeviceList>,
+    welcomes: BTreeMap<PersonId, [u8; 32]>,
     asks: BTreeMap<PersonId, requests::Ask>,
     recovery: Option<(PersonId, crate::RecoveryKey)>,
     pub(crate) recovering: Option<recovery::Recovering>,
@@ -169,6 +171,7 @@ impl Circle {
             own_push: BTreeMap::new(),
             access: crate::access::Access::default(),
             farewells: BTreeMap::new(),
+            welcomes: BTreeMap::new(),
             asks: BTreeMap::new(),
             recovery: None,
             recovering: None,
@@ -376,6 +379,7 @@ impl Circle {
 
     fn forget(&mut self, person: &PersonId) -> Option<Friend> {
         let friend = self.friends.remove(person)?;
+        self.welcomes.remove(person);
         self.revision += 1;
         let endpoints: Vec<_> = friend.list.devices().iter().map(|e| e.device.endpoint).collect();
         self.items.forget(&endpoints);
