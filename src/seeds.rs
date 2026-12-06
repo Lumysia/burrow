@@ -44,6 +44,7 @@ pub(crate) struct Entry {
     pub(crate) item_size: u64,
     pub(crate) blobs: Vec<[u8; 32]>,
     pub(crate) blob_size: u64,
+    pub(crate) served: Vec<[u8; 32]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +113,14 @@ impl Seeds {
         self.matching_entries(tags, now).into_iter().map(|e| e.item).collect()
     }
 
+    pub(crate) fn fetched(&mut self, id: &[u8; 16], blob: [u8; 32]) {
+        for entry in self.held.iter_mut().map(|held| &mut held.entry).filter(|e| &e.id == id) {
+            if entry.blobs.contains(&blob) && !entry.served.contains(&blob) {
+                entry.served.push(blob);
+            }
+        }
+    }
+
     pub(crate) fn matching_entries(&self, tags: &[[u8; 32]], now: u64) -> Vec<Entry> {
         self.held.iter().filter(|h| h.expires > now && tags.contains(&h.tag)).map(|h| h.entry.clone()).collect()
     }
@@ -178,7 +187,8 @@ mod tests {
     fn entry(n: u32, item_size: u64, blob_size: u64) -> Entry {
         let mut id = [0u8; 16];
         id[..4].copy_from_slice(&n.to_be_bytes());
-        Entry { id, item: blake3::hash(&id).into(), item_size, blobs: if blob_size > 0 { vec![[n as u8; 32]] } else { vec![] }, blob_size }
+        let blobs = if blob_size > 0 { vec![[n as u8; 32]] } else { vec![] };
+        Entry { id, item: blake3::hash(&id).into(), item_size, blobs, blob_size, served: Vec::new() }
     }
 
     #[test]

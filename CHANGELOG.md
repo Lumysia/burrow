@@ -12,6 +12,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - A new invite or finding secret is published at once, not at the next address change or hourly round. Every dial to one's own or a friend's device (catching up, deliveries, attachments) looks the address up on the DHT when it has none, so two devices started from saved state alone find each other.
 
+- Seeding: a holder no longer grants the friend who hands it an item access to the hashes that item names, and gives an asking recipient only blobs it fetched from that sender for that item, never one it had from elsewhere. Held items count against the storage cap too.
+
 - Own devices: tombstones of ended friendships no longer expire (the newest 4096 are kept), so a device back after months cannot restore a removed friend. A keeper's new list and its new keys are saved as one change. A device's list history is extended only when the newer list is taken. Sync parts split tombstones and moves under the size budget too. A device away from its siblings for over a week waits briefly for one before publishing its address.
 
 - Linking: a new device gets the person's friendships and keys but none of the keeper's own letters, receipts, queues or push targets. A keeper handover is built from the list as it is once the device confirmed and fails ("link again") if the list changed before the move, so a removed device cannot come back with it. If the grant cannot be sent, the keeper takes the device off its list again.
