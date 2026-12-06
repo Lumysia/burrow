@@ -315,14 +315,19 @@ impl Node {
     }
 
     pub async fn roll_over(self: &Arc<Self>, from: &Identity, to: &Identity, devices: Vec<DeviceEntry>) -> Result<DeviceList, Error> {
-        let old = self.shared.local.read().expect("local").list.clone().ok_or_else(|| Error::Handshake("no device list".into()))?;
-        if old.key() != &from.public() {
+        let list = to.list(devices);
+        self.move_to(from, to, list.clone()).await?;
+        Ok(list)
+    }
+
+    pub(crate) async fn move_to(self: &Arc<Self>, from: &Identity, to: &Identity, list: DeviceList) -> Result<(), Error> {
+        let old = self.own_list().ok_or_else(|| Error::Handshake("no device list".into()))?;
+        if old.key() != &from.public() || list.key() != &to.public() {
             return Err(Error::Handshake("not this person's identity".into()));
         }
-        let list = to.list(devices);
-        self.shared.circle.write().expect("circle").start_rollover(from.roll_over(to), list.clone());
-        self.set_list(list.clone()).await;
-        Ok(list)
+        self.shared.change(|circle| circle.start_rollover(from.roll_over(to), list.clone()));
+        self.set_list(list).await;
+        Ok(())
     }
 
     pub fn history(&self) -> Vec<DeviceList> {
@@ -717,11 +722,13 @@ async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Message)>, sha
             let _ = write(&session, &Wire::Letters(outbox)).await;
         }
         acknowledge(&session, &shared, &person).await;
-        let pending = shared.circle.read().expect("circle").rollover_for(&person);
-        if let Some(rollover) = pending
-            && write(&session, &Wire::Rollover(Box::new(rollover))).await.is_ok()
-        {
-            shared.change(|circle| circle.rollover_delivered(&person));
+        let pending = shared.circle.read().expect("circle").rollovers_for(&person);
+        for rollover in pending {
+            let statement = rollover.0.clone();
+            if write(&session, &Wire::Rollover(Box::new(rollover))).await.is_err() {
+                break;
+            }
+            shared.change(|circle| circle.rollover_delivered(&person, &statement));
         }
     }
     while let Ok(mut stream) = session.accept_uni().await {

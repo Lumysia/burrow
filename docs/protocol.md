@@ -61,7 +61,8 @@ Over that session, each message on its own unidirectional stream, postcard-encod
 2. New device: checks it, answers `Token(derive(suite, "link device", ...))`. A wrong token, or none within 10 seconds, ends the session on either side. Once one keeper's token checks out, the new device lets no other keeper in; the offer also ends after ten minutes.
 3. Both show four BIP 39 words from `derive(suite, "link words", [binding])`, 11 bits each. The person compares them.
 4. New device, once the person has confirmed the words on it: `Confirmed`.
-5. Keeper, once confirmed on its side too and after `Confirmed`: `Grant { lists, circle, root }`: the device lists ending with the next one, which has the new device in it, and the circle. When the keeper role moves, the keeper rolls the person over to a fresh identity, the list is that identity's first, and `root` is the fresh root, which only the new keeper ever holds. The new device checks the lists form a chain and that the last names it with its own keys, signed by the person it is talking to or by the root it was given.
+5. Keeper, once confirmed on its side too and after `Confirmed`: `Grant { lists, circle, root }`: the device lists ending with the next one, which has the new device in it, and the circle. When the keeper role moves, the keeper rolls the person over to a fresh identity, the list is that identity's first, and `root` is the fresh root, which only the new keeper ever holds. The new device checks the lists form a chain and that the last names it with its own keys, signed by the person it is talking to or by the root it was given. When the keeper role moves, the circle in the grant already holds the rollover, so the new keeper offers it to friends too.
+6. New device, when it was given a root and has stored it: `Stored`. Only then does the keeper roll the person over; until it hears `Stored`, it keeps the old identity.
 
 ## Messages between friends
 
@@ -78,7 +79,7 @@ One message per unidirectional stream, as one frame: `Envelope { kind: u16, vers
 | 6 | Profile | name, avatar (`Animal { name }` or `Picture { hash }`) |
 | 7 | PictureAsk | BLAKE3 hash |
 | 8 | Picture | hash, bytes (at most 64 KiB) |
-| 9 | Rollover | the rollover statement and the new device list. Sent to every friend, and again whenever a friend who has not had it is met, until each has |
+| 9 | Rollover | the rollover statement and the new device list. Sent to every friend, and again whenever a friend who has not had it is met, until each has. A friend who missed several gets them oldest first |
 | 11 | Lists | device lists of the sender's person, oldest first |
 | 12 | ListsWanted | the version the asker knows; the answer is `Lists` with every later list |
 

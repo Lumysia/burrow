@@ -32,7 +32,13 @@ async fn link(
     assert_eq!(linking.words, meeting.words, "both screens show the same words");
     assert_eq!(linking.words.len(), 4);
     let me = laptop.public();
-    let (list, joined) = tokio::join!(linking.confirm(keeper, identity, "Laptop".into(), hand_over), meeting.joined(&me));
+    let (list, joined) = tokio::join!(linking.confirm(keeper, identity, "Laptop".into(), hand_over), async {
+        let joined = meeting.joined(&me).await;
+        if joined.as_ref().is_ok_and(|j| j.root.is_some()) {
+            meeting.stored().await.unwrap();
+        }
+        joined
+    });
     let (list, joined) = (list.unwrap(), joined.unwrap());
     assert_eq!(joined.list, list);
     joined
@@ -109,4 +115,29 @@ async fn one_keeper_meets_and_nothing_is_granted_until_the_device_confirms() {
     let refused = timeout(Duration::from_secs(20), linking.confirm(&keeper, &sakura, "Laptop".into(), false)).await.unwrap();
     assert!(refused.is_err(), "the words were never confirmed");
     assert_eq!(keeper.own_list(), before, "the list did not change");
+}
+
+#[tokio::test]
+async fn a_handover_that_is_never_stored_keeps_the_old_identity() {
+    let (sakura, _, keeper) = person(None).await;
+    let laptop = Device::generate();
+    let fresh = Node::start(&laptop, None, Circle::new(), &settings(None)).await.unwrap();
+    let (offer, joining) = fresh.offer_link().await.unwrap();
+    let target = offer.link("burrow-test");
+    let (linking, meeting) = tokio::join!(keeper.link_device(&target), joining.meet());
+    let (linking, meeting) = (linking.unwrap(), meeting.unwrap());
+    let me = laptop.public();
+    let before = keeper.circle().to_bytes();
+    let (handed, joined) = tokio::join!(linking.confirm(&keeper, &sakura, "Laptop".into(), true), async {
+        let joined = meeting.joined(&me).await;
+        drop(meeting);
+        joined
+    });
+    assert!(joined.unwrap().root.is_some(), "the new device got a root but never said it kept it");
+    assert!(handed.is_err(), "no handover without the new device's word");
+    let list = keeper.own_list().unwrap();
+    assert_eq!(list.person(), sakura.id(), "the keeper still speaks for the old person");
+    let renamed = list.changed(&sakura, |devices| devices[0].label = "Old phone".into());
+    renamed.verify().unwrap();
+    assert_eq!(keeper.circle().to_bytes(), before, "no rollover is waiting to go out");
 }

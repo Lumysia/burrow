@@ -26,6 +26,7 @@ enum LinkMessage {
     Token([u8; 32]),
     Grant { lists: Vec<DeviceList>, circle: Vec<u8>, root: Option<[u8; 32]> },
     Confirmed,
+    Stored,
 }
 
 fn normalize(code: &str) -> String {
@@ -164,6 +165,10 @@ impl Meeting {
         let circle = Circle::from_bytes(&circle).map_err(|_| Error::Handshake("a malformed circle".into()))?;
         Ok(Joined { list, lists, circle, root })
     }
+
+    pub async fn stored(&self) -> Result<(), Error> {
+        say(&self.session, &LinkMessage::Stored).await
+    }
 }
 
 pub struct Linking {
@@ -185,21 +190,24 @@ impl Linking {
         let mut devices: Vec<DeviceEntry> =
             current.devices().iter().filter(|d| d.device.endpoint != entry.device.endpoint).cloned().collect();
         devices.push(entry);
-        let (list, lists, root) = if keeper {
-            let next = Identity::generate();
-            let list = node.roll_over(identity, &next, devices).await?;
-            (list.clone(), vec![list], Some(*next.root()))
-        } else {
+        if !keeper {
             let list = current.changed(identity, |d| *d = devices);
             let mut lists = node.history();
             lists.push(list.clone());
-            (list, lists, None)
-        };
-        let grant = LinkMessage::Grant { lists, circle: node.circle().to_bytes(), root };
-        say(&self.session, &grant).await?;
-        if !keeper {
+            say(&self.session, &LinkMessage::Grant { lists, circle: node.circle().to_bytes(), root: None }).await?;
             node.set_list(list.clone()).await;
+            return Ok(list);
         }
+        let next = Identity::generate();
+        let list = next.list(devices);
+        let mut circle = node.circle();
+        circle.start_rollover(identity.roll_over(&next), list.clone());
+        let grant = LinkMessage::Grant { lists: vec![list.clone()], circle: circle.to_bytes(), root: Some(*next.root()) };
+        say(&self.session, &grant).await?;
+        if !matches!(hear(&self.session, CONFIRM_TIME).await?, LinkMessage::Stored) {
+            return Err(Error::Handshake("the device did not keep the new identity".into()));
+        }
+        node.move_to(identity, &next, list.clone()).await?;
         Ok(list)
     }
 }
