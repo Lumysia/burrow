@@ -1,0 +1,88 @@
+use std::{sync::Arc, time::Duration};
+
+use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, Presence, Relays, Settings};
+use n0_mainline::Testnet;
+use tokio::time::timeout;
+
+fn settings(bootstrap: Option<&[String]>) -> Settings {
+    Settings { relays: Relays::None, dht: bootstrap.is_some(), bootstrap: bootstrap.unwrap_or_default().to_vec() }
+}
+
+async fn person(bootstrap: Option<&[String]>) -> (Identity, Device, Arc<Node>) {
+    let (identity, device) = (Identity::generate(), Device::generate());
+    let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
+    let node = Node::start(&device, Some(list), Circle::new(), &settings(bootstrap)).await.unwrap();
+    (identity, device, node)
+}
+
+async fn link(
+    keeper: &Arc<Node>,
+    identity: &Identity,
+    laptop: &Device,
+    fresh: &Arc<Node>,
+    target: impl Fn(&burrow::Offer) -> String,
+    hand_over: bool,
+) -> burrow::Joined {
+    let (offer, joining) = fresh.offer_link().await.unwrap();
+    let target = target(&offer);
+    let (linking, meeting) =
+        tokio::join!(async { timeout(Duration::from_secs(30), keeper.link_device(&target)).await.unwrap().unwrap() }, async {
+            timeout(Duration::from_secs(30), joining.meet()).await.unwrap().unwrap()
+        });
+    assert_eq!(linking.words, meeting.words, "both screens show the same words");
+    assert_eq!(linking.words.len(), 4);
+    let me = laptop.public();
+    let (list, joined) = tokio::join!(linking.confirm(keeper, identity, "Laptop".into(), hand_over), meeting.joined(&me));
+    let (list, joined) = (list.unwrap(), joined.unwrap());
+    assert_eq!(joined.list, list);
+    joined
+}
+
+#[tokio::test]
+async fn a_new_device_joins_its_person_from_a_qr_code() {
+    let (sakura, _, keeper) = person(None).await;
+    let (haru, _, haru_node) = person(None).await;
+    for (a, b) in [(&keeper, &haru_node), (&haru_node, &keeper)] {
+        a.learn(b.addr());
+    }
+    keeper.request(&haru_node.invite().unwrap(), "Sakura".into()).await.unwrap();
+    haru_node.next_message().await.unwrap();
+    haru_node.accept(sakura.id(), "Haru".into()).await.unwrap();
+    keeper.next_message().await.unwrap();
+
+    let laptop = Device::generate();
+    let fresh = Node::start(&laptop, None, Circle::new(), &settings(None)).await.unwrap();
+    keeper.learn(fresh.addr());
+    let joined = link(&keeper, &sakura, &laptop, &fresh, |offer| offer.link("burrow-test"), false).await;
+    assert!(joined.root.is_none(), "the root stays on the keeper");
+    assert!(joined.circle.friend(&haru.id()).is_some(), "the friends come along");
+
+    fresh.set_list(joined.list.clone()).await;
+    fresh.set_circle(joined.circle);
+    fresh.learn(haru_node.addr());
+    fresh.send(haru.id(), &Message::Presence(Presence::Online)).await.unwrap();
+    let (peer, message) = timeout(Duration::from_secs(10), haru_node.next_message()).await.unwrap().unwrap();
+    assert_eq!((peer.person(), peer.device.endpoint, message), (Some(sakura.id()), laptop.endpoint(), Message::Presence(Presence::Online)));
+}
+
+#[tokio::test]
+async fn the_wrong_code_links_nothing() {
+    let (_, _, keeper) = person(None).await;
+    let laptop = Device::generate();
+    let fresh = Node::start(&laptop, None, Circle::new(), &settings(None)).await.unwrap();
+    let (offer, _joining) = fresh.offer_link().await.unwrap();
+    let link = offer.link("burrow-test");
+    let code = link.split('/').nth(3).unwrap().to_string();
+    let wrong = link.replace(&code, "aaaaaaaaaa");
+    assert!(keeper.link_device(&wrong).await.is_err());
+}
+
+#[tokio::test]
+async fn a_short_code_finds_the_new_device_and_the_keeper_role_can_move() {
+    let testnet = Testnet::new(5).await.unwrap();
+    let (sakura, _, keeper) = person(Some(&testnet.bootstrap)).await;
+    let laptop = Device::generate();
+    let fresh = Node::start(&laptop, None, Circle::new(), &settings(Some(&testnet.bootstrap))).await.unwrap();
+    let joined = link(&keeper, &sakura, &laptop, &fresh, |offer| offer.display_code().to_lowercase(), true).await;
+    assert_eq!(joined.root.map(|r| r.id()), Some(sakura.id()), "the new keeper holds the root");
+}

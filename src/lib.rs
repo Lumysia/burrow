@@ -1,6 +1,7 @@
 mod circle;
 mod ffi;
 mod identity;
+mod link;
 mod messages;
 mod node;
 mod records;
@@ -10,6 +11,7 @@ pub mod suite;
 
 pub use circle::{Circle, Friend};
 pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, Invite, PersonId, Rollover};
+pub use link::{Joined, Joining, Linking, Meeting, Offer};
 pub use messages::{Avatar, MAX_PICTURE, Message, Presence, picture_hash};
 pub use node::{Node, Relays, Settings};
 pub use records::{Letter, MAX_LETTER, PERIOD, RecordKey, Records};

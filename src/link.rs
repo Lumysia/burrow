@@ -1,0 +1,210 @@
+use std::sync::Arc;
+
+use iroh::{EndpointAddr, EndpointId};
+use serde::{Deserialize, Serialize};
+use tokio::sync::{Mutex, mpsc};
+
+use crate::{
+    Circle, DeviceEntry, DeviceList, DevicePublic, Error, Identity, Node, RecordKey,
+    session::{Purpose, Session},
+    suite::{derive, random},
+};
+
+const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const CODE: usize = 10;
+const WORDS: usize = 4;
+const MAX_GRANT: usize = 512 * 1024;
+const TOPIC: &str = "burrow device link";
+
+#[derive(Serialize, Deserialize)]
+enum LinkMessage {
+    Token([u8; 32]),
+    Grant { list: DeviceList, circle: Vec<u8>, root: Option<[u8; 32]> },
+}
+
+fn normalize(code: &str) -> String {
+    code.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect()
+}
+
+fn secret(code: &str) -> [u8; 32] {
+    blake3::derive_key("burrow link code", normalize(code).as_bytes())
+}
+
+fn token(code: &str, role: &str, session: &Session) -> [u8; 32] {
+    derive(session.peer().suite, &format!("link {role}"), &[&secret(code), &session.binding()])
+}
+
+fn words(session: &Session) -> Vec<String> {
+    let bits = derive(session.peer().suite, "link words", &[&session.binding()]);
+    let list = bip39::Language::English.word_list();
+    (0..WORDS).map(|i| list[usize::from(u16::from_be_bytes([bits[2 * i], bits[2 * i + 1]]) & 0x07ff)].to_string()).collect()
+}
+
+async fn say(session: &Session, message: &LinkMessage) -> Result<(), Error> {
+    let mut stream = session.open_uni().await?;
+    stream.send(&postcard::to_stdvec(message).expect("encodes")).await?;
+    stream.finish().await
+}
+
+async fn hear(session: &Session) -> Result<LinkMessage, Error> {
+    let bytes = session.accept_uni().await?.read_all(MAX_GRANT).await?;
+    crate::strict(&bytes).ok_or_else(|| Error::Handshake("not a link message".into()))
+}
+
+pub struct Offer {
+    pub code: String,
+    pub addr: EndpointAddr,
+}
+
+impl Offer {
+    pub fn display_code(&self) -> String {
+        format!("{}-{}", &self.code[..CODE / 2], &self.code[CODE / 2..])
+    }
+
+    pub fn link(&self, scheme: &str) -> String {
+        let addr = data_encoding::BASE32_NOPAD.encode(&postcard::to_stdvec(&self.addr).expect("encodes")).to_lowercase();
+        format!("{scheme}://link/{}/{addr}", self.code.to_lowercase())
+    }
+}
+
+fn read_target(text: &str) -> (String, Option<EndpointAddr>) {
+    if let Some((_, rest)) = text.trim().split_once("://link/")
+        && let Some((code, addr)) = rest.split_once('/')
+        && let Ok(bytes) = data_encoding::BASE32_NOPAD.decode(addr.to_uppercase().as_bytes())
+        && let Some(addr) = crate::strict::<EndpointAddr>(&bytes)
+    {
+        return (normalize(code), Some(addr));
+    }
+    (normalize(text), None)
+}
+
+pub struct Joining {
+    code: String,
+    sessions: Mutex<mpsc::Receiver<Session>>,
+}
+
+pub struct Meeting {
+    session: Session,
+    pub words: Vec<String>,
+}
+
+pub struct Joined {
+    pub list: DeviceList,
+    pub circle: Circle,
+    pub root: Option<Identity>,
+}
+
+impl Joining {
+    pub async fn meet(&self) -> Result<Meeting, Error> {
+        loop {
+            let session = self.sessions.lock().await.recv().await.ok_or_else(|| Error::Handshake("no longer linking".into()))?;
+            let Ok(LinkMessage::Token(theirs)) = hear(&session).await else {
+                continue;
+            };
+            if theirs != token(&self.code, "keeper", &session) {
+                session.close(1, b"wrong code");
+                continue;
+            }
+            say(&session, &LinkMessage::Token(token(&self.code, "device", &session))).await?;
+            let words = words(&session);
+            return Ok(Meeting { session, words });
+        }
+    }
+}
+
+impl Meeting {
+    pub async fn joined(&self, me: &DevicePublic) -> Result<Joined, Error> {
+        let LinkMessage::Grant { list, circle, root } = hear(&self.session).await? else {
+            return Err(Error::Handshake("not a grant".into()));
+        };
+        list.verify().map_err(|_| Error::Handshake("a list its person did not sign".into()))?;
+        if Some(list.person()) != self.session.peer().person() || list.find(&me.endpoint).map(|e| &e.device) != Some(me) {
+            return Err(Error::Handshake("a list that does not name this device".into()));
+        }
+        let circle = Circle::from_bytes(&circle).map_err(|_| Error::Handshake("a malformed circle".into()))?;
+        let root = root.map(|root| Identity::from_root(&root));
+        if root.as_ref().is_some_and(|r| r.public() != *list.key()) {
+            return Err(Error::Handshake("a root of another person".into()));
+        }
+        Ok(Joined { list, circle, root })
+    }
+}
+
+pub struct Linking {
+    session: Session,
+    pub words: Vec<String>,
+    pub device: DevicePublic,
+}
+
+impl Linking {
+    pub async fn confirm(&self, node: &Arc<Node>, identity: &Identity, label: String, keeper: bool) -> Result<DeviceList, Error> {
+        let current = node.own_list().ok_or_else(|| Error::Handshake("this device has no list".into()))?;
+        if current.key() != &identity.public() {
+            return Err(Error::Handshake("not this person's identity".into()));
+        }
+        let entry = DeviceEntry { device: self.device.clone(), label, added: crate::now() };
+        let list = current.changed(identity, |devices| {
+            devices.retain(|d| d.device.endpoint != entry.device.endpoint);
+            devices.push(entry);
+        });
+        let grant = LinkMessage::Grant { list: list.clone(), circle: node.circle().to_bytes(), root: keeper.then(|| *identity.root()) };
+        say(&self.session, &grant).await?;
+        node.set_list(list.clone()).await;
+        Ok(list)
+    }
+}
+
+impl Node {
+    pub async fn offer_link(&self) -> Result<(Offer, Joining), Error> {
+        let code: String = random::<CODE>().iter().map(|b| ALPHABET[usize::from(b & 31)] as char).collect();
+        let (sender, sessions) = mpsc::channel(4);
+        self.take_links(Some(sender));
+        let offer = Offer { code: code.clone(), addr: self.addr() };
+        if self.has_dht() {
+            let key = tokio::task::spawn_blocking({
+                let code = code.clone();
+                move || RecordKey::room(TOPIC, &code)
+            })
+            .await
+            .expect("derives");
+            self.publish_room(&key).await?;
+        }
+        Ok((offer, Joining { code, sessions: Mutex::new(sessions) }))
+    }
+
+    pub fn stop_linking(&self) {
+        self.take_links(None);
+    }
+
+    pub async fn link_device(&self, target: &str) -> Result<Linking, Error> {
+        let (code, addr) = read_target(target);
+        let to: EndpointId = match addr {
+            Some(addr) => {
+                let id = addr.id;
+                self.learn(addr);
+                id
+            }
+            None => {
+                let key = tokio::task::spawn_blocking({
+                    let code = code.clone();
+                    move || RecordKey::room(TOPIC, &code)
+                })
+                .await
+                .expect("derives");
+                self.find_room(&key).await.ok_or_else(|| Error::Handshake("no device is waiting with this code".into()))?
+            }
+        };
+        let session = self.dial(to.into(), Purpose::Link).await?;
+        say(&session, &LinkMessage::Token(token(&code, "keeper", &session))).await?;
+        match hear(&session).await? {
+            LinkMessage::Token(theirs) if theirs == token(&code, "device", &session) => {}
+            _ => return Err(Error::Handshake("the device does not know the code".into())),
+        }
+        if session.peer().list.is_some() {
+            return Err(Error::Handshake("the device already belongs to someone".into()));
+        }
+        let words = words(&session);
+        let device = session.peer().device.clone();
+        Ok(Linking { session, words, device })
+    }
+}
