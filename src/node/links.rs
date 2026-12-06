@@ -213,6 +213,8 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
         let waiting = shared.circle.read().expect("circle").items.waiting_for(&session.remote(), now());
         super::direct::hand_over(&session, &shared, waiting).await;
         if shared.circle.read().expect("circle").knows(&person, &peer.device) {
+            let push = shared.circle.read().expect("circle").push.clone();
+            let _ = write(&session, &Wire::Push(push)).await;
             super::seed::send_drops(&session, &shared, &person).await;
             super::seed::ask(&session, &shared, &person).await;
         }

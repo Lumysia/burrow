@@ -165,6 +165,22 @@ impl Shared {
                 None
             }
             Wire::SeedWanted(_) | Wire::Seeded(_) => None,
+            Wire::Push(targets) => {
+                if self.circle.read().expect("circle").knows(&person, &peer.device) {
+                    let targets: Vec<_> = targets.into_iter().filter(|t| t.valid()).take(crate::MAX_TARGETS).collect();
+                    let endpoint = peer.device.endpoint;
+                    let same = self
+                        .circle
+                        .read()
+                        .expect("circle")
+                        .friend(&person)
+                        .is_some_and(|f| f.push.get(&endpoint).map_or(targets.is_empty(), |known| *known == targets));
+                    if !same {
+                        self.change(|circle| circle.set_push(&person, endpoint, targets));
+                    }
+                }
+                None
+            }
             Wire::Followed(to) => {
                 self.change(|circle| circle.rollover_followed(&person, &to));
                 None

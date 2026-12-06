@@ -82,6 +82,7 @@ pub struct Node {
 
 struct Shared {
     blobs: blobs::Blobs,
+    pusher: crate::push::Pusher,
     node: std::sync::OnceLock<std::sync::Weak<Node>>,
     local: RwLock<Local>,
     handshakes: tokio::sync::Semaphore,
@@ -127,6 +128,7 @@ impl Node {
         let blobs = blobs::Blobs::open(settings.data.as_deref(), settings.storage).await?;
         let shared = Arc::new(Shared {
             blobs,
+            pusher: crate::push::Pusher::new(),
             node: std::sync::OnceLock::new(),
             local: RwLock::new(Local { device: device.clone(), list: list.clone() }),
             handshakes: tokio::sync::Semaphore::new(HANDSHAKES),

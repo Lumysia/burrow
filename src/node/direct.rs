@@ -70,9 +70,38 @@ impl Node {
             return;
         }
         let Ok(session) = self.link(endpoint.into(), Some(owner)).await else {
+            let targets = self.circle().friend(&owner).and_then(|f| f.push.get(&endpoint).cloned()).unwrap_or_default();
+            if !targets.is_empty() {
+                self.shared.pusher.wake(endpoint, &targets, now()).await;
+            }
             return;
         };
         hand_over(&session, &self.shared, waiting).await;
+    }
+
+    pub async fn set_push(self: &Arc<Self>, targets: Vec<crate::PushTarget>) -> Result<(), Error> {
+        if targets.len() > crate::MAX_TARGETS || !targets.iter().all(crate::PushTarget::valid) {
+            return Err(Error::Stream("push targets must be public https addresses, at most four".into()));
+        }
+        self.shared.change(|circle| circle.push = targets.clone());
+        let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
+        for person in friends {
+            if let Some(session) = self.live(&person) {
+                let _ = write(&session, &Wire::Push(targets.clone())).await;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn catch_up(self: &Arc<Self>) {
+        let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
+        let mut reaching = tokio::task::JoinSet::new();
+        for person in friends {
+            let node = self.clone();
+            reaching.spawn(async move { node.reach(&person).await });
+        }
+        while reaching.join_next().await.is_some() {}
+        self.flush_all().await;
     }
 
     pub(super) async fn flush_all(&self) {

@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- Notifications: `node.setPush(targets:)` registers where friends wake this device (ntfy, Gotify, UnifiedPush or a webhook, public https only), friends learn it over their sessions, and a friend whose message cannot reach the device posts a content-free wake-up, at most every ten minutes. `node.catchUp()` reaches every friend so what waited comes in. New message kind 21.
+
 - Seeding by mutual friends: a direct message that does not reach every device of its friend is handed, sealed, to the friends the sender is connected to, who keep it and its attachments under their own caps and expiry (`setSeeding(policy:)`), and give it to the recipient when they meet. Attachments can come from any friend who has them. New message kinds 17 to 20.
 
 - Attachments of any size: `node.attachFile(path:name:mime:progress:)` encrypts a file as it reads it and keeps it, `sendDirect` takes up to 16 of them, and `fetchAttachmentTo(from:attachment:path:progress:)` gets one from the sender's devices over iroh-blobs, resuming where a stopped transfer left off, and decrypts it into a file. `attach(bytes:...)` and `fetchAttachment` do the same in memory. `forgetAttachment`, `storageUsed()` and `setStorageCap(cap:)` keep the store within what the app allows; over the cap, fetched attachments go oldest first. **Breaking** `BurrowNode.start` takes `data:` (a folder for attachments, nil keeps them in memory) and `storage:` (the cap), and `Settings` has both. New connection purpose `Blobs`.
