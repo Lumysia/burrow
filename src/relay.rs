@@ -1,4 +1,4 @@
-//! A room: the virtual LAN that local wireless plays on over the internet (fork/p2p.md, "Internet play for local-wireless games").
+//! A room: the virtual LAN that local wireless plays on over the internet (docs/design.md, "Rooms"; the bridge is NX2Apple Online's, its "Internet play for local-wireless games").
 //!
 //! The engine runs with DM_NETWORK=vlan and sends everything for the LAN to a port on 127.0.0.1 (net_vlan.h in patch 9001).
 //! This side of that port carries it to the other players in the room over iroh. The host is the middle of the room: guests

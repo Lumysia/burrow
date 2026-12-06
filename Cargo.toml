@@ -3,7 +3,7 @@ name = "burrow"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "Play and friends without an account: identity, connections and records on the Mainline DHT"
+description = "A friends circle with no servers: identity, connections and records on the Mainline DHT"
 publish = false
 
 [lib]

@@ -1,5 +1,5 @@
-//! Play and friends without an account: a key pair as the player, connections by key over iroh, and records on the
-//! Mainline DHT. The plan is in fork/p2p.md.
+//! A friends circle with no servers: a key pair as the player, connections by key over iroh, and records on the
+//! Mainline DHT. The plan is in docs/design.md.
 
 mod ffi;
 mod identity;
