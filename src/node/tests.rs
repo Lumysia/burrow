@@ -116,3 +116,35 @@ async fn a_direct_message_counts_as_delivered_only_once_the_app_confirms_it() {
     back.confirm(&[id]).await;
     until("the phone heard it was kept", || waiting(&on_phone) == 0).await;
 }
+
+#[tokio::test]
+async fn a_hold_does_not_let_its_sender_fetch_what_the_holder_got_elsewhere() {
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let (kai, laptop) = (Identity::generate(), Device::generate());
+    let start = |identity: &Identity, device: &Device| {
+        let list = identity.list(vec![entry(device, "Device")]);
+        let device = device.clone();
+        async move { Node::start(&device, Saved::new(Some(list), Circle::default()), &local()).await.unwrap() }
+    };
+    let (on_phone, on_tablet, on_laptop) = (start(&sakura, &phone).await, start(&haru, &tablet).await, start(&kai, &laptop).await);
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+    on_laptop.learn(on_tablet.addr());
+    on_tablet.learn(on_laptop.addr());
+    on_laptop.request(&on_tablet.invite().unwrap(), "Kai".into()).await.unwrap();
+    on_tablet.next_message().await.unwrap();
+    on_tablet.accept(kai.id(), "Haru".into()).await.unwrap();
+    on_laptop.next_message().await.unwrap();
+
+    let note = on_phone.attach(vec![4; 30_000], "for haru".into(), "x".into()).await.unwrap();
+    on_phone.send_direct(haru.id(), "here", None, vec![note.clone()]).await.unwrap();
+    on_tablet.fetch_attachment(sakura.id(), &note).await.unwrap();
+
+    let draft = crate::Draft { from: kai.id(), to: sakura.id(), sent: now(), kind: 1, content: b"anything" };
+    let item = crate::Item::seal(&laptop, draft, &[phone.public()]).unwrap();
+    let blob = (*note.hash().unwrap().as_bytes(), crate::attachments::sealed_size(note.size).unwrap());
+    let session = on_laptop.link(tablet.endpoint().into(), Some(haru.id())).await.unwrap();
+    write(&session, &Wire::Hold { tag: [1; 32], item: Box::new(item), blobs: vec![blob] }).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(on_laptop.fetch_attachment(haru.id(), &note).await.is_err(), "naming a hash in a Hold grants nothing");
+}

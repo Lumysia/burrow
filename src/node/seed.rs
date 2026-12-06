@@ -37,21 +37,28 @@ impl Node {
         }
     }
 
-    pub(super) async fn hold_blobs(&self, from: PersonId, item: Vec<u8>, blobs: Vec<crate::seeds::BlobRef>, expires: u64) {
+    pub(super) async fn hold_blobs(&self, from: PersonId, id: [u8; 16], item: Vec<u8>, blobs: Vec<crate::seeds::BlobRef>, expires: u64) {
         let store = self.shared.blobs.store();
+        let Ok(reservation) = self.shared.blobs.reserve(item.len() as u64).await else { return };
         let Ok(temp) = store.add_bytes(item).temp_tag().await else { return };
         if self.shared.blobs.keep_seed(temp.hash(), expires).await.is_err() {
             return;
         }
-        drop(temp);
+        drop((temp, reservation));
         for (hash, size) in blobs {
             let hash = iroh_blobs::Hash::from_bytes(hash);
+            if self.shared.blobs.complete(hash).await {
+                continue;
+            }
             let Ok(reservation) = self.shared.blobs.reserve(size).await else { continue };
             if self.shared.blobs.keep_seed(hash, expires).await.is_err() {
                 return;
             }
-            if self.fetch_blob(from, hash, size, None).await.is_err() {
-                let _ = self.shared.blobs.release(hash).await;
+            match self.fetch_blob(from, hash, size, None).await {
+                Ok(()) => self.shared.change(|circle| circle.seeds.fetched(&id, *hash.as_bytes())),
+                Err(_) => {
+                    let _ = self.shared.blobs.release(hash).await;
+                }
             }
             drop(reservation);
             let _ = self.shared.blobs.keep_within_cap(Some(hash)).await;
@@ -87,7 +94,7 @@ pub(super) async fn ask(session: &Session, shared: &Shared, holder: &PersonId) {
 pub(super) async fn answer(session: &Session, shared: &Shared, asker: PersonId, tags: &[[u8; 32]]) {
     let entries = shared.circle.read().expect("circle").seeds.matching_entries(tags, now());
     shared.change(|circle| {
-        for blob in entries.iter().flat_map(|e| e.blobs.iter()) {
+        for blob in entries.iter().flat_map(|e| e.served.iter()) {
             circle.access.allow(*blob, asker);
         }
     });
@@ -129,18 +136,14 @@ impl Shared {
             item_size: bytes.len() as u64,
             blobs: blobs.iter().map(|(h, _)| *h).collect(),
             blob_size,
+            served: Vec::new(),
         };
-        let Some(expires) = self.change(|circle| {
-            let expires = circle.seeds.hold(from, tag, entry, now())?;
-            for (blob, _) in &blobs {
-                circle.access.allow(*blob, from);
-            }
-            Some(expires)
-        }) else {
+        let id = item.id;
+        let Some(expires) = self.change(|circle| circle.seeds.hold(from, tag, entry, now())) else {
             return;
         };
         if let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade) {
-            tokio::spawn(async move { node.hold_blobs(from, bytes, blobs, expires).await });
+            tokio::spawn(async move { node.hold_blobs(from, id, bytes, blobs, expires).await });
         }
     }
 

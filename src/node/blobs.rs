@@ -113,7 +113,7 @@ impl Blobs {
         }
     }
 
-    async fn complete(&self, hash: Hash) -> bool {
+    pub(super) async fn complete(&self, hash: Hash) -> bool {
         matches!(self.store().status(hash).await, Ok(BlobStatus::Complete { .. }))
     }
 
