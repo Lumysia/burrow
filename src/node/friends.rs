@@ -34,7 +34,7 @@ impl Node {
     pub async fn decline(&self, person: PersonId) -> Result<(), Error> {
         let asking =
             self.shared.asking.lock().expect("asking").remove(&person).ok_or_else(|| Error::Stream("no request from them".into()))?;
-        self.deliver_to(&asking.list, None, &Wire::Message(Message::Decline)).await
+        self.deliver_to(&asking.list, &Wire::Message(Message::Decline)).await
     }
 
     pub async fn post(&self, person: PersonId, body: &[u8]) -> Result<(), Error> {
@@ -82,7 +82,7 @@ impl Node {
     pub async fn remove(&self, person: PersonId) -> Result<(), Error> {
         let friend = self.shared.circle.read().expect("circle").friend(&person).cloned();
         let friend = friend.ok_or_else(|| Error::Stream("not a friend".into()))?;
-        let sent = self.deliver_to(&friend.list, friend.finding.map(|f| f.secret).as_ref(), &Wire::Message(Message::Remove)).await;
+        let sent = self.deliver_to(&friend.list, &Wire::Message(Message::Remove)).await;
         self.shared.change(|circle| {
             circle.remove(&person);
             circle.rotate_finding();

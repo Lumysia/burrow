@@ -73,3 +73,32 @@ async fn friends_find_each_other_and_leave_letters_through_the_dht() {
     assert!(haru.collect().await.is_empty(), "a letter is shown once");
     assert!(sakura.collect().await.is_empty(), "a letter is read by the friend it was left for");
 }
+
+#[tokio::test]
+async fn devices_started_cold_find_each_other_and_a_new_invite_is_found_at_once() {
+    let testnet = Testnet::new(5).await.unwrap();
+    let settings = Settings { relays: Relays::None, dht: true, bootstrap: testnet.bootstrap.clone(), data: None, storage: None };
+    let (sakura, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
+    let entry = |device: &Device, label: &str| DeviceEntry { device: device.public(), label: label.into(), added: 0 };
+    let both = sakura.list(vec![entry(&phone, "Phone"), entry(&laptop, "Laptop")]);
+    let circle = Circle::new();
+    let on_phone = Node::start(&phone, Saved::new(Some(both.clone()), circle.clone()), &settings).await.unwrap();
+    let target = burrow::PushTarget::Ntfy { url: "https://ntfy.example.org/phone-topic".into() };
+    on_phone.set_push(vec![target.clone()]).await.unwrap();
+    let on_laptop = Node::start(&laptop, Saved::new(Some(both), circle), &settings).await.unwrap();
+    eventually(async || {
+        on_laptop.catch_up().await;
+        (on_laptop.circle().own_push.get(&phone.endpoint()) == Some(&vec![target.clone()])).then_some(())
+    })
+    .await;
+
+    let (_, _, stranger) = person(&testnet.bootstrap).await;
+    let invite = on_phone.invite().unwrap();
+    timeout(Duration::from_secs(20), async {
+        while stranger.request(&invite, "Kai".into()).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    })
+    .await
+    .expect("the invite's record was published when it was made");
+}

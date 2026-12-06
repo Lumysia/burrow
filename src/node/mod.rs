@@ -306,12 +306,14 @@ impl Node {
         Some(id)
     }
 
-    pub(super) async fn locate(&self, finding: &[u8; 32], endpoint: &EndpointId) {
+    pub(super) async fn locate(&self, finding: &[u8; 32], endpoint: &EndpointId) -> bool {
         if let Some(records) = &self.records
             && let Some(addr) = records.find_address(finding, endpoint).await
         {
             self.learn(addr);
+            return true;
         }
+        false
     }
 
     pub async fn send(&self, person: PersonId, message: &Message) -> Result<(), Error> {
@@ -348,6 +350,25 @@ impl Node {
     }
 
     pub(crate) async fn dial(&self, to: EndpointAddr, purpose: Purpose) -> Result<Session, Error> {
+        let id = to.id;
+        match self.dial_once(to, purpose).await {
+            Ok(session) => Ok(session),
+            Err(error) => match self.finding_for(&id) {
+                Some(finding) if self.locate(&finding, &id).await => self.dial_once(id.into(), purpose).await,
+                _ => Err(error),
+            },
+        }
+    }
+
+    fn finding_for(&self, endpoint: &EndpointId) -> Option<[u8; 32]> {
+        let circle = self.shared.circle.read().expect("circle");
+        if self.own_list().is_some_and(|list| list.find(endpoint).is_some()) {
+            return Some(circle.finding().secret);
+        }
+        circle.friends().find(|(_, f)| f.list.find(endpoint).is_some()).and_then(|(_, f)| f.finding.map(|k| k.secret))
+    }
+
+    async fn dial_once(&self, to: EndpointAddr, purpose: Purpose) -> Result<Session, Error> {
         let connection = tokio::time::timeout(CONNECT_TIME, self.endpoint.connect(to, ALPN))
             .await
             .map_err(|_| Error::Handshake("no answer".into()))??;
@@ -383,33 +404,37 @@ impl Node {
 }
 
 async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>) {
-    let mut changes = endpoint.watch_addr().stream();
-    let mut last = None;
+    let mut addresses = endpoint.watch_addr().stream();
+    let mut circle = shared.changes.subscribe();
+    let mut last: Option<(EndpointAddr, Vec<[u8; 32]>)> = None;
     loop {
         let addr = endpoint.addr();
-        if !addr.addrs.is_empty() {
-            let secrets: Vec<[u8; 32]> = {
-                let circle = shared.circle.read().expect("circle");
-                std::iter::once(circle.finding().secret).chain(circle.tickets(now())).collect()
-            };
+        let secrets: Vec<[u8; 32]> = {
+            let circle = shared.circle.read().expect("circle");
+            std::iter::once(circle.finding().secret).chain(circle.tickets(now())).collect()
+        };
+        let current = (addr.clone(), secrets.clone());
+        if !addr.addrs.is_empty() && last.as_ref() != Some(&current) {
             let mut published = true;
             for secret in &secrets {
                 published &= records.publish_address(secret, &addr).await.is_ok();
             }
             if published {
-                last = Some(addr);
+                last = Some(current);
             }
         }
         tokio::select! {
-            changed = changes.next() => {
+            changed = addresses.next() => {
                 if changed.is_none() {
                     return;
                 }
-                if changed.as_ref() == last.as_ref() {
-                    continue;
+            }
+            changed = circle.changed() => {
+                if changed.is_err() {
+                    return;
                 }
             }
-            _ = tokio::time::sleep(jittered(REPUBLISH)) => {}
+            _ = tokio::time::sleep(jittered(REPUBLISH)) => last = None,
         }
     }
 }

@@ -24,28 +24,22 @@ impl Node {
     pub(super) async fn reach(&self, person: &PersonId) -> Result<(), Error> {
         let friend = self.shared.circle.read().expect("circle").friend(person).cloned();
         let friend = friend.ok_or_else(|| Error::Stream("not a friend".into()))?;
-        self.deliver_to(&friend.list, friend.finding.map(|f| f.secret).as_ref(), &Wire::Nothing).await
+        self.deliver_to(&friend.list, &Wire::Nothing).await
     }
 
     pub(super) async fn deliver(&self, person: &PersonId, wire: &Wire) -> Result<(), Error> {
         let friend = self.shared.circle.read().expect("circle").friend(person).cloned();
         let friend = friend.ok_or_else(|| Error::Stream("not a friend".into()))?;
-        self.deliver_to(&friend.list, friend.finding.map(|f| f.secret).as_ref(), wire).await
+        self.deliver_to(&friend.list, wire).await
     }
 
-    pub(super) async fn deliver_to(&self, list: &DeviceList, finding: Option<&[u8; 32]>, wire: &Wire) -> Result<(), Error> {
+    pub(super) async fn deliver_to(&self, list: &DeviceList, wire: &Wire) -> Result<(), Error> {
         let bytes = wire.encode();
         let mut delivered = false;
         let mut last = Error::Stream("no devices".into());
         for entry in list.devices() {
             let endpoint = entry.device.endpoint;
-            let mut session = self.link(endpoint.into(), Some(list.person())).await;
-            if session.is_err()
-                && let Some(finding) = finding
-            {
-                self.locate(finding, &endpoint).await;
-                session = self.link(endpoint.into(), Some(list.person())).await;
-            }
+            let session = self.link(endpoint.into(), Some(list.person())).await;
             let sent = match session {
                 Ok(session) => match send(&session, bytes.as_deref()).await {
                     Err(_) => {
