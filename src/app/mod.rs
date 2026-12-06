@@ -197,6 +197,7 @@ impl App {
             tasks: Mutex::new(JoinSet::new()),
         });
         if let Some(identity) = identity {
+            burrow.node.settle_probation(&identity).await;
             burrow.hold(identity);
         }
         burrow.run();

@@ -263,9 +263,8 @@ async fn a_friend_two_identities_behind_follows_the_whole_chain_from_a_synced_de
 }
 
 #[tokio::test]
-async fn a_device_that_never_says_it_is_ready_is_never_listed() {
+async fn a_device_that_never_says_it_is_ready_is_taken_off_the_list() {
     let (sakura, _, keeper) = person(None).await;
-    let before = keeper.own_list().unwrap();
     let laptop = Device::generate();
     let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(None)).await.unwrap();
     let (offer, joining) = fresh.offer_link().await.unwrap();
@@ -280,7 +279,9 @@ async fn a_device_that_never_says_it_is_ready_is_never_listed() {
     });
     assert!(joined.is_ok(), "the snapshot arrived");
     assert!(confirmed.is_err(), "without Live the link failed");
-    assert_eq!(keeper.own_list().unwrap(), before, "the list never named it, so a keeper cut off here leaves no ghost");
+    let list = keeper.own_list().unwrap();
+    assert!(list.find(&laptop.public().endpoint).is_none(), "the device was taken off again");
+    assert_eq!(list.version(), 3, "the list that named it was installed before the grant, then one without it");
     assert!(keeper.link_device("burrow-test://link/nothing").await.is_err_and(|e| !e.to_string().contains("another device")));
 }
 

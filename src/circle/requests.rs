@@ -1,6 +1,7 @@
 use super::*;
 
 const MAX_ASKS: usize = 64;
+const MAX_ASKS_PER_TICKET: usize = 16;
 const CLOSED_FOR: u64 = 30 * 24 * 60 * 60;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,6 +11,7 @@ pub(crate) struct Asked {
     pub(crate) half: Keyed,
     pub(crate) recovery: Option<crate::RecoveryKey>,
     pub(crate) reply: [u8; 32],
+    pub(crate) ticket: Option<[u8; 32]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +37,12 @@ impl Circle {
             return false;
         }
         let before = before.map(|ask| ask.stamp);
+        let through_ticket =
+            |ask: &Ask| matches!(&ask.pending, Pending::Incoming(open) if open.ticket.is_some() && open.ticket == asked.ticket);
+        if before.is_none() && asked.ticket.is_some() && self.asks.values().filter(|ask| through_ticket(ask)).count() >= MAX_ASKS_PER_TICKET
+        {
+            return false;
+        }
         if before.is_none() && self.asks.len() >= MAX_ASKS && !self.prune_asks(now) {
             return false;
         }

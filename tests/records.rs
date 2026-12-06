@@ -85,10 +85,20 @@ async fn friends_find_each_other_and_leave_letters_through_the_dht() {
     };
     let haru = Node::start(&haru_device, Saved::new(list, saved), &settings).await.unwrap();
     let letters = haru.collect().await;
-    let bodies: Vec<&[u8]> = letters.iter().map(|(_, l)| l.body.as_slice()).collect();
+    let bodies: Vec<&[u8]> = letters.iter().map(|(_, _, l)| l.body.as_slice()).collect();
     assert_eq!(bodies, vec![b"see you at eight".as_slice(), b"bring the cards".as_slice()], "both letters of the day");
-    assert!(letters.iter().all(|(from, _)| *from == sakura_id.id()));
+    assert!(letters.iter().all(|(from, _, _)| *from == sakura_id.id()));
     assert!(haru.collect().await.is_empty(), "a letter is shown once");
+    let unkept = haru.saved();
+    haru.close().await;
+    let haru = Node::start(&haru_device, unkept, &settings).await.unwrap();
+    let again = haru.collect().await;
+    assert_eq!(again.len(), 2, "letters the app never confirmed come again after a restart");
+    haru.confirm(&again.iter().map(|(_, id, _)| id.to_vec()).collect::<Vec<_>>()).await;
+    let kept = haru.saved();
+    haru.close().await;
+    let haru = Node::start(&haru_device, kept, &settings).await.unwrap();
+    assert!(haru.collect().await.is_empty(), "a confirmed letter is not shown again");
     assert!(sakura.collect().await.is_empty(), "a letter is read by the friend it was left for");
 }
 

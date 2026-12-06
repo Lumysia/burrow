@@ -25,13 +25,19 @@ pub async fn call(folder: &Folder, request: &Request) -> Result<(), String> {
         answered = true;
         match serde_json::from_str::<Reply>(&line).map_err(|e| e.to_string())? {
             Reply::Value { value } => {
-                writeln!(stdout, "{value}").map_err(|e| e.to_string())?;
-                stdout.flush().map_err(|e| e.to_string())?;
+                written(writeln!(stdout, "{value}").and_then(|()| stdout.flush()))?;
             }
-            Reply::Line { text } => writeln!(stdout, "{text}").map_err(|e| e.to_string())?,
+            Reply::Line { text } => written(writeln!(stdout, "{text}"))?,
             Reply::Error { error } => return Err(error),
             Reply::Done => return Ok(()),
         }
     }
     if answered { Ok(()) } else { Err("burrow closed the connection without an answer".into()) }
+}
+
+fn written(result: std::io::Result<()>) -> Result<(), String> {
+    match result {
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => std::process::exit(0),
+        result => result.map_err(|e| e.to_string()),
+    }
 }

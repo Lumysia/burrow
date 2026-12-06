@@ -398,3 +398,19 @@ fn the_newest_block_or_mute_wins_across_devices() {
     assert!(!laptop.merge_marks(phone.all_marks(), now + 5));
     assert!(!phone.blocked(&someone) && phone.muted(&someone));
 }
+
+#[test]
+fn one_invite_cannot_fill_the_request_table() {
+    let mut circle = Circle::new();
+    me(&mut circle);
+    let ask = |circle: &mut Circle, ticket: Option<[u8; 32]>| {
+        let (identity, device) = (Identity::generate(), Device::generate());
+        let list = identity.list(vec![entry(&device)]);
+        let asked = requests::Asked { name: "Someone".into(), list, half: known(1, 1), recovery: None, reply: [0; 32], ticket };
+        circle.asked_by(identity.id(), asked, 0)
+    };
+    let taken = (0..20).filter(|_| ask(&mut circle, Some([7; 32]))).count();
+    assert_eq!(taken, 16);
+    assert!(ask(&mut circle, Some([8; 32])), "another invite still gets through");
+    assert!(ask(&mut circle, None), "a rejoin still gets through");
+}

@@ -38,7 +38,7 @@ use links::{accept, write};
 use shared::Source;
 
 use crate::{
-    Circle, Device, DeviceEntry, DeviceList, Error, Identity, Invite, Letter, MAX_LETTER, PersonId, RecordKey, Records,
+    Circle, Device, DeviceEntry, DeviceList, DevicePublic, Error, Identity, Invite, Letter, MAX_LETTER, PersonId, RecordKey, Records,
     circle::Keyed,
     circle::Seen,
     messages::{MAX_MESSAGE, Message, Wire},
@@ -144,6 +144,7 @@ struct Shared {
     serving: std::sync::Mutex<Vec<(std::sync::Weak<Session>, Peer)>>,
     own_rollovers: std::sync::Mutex<Vec<(crate::Rollover, DeviceList)>>,
     surfaced: std::sync::Mutex<std::collections::HashSet<[u8; 16]>>,
+    letters: std::sync::Mutex<HashMap<[u8; 16], (PersonId, EndpointId, u64)>>,
     looked: std::sync::Mutex<HashMap<PersonId, std::time::Instant>>,
     linking_slot: Arc<tokio::sync::Semaphore>,
     invitations: std::sync::Mutex<HashMap<EndpointId, [u8; 32]>>,
@@ -212,6 +213,7 @@ impl Node {
             serving: std::sync::Mutex::default(),
             own_rollovers: std::sync::Mutex::default(),
             surfaced: std::sync::Mutex::default(),
+            letters: std::sync::Mutex::default(),
             looked: std::sync::Mutex::default(),
             linking_slot: Arc::new(tokio::sync::Semaphore::new(1)),
             invitations: std::sync::Mutex::default(),

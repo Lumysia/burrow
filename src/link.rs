@@ -277,6 +277,11 @@ impl Linking {
             devices.retain(|d| d.device.endpoint != entry.device.endpoint);
             devices.push(entry.clone());
         });
+        node.put_on_probation(Some(self.device.clone()));
+        if let Err(error) = node.set_list(list.clone()).await {
+            node.put_on_probation(None);
+            return Err(error);
+        }
         let circle = node.circle();
         let mut pages = circle.snapshot();
         let history = chain_to(&list, node.history());
@@ -296,9 +301,10 @@ impl Linking {
             Err(error) => Err(error),
         };
         if !matches!(heard, Ok(LinkMessage::Live)) {
-            return Err(Error::Handshake("the new device did not take the snapshot; nothing changed".into()));
+            node.unlist(identity, &self.device).await;
+            return Err(Error::Handshake("the new device did not take the snapshot; it was taken off the list again".into()));
         }
-        node.set_list(list.clone()).await?;
+        node.put_on_probation(None);
         if !keeper {
             return Ok(list);
         }

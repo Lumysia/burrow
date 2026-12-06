@@ -117,7 +117,8 @@ impl App {
                     super::moments::take_message(self, id, notes).await;
                     None
                 }
-                Message::Letter { sent, body } => {
+                Message::Letter { id, sent, body } => {
+                    confirm.push(id);
                     let text = String::from_utf8_lossy(&body).into_owned();
                     incoming.push(Incoming {
                         person: from.clone(),
@@ -205,9 +206,10 @@ impl App {
         if letters.is_empty() {
             return;
         }
+        let kept: Vec<Vec<u8>> = letters.iter().map(|(_, id, _)| id.to_vec()).collect();
         let incoming = letters
             .into_iter()
-            .map(|(from, letter)| {
+            .map(|(from, _, letter)| {
                 let from = from.to_text();
                 let text = String::from_utf8_lossy(&letter.body).into_owned();
                 Incoming {
@@ -225,8 +227,9 @@ impl App {
             .collect();
         match self.inbox.add(incoming, crate::now()).await {
             Ok((stored, dropped)) => {
-                if let Err(error) = self.ground.store.flush().await {
-                    self.trouble(error);
+                match self.ground.store.flush().await {
+                    Ok(()) => self.node.confirm(&kept).await,
+                    Err(error) => self.trouble(error),
                 }
                 self.forget_attachments(dropped).await;
                 for Incoming { person, entry } in stored {

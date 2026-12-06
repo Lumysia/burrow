@@ -162,7 +162,8 @@ impl App {
         if let Some(hash) = hash_of(&profile)
             && matches!(self.picture(hash).await, Ok(None))
         {
-            let _ = self.node.send(person, &Message::PictureAsk { hash: hash.to_vec() }).await;
+            let (node, ask) = (self.node.clone(), Message::PictureAsk { hash: hash.to_vec() });
+            tokio::spawn(async move { node.send(person, &ask).await });
         }
         Some(BurrowEvent::Profile { person: from.to_string(), profile })
     }

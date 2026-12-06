@@ -7,6 +7,7 @@ use crate::{DeviceList, DevicePublic, Letter, PersonId, Rollover, items::ItemQue
 mod bonds;
 mod invites;
 mod marks;
+mod probation;
 mod profile;
 pub(crate) mod recovery;
 mod requests;
@@ -126,6 +127,7 @@ pub struct Circle {
     pub(crate) announcing: Vec<recovery::Announce>,
     profile: Option<OwnProfile>,
     marks: BTreeMap<PersonId, marks::Mark>,
+    probation: Option<crate::DevicePublic>,
 }
 
 const FORMAT: u16 = 2;
@@ -178,6 +180,7 @@ impl Circle {
             announcing: Vec::new(),
             profile: None,
             marks: BTreeMap::new(),
+            probation: None,
         }
     }
 
@@ -279,27 +282,35 @@ impl Circle {
         self.friends.iter().filter(|(_, f)| !f.outbox.is_empty()).filter_map(|(p, f)| Some((*p, self.pair(p)?, f.outbox.clone()))).collect()
     }
 
-    pub(crate) fn receive_letters(&mut self, person: &PersonId, from: iroh::EndpointId, letters: Vec<Letter>) -> Vec<Letter> {
-        let Some(friend) = self.friends.get_mut(person) else {
+    pub(crate) fn receive_letters(&self, person: &PersonId, from: iroh::EndpointId, letters: Vec<Letter>) -> Vec<Letter> {
+        let Some(friend) = self.friends.get(person) else {
             return Vec::new();
         };
         if friend.list.find(&from).is_none() {
             return Vec::new();
         }
+        let seen = friend.seen.get(&from);
+        letters.into_iter().filter(|l| seen.is_none_or(|seen| !seen.contains(&l.number))).collect()
+    }
+
+    pub(crate) fn keep_letter(&mut self, person: &PersonId, from: iroh::EndpointId, number: u64) -> bool {
+        let Some(friend) = self.friends.get_mut(person) else { return false };
+        if friend.list.find(&from).is_none() {
+            return false;
+        }
         let list = &friend.list;
         friend.seen.retain(|device, _| list.find(device).is_some());
         friend.ack_due.retain(|device, _| list.find(device).is_some());
         let seen = friend.seen.entry(from).or_default();
-        let fresh: Vec<Letter> = letters.into_iter().filter(|l| !seen.contains(&l.number)).collect();
-        for letter in &fresh {
-            seen.insert(letter.number);
-            let due = friend.ack_due.entry(from).or_default();
-            *due = (*due).max(letter.number);
+        if !seen.insert(number) {
+            return false;
         }
         while seen.len() > SEEN {
             seen.pop_first();
         }
-        fresh
+        let due = friend.ack_due.entry(from).or_default();
+        *due = (*due).max(number);
+        true
     }
 
     pub(crate) fn ack_due(&self, person: &PersonId) -> Vec<(iroh::EndpointId, u64)> {
