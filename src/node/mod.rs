@@ -28,7 +28,7 @@ use links::{accept, write};
 use shared::Source;
 
 use crate::{
-    Circle, Device, DeviceEntry, DeviceList, Error, Identity, Invite, Letter, MAX_LETTER, PersonId, RecordKey, Records,
+    Circle, Device, DeviceEntry, DeviceList, DevicePublic, Error, Identity, Invite, Letter, MAX_LETTER, PersonId, RecordKey, Records,
     circle::Seen,
     messages::{MAX_MESSAGE, Message, Wire},
     now,
@@ -47,7 +47,7 @@ pub enum Relays {
 pub(super) enum Install {
     Change,
     Follow,
-    Moved(Vec<DeviceList>),
+    Moved { lists: Vec<DeviceList>, from: Box<DeviceList>, statement: Box<crate::Rollover> },
     Adopted(Vec<DeviceList>),
 }
 
@@ -227,7 +227,10 @@ impl Node {
                     let extra = history.len().saturating_sub(HISTORY);
                     history.drain(..extra);
                 }
-                (Install::Moved(lists) | Install::Adopted(lists), _) if lists.last() == Some(&list) => *history = lists.clone(),
+                (Install::Moved { lists, from, .. }, Some(current)) if current == from.as_ref() && lists.last() == Some(&list) => {
+                    *history = lists.clone()
+                }
+                (Install::Adopted(lists), None) if lists.last() == Some(&list) => *history = lists.clone(),
                 _ => return Err(Error::Handshake("not a list this device may take".into())),
             }
             let dropped = current
@@ -240,7 +243,10 @@ impl Node {
             circle.set_own(version);
             match how {
                 Install::Change if dropped => circle.rekey(),
-                Install::Moved(_) => circle.fresh_keys(),
+                Install::Moved { statement, lists, .. } => {
+                    circle.fresh_keys();
+                    circle.start_rollover(*statement, lists.last().cloned().expect("a moved list"));
+                }
                 _ => {}
             }
         });
@@ -265,22 +271,32 @@ impl Node {
             return Err(Error::Handshake("not this person's identity".into()));
         }
         let list = to.list(devices);
-        self.move_to(from.roll_over(to), list.clone()).await?;
+        self.move_to(from.roll_over(to), list.clone(), old).await?;
         Ok(list)
     }
 
-    pub(crate) async fn move_to(self: &Arc<Self>, statement: crate::Rollover, list: DeviceList) -> Result<(), Error> {
-        let old = self.own_list().ok_or_else(|| Error::Handshake("no device list".into()))?;
-        statement.follows(&old, now()).map_err(|_| Error::Handshake("not this person's rollover".into()))?;
+    pub(crate) async fn move_to(self: &Arc<Self>, statement: crate::Rollover, list: DeviceList, from: DeviceList) -> Result<(), Error> {
+        statement.follows(&from, now()).map_err(|_| Error::Handshake("not this person's rollover".into()))?;
         if list.person() != statement.to() || list.key() != statement.new_key() {
             return Err(Error::Handshake("a list of another person".into()));
         }
-        self.shared.change(|circle| circle.start_rollover(statement, list.clone()));
-        self.install_list(list.clone(), Install::Moved(vec![list])).await
+        self.install_list(list.clone(), Install::Moved { lists: vec![list], from: Box::new(from), statement: Box::new(statement) })
+            .await
+            .map_err(|_| Error::Handshake("the device list changed meanwhile; link again".into()))
     }
 
     pub fn history(&self) -> Vec<DeviceList> {
         self.shared.history.read().expect("history").clone()
+    }
+
+    pub(crate) async fn unlist(self: &Arc<Self>, identity: &Identity, device: &DevicePublic) {
+        for _ in 0..3 {
+            let Some(head) = self.own_list().filter(|l| l.find(&device.endpoint).is_some_and(|e| e.device == *device)) else { return };
+            let without = head.changed(identity, |d| d.retain(|e| e.device != *device));
+            if self.set_list(without).await.is_ok() {
+                return;
+            }
+        }
     }
 
     pub(crate) async fn adopt_lists(self: &Arc<Self>, list: DeviceList, lists: Vec<DeviceList>) -> Result<(), Error> {

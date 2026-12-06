@@ -197,3 +197,21 @@ fn own_devices_share_friendships_removals_and_keys() {
     sync(&phone, &mut laptop);
     assert_eq!(laptop.friend(&haru.id()).map(|f| f.name.clone()), Some("Haru again".into()), "a later friendship outranks the removal");
 }
+
+#[test]
+fn a_new_device_gets_the_friendships_but_nothing_of_this_device() {
+    let (identity, phone) = (Identity::generate(), Device::generate());
+    let mut circle = Circle::new();
+    circle.add("Haru".into(), identity.list(vec![entry(&phone)]), Some(Keyed::first(1, [1; 32])), [2; 32]);
+    circle.queue_letter(&identity.id(), b"see you".to_vec(), crate::now());
+    circle.push = vec![crate::PushTarget::Ntfy { url: "https://ntfy.example.org/mine".into() }];
+    circle.set_push(&identity.id(), phone.endpoint(), vec![crate::PushTarget::Ntfy { url: "https://ntfy.example.org/theirs".into() }]);
+    let fresh = circle.for_new_device();
+    let friend = fresh.friend(&identity.id()).unwrap();
+    assert_eq!(
+        (friend.pair, friend.finding),
+        (circle.friend(&identity.id()).unwrap().pair, circle.friend(&identity.id()).unwrap().finding)
+    );
+    assert!(fresh.outbox(&identity.id()).is_empty() && fresh.push.is_empty() && friend.push.is_empty());
+    assert_eq!(fresh.finding(), circle.finding());
+}

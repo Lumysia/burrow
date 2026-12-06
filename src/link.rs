@@ -239,12 +239,18 @@ impl Linking {
                 }
             };
             let lists: Vec<DeviceList> = node.history().into_iter().filter(|l| l.version() <= list.version()).collect();
-            say(&self.session, &LinkMessage::Grant { lists, circle: node.circle().to_bytes() }).await?;
+            let granted = say(&self.session, &LinkMessage::Grant { lists, circle: node.circle().for_new_device().to_bytes() }).await;
+            if let Err(error) = granted {
+                node.unlist(identity, &self.device).await;
+                return Err(error);
+            }
             return Ok(list);
         }
-        let devices = with_new(&current);
+        let head = node.own_list().ok_or_else(|| Error::Handshake("this device has no list".into()))?;
+        let devices = with_new(&head);
         let at = crate::now();
-        say(&self.session, &LinkMessage::Handover { devices: devices.clone(), circle: node.circle().to_bytes(), at }).await?;
+        let circle = node.circle().for_new_device().to_bytes();
+        say(&self.session, &LinkMessage::Handover { devices: devices.clone(), circle, at }).await?;
         let LinkMessage::Stored { list, accepted } = hear(&self.session, CONFIRM_TIME).await? else {
             return Err(Error::Handshake("the device did not keep the new identity".into()));
         };
@@ -254,7 +260,10 @@ impl Linking {
         let statement = identity
             .hand_over(list.key().clone(), at, *accepted)
             .map_err(|_| Error::Handshake("the device did not sign the move".into()))?;
-        node.move_to(statement.clone(), (*list).clone()).await?;
+        if let Err(error) = node.move_to(statement.clone(), (*list).clone(), head).await {
+            self.session.close(1, b"the device list changed meanwhile; link again");
+            return Err(error);
+        }
         let _ = say(&self.session, &LinkMessage::Moved(Box::new(statement))).await;
         Ok(*list)
     }
