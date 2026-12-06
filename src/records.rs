@@ -10,7 +10,7 @@ use iroh::{EndpointAddr, EndpointId};
 use n0_mainline::{Dht, MutableItem, SigningKey};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, PersonId, now};
+use crate::{Error, now};
 
 const ROOM_AGE: u64 = 24 * 60 * 60;
 pub const PERIOD: u64 = 24 * 60 * 60;
@@ -56,8 +56,8 @@ impl RecordKey {
         Self::derive("address", &[finding.as_slice(), &period.to_be_bytes(), endpoint.as_bytes()].concat())
     }
 
-    pub(crate) fn letter(pair: &[u8; 32], period: u64, from: &PersonId) -> Self {
-        Self::derive("letter", &[pair.as_slice(), &period.to_be_bytes(), &from.to_bytes()].concat())
+    pub(crate) fn letter(pair: &[u8; 32], period: u64, from: &EndpointId) -> Self {
+        Self::derive("letter", &[pair.as_slice(), &period.to_be_bytes(), from.as_bytes()].concat())
     }
 
     pub fn secret(&self) -> [u8; 32] {
@@ -165,12 +165,12 @@ impl Records {
         (record.opened.saturating_add(ROOM_AGE) >= now && record.opened <= now.saturating_add(ROOM_AGE)).then_some(record.host)
     }
 
-    pub async fn post(&self, pair: &[u8; 32], from: &PersonId, letters: &[Letter]) -> Result<(), Error> {
+    pub async fn post(&self, pair: &[u8; 32], from: &EndpointId, letters: &[Letter]) -> Result<(), Error> {
         let value = postcard::to_stdvec(letters).expect("encodes");
         self.publish(&RecordKey::letter(pair, now() / PERIOD, from), &value).await
     }
 
-    pub async fn letters(&self, pair: &[u8; 32], from: &PersonId) -> Vec<Letter> {
+    pub async fn letters(&self, pair: &[u8; 32], from: &EndpointId) -> Vec<Letter> {
         let (now, period) = (now(), now() / PERIOD);
         let mut found: Vec<Letter> = Vec::new();
         for period in [period, period.saturating_sub(1)] {

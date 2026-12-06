@@ -280,6 +280,37 @@ async fn a_request_needs_a_live_ticket_and_friendship_is_saved_through_changes()
 }
 
 #[tokio::test]
+async fn letters_from_two_of_my_devices_both_arrive() {
+    let (sakura, haru) = (person().await, person().await);
+    let laptop = Device::generate();
+    let both = sakura.identity.list(vec![entry(&sakura.device, "Phone"), entry(&laptop, "Laptop")]);
+    sakura.node.set_list(both.clone()).await;
+    befriend(&sakura, &haru).await;
+    let on_laptop = Node::start(&laptop, Some(both), Circle::default(), &local()).await.unwrap();
+    introduce(&[&on_laptop, &haru.node, &sakura.node]);
+    on_laptop.catch_up().await;
+    timeout(Duration::from_secs(10), async {
+        while on_laptop.circle().friend(&haru.identity.id()).is_none() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the laptop learned of haru from the phone");
+    on_laptop.catch_up().await;
+
+    sakura.node.post(haru.identity.id(), b"from the phone").await.unwrap();
+    on_laptop.post(haru.identity.id(), b"from the laptop").await.unwrap();
+    let mut bodies = Vec::new();
+    while bodies.len() < 2 {
+        if let (_, Message::Letter { body, .. }) = next(&haru.node).await {
+            bodies.push(body);
+        }
+    }
+    bodies.sort();
+    assert_eq!(bodies, vec![b"from the laptop".to_vec(), b"from the phone".to_vec()]);
+}
+
+#[tokio::test]
 async fn a_letter_to_a_friend_who_is_here_arrives_once() {
     let (sakura, haru) = (person().await, person().await);
     befriend(&sakura, &haru).await;

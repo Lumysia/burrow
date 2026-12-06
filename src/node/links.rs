@@ -336,7 +336,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 let Some(person) = peer.person().filter(|p| shared.circle.read().expect("circle").knows(p, &peer.device)) else {
                     continue;
                 };
-                let fresh = shared.change(|circle| circle.receive_letters(&person, letters));
+                let fresh = shared.change(|circle| circle.receive_letters(&person, session.remote(), letters));
                 acknowledge(&session, &shared, &person).await;
                 for letter in fresh {
                     if sender.send((peer.clone(), Message::Letter { sent: letter.sent, body: letter.body })).await.is_err() {
@@ -345,8 +345,10 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 }
                 None
             }
-            Wire::LettersRead { up_to } => {
-                if let Some(person) = peer.person().filter(|p| shared.circle.read().expect("circle").knows(p, &peer.device)) {
+            Wire::LettersRead { device, up_to } => {
+                if let Some(person) = peer.person().filter(|p| shared.circle.read().expect("circle").knows(p, &peer.device))
+                    && device == shared.local().device.public().endpoint
+                {
                     shared.change(|circle| circle.acked(&person, up_to));
                 }
                 None
@@ -377,11 +379,12 @@ pub(super) async fn acknowledge(session: &Session, shared: &Shared, person: &Per
     if !shared.circle.read().expect("circle").knows(person, &session.peer().device) {
         return;
     }
-    let due = shared.circle.read().expect("circle").ack_due(person);
-    if let Some(up_to) = due
-        && write(session, &Wire::LettersRead { up_to }).await.is_ok()
+    let device = session.remote();
+    let due = shared.circle.read().expect("circle").ack_due(person).into_iter().find(|(d, _)| *d == device);
+    if let Some((_, up_to)) = due
+        && write(session, &Wire::LettersRead { device, up_to }).await.is_ok()
     {
-        shared.change(|circle| circle.acked_by_me(person));
+        shared.change(|circle| circle.acked_by_me(person, &device, up_to));
     }
 }
 

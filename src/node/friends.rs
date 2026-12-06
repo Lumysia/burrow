@@ -47,27 +47,30 @@ impl Node {
         }
         let records = self.records.as_ref().ok_or_else(|| Error::Publish("the friend is away and the DHT is off".into()))?;
         let pair = self.circle().friend(&person).map(|f| f.pair.secret).ok_or_else(|| Error::Stream("not a friend".into()))?;
-        let me = self.person().ok_or_else(|| Error::Stream("no person".into()))?;
-        records.post(&pair, &me, &outbox).await
+        records.post(&pair, &self.id(), &outbox).await
     }
 
     pub async fn collect(&self) -> Vec<(PersonId, Letter)> {
         let Some(records) = &self.records else {
             return Vec::new();
         };
-        let friends: Vec<(PersonId, [u8; 32])> = self.circle().friends().map(|(p, f)| (*p, f.pair.secret)).collect();
+        let friends: Vec<(PersonId, [u8; 32], DeviceList)> =
+            self.circle().friends().map(|(p, f)| (*p, f.pair.secret, f.list.clone())).collect();
         let mut fresh = Vec::new();
-        for (person, pair) in friends {
-            let letters = records.letters(&pair, &person).await;
-            if letters.is_empty() {
-                continue;
+        for (person, pair, list) in friends {
+            for device in list.devices().iter().map(|e| e.device.endpoint) {
+                let letters = records.letters(&pair, &device).await;
+                if !letters.is_empty() {
+                    let new = self.shared.change(|circle| circle.receive_letters(&person, device, letters));
+                    fresh.extend(new.into_iter().map(|letter| (person, letter)));
+                }
             }
-            let new = self.shared.change(|circle| circle.receive_letters(&person, letters));
-            fresh.extend(new.into_iter().map(|letter| (person, letter)));
-            if let Some(up_to) = self.circle().ack_due(&person)
-                && self.deliver(&person, &Wire::LettersRead { up_to }).await.is_ok()
-            {
-                self.shared.change(|circle| circle.acked_by_me(&person));
+            for (device, up_to) in self.circle().ack_due(&person) {
+                if let Ok(session) = self.link(device.into(), Some(person)).await
+                    && write(&session, &Wire::LettersRead { device, up_to }).await.is_ok()
+                {
+                    self.shared.change(|circle| circle.acked_by_me(&person, &device, up_to));
+                }
             }
         }
         fresh
