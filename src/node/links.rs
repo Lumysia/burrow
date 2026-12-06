@@ -198,6 +198,16 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
         {
             let _ = write(&session, &Wire::ListsWanted { after: known }).await;
         }
+        if let Some(after) = shared.own_behind(&peer)
+            && let Some(presented) = &peer.list
+        {
+            let ours = shared.local().list;
+            if ours.is_some_and(|ours| presented.follows(&ours, now())) {
+                shared.follow_own(presented, Vec::new());
+            } else {
+                let _ = write(&session, &Wire::ListsWanted { after }).await;
+            }
+        }
         tell(&session, &shared, &person).await;
         let outbox = shared.circle.read().expect("circle").outbox(&person);
         if !outbox.is_empty() {

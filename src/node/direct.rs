@@ -101,6 +101,7 @@ impl Node {
             reaching.spawn(async move { node.reach(&person).await });
         }
         while reaching.join_next().await.is_some() {}
+        self.reach_own();
         self.flush_all().await;
     }
 

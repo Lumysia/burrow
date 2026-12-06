@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- A person's other devices follow the keeper's list changes: the keeper also reaches them, and a device that meets one of its own with a newer list takes it once the chain between checks out. Before this, a device not reached by hand kept showing an old list that friends refused. `catchUp()` also reaches one's own devices.
+
 - A person's devices cover for each other: every device that gets its own copy of a direct message also delivers it to the friend's devices it can reach, and attachments are also fetched from one's own other devices.
 
 - Notifications: `node.setPush(targets:)` registers where friends wake this device (ntfy, Gotify, UnifiedPush or a webhook, public https only), friends learn it over their sessions, and a friend whose message cannot reach the device posts a content-free wake-up, at most every ten minutes. `node.catchUp()` reaches every friend so what waited comes in. New message kind 21.

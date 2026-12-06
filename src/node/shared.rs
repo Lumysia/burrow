@@ -62,6 +62,9 @@ impl Shared {
         let Some(list) = &peer.list else {
             return None;
         };
+        if let Some(own) = self.own_standing(peer, list) {
+            return own;
+        }
         let seen = self.circle.write().expect("circle").see(list, &peer.device, now());
         match seen {
             Seen::Updated => {
@@ -101,6 +104,10 @@ impl Shared {
 
     pub(super) fn fill(&self, peer: &Peer, lists: Vec<DeviceList>) {
         let Some(presented) = &peer.list else { return };
+        if self.own_behind(peer).is_some() {
+            self.follow_own(presented, lists);
+            return;
+        }
         let between: Vec<DeviceList> =
             lists.into_iter().filter(|l| l.person() == presented.person() && l.version() < presented.version()).collect();
         let mut between = between;

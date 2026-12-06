@@ -51,6 +51,10 @@ After the handshake: `dialler to listener = derive(suite, "dialler to listener",
 - **Streams.** Frames: `flag (u8) ‖ sealed`, where the stream key is `derive(suite, "stream", [direction key, QUIC stream id (u64, big-endian)])`, the counter counts frames from 0 and the flag is the associated data. Flag 0 is data, flag 1 the end. A stream that stops without an end frame was cut.
 - **Datagrams.** `counter (u64, big-endian) ‖ sealed` under `derive(suite, "datagram", [direction key])`. Datagrams that do not open are dropped, and so are counters already seen or more than 128 behind the newest.
 
+## A person's own devices
+
+Each device keeps its person's newest device list. When the keeper changes it, it dials the person's other devices as well as friends. A device that meets one of its own devices showing a newer list takes it if it follows its own, or asks `ListsWanted` and takes it once the lists between form an unbroken chain, and only if the newer list still names it with its own keys. A device showing an older list is still let in while the newer list names it, so it can catch up.
+
 ## Adding a device
 
 The new device makes a ten-character code from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` and waits for its person's keeper. Its QR code is `<scheme>://link/<code>/<its EndpointAddr, postcard, lower-case base32>`; a typed code is found through a DHT record of kind `room` under Argon2id of the code with the topic `burrow device link`, holding the new device's address. The keeper dials it with the purpose `Link`; the new device lets in only a device that shows a device list while it is waiting.
