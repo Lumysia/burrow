@@ -101,6 +101,7 @@ async fn a_large_file_streams_both_ways_with_progress() {
     let seen = sent.clone();
     let progress: burrow::Progress = Arc::new(move |done, total| seen.lock().unwrap().push((done, total)));
     let attachment = on_phone.attach_file(&source, "video.bin".into(), "video/mp4".into(), Some(progress)).await.unwrap();
+    on_phone.send_direct(haru.id(), "video", None, vec![attachment.clone()]).await.unwrap();
     assert_eq!(attachment.size, bytes.len() as u64);
     let steps = sent.lock().unwrap().clone();
     assert!(steps.len() > 10 && steps.windows(2).all(|w| w[0].0 < w[1].0), "progress climbs");
@@ -130,6 +131,7 @@ async fn the_storage_cap_lets_go_of_fetched_attachments_first() {
     let mut sent = Vec::new();
     for n in 0..3u8 {
         sent.push(on_phone.attach(vec![n; 100_000], format!("{n}"), "x".into()).await.unwrap());
+        on_phone.send_direct(haru.id(), "x", None, vec![sent[n as usize].clone()]).await.unwrap();
     }
     for attachment in &sent {
         on_tablet.fetch_attachment(sakura.id(), attachment).await.unwrap();
@@ -156,6 +158,7 @@ async fn a_blob_larger_than_its_attachment_claims_is_refused_and_not_kept() {
     befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
 
     let real = on_phone.attach(vec![3; 1_000_000], "big".into(), "x".into()).await.unwrap();
+    on_phone.send_direct(haru.id(), "big", None, vec![real.clone()]).await.unwrap();
     let claimed = burrow::Attachment { size: 100_000, ..real.clone() };
     let before = on_tablet.storage_used().await.unwrap();
     assert!(on_tablet.fetch_attachment(sakura.id(), &claimed).await.is_err());
@@ -164,4 +167,22 @@ async fn a_blob_larger_than_its_attachment_claims_is_refused_and_not_kept() {
     assert_eq!(on_tablet.fetch_attachment(sakura.id(), &real).await.unwrap().len(), 1_000_000, "the honest record still works");
     let huge = burrow::Attachment { size: u64::MAX, ..real };
     assert!(on_tablet.fetch_attachment(sakura.id(), &huge).await.is_err());
+}
+
+#[tokio::test]
+async fn a_friend_cannot_fetch_what_was_sent_to_someone_else() {
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let (kai, laptop) = (Identity::generate(), Device::generate());
+    let on_phone = Node::start(&phone, Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default(), &local()).await.unwrap();
+    let on_tablet = Node::start(&tablet, Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default(), &local()).await.unwrap();
+    let on_laptop = Node::start(&laptop, Some(kai.list(vec![entry(&laptop, "Laptop")])), Circle::default(), &local()).await.unwrap();
+    introduce(&[&on_phone, &on_tablet, &on_laptop]);
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+    befriend(&on_phone, &on_laptop, kai.id(), sakura.id()).await;
+
+    let note = on_phone.attach(vec![8; 50_000], "for haru".into(), "x".into()).await.unwrap();
+    on_phone.send_direct(haru.id(), "just for you", None, vec![note.clone()]).await.unwrap();
+    assert!(on_laptop.fetch_attachment(sakura.id(), &note).await.is_err(), "kai was not sent it");
+    assert_eq!(on_tablet.fetch_attachment(sakura.id(), &note).await.unwrap(), vec![8; 50_000]);
 }

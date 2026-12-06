@@ -54,6 +54,9 @@ impl Node {
         self.shared.change(|circle| circle.seeds.expire(now()));
         let held = self.shared.circle.read().expect("circle").seeds.blobs_held();
         let _ = self.shared.blobs.prune_seeds(&held, now()).await;
+        if let Ok(kept) = self.shared.blobs.tagged().await {
+            self.shared.change(|circle| circle.access.keep(&kept));
+        }
     }
 }
 
@@ -73,8 +76,14 @@ pub(super) async fn ask(session: &Session, shared: &Shared, holder: &PersonId) {
     shared.change(|circle| circle.seeds.asked(*holder, today));
 }
 
-pub(super) async fn answer(session: &Session, shared: &Shared, tags: &[[u8; 32]]) {
-    let held = shared.circle.read().expect("circle").seeds.matching(tags, now());
+pub(super) async fn answer(session: &Session, shared: &Shared, asker: PersonId, tags: &[[u8; 32]]) {
+    let entries = shared.circle.read().expect("circle").seeds.matching_entries(tags, now());
+    shared.change(|circle| {
+        for blob in entries.iter().flat_map(|e| e.blobs.iter()) {
+            circle.access.allow(*blob, asker);
+        }
+    });
+    let held: Vec<[u8; 32]> = entries.into_iter().map(|e| e.item).collect();
     let mut batch: Vec<Item> = Vec::new();
     let mut bytes = 0;
     for hash in held {
@@ -113,7 +122,13 @@ impl Shared {
             blobs: blobs.iter().map(|(h, _)| *h).collect(),
             blob_size,
         };
-        let Some(expires) = self.change(|circle| circle.seeds.hold(from, tag, entry, now())) else {
+        let Some(expires) = self.change(|circle| {
+            let expires = circle.seeds.hold(from, tag, entry, now())?;
+            for (blob, _) in &blobs {
+                circle.access.allow(*blob, from);
+            }
+            Some(expires)
+        }) else {
             return;
         };
         if let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade) {

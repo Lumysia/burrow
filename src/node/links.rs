@@ -247,9 +247,9 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 None
             }
             Wire::SeedWanted(tags) => {
-                if peer.person().is_some_and(|p| shared.circle.read().expect("circle").knows(&p, &peer.device)) {
+                if let Some(asker) = peer.person().filter(|p| shared.circle.read().expect("circle").knows(p, &peer.device)) {
                     let (session, shared) = (session.clone(), shared.clone());
-                    tokio::spawn(async move { super::seed::answer(&session, &shared, &tags).await });
+                    tokio::spawn(async move { super::seed::answer(&session, &shared, asker, &tags).await });
                 }
                 None
             }
