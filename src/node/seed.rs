@@ -27,7 +27,12 @@ impl Node {
         for (holder, session) in live {
             let hold = Wire::Hold { tag, item: Box::new(item.clone()), blobs: blobs.clone() };
             if write(&session, &hold).await.is_ok() {
-                self.shared.change(|circle| circle.seeds.handed(item.id, tag, to, holder, now()));
+                self.shared.change(|circle| {
+                    circle.seeds.handed(item.id, tag, to, holder, now());
+                    for (blob, _) in &blobs {
+                        circle.access.allow(*blob, holder);
+                    }
+                });
             }
         }
     }
