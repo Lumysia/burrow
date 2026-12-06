@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tokio::time::timeout;
 
 use super::*;
-use crate::{Circle, Device, DeviceEntry, Identity, Relays, Settings};
+use crate::{Circle, Device, DeviceEntry, Identity, Relays, Saved, Settings};
 
 const SECRET: [u8; 32] = [3; 32];
 
@@ -12,8 +12,7 @@ async fn node() -> Arc<Node> {
     let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
     Node::start(
         &device,
-        Some(list),
-        Circle::default(),
+        Saved::new(Some(list), Circle::default()),
         &Settings { relays: Relays::None, dht: false, bootstrap: Vec::new(), data: None, storage: None },
     )
     .await

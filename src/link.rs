@@ -221,17 +221,28 @@ impl Linking {
             return Err(Error::Handshake("the device did not confirm the words".into()));
         }
         let entry = DeviceEntry { device: self.device.clone(), label, added: crate::now() };
-        let mut devices: Vec<DeviceEntry> =
-            current.devices().iter().filter(|d| d.device.endpoint != entry.device.endpoint).cloned().collect();
-        devices.push(entry);
+        let with_new = |current: &DeviceList| {
+            let mut devices: Vec<DeviceEntry> =
+                current.devices().iter().filter(|d| d.device.endpoint != entry.device.endpoint).cloned().collect();
+            devices.push(entry.clone());
+            devices
+        };
         if !keeper {
-            let list = current.changed(identity, |d| *d = devices);
-            let mut lists = node.history();
-            lists.push(list.clone());
+            let mut tries = 0;
+            let list = loop {
+                let current = node.own_list().ok_or_else(|| Error::Handshake("this device has no list".into()))?;
+                let list = current.changed(identity, |d| *d = with_new(&current));
+                match node.set_list(list.clone()).await {
+                    Ok(()) => break list,
+                    Err(error) if tries == 3 => return Err(error),
+                    Err(_) => tries += 1,
+                }
+            };
+            let lists: Vec<DeviceList> = node.history().into_iter().filter(|l| l.version() <= list.version()).collect();
             say(&self.session, &LinkMessage::Grant { lists, circle: node.circle().to_bytes() }).await?;
-            node.set_list(list.clone()).await;
             return Ok(list);
         }
+        let devices = with_new(&current);
         let at = crate::now();
         say(&self.session, &LinkMessage::Handover { devices: devices.clone(), circle: node.circle().to_bytes(), at }).await?;
         let LinkMessage::Stored { list, accepted } = hear(&self.session, CONFIRM_TIME).await? else {
@@ -250,10 +261,12 @@ impl Linking {
 }
 
 impl Node {
-    pub async fn adopt(self: &Arc<Self>, joined: &Joined) {
-        self.set_history(joined.lists.clone());
+    pub async fn adopt(self: &Arc<Self>, joined: &Joined) -> Result<(), Error> {
+        if self.own_list().is_some() {
+            return Err(Error::Handshake("this device already has a list".into()));
+        }
         self.set_circle(joined.circle.clone());
-        self.set_list(joined.list.clone()).await;
+        self.adopt_lists(joined.list.clone(), joined.lists.clone()).await
     }
 
     pub async fn offer_link(&self) -> Result<(Offer, Joining), Error> {

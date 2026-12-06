@@ -25,7 +25,7 @@ pub struct BurrowMeeting {
 #[derive(uniffi::Record)]
 pub struct BurrowJoined {
     pub list: Arc<BurrowDeviceList>,
-    pub circle: Vec<u8>,
+    pub saved: Vec<u8>,
     pub identity: Option<Arc<BurrowIdentity>>,
 }
 
@@ -81,11 +81,12 @@ impl BurrowMeeting {
         if joined.root.is_some() {
             *self.handover.lock().expect("handover") = Some(joined.without_root());
         } else {
-            node.node.adopt(&joined).await;
+            node.node.adopt(&joined).await?;
         }
         Ok(BurrowJoined {
-            list: Arc::new(BurrowDeviceList { list: joined.list }),
-            circle: joined.circle.to_bytes(),
+            list: Arc::new(BurrowDeviceList { list: joined.list.clone() }),
+            saved: crate::Saved { list: Some(joined.list.clone()), history: joined.lists.clone(), circle: joined.circle.clone() }
+                .to_bytes(),
             identity: joined.root.map(|identity| Arc::new(BurrowIdentity { identity })),
         })
     }
@@ -99,7 +100,7 @@ impl BurrowMeeting {
             *self.handover.lock().expect("handover") = Some(joined);
             return Err(error.into());
         }
-        node.node.adopt(&joined).await;
+        node.node.adopt(&joined).await?;
         Ok(())
     }
 }

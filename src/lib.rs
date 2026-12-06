@@ -10,6 +10,7 @@ mod node;
 mod push;
 mod records;
 mod room;
+mod saved;
 mod seeds;
 pub mod session;
 pub mod suite;
@@ -24,6 +25,7 @@ pub use node::{MAX_TEXT, Node, Progress, Relays, Settings};
 pub use push::{MAX_TARGETS, PushTarget};
 pub use records::{LETTERS, Letter, MAX_LETTER, PERIOD, RecordKey, Records};
 pub use room::{EVERYONE, HOST, KEEP_PLACE, MAX_DATAGRAM, Member, Room, RoomEvent};
+pub use saved::Saved;
 pub use seeds::SeedPolicy;
 
 uniffi::setup_scaffolding!();

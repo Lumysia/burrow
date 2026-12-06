@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, Relays, Settings};
+use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, Relays, Saved, Settings};
 use tokio::time::timeout;
 
 fn local() -> Settings {
@@ -33,8 +33,10 @@ async fn befriend(a: &Arc<Node>, b: &Arc<Node>, b_id: burrow::PersonId, a_id: bu
 async fn an_attachment_is_fetched_from_the_sender_and_opens() {
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
-    let on_phone = Node::start(&phone, Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default(), &local()).await.unwrap();
-    let on_tablet = Node::start(&tablet, Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default(), &local()).await.unwrap();
+    let on_phone =
+        Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default()), &local()).await.unwrap();
+    let on_tablet =
+        Node::start(&tablet, Saved::new(Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default()), &local()).await.unwrap();
     introduce(&[&on_phone, &on_tablet]);
     befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
 
@@ -56,7 +58,8 @@ async fn an_attachment_is_fetched_from_the_sender_and_opens() {
     assert_eq!(on_tablet.fetch_attachment(sakura.id(), &got[0]).await.unwrap(), photo, "the second time it is local");
 
     let (stranger, laptop) = (Identity::generate(), Device::generate());
-    let on_laptop = Node::start(&laptop, Some(stranger.list(vec![entry(&laptop, "Laptop")])), Circle::default(), &local()).await.unwrap();
+    let on_laptop =
+        Node::start(&laptop, Saved::new(Some(stranger.list(vec![entry(&laptop, "Laptop")])), Circle::default()), &local()).await.unwrap();
     introduce(&[&on_phone, &on_laptop]);
     assert!(on_laptop.fetch_attachment(sakura.id(), &attachment).await.is_err(), "a stranger is not a friend");
 }
@@ -67,12 +70,12 @@ async fn attachments_stay_in_the_data_folder_across_a_restart() {
     let settings = Settings { data: Some(folder.clone()), ..local() };
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let list = sakura.list(vec![entry(&phone, "Phone")]);
-    let node = Node::start(&phone, Some(list.clone()), Circle::default(), &settings).await.unwrap();
+    let node = Node::start(&phone, Saved::new(Some(list.clone()), Circle::default()), &settings).await.unwrap();
     let attachment = node.attach(b"kept".to_vec(), "note.txt".into(), "text/plain".into()).await.unwrap();
     node.close().await;
     drop(node);
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let again = Node::start(&phone, Some(list), Circle::default(), &settings).await.unwrap();
+    let again = Node::start(&phone, Saved::new(Some(list), Circle::default()), &settings).await.unwrap();
     assert_eq!(again.fetch_attachment(sakura.id(), &attachment).await.unwrap(), b"kept");
     again.close().await;
     let _ = std::fs::remove_dir_all(folder);
@@ -89,8 +92,10 @@ async fn a_large_file_streams_both_ways_with_progress() {
     let place = folder("stream");
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
-    let on_phone = Node::start(&phone, Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default(), &local()).await.unwrap();
-    let on_tablet = Node::start(&tablet, Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default(), &local()).await.unwrap();
+    let on_phone =
+        Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default()), &local()).await.unwrap();
+    let on_tablet =
+        Node::start(&tablet, Saved::new(Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default()), &local()).await.unwrap();
     introduce(&[&on_phone, &on_tablet]);
     befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
 
@@ -124,8 +129,10 @@ async fn a_large_file_streams_both_ways_with_progress() {
 async fn the_storage_cap_lets_go_of_fetched_attachments_first() {
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
-    let on_phone = Node::start(&phone, Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default(), &local()).await.unwrap();
-    let on_tablet = Node::start(&tablet, Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default(), &local()).await.unwrap();
+    let on_phone =
+        Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default()), &local()).await.unwrap();
+    let on_tablet =
+        Node::start(&tablet, Saved::new(Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default()), &local()).await.unwrap();
     introduce(&[&on_phone, &on_tablet]);
     befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
     let mut sent = Vec::new();
@@ -152,8 +159,10 @@ async fn the_storage_cap_lets_go_of_fetched_attachments_first() {
 async fn a_blob_larger_than_its_attachment_claims_is_refused_and_not_kept() {
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
-    let on_phone = Node::start(&phone, Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default(), &local()).await.unwrap();
-    let on_tablet = Node::start(&tablet, Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default(), &local()).await.unwrap();
+    let on_phone =
+        Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default()), &local()).await.unwrap();
+    let on_tablet =
+        Node::start(&tablet, Saved::new(Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default()), &local()).await.unwrap();
     introduce(&[&on_phone, &on_tablet]);
     befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
 
@@ -174,9 +183,12 @@ async fn a_friend_cannot_fetch_what_was_sent_to_someone_else() {
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
     let (kai, laptop) = (Identity::generate(), Device::generate());
-    let on_phone = Node::start(&phone, Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default(), &local()).await.unwrap();
-    let on_tablet = Node::start(&tablet, Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default(), &local()).await.unwrap();
-    let on_laptop = Node::start(&laptop, Some(kai.list(vec![entry(&laptop, "Laptop")])), Circle::default(), &local()).await.unwrap();
+    let on_phone =
+        Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default()), &local()).await.unwrap();
+    let on_tablet =
+        Node::start(&tablet, Saved::new(Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default()), &local()).await.unwrap();
+    let on_laptop =
+        Node::start(&laptop, Saved::new(Some(kai.list(vec![entry(&laptop, "Laptop")])), Circle::default()), &local()).await.unwrap();
     introduce(&[&on_phone, &on_tablet, &on_laptop]);
     befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
     befriend(&on_phone, &on_laptop, kai.id(), sakura.id()).await;

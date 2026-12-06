@@ -39,7 +39,7 @@ impl Shared {
         self.history.write().expect("history").extend(between);
         if let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade) {
             let presented = presented.clone();
-            tokio::spawn(async move { node.install_list(presented, false).await });
+            tokio::spawn(async move { node.install_list(presented, super::Install::Follow).await });
         }
     }
 }

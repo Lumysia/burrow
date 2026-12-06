@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, PersonId, Presence, Relays, Settings};
+use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, PersonId, Presence, Relays, Saved, Settings};
 use tokio::time::timeout;
 
 fn local() -> Settings {
@@ -22,7 +22,7 @@ impl Person {
 async fn person() -> Person {
     let (identity, device) = (Identity::generate(), Device::generate());
     let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
-    let node = Node::start(&device, Some(list), Circle::default(), &local()).await.unwrap();
+    let node = Node::start(&device, Saved::new(Some(list), Circle::default()), &local()).await.unwrap();
     Person { identity, device, node }
 }
 
@@ -66,7 +66,7 @@ async fn a_mutual_friend_holds_a_message_and_its_attachment_for_a_friend_who_is_
     .expect("kai holds the item and its attachment");
     sakura.node.close().await;
 
-    let back = Node::start(&haru.device, list, saved, &local()).await.unwrap();
+    let back = Node::start(&haru.device, Saved::new(list, saved), &local()).await.unwrap();
     introduce(&[&back, &kai.node]);
     back.send(kai.id(), &Message::Presence(Presence::Online)).await.unwrap();
     let got = timeout(Duration::from_secs(10), async {

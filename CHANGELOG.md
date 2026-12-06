@@ -10,6 +10,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - Items: a commitment to the content key, so every recipient opens the same plaintext; wrap keys also bind the encapsulation and the recipient's endpoint; items come only from friends' or one's own devices, are dropped before any work if their id was already taken, and are refused when more than 45 days old or a day ahead. Item format changed.
 
+- **Breaking** Saved state is one snapshot: `node.saved()` and `nextSaved()` give this device's list, the lists before it and the circle together (replacing `circle()` and `nextCircle()`), and `start(device:list:saved:…)` takes it back (`list` only on the first start). A list change now counts as a change. `ownList()` gives the node's list. `setList` throws unless the list follows the node's newest, so two changes made at once (two devices linked at the same time, or a list another device brought in) cannot overwrite each other; linking a device signs its list from the newest one and tries again if it moved. `BurrowJoined` gives `saved` instead of `circle`. The daemon keeps one `state` file instead of `list`, `history` and `circle`.
+
 - A friend many list versions behind gets them in several messages under the size budget instead of one that was too big to read. A direct message whose item would not fit one message is refused when it is sent, rather than queued and never delivered.
 
 - Letters are numbered and published per sending device, so two devices of one person no longer overwrite each other's letters or have one's dropped as already seen. The letter record key takes the sending device's endpoint id, and `LettersRead` (version 2) names the device it acknowledges.
