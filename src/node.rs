@@ -65,6 +65,8 @@ struct Shared {
     recent: std::sync::Mutex<HashMap<EndpointId, (std::time::Instant, u32)>>,
     circle: RwLock<Circle>,
     history: RwLock<Vec<DeviceList>>,
+    changes: tokio::sync::watch::Sender<u64>,
+    sessions: std::sync::Mutex<HashMap<EndpointId, std::sync::Weak<Session>>>,
     strangers: RwLock<HashMap<PersonId, DeviceList>>,
     asked: std::sync::Mutex<HashMap<PersonId, [u8; 32]>>,
     asking: std::sync::Mutex<HashMap<PersonId, Asking>>,
@@ -75,9 +77,11 @@ struct Shared {
 struct Asking {
     name: String,
     list: DeviceList,
-    finding: [u8; 32],
     pair: [u8; 32],
 }
+
+const MAX_STRANGERS: usize = 256;
+const MAX_ASKING: usize = 64;
 
 impl Shared {
     fn allowed(&self, from: EndpointId) -> bool {
@@ -97,8 +101,13 @@ impl Shared {
         let Some(list) = &peer.list else {
             return false;
         };
-        match self.circle.write().expect("circle").see(list, &peer.device, now()) {
-            Seen::Current | Seen::Updated | Seen::Gap(_) => return true,
+        let seen = self.circle.write().expect("circle").see(list, &peer.device, now());
+        match seen {
+            Seen::Updated => {
+                self.changes.send_modify(|count| *count += 1);
+                return true;
+            }
+            Seen::Current | Seen::Gap(_) => return true,
             Seen::Stale => return false,
             Seen::Stranger => {}
         }
@@ -107,10 +116,19 @@ impl Shared {
             Some(known) if known == list => true,
             Some(known) if !list.follows(known, now()) => known.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device),
             _ => {
+                if strangers.len() >= MAX_STRANGERS {
+                    strangers.clear();
+                }
                 strangers.insert(list.person(), list.clone());
                 true
             }
         }
+    }
+
+    fn change<R>(&self, f: impl FnOnce(&mut Circle) -> R) -> R {
+        let result = f(&mut self.circle.write().expect("circle"));
+        self.changes.send_modify(|count| *count += 1);
+        result
     }
 
     fn lists_after(&self, after: u64) -> Vec<DeviceList> {
@@ -126,24 +144,49 @@ impl Shared {
         let mut circle = self.circle.write().expect("circle");
         let Some(known) = circle.friend(&presented.person()).map(|f| f.list.version()) else { return };
         between.retain(|l| l.version() > known);
-        circle.extend(presented, &between, now());
+        if circle.extend(presented, &between, now()) {
+            drop(circle);
+            self.changes.send_modify(|count| *count += 1);
+        }
     }
 
     fn take(&self, peer: &Peer, wire: Wire) -> Option<Message> {
         let person = peer.person()?;
         let list = peer.list.clone()?;
         match wire {
-            Wire::Request { name, finding, pair } => {
-                self.asking.lock().expect("asking").insert(person, Asking { name: name.clone(), list, finding, pair });
+            Wire::Request { name, ticket, pair } => {
+                if !self.circle.read().expect("circle").valid_ticket(&ticket, now()) {
+                    return None;
+                }
+                let mut asking = self.asking.lock().expect("asking");
+                if asking.len() >= MAX_ASKING && !asking.contains_key(&person) {
+                    return None;
+                }
+                asking.insert(person, Asking { name: name.clone(), list, pair });
                 Some(Message::Request { name })
             }
             Wire::Accept { name, finding } => {
                 let pair = self.asked.lock().expect("asked").remove(&person)?;
-                self.circle.write().expect("circle").add(name.clone(), list, finding, pair);
+                self.change(|circle| circle.add(name.clone(), list, Some(finding), pair));
                 Some(Message::Accept { name })
             }
+            Wire::Finding(finding) => {
+                if self.circle.read().expect("circle").knows(&person, &peer.device) {
+                    self.change(|circle| circle.learn_finding(&person, finding));
+                }
+                None
+            }
             Wire::Message(Message::Decline) => self.asked.lock().expect("asked").remove(&person).map(|_| Message::Decline),
-            Wire::Message(Message::Remove) => self.circle.write().expect("circle").remove(&person).then_some(Message::Remove),
+            Wire::Message(Message::Remove) => {
+                let removed = self.change(|circle| {
+                    let removed = circle.remove(&person);
+                    if removed {
+                        circle.rotate_finding();
+                    }
+                    removed
+                });
+                removed.then_some(Message::Remove)
+            }
             Wire::Nothing
             | Wire::Lists(_)
             | Wire::ListsWanted { .. }
@@ -151,7 +194,7 @@ impl Shared {
             Wire::Message(message) => self.circle.read().expect("circle").knows(&person, &peer.device).then_some(message),
             Wire::Rollover(rollover) => {
                 let (statement, list) = *rollover;
-                let moved = self.circle.write().expect("circle").roll_over(&statement, &list, now()).ok()?;
+                let moved = self.change(|circle| circle.roll_over(&statement, &list, now())).ok()?;
                 Some(Message::Moved { person: moved.to_text() })
             }
         }
@@ -178,6 +221,8 @@ impl Node {
             handshakes: tokio::sync::Semaphore::new(HANDSHAKES),
             recent: std::sync::Mutex::default(),
             history: RwLock::new(list.iter().cloned().collect()),
+            changes: tokio::sync::watch::Sender::new(0),
+            sessions: std::sync::Mutex::default(),
             circle: RwLock::new(circle),
             strangers: RwLock::default(),
             asked: std::sync::Mutex::default(),
@@ -227,6 +272,7 @@ impl Node {
         }
         self.shared.local.write().expect("local").list = Some(list);
         self.links.lock().await.clear();
+        self.shared.sessions.lock().expect("sessions").clear();
         let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
         for person in friends {
             let node = self.clone();
@@ -256,28 +302,34 @@ impl Node {
     }
 
     pub fn invite(&self) -> Option<Invite> {
-        let finding = *self.shared.circle.read().expect("circle").finding();
-        Some(Invite { person: self.person()?, device: self.id(), finding })
+        let person = self.person()?;
+        let ticket = self.shared.change(|circle| circle.ticket(now()));
+        Some(Invite { person, device: self.id(), ticket })
+    }
+
+    pub async fn next_circle(&self) -> Circle {
+        let mut changes = self.shared.changes.subscribe();
+        let _ = changes.changed().await;
+        self.circle()
     }
 
     pub async fn request(&self, invite: &Invite, name: String) -> Result<(), Error> {
         let session = match self.link(invite.device.into(), Some(invite.person)).await {
             Ok(session) => session,
             Err(_) => {
-                self.locate(&invite.finding, &invite.device).await;
+                self.locate(&invite.ticket, &invite.device).await;
                 self.link(invite.device.into(), Some(invite.person)).await?
             }
         };
         let pair = crate::suite::random();
         self.shared.asked.lock().expect("asked").insert(invite.person, pair);
-        let finding = *self.shared.circle.read().expect("circle").finding();
-        write(&session, &Wire::Request { name, finding, pair }).await
+        write(&session, &Wire::Request { name, ticket: invite.ticket, pair }).await
     }
 
     pub async fn accept(&self, person: PersonId, name: String) -> Result<(), Error> {
         let asking =
             self.shared.asking.lock().expect("asking").remove(&person).ok_or_else(|| Error::Stream("no request from them".into()))?;
-        self.shared.circle.write().expect("circle").add(asking.name, asking.list, asking.finding, asking.pair);
+        self.shared.change(|circle| circle.add(asking.name, asking.list, None, asking.pair));
         let finding = *self.shared.circle.read().expect("circle").finding();
         self.deliver(&person, &Wire::Accept { name, finding }).await
     }
@@ -285,7 +337,7 @@ impl Node {
     pub async fn decline(&self, person: PersonId) -> Result<(), Error> {
         let asking =
             self.shared.asking.lock().expect("asking").remove(&person).ok_or_else(|| Error::Stream("no request from them".into()))?;
-        self.deliver_to(&asking.list, Some(&asking.finding), &Wire::Message(Message::Decline)).await
+        self.deliver_to(&asking.list, None, &Wire::Message(Message::Decline)).await
     }
 
     pub async fn post(&self, person: PersonId, body: &[u8]) -> Result<(), Error> {
@@ -333,8 +385,15 @@ impl Node {
     pub async fn remove(&self, person: PersonId) -> Result<(), Error> {
         let friend = self.shared.circle.read().expect("circle").friend(&person).cloned();
         let friend = friend.ok_or_else(|| Error::Stream("not a friend".into()))?;
-        let sent = self.deliver_to(&friend.list, Some(&friend.finding), &Wire::Message(Message::Remove)).await;
-        self.shared.circle.write().expect("circle").remove(&person);
+        let sent = self.deliver_to(&friend.list, friend.finding.as_ref(), &Wire::Message(Message::Remove)).await;
+        self.shared.change(|circle| {
+            circle.remove(&person);
+            circle.rotate_finding();
+        });
+        let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
+        for person in friends {
+            let _ = self.reach(&person).await;
+        }
         sent
     }
 
@@ -397,13 +456,13 @@ impl Node {
     async fn reach(&self, person: &PersonId) -> Result<(), Error> {
         let friend = self.shared.circle.read().expect("circle").friend(person).cloned();
         let friend = friend.ok_or_else(|| Error::Stream("not a friend".into()))?;
-        self.deliver_to(&friend.list, Some(&friend.finding), &Wire::Nothing).await
+        self.deliver_to(&friend.list, friend.finding.as_ref(), &Wire::Nothing).await
     }
 
     async fn deliver(&self, person: &PersonId, wire: &Wire) -> Result<(), Error> {
         let friend = self.shared.circle.read().expect("circle").friend(person).cloned();
         let friend = friend.ok_or_else(|| Error::Stream("not a friend".into()))?;
-        self.deliver_to(&friend.list, Some(&friend.finding), wire).await
+        self.deliver_to(&friend.list, friend.finding.as_ref(), wire).await
     }
 
     async fn deliver_to(&self, list: &DeviceList, finding: Option<&[u8; 32]>, wire: &Wire) -> Result<(), Error> {
@@ -441,6 +500,12 @@ impl Node {
         {
             return Ok(session.clone());
         }
+        let live = self.shared.sessions.lock().expect("sessions").get(&to.id).and_then(std::sync::Weak::upgrade);
+        if let Some(session) = live.filter(|s| s.connection().close_reason().is_none() && s.peer().purpose == Purpose::Friends)
+            && person.is_none_or(|p| session.peer().person() == Some(p))
+        {
+            return Ok(session);
+        }
         let connection = self.endpoint.connect(to.clone(), ALPN).await?;
         let session = Session::dial(connection, &self.shared.local(), Purpose::Friends).await?;
         if person.is_some_and(|p| session.peer().person() != Some(p)) {
@@ -471,8 +536,15 @@ async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>)
     loop {
         let addr = endpoint.addr();
         if !addr.addrs.is_empty() {
-            let finding = *shared.circle.read().expect("circle").finding();
-            if records.publish_address(&finding, &addr).await.is_ok() {
+            let secrets: Vec<[u8; 32]> = {
+                let circle = shared.circle.read().expect("circle");
+                std::iter::once(*circle.finding()).chain(circle.tickets(now())).collect()
+            };
+            let mut published = true;
+            for secret in &secrets {
+                published &= records.publish_address(secret, &addr).await.is_ok();
+            }
+            if published {
                 last = Some(addr);
             }
         }
@@ -539,6 +611,11 @@ async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Message)>, share
 
 async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Message)>, shared: Arc<Shared>) {
     let peer = session.peer().clone();
+    {
+        let mut sessions = shared.sessions.lock().expect("sessions");
+        sessions.retain(|_, s| s.strong_count() > 0);
+        sessions.insert(session.remote(), Arc::downgrade(&session));
+    }
     if let Some(person) = peer.person() {
         let known = shared.circle.read().expect("circle").friend(&person).map(|f| f.list.version());
         if let (Some(known), Some(list)) = (known, &peer.list)
@@ -546,11 +623,12 @@ async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Message)>, sha
         {
             let _ = write(&session, &Wire::ListsWanted { after: known }).await;
         }
+        tell(&session, &shared, &person).await;
         let pending = shared.circle.read().expect("circle").rollover_for(&person);
         if let Some(rollover) = pending
             && write(&session, &Wire::Rollover(Box::new(rollover))).await.is_ok()
         {
-            shared.circle.write().expect("circle").rollover_delivered(&person);
+            shared.change(|circle| circle.rollover_delivered(&person));
         }
     }
     while let Ok(mut stream) = session.accept_uni().await {
@@ -573,10 +651,23 @@ async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Message)>, sha
             }
             wire => shared.take(&peer, wire),
         };
+        if let Some(person) = peer.person() {
+            tell(&session, &shared, &person).await;
+        }
         if let Some(message) = message
             && sender.send((peer.clone(), message)).await.is_err()
         {
             return;
+        }
+    }
+}
+
+async fn tell(session: &Session, shared: &Shared, person: &PersonId) {
+    let untold = shared.circle.read().expect("circle").untold(person);
+    if untold {
+        let finding = *shared.circle.read().expect("circle").finding();
+        if write(session, &Wire::Finding(finding)).await.is_ok() {
+            shared.change(|circle| circle.told(person));
         }
     }
 }

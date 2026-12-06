@@ -50,7 +50,8 @@ fn encoded<T: Serialize>(value: &T) -> Vec<u8> {
 pub(crate) enum Wire {
     Nothing,
     Message(Message),
-    Request { name: String, finding: [u8; 32], pair: [u8; 32] },
+    Request { name: String, ticket: [u8; 32], pair: [u8; 32] },
+    Finding([u8; 32]),
     Accept { name: String, finding: [u8; 32] },
     Rollover(Box<(Rollover, DeviceList)>),
     Lists(Vec<DeviceList>),
@@ -61,7 +62,8 @@ impl Wire {
     pub(crate) fn encode(&self) -> Option<Vec<u8>> {
         let (kind, body) = match self {
             Wire::Rollover(rollover) => (9, encoded(rollover.as_ref())),
-            Wire::Request { name, finding, pair } => (1, encoded(&(name, finding, pair))),
+            Wire::Request { name, ticket, pair } => (1, encoded(&(name, ticket, pair))),
+            Wire::Finding(finding) => (13, encoded(finding)),
             Wire::Accept { name, finding } => (2, encoded(&(name, finding))),
             Wire::Message(message) => return message.encode(),
             Wire::Nothing => return None,
@@ -74,12 +76,15 @@ impl Wire {
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
         let Envelope { kind, version, body } = crate::strict(bytes)?;
         if version == 1 && kind == 1 {
-            let (name, finding, pair) = crate::strict(&body)?;
-            return Some(Wire::Request { name, finding, pair });
+            let (name, ticket, pair) = crate::strict(&body)?;
+            return Some(Wire::Request { name, ticket, pair });
         }
         if version == 1 && kind == 2 {
             let (name, finding) = crate::strict(&body)?;
             return Some(Wire::Accept { name, finding });
+        }
+        if version == 1 && kind == 13 {
+            return Some(Wire::Finding(crate::strict(&body)?));
         }
         if version == 1 && kind == 11 {
             return Some(Wire::Lists(crate::strict(&body)?));

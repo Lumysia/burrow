@@ -72,6 +72,10 @@ impl BurrowNode {
         self.node.circle().to_bytes()
     }
 
+    pub async fn next_circle(&self) -> Vec<u8> {
+        self.node.next_circle().await.to_bytes()
+    }
+
     pub fn friends(&self) -> Vec<BurrowFriend> {
         self.node
             .circle()
