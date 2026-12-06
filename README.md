@@ -21,10 +21,11 @@ Burrow started inside [NX2Apple Online](https://github.com/Lumysia/nx2apple-onli
 | --- | --- |
 | `src/` | The Rust crate `burrow` |
 | `src/ffi/` | What the Swift bindings see (UniFFI) |
+| `src/bin/burrow.rs` | `burrow`, an always-on device for a home server or VPS, see [docs/always-on.md](docs/always-on.md) |
 | `tests/` | Tests on in-process endpoints and a local DHT testnet |
 | `apple.sh` | Builds `apple/BurrowFFI.xcframework` and the Swift bindings for macOS, iOS and the Simulator |
 | `apple/` | The Swift package `BurrowKit` |
-| `docs/` | The design note, the wire format and the API overview |
+| `docs/` | The design note, the wire format, the API overview and the always-on device |
 
 ## Build
 

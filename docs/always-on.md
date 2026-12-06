@@ -1,0 +1,74 @@
+# An always-on device
+
+`burrow` is a small program that makes a computer that is always on (a home server, a NAS, a VPS) one more device of a person. It has no root key and never becomes the keeper. While it runs it:
+
+- gets a copy of every direct message its person sends, and delivers it to friends whose devices the phone could not reach;
+- keeps items friends hand it for others, under the usual seeding policy;
+- fetches the attachments sent to its person, so their other devices and friends can get them from it;
+- follows its person's device list as the keeper changes it.
+
+It never shows anyone's messages; it only holds and passes on what is sealed.
+
+## Linking
+
+```sh
+burrow link /var/lib/burrow
+```
+
+It prints a short code (and a link). On the person's keeper, add a device and type the code, then check that both show the same four words and type `yes`. Name the device on the keeper, for example "home server". Linking refuses the keeper role.
+
+## Running
+
+```sh
+burrow run /var/lib/burrow [--storage <bytes>] [--relay <url>]... [--no-dht]
+```
+
+The folder holds the device's own keys (`device`, readable only by its owner), the person's device list and history, the circle, and the attachments (`blobs/`). Back it up as a whole, or not at all: a copy of `device` is a copy of the device. `--storage` caps the attachments kept. `status` shows whose device it is, the devices and the friends.
+
+### systemd
+
+```ini
+[Unit]
+Description=Burrow always-on device
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/burrow run /var/lib/burrow
+DynamicUser=yes
+StateDirectory=burrow
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Link once with the same user and folder, for example `systemd-run --pty -p DynamicUser=yes -p StateDirectory=burrow burrow link /var/lib/burrow`.
+
+### Docker
+
+```dockerfile
+FROM rust:1 AS build
+WORKDIR /src
+COPY . .
+RUN cargo build --release --bin burrow
+
+FROM debian:stable-slim
+RUN apt-get update && apt-get install -y ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=build /src/target/release/burrow /usr/local/bin/burrow
+VOLUME /data
+ENTRYPOINT ["burrow"]
+CMD ["run", "/data"]
+```
+
+```sh
+docker build -t burrow .
+docker run -it --rm -v burrow:/data burrow link /data
+docker run -d --restart unless-stopped --network host -v burrow:/data burrow
+```
+
+Host networking lets it take direct connections; without it, it still works through relays.

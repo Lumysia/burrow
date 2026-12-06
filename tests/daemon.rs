@@ -1,0 +1,113 @@
+use std::{
+    io::{BufRead, BufReader, Write},
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    time::Duration,
+};
+
+use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, Relays, Settings};
+use iroh::EndpointAddr;
+use tokio::time::timeout;
+
+fn local() -> Settings {
+    Settings { relays: Relays::None, dht: false, bootstrap: Vec::new(), data: None, storage: None }
+}
+
+fn entry(device: &Device, label: &str) -> DeviceEntry {
+    DeviceEntry { device: device.public(), label: label.into(), added: 0 }
+}
+
+struct Daemon(Child);
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn spawn(args: &[&str]) -> (Daemon, mpsc::Receiver<String>) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_burrow"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let (lines, out) = mpsc::channel();
+    let stdout = child.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if lines.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    (Daemon(child), out)
+}
+
+fn line(out: &mpsc::Receiver<String>, starting: &str) -> String {
+    loop {
+        let line = out.recv_timeout(Duration::from_secs(30)).expect("the daemon spoke");
+        if let Some(rest) = line.trim().strip_prefix(starting) {
+            return rest.to_string();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_always_on_device_delivers_what_the_phone_could_not() {
+    let folder = std::env::temp_dir().join(format!("burrow-daemon-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let dir = folder.to_str().unwrap();
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let haru_list = haru.list(vec![entry(&tablet, "Tablet")]);
+    let on_phone = Node::start(&phone, Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default(), &local()).await.unwrap();
+    let on_tablet = Node::start(&tablet, Some(haru_list.clone()), Circle::default(), &local()).await.unwrap();
+    on_phone.learn(on_tablet.addr());
+    on_tablet.learn(on_phone.addr());
+    on_phone.request(&on_tablet.invite().unwrap(), "Sakura".into()).await.unwrap();
+    on_tablet.next_message().await.unwrap();
+    on_tablet.accept(sakura.id(), "Haru".into()).await.unwrap();
+    on_phone.next_message().await.unwrap();
+
+    let (mut linking, out) = spawn(&["link", dir, "--relay", "none", "--no-dht"]);
+    let link = line(&out, "(or open ").trim_end_matches(')').to_string();
+    let keeper = on_phone.link_device(&link).await.unwrap();
+    let words = line(&out, "The keeper should show: ");
+    assert_eq!(words, keeper.words.join(" "));
+    linking.0.stdin.as_mut().unwrap().write_all(b"yes\n").unwrap();
+    let listed = keeper.confirm(&on_phone, &sakura, "home server".into(), false).await.unwrap();
+    assert!(linking.0.wait().unwrap().success());
+    assert_eq!(listed.devices().len(), 2);
+
+    let (running, out) = spawn(&["run", dir, "--relay", "none", "--no-dht"]);
+    let address = line(&out, "Address ");
+    let bytes = data_encoding::BASE32_NOPAD.decode(address.to_uppercase().as_bytes()).unwrap();
+    let daemon: EndpointAddr = postcard::from_bytes(&bytes).unwrap();
+    on_phone.learn(daemon.clone());
+    on_phone.catch_up().await;
+
+    let saved = on_tablet.circle();
+    on_tablet.close().await;
+    on_phone.send_direct(haru.id(), "the server has it", None, Vec::new()).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    on_phone.close().await;
+
+    let back = Node::start(&tablet, Some(haru_list), saved, &local()).await.unwrap();
+    back.learn(daemon);
+    back.catch_up().await;
+    let text = timeout(Duration::from_secs(20), async {
+        loop {
+            if let Some((_, Message::Direct { text, .. })) = back.next_message().await {
+                return text;
+            }
+        }
+    })
+    .await
+    .expect("the always-on device delivered it");
+    assert_eq!(text, "the server has it");
+    drop(running);
+    let _ = std::fs::remove_dir_all(folder);
+}
