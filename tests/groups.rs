@@ -142,7 +142,6 @@ async fn members_who_are_not_friends_talk_while_the_one_who_links_them_is_away()
 
     let (Opening::Ready(bo), mut bo_heard) = open(&bo_storage).await else { panic!("a set-up storage is ready") };
     introduce(&[&ada, &bo, &cy]);
-    bo.catch_up().await;
     let mut caught_up = Vec::new();
     while caught_up.len() < 3 {
         caught_up.push(bo_heard.group_line(&group).await.1);

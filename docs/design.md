@@ -93,6 +93,8 @@ The pattern is a standard one (a signed-KEM handshake in the shape of Noise KK w
 - Friendship answers are owed, not sent once. `accept`, `decline` and `remove` change the circle at once and return; a device keeps what it owes a person (an Accept or a Remove) and gives it on the next session with them, on catch-up and every minute. A request carries a per-request reply secret rather than the finding secret, so whichever device answers can find the asker without the asker giving a stranger its finding secret.
 - An invite names one device, but a `door` record under its ticket names all of the person's devices, so a link shared from a phone that is off still works. One record per ticket and day, last writer wins: every current device writes the same list.
 
+- Reaching a device is driven by learning where it is, not by a timer: a new address for a friend's or own device without a session dials it. An address sharing no direct address with the known one counts as the device having moved (a restart), and the old session is dropped; an address that only adds or drops some (LAN versus record) does not, so sessions do not flap.
+
 ## Under a censoring network
 
 Some people will use Burrow behind a national firewall. The threat: deep packet inspection of every first packet, blocking by SNI, IP and port, decrypting QUIC Initial packets at scale (their keys come from the packet itself, see [Zohaib et al., USENIX Security 2025](https://gfw.report/publications/usenixsecurity25/en/)), passive blocking of traffic that looks fully random ([Wu et al., USENIX Security 2023](https://gfw.report/publications/usenixsecurity23/en/)), and running its own DHT nodes to watch who publishes what.

@@ -105,6 +105,27 @@ async fn a_direct_message_waits_for_a_friend_who_is_away() {
 }
 
 #[tokio::test]
+async fn learning_where_an_away_friend_is_now_delivers_what_waited() {
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let haru_list = haru.list(vec![entry(&tablet, "Tablet")]);
+    let on_phone =
+        Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default()), &local()).await.unwrap();
+    let on_tablet = Node::start(&tablet, Saved::new(Some(haru_list.clone()), Circle::default()), &local()).await.unwrap();
+    introduce(&[&on_phone, &on_tablet]);
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+    let saved = on_tablet.circle();
+    on_tablet.close().await;
+
+    on_phone.send_direct(haru.id(), "you were away", None, Vec::new()).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let back = Node::start(&tablet, Saved::new(Some(haru_list), saved), &local()).await.unwrap();
+    on_phone.learn(back.addr());
+    let (_, _, text, _, _) = direct(&back).await;
+    assert_eq!(text, "you were away", "the new address alone made the phone hand it over");
+}
+
+#[tokio::test]
 async fn friends_learn_where_to_wake_a_device_and_catching_up_pulls_what_waited() {
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());

@@ -110,6 +110,7 @@ pub struct Node {
     _bridge: Option<crate::proxy::Bridge>,
     lan: Option<Arc<crate::lan::Heard>>,
     known: MemoryLookup,
+    learned: std::sync::Mutex<HashMap<EndpointId, EndpointAddr>>,
     records: Option<Arc<Records>>,
     shared: Arc<Shared>,
     links: Mutex<HashMap<EndpointId, Arc<Session>>>,
@@ -233,6 +234,7 @@ impl Node {
             lan: (settings.lan && bridge.is_none()).then(Arc::default),
             _bridge: bridge,
             known,
+            learned: std::sync::Mutex::default(),
             records,
             shared,
             links: Mutex::default(),
@@ -264,7 +266,43 @@ impl Node {
     }
 
     pub fn learn(&self, addr: EndpointAddr) {
-        self.known.add_endpoint_info(addr);
+        let before = self.learned.lock().expect("learned").insert(addr.id, addr.clone());
+        self.known.add_endpoint_info(addr.clone());
+        match before {
+            Some(known) if known == addr => {}
+            Some(known) => {
+                let direct = |a: &EndpointAddr| a.ip_addrs().copied().collect::<std::collections::BTreeSet<_>>();
+                let (was, now) = (direct(&known), direct(&addr));
+                self.meet(addr.id, !was.is_empty() && !now.is_empty() && was.is_disjoint(&now));
+            }
+            None => self.meet(addr.id, false),
+        }
+    }
+
+    fn meet(&self, endpoint: EndpointId, moved: bool) {
+        if endpoint == self.id() {
+            return;
+        }
+        let (Some(owner), Some(node)) = (self.shared.owner(&endpoint), self.shared.node.get().and_then(std::sync::Weak::upgrade)) else {
+            return;
+        };
+        tokio::spawn(async move {
+            if let Some(stale) = node.cached(&endpoint, None).await {
+                if !moved {
+                    return;
+                }
+                node.forget(&endpoint, &stale).await;
+            }
+            let _ = node.link(endpoint.into(), Some(owner)).await;
+        });
+    }
+
+    pub(crate) fn pointers_arrived(&self) {
+        for (endpoint, secret) in self.lan_candidates() {
+            if let Some(addr) = self.shared.gossip.find(&crate::gossip::wanted(&secret, &endpoint), &endpoint) {
+                self.learn(addr);
+            }
+        }
     }
 
     pub fn person(&self) -> Option<PersonId> {
