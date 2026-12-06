@@ -339,7 +339,7 @@ mod tests {
 
     #[test]
     fn x_wing_matches_its_test_vectors() {
-        let vectors: Vec<serde_json::Value> = serde_json::from_str(include_str!("../tests/vectors/x-wing.json")).unwrap();
+        let vectors: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../tests/vectors/x-wing.json")).unwrap();
         for vector in vectors {
             let secret = KemSecret::from_seed(SUITE_1, &bytes(&vector["sk"]).try_into().unwrap()).unwrap();
             assert_eq!(secret.public().to_tagged().bytes, bytes(&vector["pk"]));
@@ -350,8 +350,8 @@ mod tests {
 
     #[test]
     fn ml_dsa_matches_its_example_keys() {
-        let vector: serde_json::Value = serde_json::from_str(include_str!("../tests/vectors/ml-dsa-65.json")).unwrap();
-        let wycheproof: serde_json::Value = serde_json::from_str(include_str!("../tests/vectors/ml-dsa-65-wycheproof.json")).unwrap();
+        let vector: serde_json::Value = serde_json::from_str(include_str!("../../../tests/vectors/ml-dsa-65.json")).unwrap();
+        let wycheproof: serde_json::Value = serde_json::from_str(include_str!("../../../tests/vectors/ml-dsa-65-wycheproof.json")).unwrap();
         let mut pairs = vec![(bytes(&vector["seed"]), bytes(&vector["public"]))];
         pairs.extend(wycheproof["keys"].as_array().unwrap().iter().map(|k| (bytes(&k["seed"]), bytes(&k["publicKey"]))));
         for (seed, public) in pairs {
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn ml_dsa_verifies_as_wycheproof_says() {
-        let vectors: serde_json::Value = serde_json::from_str(include_str!("../tests/vectors/ml-dsa-65-wycheproof.json")).unwrap();
+        let vectors: serde_json::Value = serde_json::from_str(include_str!("../../../tests/vectors/ml-dsa-65-wycheproof.json")).unwrap();
         for group in vectors["verify"].as_array().unwrap() {
             let public = bytes(&group["publicKey"]);
             for test in group["tests"].as_array().unwrap() {
@@ -374,7 +374,7 @@ mod tests {
 
     #[test]
     fn suite_1_data_keeps_reading() {
-        let vector: serde_json::Value = serde_json::from_str(include_str!("../tests/vectors/suite-1.json")).unwrap();
+        let vector: serde_json::Value = serde_json::from_str(include_str!("../../../tests/vectors/suite-1.json")).unwrap();
         let seed: [u8; 32] = bytes(&vector["seed"]).try_into().unwrap();
         let (context, message) = (vector["context"].as_str().unwrap(), bytes(&vector["message"]));
         let signing = SigningKey::from_seed(SUITE_1, &seed).unwrap().public();

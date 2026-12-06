@@ -6,6 +6,9 @@ license = "MPL-2.0"
 description = "A friends circle with no servers: identity, connections and records on the Mainline DHT"
 publish = false
 
+[workspace]
+members = [".", "crates/burrow-suite", "vendor/p2panda-auth", "vendor/p2panda-encryption"]
+
 [lib]
 crate-type = ["lib", "cdylib"]
 
@@ -18,11 +21,14 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+p2panda-auth = { path = "vendor/p2panda-auth", features = ["serde"] }
+p2panda-encryption = { path = "vendor/p2panda-encryption", default-features = false, features = ["data_scheme"] }
 argon2 = "0.6"
 async-trait = "0.1"
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "alloc"] }
 bip39 = { version = "3", features = ["zeroize"] }
 blake3 = "1"
+burrow-suite = { path = "crates/burrow-suite" }
 bytes = "1"
 chacha20poly1305 = "0.11"
 data-encoding = "2"

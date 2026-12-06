@@ -3,6 +3,7 @@ pub mod app;
 mod attachments;
 mod circle;
 pub mod ffi;
+pub mod groups;
 mod identity;
 mod items;
 mod link;
@@ -15,7 +16,7 @@ mod room;
 mod saved;
 mod seeds;
 pub mod session;
-pub mod suite;
+pub use burrow_suite as suite;
 
 pub use attachments::{Attachment, MAX_ATTACHMENTS};
 pub use circle::{Circle, Friend};
