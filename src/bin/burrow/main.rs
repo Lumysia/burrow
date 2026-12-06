@@ -27,7 +27,9 @@ impl Options {
         let (mut words, mut flags) = (Vec::new(), Vec::new());
         let mut rest = args[1..].iter();
         while let Some(arg) = rest.next() {
-            if SWITCHES.contains(&arg.as_str()) {
+            if arg == "--" {
+                words.extend(rest.by_ref().cloned());
+            } else if SWITCHES.contains(&arg.as_str()) {
                 flags.push((arg.clone(), None));
             } else if arg.starts_with("--") {
                 flags.push((arg.clone(), Some(rest.next().ok_or(format!("{arg} needs a value"))?.clone())));
@@ -146,8 +148,9 @@ async fn link(options: Options) -> Result<(), String> {
     let meeting = joining.meet().await.map_err(|e| e.to_string())?;
     println!("The keeper should show: {}", meeting.words.join(" "));
     if ask("Type yes if the words match: ").await.trim() != "yes" {
+        let _ = meeting.decline().await;
         node.close().await;
-        return Err("not linked".into());
+        return Err("not linked: the words did not match".into());
     }
     println!("Taking the person's friends and keys from the keeper...");
     let joined = meeting.joined(&device.public()).await.map_err(|e| e.to_string())?;
@@ -167,19 +170,19 @@ async fn link(options: Options) -> Result<(), String> {
         folder.save(&node.saved())?;
         println!("The keeper role moved here: the device list names this device, and this folder holds the root.");
     }
-    println!("Linked as a device of {}. Name it on the keeper, for example \"home server\".", joined.list.person().to_text());
+    let label = joined.list.find(&device.public().endpoint).map(|e| e.label.clone()).unwrap_or_default();
+    println!("Linked as \"{label}\", a device of {}.", joined.list.person().to_text());
     node.close().await;
     Ok(())
 }
 
 async fn run(options: Options) -> Result<(), String> {
+    daemon::not_running(&options.folder).await?;
     let saved = daemon::saved_or_new(&options.folder)?;
     let me = saved.list.as_ref().map(|list| list.person()).ok_or("this folder has no person yet")?;
     let device = options.folder.device()?;
     let node = Node::start(&device, saved, &options.settings()?).await.map_err(|e| e.to_string())?;
-    println!("Running as {} ({})", me.to_text(), node.id());
-    let address = data_encoding::BASE32_NOPAD.encode(&postcard::to_stdvec(&node.addr()).expect("an address encodes")).to_lowercase();
-    println!("Address {address}");
+    println!("Running as {} (this device {})", me.to_text(), node.id().to_z32());
     let running = daemon::Running { auto_confirm: options.has("--auto-confirm") };
     daemon::run(options.folder, node, running).await?;
     println!("Stopped");
@@ -223,7 +226,7 @@ fn request(command: &str, options: &Options) -> Result<Request, String> {
         "friends" => Request::Friends,
         "send" => Request::Send {
             person: o.word(0, "person")?,
-            text: o.rest(1, "text")?,
+            text: if o.has("--attach") { o.words.get(1..).map(|w| w.join(" ")).unwrap_or_default() } else { o.rest(1, "text")? },
             reply: o.value("--reply"),
             attach: o.values("--attach"),
         },
@@ -233,7 +236,6 @@ fn request(command: &str, options: &Options) -> Result<Request, String> {
             Request::Fetch { person: o.word(0, "person")?, attachment: o.word(1, "attachment id")?, out: o.word(2, "file to write")? }
         }
         "post" => Request::Post { person: o.word(0, "person")?, text: o.rest(1, "text")? },
-        "letters" => Request::Letters,
         "room" => match o.word(0, "room command (host, join, say, members, events, leave)")?.as_str() {
             "host" => Request::RoomHost {
                 name: o.value("--name").unwrap_or_else(|| "Host".into()),

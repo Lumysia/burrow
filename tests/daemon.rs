@@ -84,7 +84,10 @@ async fn an_always_on_device_delivers_what_the_phone_could_not() {
     assert_eq!(listed.devices().len(), 2);
 
     let (running, out) = spawn(&["run", dir, "--auto-confirm", "--relay", "none", "--no-dht"]);
-    let address = line(&out, "Address ");
+    line(&out, "Running as ");
+    let status = Command::new(env!("CARGO_BIN_EXE_burrow")).args(["status", dir]).output().unwrap();
+    let status: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    let address = status["address"].as_str().unwrap().to_string();
     let bytes = data_encoding::BASE32_NOPAD.decode(address.to_uppercase().as_bytes()).unwrap();
     let daemon: EndpointAddr = postcard::from_bytes(&bytes).unwrap();
     on_phone.learn(daemon.clone());

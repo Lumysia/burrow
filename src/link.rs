@@ -32,6 +32,7 @@ enum LinkMessage {
     Live,
     Keeper { list: Box<DeviceList>, root: [u8; 32] },
     Taken,
+    Declined,
 }
 
 fn normalize(code: &str) -> String {
@@ -212,6 +213,10 @@ impl Meeting {
         Ok(Joined { list, history, circle, keeper })
     }
 
+    pub async fn decline(&self) -> Result<(), Error> {
+        say(&self.session, &LinkMessage::Declined).await
+    }
+
     pub async fn live(&self) -> Result<(), Error> {
         say(&self.session, &LinkMessage::Live).await
     }
@@ -255,8 +260,10 @@ impl Linking {
         if node.own_list().is_none_or(|list| list.key() != &identity.public()) {
             return Err(Error::Handshake("not this person's identity".into()));
         }
-        if !matches!(hear(&self.session, CONFIRM_TIME).await?, LinkMessage::Confirmed) {
-            return Err(Error::Handshake("the device did not confirm the words".into()));
+        match hear(&self.session, CONFIRM_TIME).await {
+            Ok(LinkMessage::Confirmed) => {}
+            Ok(LinkMessage::Declined) => return Err(Error::Refused("the new device said the words do not match; nothing changed".into())),
+            _ => return Err(Error::Handshake("the new device did not confirm the words; nothing changed".into())),
         }
         let entry = DeviceEntry { device: self.device.clone(), label, added: crate::now() };
         let mut tries = 0;
