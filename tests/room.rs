@@ -2,7 +2,7 @@
 
 use std::{net::Ipv4Addr, sync::Arc, time::Duration};
 
-use burrow::{Identity, Node, Relays, Room, Settings, lan_address};
+use burrow::{Device, Node, Relays, Room, Settings, lan_address};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpSocket, UdpSocket},
@@ -29,7 +29,7 @@ fn read(bytes: &[u8]) -> (u8, Ipv4Addr, u16) {
 }
 
 async fn node() -> Arc<Node> {
-    Node::start(&Identity::generate(), &Settings { relays: Relays::None, dht: false }).await.unwrap()
+    Node::start(&Device::generate(), &Settings { relays: Relays::None, dht: false }).await.unwrap()
 }
 
 async fn room(players: usize) -> (Arc<Room>, Vec<Arc<Room>>) {
@@ -139,7 +139,7 @@ async fn the_host_forwards_between_guests() {
 
 #[test]
 fn an_address_comes_from_the_key() {
-    let id = Identity::generate().id();
+    let id = Device::generate().endpoint();
     let address = lan_address(&id);
     assert_eq!(address, lan_address(&id));
     assert_eq!(address.octets()[..2], [10, 13]);

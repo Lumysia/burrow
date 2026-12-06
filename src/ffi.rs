@@ -2,7 +2,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use iroh::EndpointId;
 
-use crate::{Identity, Message, Node, RecordKey, Records, Relays, Room, Settings};
+use crate::{Device, Identity, Message, Node, PersonId, RecordKey, Records, Relays, Room, Settings};
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 #[uniffi(flat_error)]
@@ -13,45 +13,102 @@ pub enum BurrowError {
     Inner(#[from] crate::Error),
 }
 
+/// A person: the identity every one of their devices holds. Keep `root()` in the Keychain, on each device.
 #[derive(uniffi::Object)]
-pub struct BurrowPlayer {
+pub struct BurrowIdentity {
     identity: Identity,
 }
 
 #[uniffi::export]
-impl BurrowPlayer {
+impl BurrowIdentity {
     #[uniffi::constructor]
     pub fn generate() -> Arc<Self> {
         Arc::new(Self { identity: Identity::generate() })
     }
 
+    /// The identity from its 32-byte root. A 0.1 player's secret is a root too: their 0.2 identity.
     #[uniffi::constructor]
-    pub fn from_secret(secret: Vec<u8>) -> Result<Arc<Self>, BurrowError> {
-        let bytes: [u8; 32] = secret.try_into().map_err(|_| BurrowError::Key("a secret key has 32 bytes".into()))?;
-        Ok(Arc::new(Self { identity: Identity::from_bytes(&bytes) }))
+    pub fn from_root(root: Vec<u8>) -> Result<Arc<Self>, BurrowError> {
+        let root: [u8; 32] = root.try_into().map_err(|_| BurrowError::Key("a root has 32 bytes".into()))?;
+        Ok(Arc::new(Self { identity: Identity::from_root(&root) }))
     }
 
-    pub fn secret(&self) -> Vec<u8> {
-        self.identity.to_bytes().to_vec()
+    /// The identity 24 recovery words write out. Throws when the words are wrong or out of order.
+    #[uniffi::constructor]
+    pub fn from_recovery_phrase(phrase: String) -> Result<Arc<Self>, BurrowError> {
+        let identity = Identity::from_recovery_phrase(&phrase).ok_or_else(|| BurrowError::Key("not a recovery phrase".into()))?;
+        Ok(Arc::new(Self { identity }))
+    }
+
+    pub fn root(&self) -> Vec<u8> {
+        self.identity.root().to_vec()
+    }
+
+    /// 24 words to show once, for "I already have one" on a new device.
+    pub fn recovery_phrase(&self) -> String {
+        self.identity.recovery_phrase()
     }
 
     pub fn id(&self) -> String {
-        self.identity.id().to_z32()
+        self.identity.id().to_text()
     }
 
     pub fn friend_code(&self) -> String {
-        self.identity.friend_code()
+        self.identity.id().friend_code()
     }
 
-    pub fn invite(&self) -> String {
-        self.identity.invite()
+    /// The link (or QR code) for adding this person, reaching them at `device`. `scheme` is the app's own URL scheme.
+    pub fn invite(&self, scheme: String, device: Arc<BurrowDevice>) -> String {
+        crate::invite(&scheme, &self.identity.id(), &device.device.endpoint())
     }
 }
 
-/// The player an invite link names, None for anything else.
+/// This device's own keys. Keep `secret()` in the Keychain without sync: it never leaves the device.
+#[derive(uniffi::Object)]
+pub struct BurrowDevice {
+    device: Device,
+}
+
 #[uniffi::export]
-pub fn invite_player(link: String) -> Option<String> {
-    crate::read_invite(&link).map(|id| id.to_z32())
+impl BurrowDevice {
+    #[uniffi::constructor]
+    pub fn generate() -> Arc<Self> {
+        Arc::new(Self { device: Device::generate() })
+    }
+
+    #[uniffi::constructor]
+    pub fn from_secret(secret: Vec<u8>) -> Result<Arc<Self>, BurrowError> {
+        let device = Device::from_bytes(&secret).map_err(|e| BurrowError::Key(e.to_string()))?;
+        Ok(Arc::new(Self { device }))
+    }
+
+    pub fn secret(&self) -> Vec<u8> {
+        self.device.to_bytes()
+    }
+
+    /// The device's address on the network.
+    pub fn endpoint(&self) -> String {
+        self.device.endpoint().to_z32()
+    }
+}
+
+/// Who an invite link names: the person, and the device to reach them at.
+#[derive(uniffi::Record)]
+pub struct BurrowInvite {
+    pub person: String,
+    pub device: String,
+}
+
+/// The person and device an invite link names, nil for anything else.
+#[uniffi::export]
+pub fn read_invite(link: String) -> Option<BurrowInvite> {
+    crate::read_invite(&link).map(|(person, device)| BurrowInvite { person: person.to_text(), device: device.to_z32() })
+}
+
+/// Someone's friend code from their id.
+#[uniffi::export]
+pub fn person_friend_code(id: String) -> Result<String, BurrowError> {
+    Ok(PersonId::from_text(&id).ok_or_else(|| BurrowError::Key(id.clone()))?.friend_code())
 }
 
 /// The hash a profile names a picture by (BLAKE3). A picture whose hash is not the one asked for is not that picture.
@@ -64,11 +121,6 @@ pub fn hash_picture(bytes: Vec<u8>) -> Vec<u8> {
 #[uniffi::export]
 pub fn max_picture() -> u64 {
     crate::MAX_PICTURE as u64
-}
-
-#[uniffi::export]
-pub fn player_friend_code(id: String) -> Result<String, BurrowError> {
-    Ok(crate::friend_code(&player(&id)?))
 }
 
 #[derive(uniffi::Record)]
@@ -91,25 +143,25 @@ impl BurrowRecords {
         Ok(Arc::new(Self { records: Records::start()? }))
     }
 
-    pub async fn open_room(&self, title_id: u64, passphrase: String, host: Arc<BurrowPlayer>) -> Result<(), BurrowError> {
-        Ok(self.records.open_room(&RecordKey::room(title_id, &passphrase), &host.identity).await?)
+    pub async fn open_room(&self, title_id: u64, passphrase: String, host: Arc<BurrowDevice>) -> Result<(), BurrowError> {
+        Ok(self.records.open_room(&RecordKey::room(title_id, &passphrase), &host.device).await?)
     }
 
     pub async fn find_room(&self, title_id: u64, passphrase: String) -> Option<String> {
         self.records.find_room(&RecordKey::room(title_id, &passphrase)).await.map(|id| id.to_z32())
     }
 
-    pub async fn post(&self, from: Arc<BurrowPlayer>, to: String, body: Vec<u8>) -> Result<(), BurrowError> {
-        Ok(self.records.post(&from.identity, player(&to)?, &body).await?)
+    pub async fn post(&self, from: Arc<BurrowDevice>, to: String, body: Vec<u8>) -> Result<(), BurrowError> {
+        Ok(self.records.post(&from.device, endpoint(&to)?, &body).await?)
     }
 
-    pub async fn collect(&self, me: Arc<BurrowPlayer>) -> Vec<BurrowLetter> {
-        let letters = self.records.collect(&me.identity).await;
+    pub async fn collect(&self, me: Arc<BurrowDevice>) -> Vec<BurrowLetter> {
+        let letters = self.records.collect(&me.device).await;
         letters.into_iter().map(|l| BurrowLetter { from: l.from.to_z32(), sent: l.sent, body: l.body }).collect()
     }
 }
 
-fn player(id: &str) -> Result<EndpointId, BurrowError> {
+fn endpoint(id: &str) -> Result<EndpointId, BurrowError> {
     EndpointId::from_z32(id).map_err(|_| BurrowError::Key(id.into()))
 }
 
@@ -129,17 +181,17 @@ impl BurrowNode {
     /// `relays`: where connections go when hole punching fails, n0's public relays when None, the given ones, or
     /// none at all for an empty list.
     #[uniffi::constructor]
-    pub async fn start(player: Arc<BurrowPlayer>, relays: Option<Vec<String>>) -> Result<Arc<Self>, BurrowError> {
+    pub async fn start(device: Arc<BurrowDevice>, relays: Option<Vec<String>>) -> Result<Arc<Self>, BurrowError> {
         let relays = match relays {
             None => Relays::Public,
             Some(urls) if urls.is_empty() => Relays::None,
             Some(urls) => Relays::Own(urls),
         };
-        Ok(Arc::new(Self { node: Node::start(&player.identity, &Settings { relays, dht: true }).await? }))
+        Ok(Arc::new(Self { node: Node::start(&device.device, &Settings { relays, dht: true }).await? }))
     }
 
     pub async fn send(&self, to: String, message: Message) -> Result<(), BurrowError> {
-        Ok(self.node.send(player(&to)?, &message).await?)
+        Ok(self.node.send(endpoint(&to)?, &message).await?)
     }
 
     pub async fn next_message(&self) -> Option<BurrowMessage> {
@@ -178,7 +230,7 @@ impl BurrowRoom {
     /// Joins the room `host` (a player's key, as find_room gives it) hosts, and stays across outages until it closes.
     #[uniffi::constructor]
     pub async fn join(node: Arc<BurrowNode>, host: String, name: String) -> Result<Arc<Self>, BurrowError> {
-        Ok(Arc::new(Self { room: Room::join(node.node.clone(), player(&host)?, name).await? }))
+        Ok(Arc::new(Self { room: Room::join(node.node.clone(), endpoint(&host)?, name).await? }))
     }
 
     /// This player's address on the virtual LAN.

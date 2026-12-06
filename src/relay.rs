@@ -713,10 +713,10 @@ mod tests {
         assert_eq!(read_header(&bytes), Some((CONNECT, Ipv4Addr::new(10, 13, 0, 2), 0x2cbc, 0x1234)));
     }
 
-    use crate::{Identity, Relays, Settings};
+    use crate::{Device, Relays, Settings};
 
     async fn node() -> Arc<Node> {
-        Node::start(&Identity::generate(), &Settings { relays: Relays::None, dht: false }).await.unwrap()
+        Node::start(&Device::generate(), &Settings { relays: Relays::None, dht: false }).await.unwrap()
     }
 
     async fn until(what: &str, mut done: impl FnMut() -> bool) {
