@@ -4,7 +4,7 @@ A friends circle with no servers. Each person is a key made on their own device,
 
 Burrow started inside [NX2Apple Online](https://github.com/Lumysia/nx2apple-online), where it lets people play together and keep a friends list without an account. It lives on its own now so any app can use it.
 
-**Status: early.** 0.2 brings people with several devices, a post-quantum handshake on every connection, sealed records on the DHT and rooms as a plain API. Direct messages with attachments come in 0.3, groups and posts in 0.4. The plan is in [docs/design.md](docs/design.md), the wire format in [docs/protocol.md](docs/protocol.md). Breaking changes are listed in [CHANGELOG.md](CHANGELOG.md), and every release is a tag.
+**Status: early.** 0.2 brings people with several devices, a post-quantum handshake on every connection, sealed records on the DHT and rooms as a plain API. Direct messages with attachments come in 0.3, groups and posts in 0.4. The `burrow` command line client is described in [docs/cli.md](docs/cli.md). The plan is in [docs/design.md](docs/design.md), the wire format in [docs/protocol.md](docs/protocol.md). Breaking changes are listed in [CHANGELOG.md](CHANGELOG.md), and every release is a tag.
 
 ## What it does
 

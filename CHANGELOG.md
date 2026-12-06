@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- The `burrow` command is a full client: make or recover a person, link and manage devices and hand over the keeper role, invite and answer friends, send direct messages with attachments, confirm and fetch them, leave letters, and host or join rooms, each as a short command talking to a running `burrow run` over a socket in the folder, with JSON answers. `burrow run --auto-confirm` is the always-on server mode. See docs/cli.md.
+
 - A device gives a friend an attachment only if the friend was sent it, sent it, or asked for the seeded item it belongs to; one's own devices may have anything. Before, any friend who knew a hash could fetch it.
 
 - An item counts as delivered only when the device answers that it took it (new message kind 22), not when it was written; holders are told to drop an item only after that.
