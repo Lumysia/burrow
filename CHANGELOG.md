@@ -4,6 +4,7 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- Groups: a member device that did not answer is not dialled again for two minutes; it still gets what it missed through sync once either side reaches the other.
 - CLI: `burrow groups`, `burrow group create|members|add|remove|role|leave|rename|say` and `burrow moments`, `burrow moment post|comment|like|unlike|delete` (docs/cli.md, Groups and Moments). Group messages show in `inbox` as `"event":"group"` with `"author"`; moments as `"event":"moment"`.
 
 - Moments. Swift: `moments(before:limit:)`, `postMoment(text:attachments:audience:)` with `MomentAudience.friends(people:)` or `.group(group:)`, `commentMoment`, `likeMoment`, `deleteMoment`; events `.moment(moment:)` and `.momentDeleted(moment:)`. To friends, a moment is a signed note sent as an item (kind 2) to each friend in the audience; comments and likes go to the author, whose posting device passes them on, and each reader sees those of people they know. In a group, moments are group data (`Post`, `Comment`, `Like`, `Unlike`, `Delete`). Attachments in groups are now fetched from any member who has them, friend or not (`fetch` takes `entry.author`), and prefetched by author. Node: `Message.moment(id:with:mine:notes:)`.
