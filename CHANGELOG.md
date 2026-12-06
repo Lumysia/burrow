@@ -2,7 +2,7 @@
 
 Every release is a git tag. Breaking changes are marked **Breaking**, with what to do about them.
 
-## 0.4.2
+## Unreleased
 
 ## 0.4.2
 
