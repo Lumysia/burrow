@@ -215,9 +215,15 @@ impl App {
     async fn keep_saving(me: std::sync::Weak<Self>, node: Arc<Node>) {
         let mut shown = node.own_list().map(|l| l.version());
         let mut removed = node.removed();
+        let mut profile = node.own_profile();
         loop {
             let saved = node.next_saved().await;
             let Some(me) = me.upgrade() else { return };
+            let now = node.own_profile();
+            if now != profile {
+                let (before, app) = (std::mem::replace(&mut profile, now), me.clone());
+                tokio::spawn(async move { app.own_profile_changed(before).await });
+            }
             me.ground.store.later(keys::STATE, saved.to_bytes(), StorageKind::State);
             let version = saved.list.as_ref().map(|l| l.version());
             if version != shown {

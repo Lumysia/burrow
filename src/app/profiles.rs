@@ -25,10 +25,8 @@ pub enum NewAvatar {
 
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Profiles {
-    own: Option<Profile>,
-    revision: u64,
     friends: BTreeMap<String, Profile>,
-    told: BTreeMap<String, u64>,
+    told: BTreeMap<String, [u8; 32]>,
     #[serde(skip)]
     telling: BTreeSet<String>,
 }
@@ -38,6 +36,10 @@ fn hash_of(profile: &Profile) -> Option<&[u8]> {
         Avatar::Picture { hash } => Some(hash),
         Avatar::Animal { .. } => None,
     }
+}
+
+fn digest(profile: &Profile) -> [u8; 32] {
+    *blake3::hash(&postcard::to_stdvec(profile).expect("a profile encodes")).as_bytes()
 }
 
 impl Profiles {
@@ -52,12 +54,12 @@ impl Profiles {
         postcard::to_stdvec(self).expect("profiles encode")
     }
 
-    fn uses(&self, hash: &[u8]) -> bool {
-        self.own.iter().chain(self.friends.values()).any(|p| hash_of(p) == Some(hash))
+    fn uses(&self, own: Option<&Profile>, hash: &[u8]) -> bool {
+        own.into_iter().chain(self.friends.values()).any(|p| hash_of(p) == Some(hash))
     }
 
-    fn due(&self, person: &str) -> bool {
-        self.own.is_some() && self.told.get(person).copied().unwrap_or(0) < self.revision && !self.telling.contains(person)
+    fn due(&self, own: &Profile, person: &str) -> bool {
+        self.told.get(person) != Some(&digest(own)) && !self.telling.contains(person)
     }
 }
 
@@ -67,41 +69,76 @@ impl App {
         self.ground.store.later(keys::PROFILES, bytes, StorageKind::State);
     }
 
-    async fn drop_picture_unless_used(&self, hash: Option<Vec<u8>>) {
+    fn drop_picture_unless_used(&self, hash: Option<Vec<u8>>) {
         let Some(hash) = hash else { return };
-        if !self.profiles.lock().expect("profiles").uses(&hash) {
+        let own = self.own_profile();
+        if !self.profiles.lock().expect("profiles").uses(own.as_ref(), &hash) {
             self.ground.store.later_delete(&keys::picture(&hash));
         }
     }
 
     pub async fn set_profile(self: &Arc<Self>, name: String, avatar: NewAvatar) -> Result<Profile, Error> {
-        let avatar = match avatar {
-            NewAvatar::Animal { name } => Avatar::Animal { name },
+        let old = self.node.own_profile();
+        let (avatar, picture) = match avatar {
+            NewAvatar::Animal { name } => (Avatar::Animal { name }, None),
             NewAvatar::Picture { bytes } => {
                 if bytes.len() > MAX_PICTURE {
                     return Err(Error::Refused(format!("a picture is at most {MAX_PICTURE} bytes")));
                 }
                 let hash = picture_hash(&bytes);
-                self.ground.store.now(&keys::picture(&hash), bytes, StorageKind::State).await?;
-                Avatar::Picture { hash }
+                self.ground.store.now(&keys::picture(&hash), bytes.clone(), StorageKind::State).await?;
+                let attachment = self.node.attach(bytes, "picture".into(), "image".into()).await?;
+                (Avatar::Picture { hash }, Some(attachment))
             }
         };
-        let profile = Profile { name, avatar };
-        let old = {
-            let mut profiles = self.profiles.lock().expect("profiles");
-            profiles.revision += 1;
-            profiles.own.replace(profile.clone())
-        };
-        self.drop_picture_unless_used(old.as_ref().and_then(hash_of).map(<[u8]>::to_vec)).await;
-        let bytes = self.profiles.lock().expect("profiles").bytes();
-        self.ground.store.now(keys::PROFILES, bytes, StorageKind::State).await?;
+        self.node.set_own_profile(name.clone(), avatar.clone(), picture.clone())?;
+        self.save_now().await?;
+        if let Some(old) = old {
+            self.let_go_of_own(&old, picture.as_ref()).await;
+        }
         let me = self.clone();
         tokio::spawn(async move { me.tell_profiles().await });
-        Ok(profile)
+        Ok(Profile { name, avatar })
+    }
+
+    async fn let_go_of_own(&self, old: &crate::OwnProfile, kept: Option<&crate::Attachment>) {
+        if let Some(picture) = &old.picture
+            && kept.is_none_or(|k| k.hash != picture.hash)
+        {
+            let _ = self.node.forget_attachment(picture).await;
+        }
+        if let Avatar::Picture { hash } = &old.avatar {
+            self.drop_picture_unless_used(Some(hash.clone()));
+        }
     }
 
     pub fn own_profile(&self) -> Option<Profile> {
-        self.profiles.lock().expect("profiles").own.clone()
+        self.node.own_profile().map(|p| Profile { name: p.name, avatar: p.avatar })
+    }
+
+    pub(crate) async fn own_profile_changed(self: &Arc<Self>, before: Option<crate::OwnProfile>) {
+        let Some(now) = self.node.own_profile() else { return };
+        if let Some(before) = &before {
+            self.let_go_of_own(before, now.picture.as_ref()).await;
+        }
+        if let (Some(picture), Avatar::Picture { hash }) = (&now.picture, &now.avatar)
+            && matches!(self.picture(hash).await, Ok(None))
+            && let Some(me) = self.node.person()
+        {
+            match self.node.fetch_attachment(me, picture).await {
+                Ok(bytes) if &picture_hash(&bytes) == hash => {
+                    if let Err(error) = self.ground.store.now(&keys::picture(hash), bytes, StorageKind::State).await {
+                        return self.trouble(error);
+                    }
+                }
+                Ok(_) => return,
+                Err(error) => return self.trouble(error),
+            }
+        }
+        if let Some(person) = self.node.person() {
+            self.emit(BurrowEvent::Profile { person: person.to_text(), profile: Profile { name: now.name, avatar: now.avatar } });
+        }
+        self.tell_profiles().await;
     }
 
     pub fn profile_of(&self, person: &str) -> Option<Profile> {
@@ -121,7 +158,7 @@ impl App {
             return None;
         }
         self.save_profiles();
-        self.drop_picture_unless_used(old.as_ref().and_then(hash_of).map(<[u8]>::to_vec)).await;
+        self.drop_picture_unless_used(old.as_ref().and_then(hash_of).map(<[u8]>::to_vec));
         if let Some(hash) = hash_of(&profile)
             && matches!(self.picture(hash).await, Ok(None))
         {
@@ -157,16 +194,14 @@ impl App {
         let mut profiles = self.profiles.lock().expect("profiles");
         let gone = profiles.friends.remove(person);
         profiles.told.remove(person);
-        let unused = gone.as_ref().and_then(hash_of).filter(|h| !profiles.uses(h)).map(<[u8]>::to_vec);
         drop(profiles);
-        if let Some(hash) = unused {
-            self.ground.store.later_delete(&keys::picture(&hash));
-        }
+        self.drop_picture_unless_used(gone.as_ref().and_then(hash_of).map(<[u8]>::to_vec));
         self.save_profiles();
     }
 
     pub(crate) fn tell_profile_if_due(self: &Arc<Self>, person: &str) {
-        if !self.profiles.lock().expect("profiles").due(person) {
+        let Some(own) = self.own_profile() else { return };
+        if !self.profiles.lock().expect("profiles").due(&own, person) {
             return;
         }
         let (me, person) = (self.clone(), person.to_string());
@@ -175,23 +210,22 @@ impl App {
 
     async fn tell_profile(&self, person: &str) {
         let Some(id) = PersonId::from_text(person) else { return };
+        let Some(own) = self.own_profile() else { return };
         if self.node.circle().friend(&id).is_none() {
             return;
         }
-        let (own, revision) = {
+        {
             let mut profiles = self.profiles.lock().expect("profiles");
-            if !profiles.due(person) {
+            if !profiles.due(&own, person) {
                 return;
             }
             profiles.telling.insert(person.to_string());
-            (profiles.own.clone(), profiles.revision)
-        };
-        let Some(own) = own else { return };
-        let told = self.node.send(id, &Message::Profile { name: own.name, avatar: own.avatar }).await.is_ok();
+        }
+        let told = self.node.send(id, &Message::Profile { name: own.name.clone(), avatar: own.avatar.clone() }).await.is_ok();
         let mut profiles = self.profiles.lock().expect("profiles");
         profiles.telling.remove(person);
         if told {
-            profiles.told.insert(person.to_string(), revision);
+            profiles.told.insert(person.to_string(), digest(&own));
             drop(profiles);
             self.save_profiles();
         }

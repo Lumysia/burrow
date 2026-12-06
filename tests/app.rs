@@ -199,3 +199,34 @@ async fn a_state_without_its_device_key_is_never_started() {
     assert!(refused.is_err());
     assert!(storage.get("v1/device".into()).unwrap().is_none());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_profile_set_on_one_device_shows_on_the_others() {
+    let (_, phone, mut phone_heard) = person("Phone").await;
+    let laptop_storage = Arc::new(MemoryStorage::default());
+    let (Opening::NeedsSetup(setup), _) = open(&laptop_storage, Retention::default()).await else { panic!() };
+    let (code, mut shown) = mpsc::unbounded_channel();
+    let (words, _new_words) = mpsc::unbounded_channel();
+    let joining = tokio::spawn(async move { setup.link_this_device(Arc::new(Link { code: Some(code), words })).await });
+    let link = shown.recv().await.unwrap();
+    let (words, _keeper_words) = mpsc::unbounded_channel();
+    phone.add_device(&link, "Laptop".into(), false, Arc::new(Link { code: None, words })).await.unwrap();
+    let laptop = joining.await.unwrap().unwrap();
+    introduce(&[&phone, &laptop]);
+
+    let picture = vec![3u8; 2000];
+    laptop.set_profile("Sakura".into(), NewAvatar::Picture { bytes: picture.clone() }).await.unwrap();
+    let me = phone.me().unwrap().person;
+    let profile = phone_heard
+        .until(|e| match e {
+            BurrowEvent::Profile { person, profile } if person == &me => Some(profile.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(profile.name, "Sakura");
+    let burrow::Avatar::Picture { hash } = profile.avatar else { panic!("a picture avatar") };
+    assert_eq!(phone.picture(&hash).await.unwrap(), Some(picture));
+    assert_eq!(phone.me().unwrap().profile.map(|p| p.name), Some("Sakura".into()));
+    laptop.close().await.unwrap();
+    phone.close().await.unwrap();
+}
