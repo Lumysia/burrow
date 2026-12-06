@@ -26,10 +26,12 @@ const MAX_PAGES: u32 = 4096;
 #[derive(Serialize, Deserialize)]
 enum LinkMessage {
     Token([u8; 32]),
-    Grant { list: Box<DeviceList>, finding: crate::circle::Keyed, root: Option<[u8; 32]>, pages: u32, digest: [u8; 32] },
+    Grant { list: Box<DeviceList>, finding: crate::circle::Keyed, keeper: bool, pages: u32, digest: [u8; 32] },
     Page { number: u32, page: Box<crate::circle::Page> },
     Confirmed,
     Live,
+    Keeper { list: Box<DeviceList>, root: [u8; 32] },
+    Taken,
 }
 
 fn normalize(code: &str) -> String {
@@ -133,7 +135,12 @@ pub struct Joined {
     pub list: DeviceList,
     pub history: Vec<DeviceList>,
     pub circle: Circle,
-    pub root: Option<Identity>,
+    pub keeper: bool,
+}
+
+pub struct Handover {
+    pub list: DeviceList,
+    pub identity: Identity,
 }
 
 impl Joining {
@@ -164,7 +171,7 @@ impl Joining {
 impl Meeting {
     pub async fn joined(&self, me: &DevicePublic) -> Result<Joined, Error> {
         say(&self.session, &LinkMessage::Confirmed).await?;
-        let LinkMessage::Grant { list, finding, root, pages, digest, .. } = hear(&self.session, CONFIRM_TIME).await? else {
+        let LinkMessage::Grant { list, finding, keeper, pages, digest } = hear(&self.session, CONFIRM_TIME).await? else {
             return Err(Error::Handshake("not a grant".into()));
         };
         let list = *list;
@@ -172,10 +179,6 @@ impl Meeting {
         let names = list.find(&me.endpoint).map(|e| &e.device) == Some(me);
         if Some(list.person()) != self.session.peer().person() || !names {
             return Err(Error::Handshake("a list that does not name this device".into()));
-        }
-        let root = root.map(|root| Identity::from_root(&root));
-        if root.as_ref().is_some_and(|root| root.id() != list.person()) {
-            return Err(Error::Handshake("a root of another person".into()));
         }
         if pages > MAX_PAGES {
             return Err(Error::Handshake("a snapshot too large to take".into()));
@@ -206,11 +209,35 @@ impl Meeting {
         let mut circle = Circle::joining(finding);
         circle.set_own(Some(&list));
         circle.take_snapshot(received, crate::now());
-        Ok(Joined { list, history, circle, root })
+        Ok(Joined { list, history, circle, keeper })
     }
 
     pub async fn live(&self) -> Result<(), Error> {
         say(&self.session, &LinkMessage::Live).await
+    }
+
+    pub async fn handover(&self, joined: &Joined, me: &DevicePublic) -> Result<Handover, Error> {
+        if !joined.keeper {
+            return Err(Error::Handshake("the keeper role is not moving here".into()));
+        }
+        let LinkMessage::Keeper { list, root } = hear(&self.session, ANSWER_TIME).await? else {
+            return Err(Error::Handshake("not the keeper role".into()));
+        };
+        let identity = Identity::from_root(&root);
+        let list = *list;
+        if identity.id() != joined.list.person()
+            || list.verify().is_err()
+            || !list.follows(&joined.list, crate::now())
+            || list.keeper() != Some(me.endpoint)
+        {
+            return Err(Error::Handshake("a keeper role that does not name this device".into()));
+        }
+        Ok(Handover { list, identity })
+    }
+
+    pub async fn taken(&self, node: &Arc<Node>, handover: &Handover) -> Result<(), Error> {
+        node.take_keeper(handover.list.clone()).await?;
+        say(&self.session, &LinkMessage::Taken).await
     }
 }
 
@@ -224,6 +251,7 @@ pub struct Linking {
 impl Linking {
     pub async fn confirm(&self, node: &Arc<Node>, identity: &Identity, label: String, keeper: bool) -> Result<DeviceList, Error> {
         let _slot = self.slot.lock().expect("slot").take();
+        node.keeping()?;
         if node.own_list().is_none_or(|list| list.key() != &identity.public()) {
             return Err(Error::Handshake("not this person's identity".into()));
         }
@@ -249,9 +277,9 @@ impl Linking {
         let history = chain_to(&list, node.history());
         pages.extend(crate::messages::batches(history).into_iter().map(crate::circle::Page::Lists));
         let (finding, digest) = (*circle.finding(), crate::circle::digest(&pages));
-        let root = keeper.then(|| *identity.root());
         let count = u32::try_from(pages.len()).unwrap_or(u32::MAX);
-        let mut sent = say(&self.session, &LinkMessage::Grant { list: Box::new(list.clone()), finding, root, pages: count, digest }).await;
+        let mut sent =
+            say(&self.session, &LinkMessage::Grant { list: Box::new(list.clone()), finding, keeper, pages: count, digest }).await;
         for (number, page) in (0..).zip(pages) {
             if sent.is_err() {
                 break;
@@ -259,20 +287,31 @@ impl Linking {
             sent = say(&self.session, &LinkMessage::Page { number, page: Box::new(page) }).await;
         }
         let heard = match sent {
-            Ok(()) => hear(&self.session, if keeper { HANDOVER_TIME } else { CONFIRM_TIME }).await,
+            Ok(()) => hear(&self.session, CONFIRM_TIME).await,
             Err(error) => Err(error),
         };
-        match heard {
-            Ok(LinkMessage::Live) => Ok(list),
-            _ => {
-                node.unlist(identity, &self.device).await;
-                Err(Error::Handshake(if keeper {
-                    "the new device did not say it took the keeper role; it was removed, and this device keeps the root".into()
-                } else {
-                    "the new device did not take the snapshot; it was removed from the list".into()
-                }))
-            }
+        if !matches!(heard, Ok(LinkMessage::Live)) {
+            node.unlist(identity, &self.device).await;
+            return Err(Error::Handshake("the new device did not take the snapshot; it was removed from the list".into()));
         }
+        if !keeper {
+            return Ok(list);
+        }
+        let named = list.handed_to(identity, self.device.endpoint);
+        say(&self.session, &LinkMessage::Keeper { list: Box::new(named.clone()), root: *identity.root() }).await?;
+        if !matches!(hear(&self.session, HANDOVER_TIME).await, Ok(LinkMessage::Taken)) {
+            return Err(Error::Handshake(
+                "the new device did not confirm it took the keeper role; this device stays the keeper unless the new one shows it is"
+                    .into(),
+            ));
+        }
+        if node.own_list().as_ref() != Some(&named)
+            && let Err(error) = node.set_list(named.clone()).await
+            && node.own_list().as_ref() != Some(&named)
+        {
+            return Err(error);
+        }
+        Ok(named)
     }
 }
 
@@ -304,6 +343,7 @@ impl Node {
     }
 
     pub async fn link_device(&self, target: &str) -> Result<Linking, Error> {
+        self.keeping()?;
         let slot = self.linking_slot().ok_or_else(|| Error::Handshake("another device is being linked; finish that first".into()))?;
         let (code, addr) = read_target(target);
         let to: EndpointId = match addr {

@@ -100,6 +100,14 @@ impl BurrowNode {
         self.node.confirm(&ids).await;
     }
 
+    pub fn is_keeper(&self) -> bool {
+        self.node.is_keeper()
+    }
+
+    pub fn removed(&self) -> bool {
+        self.node.removed()
+    }
+
     pub fn own_list(&self) -> Option<Arc<BurrowDeviceList>> {
         self.node.own_list().map(|list| Arc::new(BurrowDeviceList { list }))
     }

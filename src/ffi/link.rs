@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::{BurrowDevice, BurrowDeviceList, BurrowError, BurrowIdentity, BurrowNode};
-use crate::{Joining, Linking, Meeting};
+use crate::{Identity, Joining, Linking, Meeting};
 
 #[derive(uniffi::Record)]
 pub struct BurrowLinkOffer {
@@ -19,13 +19,15 @@ pub struct BurrowJoining {
 pub struct BurrowMeeting {
     meeting: Meeting,
     device: Arc<BurrowDevice>,
+    joined: std::sync::Mutex<Option<crate::Joined>>,
+    handover: std::sync::Mutex<Option<crate::Handover>>,
 }
 
 #[derive(uniffi::Record)]
 pub struct BurrowJoined {
     pub list: Arc<BurrowDeviceList>,
     pub saved: Vec<u8>,
-    pub identity: Option<Arc<BurrowIdentity>>,
+    pub keeper: bool,
 }
 
 #[derive(uniffi::Object)]
@@ -61,7 +63,12 @@ pub struct BurrowJoiningOffer {
 #[uniffi::export(async_runtime = "tokio")]
 impl BurrowJoining {
     pub async fn meet(&self) -> Result<Arc<BurrowMeeting>, BurrowError> {
-        Ok(Arc::new(BurrowMeeting { meeting: self.joining.meet().await?, device: self.device.clone() }))
+        Ok(Arc::new(BurrowMeeting {
+            meeting: self.joining.meet().await?,
+            device: self.device.clone(),
+            joined: std::sync::Mutex::new(None),
+            handover: std::sync::Mutex::new(None),
+        }))
     }
 }
 
@@ -74,15 +81,33 @@ impl BurrowMeeting {
     pub async fn joined(&self, node: Arc<BurrowNode>) -> Result<BurrowJoined, BurrowError> {
         let joined = self.meeting.joined(&self.device.device.public()).await?;
         node.node.adopt(&joined).await?;
-        Ok(BurrowJoined {
-            list: Arc::new(BurrowDeviceList { list: joined.list }),
+        let answer = BurrowJoined {
+            list: Arc::new(BurrowDeviceList { list: joined.list.clone() }),
             saved: node.node.saved().to_bytes(),
-            identity: joined.root.map(|identity| Arc::new(BurrowIdentity { identity })),
-        })
+            keeper: joined.keeper,
+        };
+        *self.joined.lock().expect("joined") = Some(joined);
+        Ok(answer)
     }
 
     pub async fn done(&self) -> Result<(), BurrowError> {
         Ok(self.meeting.live().await?)
+    }
+
+    pub async fn take_keeper(&self) -> Result<Arc<BurrowIdentity>, BurrowError> {
+        let joined = self.joined.lock().expect("joined").take();
+        let joined = joined.ok_or_else(|| crate::Error::Refused("call joined first".into()))?;
+        let handover = self.meeting.handover(&joined, &self.device.device.public()).await?;
+        let identity = Identity::from_root(handover.identity.root());
+        *self.handover.lock().expect("handover") = Some(handover);
+        Ok(Arc::new(BurrowIdentity { identity }))
+    }
+
+    pub async fn taken(&self, node: Arc<BurrowNode>) -> Result<Vec<u8>, BurrowError> {
+        let handover = self.handover.lock().expect("handover").take();
+        let handover = handover.ok_or_else(|| crate::Error::Refused("call takeKeeper first".into()))?;
+        self.meeting.taken(&node.node, &handover).await?;
+        Ok(node.node.saved().to_bytes())
     }
 }
 

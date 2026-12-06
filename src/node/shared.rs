@@ -163,6 +163,10 @@ impl Shared {
         self.circle.read().expect("circle").friend(&person).is_some_and(|friend| !named(&friend.list))
     }
 
+    pub(super) fn own_person(&self, peer: &Peer) -> bool {
+        self.local.read().expect("local").list.as_ref().is_some_and(|l| Some(l.person()) == peer.person())
+    }
+
     pub(super) fn member(&self, peer: &Peer) -> bool {
         self.own_device(peer) || peer.person().is_some_and(|p| self.circle.read().expect("circle").knows(&p, &peer.device))
     }
@@ -185,7 +189,11 @@ impl Shared {
         let serving: Vec<(Arc<Session>, Peer)> =
             self.serving.lock().expect("serving").iter().filter_map(|(s, peer)| Some((s.upgrade()?, peer.clone()))).collect();
         for (session, peer) in serving {
-            if self.dropped(&peer) || peer.purpose == Purpose::Blobs && !self.member(&peer) {
+            if self.dropped(&peer) && peer.purpose == Purpose::Friends && self.own_person(&peer) {
+                if let Some(shared) = self.node.get().and_then(std::sync::Weak::upgrade).map(|node| node.shared.clone()) {
+                    tokio::spawn(super::own::tell_removed(session, shared));
+                }
+            } else if self.dropped(&peer) || peer.purpose == Purpose::Blobs && !self.member(&peer) {
                 session.close(REVOKED, b"no longer a current device of this circle");
             }
         }

@@ -36,7 +36,7 @@ Asks for the recovery phrase on standard input and makes this folder the person'
 burrow link <folder>
 ```
 
-Makes this folder a device of a person who already exists. It prints a short code and a link; type the code or give the link to the person's keeper (`burrow device <keeper folder> link <code or link>`). Both sides then print four words; type `yes` here if they match. The keeper sends the person's friends, keys and the rest of their shared state with the device list; `link` checks it all arrived intact and saves it before it finishes. If the keeper hands over the keeper role (`--keeper` on its side), this folder gets the root and says so.
+Makes this folder a device of a person who already exists. It prints a short code and a link; type the code or give the link to the person's keeper (`burrow device <keeper folder> link <code or link>`). Both sides then print four words; type `yes` here if they match. The keeper sends the person's friends, keys and the rest of their shared state with the device list; `link` checks it all arrived intact and saves it before it finishes. If the keeper hands over the keeper role (`--keeper` on its side), this folder then saves the root, takes the list that names it as keeper, and says so; if that last step fails, this folder holds the root but is not the keeper, and the old keeper stays it.
 
 ```
 burrow run <folder> [--auto-confirm] [--storage <bytes>] [--relay <url>|none]... [--no-dht]
@@ -54,20 +54,20 @@ burrow devices <folder>
 
 `{"version":N,"devices":[{"device":"<id>","label":"...","this":true|false}]}`.
 
-The rest need the keeper (the folder with `root`):
+The rest need the keeper: the folder with `root` whose device the device list names as keeper (`status` shows `keeper` and `holds_root`).
 
 ```
 burrow device <folder> link <code or link> [--label <name>] [--keeper]
 ```
 
-Finds a device waiting in `burrow link` (one at a time) and hands it the next device list once the person has typed `yes` on the new device after comparing the four words (they are in this command's answer and on the new device's screen; running this command is the keeper's side of the confirmation). Answers `{"words":[...],"version":N,"keeper_moved":false}` once the new device has the list. With `--keeper` the root goes to the new device too; the answer comes only once the new device has saved the person's state and says it is ready, and then this folder's `root` is deleted. If the new device never says so, the command fails and this folder keeps its root.
+Finds a device waiting in `burrow link` (one at a time) and hands it the next device list once the person has typed `yes` on the new device after comparing the four words (they are in this command's answer and on the new device's screen; running this command is the keeper's side of the confirmation). Answers `{"words":[...],"version":N,"keeper_moved":false}` once the new device has saved the person's state and says it is ready; if it never says so, the command fails and the device is taken off the list again. With `--keeper` this device then signs a list naming the new device as keeper and sends it with the root; the answer comes once the new device has saved the root and taken that list, and then this folder's `root` is deleted. If the new device does not confirm, the command fails and this folder keeps its root and stays the keeper, unless the list naming the new device reaches it later; `status` tells which.
 
 ```
 burrow device <folder> remove <device>
 burrow device <folder> rename <device> <label>
 ```
 
-Signs the next list without that device, or with the new label. Removing a device gives every friend new keys at once.
+Signs the next list without that device, or with the new label; either refuses a device that is not one of the person's. The keeper cannot remove itself: hand the role to another device first (`link --keeper`). Removing a device gives every friend new keys at once. The removed device learns it the next time it meets one of its siblings; its `status` then shows `"removed":true`, and its sends fail with "this device was removed from its person's device list".
 
 ## Friends
 
@@ -163,7 +163,7 @@ burrow room <folder> leave
 burrow status <folder>
 ```
 
-While `run` runs: `{"person","device","keeper","address","friends","storage_used"}`. Otherwise it reads the folder and prints the person, devices and friends as plain text.
+While `run` runs: `{"person","device","keeper","holds_root","removed","address","friends","storage_used"}`. `keeper` is whether the device list names this device as keeper; `holds_root` whether this folder has the root (after a cut-short handover both can differ). Otherwise it reads the folder and prints the person, devices and friends as plain text.
 
 ```
 burrow push <folder> set <target>...

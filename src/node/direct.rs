@@ -21,6 +21,7 @@ impl Node {
         reply_to: Option<[u8; 16]>,
         attachments: Vec<crate::Attachment>,
     ) -> Result<[u8; 16], Error> {
+        self.usable()?;
         if text.len() > MAX_TEXT {
             return Err(Error::Stream("a message that long goes as an attachment".into()));
         }
