@@ -64,6 +64,11 @@ impl BurrowIdentity {
         Arc::new(BurrowDeviceList { list: self.identity.list(vec![entry]) })
     }
 
+    pub fn recover_to(&self, fresh: Arc<BurrowIdentity>, device: Arc<BurrowDevice>, label: String) -> Vec<u8> {
+        let entry = DeviceEntry { device: device.device.public(), label, added: crate::now() };
+        crate::recovered(&self.identity, &fresh.identity, entry).to_bytes()
+    }
+
     pub fn remove_device(&self, list: Arc<BurrowDeviceList>, endpoint: String) -> Result<Arc<BurrowDeviceList>, BurrowError> {
         let endpoint = self::endpoint(&endpoint)?;
         self.change(&list, |devices| devices.retain(|d| d.device.endpoint != endpoint))

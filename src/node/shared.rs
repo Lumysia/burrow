@@ -142,6 +142,7 @@ impl Shared {
             || self.sibling_ahead(peer)
             || peer.person().is_some_and(|person| self.circle.read().expect("circle").has_asked(&person))
             || peer.person().is_some_and(|person| self.circle.read().expect("circle").owes_farewell(&person))
+            || self.circle.read().expect("circle").recovering_key(now()).is_some()
     }
 
     pub(super) fn friendly(&self, peer: &Peer) -> bool {
@@ -242,21 +243,28 @@ impl Shared {
         let person = peer.person()?;
         let list = peer.list.clone()?;
         match wire {
-            Wire::Request { name, ticket, half } => {
+            Wire::Request { name, ticket, half, recovery } => {
                 if !self.circle.read().expect("circle").valid_ticket(&ticket, now()) {
                     return None;
                 }
-                let fresh = self.change(|circle| circle.asked_by(person, name.clone(), list, half, now()));
+                let fresh = self.change(|circle| circle.asked_by(person, name.clone(), list, half, recovery, now()));
                 fresh.then_some(Message::Request { name })
             }
-            Wire::Accept { name, finding, half } => {
+            Wire::Accept { name, finding, half, recovery } => {
                 let mine = self.change(|circle| circle.answered(&person, now()))?;
-                self.change(|circle| circle.add(name.clone(), list, mine, Some(finding), Some(half)));
+                self.change(|circle| {
+                    circle.add(name.clone(), list, mine, Some(finding), Some(half));
+                    circle.friend_recovery(&person, recovery);
+                });
                 Some(Message::Accept { name })
             }
-            Wire::Keys { finding, half } => {
+            Wire::Rejoin { .. } => None,
+            Wire::Keys { finding, half, recovery } => {
                 if self.circle.read().expect("circle").knows(&person, &peer.device) {
-                    self.change(|circle| circle.learn_keys(&person, finding, half));
+                    self.change(|circle| {
+                        circle.learn_keys(&person, finding, half);
+                        circle.friend_recovery(&person, recovery);
+                    });
                 }
                 None
             }

@@ -22,6 +22,12 @@ const HEADER: usize = 3;
 const MAX_ADDRESS: usize = PADDED - HEADER;
 const LETTER_AGE: u64 = 30 * 24 * 60 * 60;
 
+fn recovery_record(key: &[u8; 32], day: u64) -> RecordKey {
+    let mut material = key.to_vec();
+    material.extend_from_slice(&day.to_be_bytes());
+    RecordKey::derive("recovery", &material)
+}
+
 pub struct Records {
     dht: Dht,
     last: std::sync::atomic::AtomicI64,
@@ -130,6 +136,17 @@ impl Records {
             }
         }
         key.open(newest?.value())
+    }
+
+    pub async fn announce_recovery(&self, key: &[u8; 32], day: u64, to: &crate::PersonId, at: &EndpointAddr) -> Result<(), Error> {
+        let value = postcard::to_stdvec(&(FORMAT, to, at)).map_err(|_| Error::Seal)?;
+        self.publish(&recovery_record(key, day), &value).await
+    }
+
+    pub async fn find_recovery(&self, key: &[u8; 32], day: u64) -> Option<(crate::PersonId, EndpointAddr)> {
+        let value = self.read(&recovery_record(key, day)).await?;
+        let (format, to, at): (u8, crate::PersonId, EndpointAddr) = crate::strict(&value)?;
+        (format == FORMAT).then_some((to, at))
     }
 
     pub async fn publish_address(&self, finding: &[u8; 32], addr: &EndpointAddr) -> Result<(), Error> {

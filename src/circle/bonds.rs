@@ -24,11 +24,12 @@ pub(crate) struct Summary {
     mine: Keyed,
     theirs: Option<Keyed>,
     finding: Option<Keyed>,
+    recovery: Option<[u8; 32]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Page {
-    Bonds(Bonds),
+    Bonds(Box<Bonds>),
     Bonded(Vec<(Summary, DeviceList)>),
     Lists(Vec<DeviceList>),
 }
@@ -52,6 +53,8 @@ pub(crate) struct Bonds {
     removed: Vec<(PersonId, Stamp)>,
     friends: Vec<Summary>,
     asks: Vec<(PersonId, super::requests::Ask)>,
+    recovery: Option<(PersonId, [u8; 32])>,
+    announcing: Vec<super::recovery::Announce>,
 }
 
 fn summary(person: &PersonId, friend: &Friend) -> Summary {
@@ -63,6 +66,7 @@ fn summary(person: &PersonId, friend: &Friend) -> Summary {
         mine: friend.mine,
         theirs: friend.theirs,
         finding: friend.finding,
+        recovery: friend.recovery,
     }
 }
 
@@ -84,6 +88,8 @@ impl Circle {
             removed,
             friends,
             asks: Vec::new(),
+            recovery: self.offered_recovery(),
+            announcing: self.announcing.clone(),
         };
         let newest_first = self.rollovers.iter().rev().map(|p| (p.statement.clone(), p.list.clone(), p.followed.iter().copied().collect()));
         let mut parts: Vec<Bonds> = newest_first.map(|r| part(Vec::new(), vec![r], Vec::new(), Vec::new(), Vec::new())).collect();
@@ -140,6 +146,8 @@ impl Circle {
             bonds.rollovers.into_iter().map(|(statement, list, followed)| (statement, list, followed.into_iter().collect())).collect();
         changed |= self.take_rollovers(offered);
         changed |= self.merge_asks(bonds.asks, now);
+        changed |= self.take_recovery(bonds.recovery);
+        changed |= self.take_announcements(bonds.announcing, now);
         for (old, new) in bonds.moved {
             if let std::collections::btree_map::Entry::Vacant(entry) = self.moved.entry(old) {
                 entry.insert(new);
@@ -206,7 +214,7 @@ impl Circle {
     }
 
     pub(crate) fn snapshot(&self) -> Vec<Page> {
-        let mut pages: Vec<Page> = self.bonds_in_parts().into_iter().map(Page::Bonds).collect();
+        let mut pages: Vec<Page> = self.bonds_in_parts().into_iter().map(|bonds| Page::Bonds(Box::new(bonds))).collect();
         let everyone: Vec<PersonId> = self.friends.keys().copied().collect();
         pages.extend(crate::messages::batches(self.bonded(&everyone)).into_iter().map(Page::Bonded));
         pages
@@ -217,7 +225,7 @@ impl Circle {
         for page in pages {
             match page {
                 Page::Bonds(bonds) => {
-                    self.merge_bonds(bonds, now);
+                    self.merge_bonds(*bonds, now);
                 }
                 Page::Bonded(entries) => self.merge_bonded(entries, now),
                 Page::Lists(_) => {}
@@ -266,6 +274,10 @@ fn take_summary(friend: &mut Friend, summary: &Summary, own: u64) -> bool {
         changed = true;
     }
     changed |= Keyed::take(&mut friend.mine, summary.mine, own);
+    if friend.recovery.is_none() && summary.recovery.is_some() {
+        friend.recovery = summary.recovery;
+        changed = true;
+    }
     let verified = friend.list.version();
     for (known, offered) in [(&mut friend.theirs, summary.theirs), (&mut friend.finding, summary.finding)] {
         if let Some(offered) = offered

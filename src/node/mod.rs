@@ -19,11 +19,13 @@ mod friends;
 mod keeper;
 mod links;
 mod own;
+mod recovery;
 mod seed;
 mod shared;
 
 pub use blobs::Progress;
 pub use direct::MAX_TEXT;
+pub use recovery::recovered;
 
 use links::{accept, write};
 use shared::Source;
@@ -97,7 +99,7 @@ pub struct Node {
 pub(super) struct Live {
     session: std::sync::Weak<Session>,
     member: bool,
-    told: Option<(Keyed, Keyed)>,
+    told: Option<(Keyed, Keyed, Option<[u8; 32]>)>,
 }
 
 struct Shared {
@@ -119,6 +121,7 @@ struct Shared {
     serving: std::sync::Mutex<Vec<(std::sync::Weak<Session>, Peer)>>,
     own_rollovers: std::sync::Mutex<Vec<(crate::Rollover, DeviceList)>>,
     surfaced: std::sync::Mutex<std::collections::HashSet<[u8; 16]>>,
+    looked: std::sync::Mutex<HashMap<PersonId, std::time::Instant>>,
     linking_slot: Arc<tokio::sync::Semaphore>,
     invitations: std::sync::Mutex<HashMap<EndpointId, [u8; 32]>>,
     rooms: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
@@ -165,6 +168,7 @@ impl Node {
             serving: std::sync::Mutex::default(),
             own_rollovers: std::sync::Mutex::default(),
             surfaced: std::sync::Mutex::default(),
+            looked: std::sync::Mutex::default(),
             linking_slot: Arc::new(tokio::sync::Semaphore::new(1)),
             invitations: std::sync::Mutex::default(),
             rooms: std::sync::Mutex::new(None),
@@ -188,6 +192,10 @@ impl Node {
         });
         let _ = node.shared.node.set(Arc::downgrade(&node));
         tokio::spawn(upkeep(Arc::downgrade(&node)));
+        if !node.circle().announcements(now()).is_empty() {
+            let announcing = node.clone();
+            tokio::spawn(async move { announcing.announce_recoveries().await });
+        }
         Ok(node)
     }
 
@@ -296,6 +304,11 @@ impl Node {
         }
         let list = to.list_kept_by(self.id(), devices);
         self.move_to(from.roll_over(to), list.clone(), old).await?;
+        self.shared.change(|circle| {
+            circle.announce(from.recovery_key(), to.id(), now());
+            circle.hold_recovery_key(to.id(), to.recovery_key());
+        });
+        self.announce_recoveries().await;
         Ok(list)
     }
 
@@ -536,6 +549,7 @@ async fn upkeep(node: std::sync::Weak<Node>) {
         }
         node.flush_all().await;
         node.say_farewells().await;
+        node.announce_recoveries().await;
         node.prune_seeds().await;
         let outboxes = node.shared.circle.read().expect("circle").outboxes();
         if let Some(records) = &node.records {

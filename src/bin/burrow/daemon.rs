@@ -93,6 +93,9 @@ pub async fn not_running(folder: &Folder) -> Result<(), String> {
 
 pub async fn run(folder: Folder, node: Arc<Node>, running: Running) -> Result<(), String> {
     let identity = folder.identity()?;
+    if let Some(identity) = &identity {
+        node.hold_recovery_key(identity);
+    }
     let socket = folder.socket();
     not_running(&folder).await?;
     let _ = std::fs::remove_file(&socket);

@@ -28,6 +28,7 @@ let list = identity.firstList(device: device, label: "iPhone")
 | `id() -> String` | Who this person is to everyone else |
 | `friendCode() -> String` | Twelve digits for recognising someone. Not proof |
 | `firstList(device:label:) -> BurrowDeviceList` | The device list of a new person: just this device |
+| `recoverTo(fresh:device:label:) -> Data` | Recovery, on the identity made from the phrase when no device of the person is left: the saved state (start the node with it) of the fresh identity `fresh`, rolled over from this one, with a list of just this device as keeper. Show `fresh`'s phrase to write down and keep its root; friends who cannot reach the old devices find this one for 30 days and ask again, as `.request` with an empty name |
 | `removeDevice(list:endpoint:) -> BurrowDeviceList`, `renameDevice(list:endpoint:label:)` | The next list, signed. Keeper only; then `node.setList(list:)` and keep it |
 
 ### BurrowDevice
@@ -72,6 +73,8 @@ This device online. Its addresses go on the Mainline DHT sealed and under a key 
 | `remove(person:)` | Ends a friendship at once and succeeds even when they are away; they are told as soon as one of their devices is reachable (on catch-up, when they connect, and in the hourly upkeep) |
 | `send(person:message:)` | Sends a `Message` to a friend's devices. Friendship messages have their own calls |
 | `ownList() -> BurrowDeviceList?` | This device's newest list of its person, nil before it is linked |
+| `holdRecoveryKey(identity:)` | On the device that holds the root, at every start: gives the node the person's recovery key, which goes to friends with the friendship and to the person's other devices. Friends use it to find the person after a recovery or rollover |
+| `recovering() -> Bool` | Whether this device was recovered in the last 30 days and still lets former friends find it and ask again |
 | `isKeeper() -> Bool` | Whether the newest list names this device as keeper. Show device management only then, even on a device that holds the root |
 | `removed() -> Bool` | Whether the newest list leaves this device out. It learns that from a sibling; sends then throw "this device was removed from its person's device list" |
 | `setList(list:)` | The next list of this person's devices (only on the device the list names as keeper; it throws for a list without this device: hand the role over first); friends who are reachable learn it at once. Throws unless the list follows the node's newest one, so two changes made at once cannot both win: make the next list from `ownList()` again |

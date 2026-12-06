@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{DeviceList, DevicePublic, Letter, PersonId, Rollover, items::ItemQueue, records::LETTERS, seeds::Seeds, suite::CryptoError};
 
 mod bonds;
+pub(crate) mod recovery;
 mod requests;
 
 use bonds::Stamp;
@@ -54,6 +55,7 @@ pub struct Friend {
     pub(crate) finding: Option<Keyed>,
     pub(crate) mine: Keyed,
     pub(crate) theirs: Option<Keyed>,
+    pub(crate) recovery: Option<[u8; 32]>,
     outbox: Vec<Letter>,
     next_letter: u64,
     seen: BTreeMap<iroh::EndpointId, BTreeSet<u64>>,
@@ -63,6 +65,10 @@ pub struct Friend {
 }
 
 impl Friend {
+    pub fn has_recovery_key(&self) -> bool {
+        self.recovery.is_some()
+    }
+
     fn new(name: String, list: DeviceList, finding: Option<Keyed>, mine: Keyed, theirs: Option<Keyed>, stamp: Stamp) -> Self {
         Friend {
             name,
@@ -70,6 +76,7 @@ impl Friend {
             finding,
             mine,
             theirs,
+            recovery: None,
             outbox: Vec::new(),
             next_letter: 1,
             seen: BTreeMap::new(),
@@ -103,6 +110,9 @@ pub struct Circle {
     pub(crate) access: crate::access::Access,
     farewells: BTreeMap<PersonId, DeviceList>,
     asks: BTreeMap<PersonId, requests::Ask>,
+    recovery: Option<(PersonId, [u8; 32])>,
+    pub(crate) recovering: Option<recovery::Recovering>,
+    pub(crate) announcing: Vec<recovery::Announce>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,6 +165,9 @@ impl Circle {
             access: crate::access::Access::default(),
             farewells: BTreeMap::new(),
             asks: BTreeMap::new(),
+            recovery: None,
+            recovering: None,
+            announcing: Vec::new(),
         }
     }
 
@@ -548,7 +561,7 @@ impl Circle {
         if list.person() != rollover.to() || list.key() != rollover.new_key() {
             return Err(CryptoError::Signature);
         }
-        let friend = Friend { list: list.clone(), finding: None, theirs: None, ..friend.clone() };
+        let friend = Friend { list: list.clone(), finding: None, theirs: None, recovery: None, ..friend.clone() };
         self.friends.remove(&old);
         self.moved.insert(old, rollover.to());
         self.friends.insert(rollover.to(), friend);

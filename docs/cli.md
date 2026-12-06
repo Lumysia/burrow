@@ -30,7 +30,7 @@ Makes a new person with this device as its only device and prints the person id 
 burrow recover <folder> [--label <name>]
 ```
 
-Asks for the recovery phrase on standard input and makes this folder the person's keeper with a fresh device list that names only this device. Friends take that list when they next meet a device of the person.
+For when no device of the person is left: while one is, link a new device from it instead (`burrow link`, with `--keeper` on its side if the keeper is gone). Asks for the recovery phrase on standard input and needs an empty folder. It makes a fresh identity rolled over from the old one, with a list naming only this device as keeper, and prints the new recovery phrase to write down: the old phrase now speaks only for the old identity. While `run` runs, friends who cannot reach the old devices find this device for the next 30 days, follow the rollover and ask to be friends again; their requests show in `burrow requests` (with an empty name) and `accept` brings them back. On a folder whose device list names this device as keeper but whose root is missing (a handover cut short), `recover` with the person's phrase only puts the root back.
 
 ```
 burrow link <folder>

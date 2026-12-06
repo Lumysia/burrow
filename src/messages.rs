@@ -78,11 +78,12 @@ fn encoded<T: Serialize>(value: &T) -> Vec<u8> {
 pub(crate) enum Wire {
     Nothing,
     Message(Message),
-    Request { name: String, ticket: [u8; 32], half: crate::circle::Keyed },
-    Keys { finding: crate::circle::Keyed, half: crate::circle::Keyed },
+    Request { name: String, ticket: [u8; 32], half: crate::circle::Keyed, recovery: Option<[u8; 32]> },
+    Keys { finding: crate::circle::Keyed, half: crate::circle::Keyed, recovery: Option<[u8; 32]> },
+    Rejoin { half: crate::circle::Keyed, recovery: Option<[u8; 32]>, proof: [u8; 32] },
     Letters(Vec<Letter>),
     LettersRead { device: iroh::EndpointId, up_to: u64 },
-    Accept { name: String, finding: crate::circle::Keyed, half: crate::circle::Keyed },
+    Accept { name: String, finding: crate::circle::Keyed, half: crate::circle::Keyed, recovery: Option<[u8; 32]> },
     Rollover(Box<(Rollover, DeviceList)>),
     Followed(crate::PersonId),
     Item(Box<crate::Item>),
@@ -130,11 +131,12 @@ impl Wire {
             Wire::Drop(drops) => (20, encoded(drops)),
             Wire::Push(targets) => (21, encoded(targets)),
             Wire::Took(ids) => (22, encoded(ids)),
-            Wire::Request { name, ticket, half } => (1, encoded(&(name, ticket, half))),
-            Wire::Keys { finding, half } => (13, encoded(&(finding, half))),
+            Wire::Request { name, ticket, half, recovery } => (1, encoded(&(name, ticket, half, recovery))),
+            Wire::Keys { finding, half, recovery } => (13, encoded(&(finding, half, recovery))),
+            Wire::Rejoin { half, recovery, proof } => (26, encoded(&(half, recovery, proof))),
             Wire::Letters(letters) => (14, encoded(letters)),
             Wire::LettersRead { device, up_to } => (15, encoded(&(device, up_to))),
-            Wire::Accept { name, finding, half } => (2, encoded(&(name, finding, half))),
+            Wire::Accept { name, finding, half, recovery } => (2, encoded(&(name, finding, half, recovery))),
             Wire::Message(message) => return message.encode(),
             Wire::Nothing => return None,
             Wire::Lists(lists) => (11, encoded(lists)),
@@ -146,7 +148,7 @@ impl Wire {
         let version = if [15].contains(&kind) {
             2
         } else if [1, 2, 13].contains(&kind) {
-            3
+            4
         } else {
             1
         };
@@ -159,13 +161,17 @@ impl Wire {
 
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
         let Envelope { kind, version, body, .. } = crate::strict(bytes)?;
-        if version == 3 && kind == 1 {
-            let (name, ticket, half) = crate::strict(&body)?;
-            return Some(Wire::Request { name, ticket, half });
+        if version == 4 && kind == 1 {
+            let (name, ticket, half, recovery) = crate::strict(&body)?;
+            return Some(Wire::Request { name, ticket, half, recovery });
         }
-        if version == 3 && kind == 2 {
-            let (name, finding, half) = crate::strict(&body)?;
-            return Some(Wire::Accept { name, finding, half });
+        if version == 4 && kind == 2 {
+            let (name, finding, half, recovery) = crate::strict(&body)?;
+            return Some(Wire::Accept { name, finding, half, recovery });
+        }
+        if version == 1 && kind == 26 {
+            let (half, recovery, proof) = crate::strict(&body)?;
+            return Some(Wire::Rejoin { half, recovery, proof });
         }
         if version == 1 && kind == 17 {
             let (tag, item, blobs): ([u8; 32], crate::Item, Vec<crate::seeds::BlobRef>) = crate::strict(&body)?;
@@ -199,9 +205,9 @@ impl Wire {
             let (device, up_to) = crate::strict(&body)?;
             return Some(Wire::LettersRead { device, up_to });
         }
-        if version == 3 && kind == 13 {
-            let (finding, half) = crate::strict(&body)?;
-            return Some(Wire::Keys { finding, half });
+        if version == 4 && kind == 13 {
+            let (finding, half, recovery) = crate::strict(&body)?;
+            return Some(Wire::Keys { finding, half, recovery });
         }
         if version == 1 && kind == 23 {
             return Some(Wire::Bonds(Box::new(crate::strict(&body)?)));

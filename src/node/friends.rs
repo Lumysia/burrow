@@ -30,24 +30,26 @@ impl Node {
         let session = session?;
         let half = self.shared.circle.read().expect("circle").half();
         self.shared.change(|circle| circle.asking(invite.person, half, now()));
-        write(&session, &Wire::Request { name, ticket: invite.ticket, half }).await
+        let recovery = self.shared.circle.read().expect("circle").recovery_key();
+        write(&session, &Wire::Request { name, ticket: invite.ticket, half, recovery }).await
     }
 
     pub async fn accept(&self, person: PersonId, name: String) -> Result<(), Error> {
         self.usable()?;
         let answered = self.shared.change(|circle| circle.answer_ask(&person, now()));
-        let (their_name, list, theirs) = answered.ok_or_else(|| Error::Refused("no open request from them".into()))?;
+        let (their_name, list, theirs, their_recovery) = answered.ok_or_else(|| Error::Refused("no open request from them".into()))?;
         let half = self.shared.circle.read().expect("circle").half();
-        let finding = self.shared.change(|circle| {
+        let (finding, recovery) = self.shared.change(|circle| {
             circle.add(their_name, list, half, None, Some(theirs));
-            *circle.finding()
+            circle.friend_recovery(&person, their_recovery);
+            (*circle.finding(), circle.recovery_key())
         });
-        self.deliver(&person, &Wire::Accept { name, finding, half }).await
+        self.deliver(&person, &Wire::Accept { name, finding, half, recovery }).await
     }
 
     pub async fn decline(&self, person: PersonId) -> Result<(), Error> {
         let answered = self.shared.change(|circle| circle.answer_ask(&person, now()));
-        let (_, list, _) = answered.ok_or_else(|| Error::Refused("no open request from them".into()))?;
+        let (_, list, _, _) = answered.ok_or_else(|| Error::Refused("no open request from them".into()))?;
         let _ = self.deliver_to(&list, &Wire::Message(Message::Decline)).await;
         Ok(())
     }

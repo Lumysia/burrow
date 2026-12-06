@@ -5,7 +5,7 @@ const CLOSED_FOR: u64 = 30 * 24 * 60 * 60;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Pending {
-    Incoming { name: String, list: Box<DeviceList>, half: Keyed },
+    Incoming { name: String, list: Box<DeviceList>, half: Keyed, recovery: Option<[u8; 32]> },
     Outgoing { half: Keyed },
     Closed,
 }
@@ -17,7 +17,15 @@ pub(crate) struct Ask {
 }
 
 impl Circle {
-    pub(crate) fn asked_by(&mut self, person: PersonId, name: String, list: DeviceList, half: Keyed, now: u64) -> bool {
+    pub(crate) fn asked_by(
+        &mut self,
+        person: PersonId,
+        name: String,
+        list: DeviceList,
+        half: Keyed,
+        recovery: Option<[u8; 32]>,
+        now: u64,
+    ) -> bool {
         if self.friends.contains_key(&person) {
             return false;
         }
@@ -30,7 +38,7 @@ impl Circle {
             return false;
         }
         let stamp = Stamp::after(now, before);
-        self.asks.insert(person, Ask { stamp, pending: Pending::Incoming { name, list: Box::new(list), half } });
+        self.asks.insert(person, Ask { stamp, pending: Pending::Incoming { name, list: Box::new(list), half, recovery } });
         true
     }
 
@@ -50,12 +58,12 @@ impl Circle {
         Some(pending)
     }
 
-    pub(crate) fn answer_ask(&mut self, person: &PersonId, now: u64) -> Option<(String, DeviceList, Keyed)> {
+    pub(crate) fn answer_ask(&mut self, person: &PersonId, now: u64) -> Option<(String, DeviceList, Keyed, Option<[u8; 32]>)> {
         if !matches!(self.asks.get(person).map(|ask| &ask.pending), Some(Pending::Incoming { .. })) {
             return None;
         }
         match self.close_ask(person, now)? {
-            Pending::Incoming { name, list, half } => Some((name, *list, half)),
+            Pending::Incoming { name, list, half, recovery } => Some((name, *list, half, recovery)),
             _ => None,
         }
     }

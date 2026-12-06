@@ -130,7 +130,11 @@ impl Node {
         let mut reaching = tokio::task::JoinSet::new();
         for person in friends {
             let node = self.clone();
-            reaching.spawn(async move { node.reach(&person).await });
+            reaching.spawn(async move {
+                if node.reach(&person).await.is_err() {
+                    node.find_recovered(person).await;
+                }
+            });
         }
         while reaching.join_next().await.is_some() {}
         self.reach_own();
