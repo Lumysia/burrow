@@ -9,7 +9,7 @@ use futures_lite::StreamExt;
 use iroh::EndpointId;
 use n0_mainline::{Dht, MutableItem, SigningKey};
 
-use crate::{Error, Identity};
+use crate::{Device, Error};
 
 const ROOM_HOST: &[u8] = b"nx2a-online room host v1";
 /// A room record older than this is a room that closed.
@@ -101,10 +101,10 @@ impl Records {
     }
 
     /// Opens a room: its record names the host, signed by the host, so it can only name a player who opened it.
-    pub async fn open_room(&self, room: &RecordKey, host: &Identity) -> Result<(), Error> {
+    pub async fn open_room(&self, room: &RecordKey, host: &Device) -> Result<(), Error> {
         let opened = crate::mailbox::now();
-        let signature = host.secret().sign(&room_signed(room, opened, &host.id()));
-        let value = [host.id().as_bytes().as_slice(), &opened.to_be_bytes(), &signature.to_bytes()].concat();
+        let signature = host.endpoint_secret().sign(&room_signed(room, opened, &host.endpoint()));
+        let value = [host.endpoint().as_bytes().as_slice(), &opened.to_be_bytes(), &signature.to_bytes()].concat();
         self.publish(room, &value).await
     }
 

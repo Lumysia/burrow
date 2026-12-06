@@ -10,7 +10,7 @@ mod records;
 mod relay;
 pub mod suite;
 
-pub use identity::{Identity, friend_code, invite, read_invite};
+pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, PersonId, Rollover, invite, read_invite};
 pub use mailbox::{Letter, SLOTS};
 pub use messages::{Avatar, MAX_PICTURE, Message, Presence, picture_hash};
 pub use node::{Node, Relays, Settings};

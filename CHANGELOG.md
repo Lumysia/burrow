@@ -4,13 +4,18 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
-Planned for 0.2, all **Breaking**:
+Landed for 0.2:
 
-- A person has an identity key and each of their devices its own key, certified by the identity. `BurrowPlayer` becomes a person and a device.
+- **Breaking** A person and a device instead of a player. `BurrowIdentity` is the person: one 32-byte root kept on each of their devices (`root()`, `fromRoot(root:)`), written out as 24 recovery words (`recoveryPhrase()`, `fromRecoveryPhrase(phrase:)`), with an `id()` that is a hash of the identity key and a `friendCode()`. `BurrowDevice` is this device's own keys (`secret()`, `fromSecret(secret:)`, `endpoint()`), never shared. `BurrowPlayer` is gone. To migrate, a 0.1 player's secret becomes the root (`BurrowIdentity.fromRoot(root: player.secret())`) and the device gets new keys (`BurrowDevice.generate()`).
+- **Breaking** `BurrowNode.start`, `BurrowRecords.openRoom`, `post` and `collect` take a `BurrowDevice`.
+- **Breaking** Invite links name the person and one of their devices, under the app's own scheme: `identity.invite(scheme:device:)`, read back with `readInvite(link:)`. `invitePlayer` and `playerFriendCode` become `readInvite` and `personFriendCode(id:)`.
+
+Still planned for 0.2, all **Breaking**:
+
+- Device lists signed by the identity, adding a device by QR code or short code with words to compare, and new identity keys by a statement both keys sign (in the crate, not yet in the Swift API).
 - Every connection runs a post-quantum handshake (hybrid ML-KEM and X25519, hybrid ML-DSA and Ed25519 signatures) before anything else, and everything after it is encrypted with its keys. Peers that do not speak it are dropped, so 0.1 and 0.2 do not talk to each other.
 - New wire identifiers (ALPNs, record contexts) under `burrow/`, and a versioned message envelope.
 - Rooms get a plain datagram and stream API. The local virtual-LAN bridge (`address`, `engineEnv`) moves to the app that needs it.
-- Invite links take the app's own scheme instead of `nx2a-online://`.
 
 ## 0.1.1
 

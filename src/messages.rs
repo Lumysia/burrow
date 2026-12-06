@@ -5,17 +5,29 @@ pub const FRIENDS_ALPN: &[u8] = b"nx2a-online/friends/1";
 /// What friends say to each other, one message per stream.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum Message {
-    Request { name: String },
-    Accept { name: String },
+    Request {
+        name: String,
+    },
+    Accept {
+        name: String,
+    },
     Decline,
     Remove,
     Presence(Presence),
     /// How this player looks to friends: their name and avatar. Sent when they become friends and when either changes.
-    Profile { name: String, avatar: Avatar },
+    Profile {
+        name: String,
+        avatar: Avatar,
+    },
     /// Asks a friend for the picture with this hash (`picture_hash`), as their profile named it.
-    PictureAsk { hash: Vec<u8> },
+    PictureAsk {
+        hash: Vec<u8>,
+    },
     /// A picture a friend asked for. Check `picture_hash(bytes) == hash` before keeping it.
-    Picture { hash: Vec<u8>, bytes: Vec<u8> },
+    Picture {
+        hash: Vec<u8>,
+        bytes: Vec<u8>,
+    },
 }
 
 /// A player's avatar: one of the app's drawn animals, by name, or a picture of their own, by its hash (`picture_hash`).

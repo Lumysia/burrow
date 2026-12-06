@@ -1,45 +1,19 @@
-use burrow::{Avatar, Identity, MAX_PICTURE, Message, Node, Presence, Relays, Settings, friend_code, picture_hash, read_invite};
+use burrow::{Avatar, Device, MAX_PICTURE, Message, Node, Presence, Relays, Settings, picture_hash};
 
 fn local() -> Settings {
     Settings { relays: Relays::None, dht: false }
 }
 
 #[test]
-fn an_identity_survives_its_bytes() {
-    let player = Identity::generate();
-    let again = Identity::from_bytes(&player.to_bytes());
-    assert_eq!(again.id(), player.id());
-    assert_eq!(again.friend_code(), player.friend_code());
-}
-
-#[test]
-fn a_friend_code_is_twelve_digits_in_three_groups() {
-    let code = Identity::generate().friend_code();
-    let groups: Vec<_> = code.split('-').collect();
-    assert_eq!(groups.len(), 3, "{code}");
-    assert!(groups.iter().all(|g| g.len() == 4 && g.bytes().all(|b| b.is_ascii_digit())), "{code}");
-}
-
-#[test]
-fn an_invite_gives_back_the_key() {
-    let player = Identity::generate();
-    assert_eq!(read_invite(&player.invite()), Some(player.id()));
-    assert_eq!(read_invite(&format!("  {}\n", player.invite())), Some(player.id()));
-    assert_eq!(read_invite("nx2a-online://friend/not-a-key"), None);
-    assert_eq!(read_invite(&player.id().to_z32()), None);
-    assert_eq!(friend_code(&player.id()), player.friend_code());
-}
-
-#[test]
 fn a_relay_must_be_an_address() {
     let settings = Settings { relays: Relays::Own(vec!["not a url".into()]), dht: false };
-    let started = tokio::runtime::Runtime::new().unwrap().block_on(Node::start(&Identity::generate(), &settings));
+    let started = tokio::runtime::Runtime::new().unwrap().block_on(Node::start(&Device::generate(), &settings));
     assert!(matches!(started, Err(burrow::Error::Relay(url)) if url == "not a url"));
 }
 
 #[tokio::test]
 async fn friends_send_each_other_messages() {
-    let (sakura_id, haru_id) = (Identity::generate(), Identity::generate());
+    let (sakura_id, haru_id) = (Device::generate(), Device::generate());
     let sakura = Node::start(&sakura_id, &local()).await.unwrap();
     let haru = Node::start(&haru_id, &local()).await.unwrap();
 
@@ -65,7 +39,7 @@ async fn friends_send_each_other_messages() {
 
 #[tokio::test]
 async fn a_friend_asks_for_a_picture_and_gets_it() {
-    let (sakura_id, haru_id) = (Identity::generate(), Identity::generate());
+    let (sakura_id, haru_id) = (Device::generate(), Device::generate());
     let sakura = Node::start(&sakura_id, &local()).await.unwrap();
     let haru = Node::start(&haru_id, &local()).await.unwrap();
     let picture: Vec<u8> = (0..MAX_PICTURE).map(|i| (i % 251) as u8).collect();

@@ -8,7 +8,7 @@ use iroh_mainline_address_lookup::DhtAddressLookup;
 use tokio::sync::{Mutex, mpsc};
 
 use crate::{
-    Error, Identity,
+    Device, Error,
     messages::{FRIENDS_ALPN, MAX_MESSAGE, Message},
 };
 
@@ -49,9 +49,9 @@ type Rooms = Arc<std::sync::Mutex<Option<mpsc::Sender<Connection>>>>;
 pub const ROOM_ALPN: &[u8] = b"nx2a-online/room/1";
 
 impl Node {
-    pub async fn start(identity: &Identity, settings: &Settings) -> Result<Arc<Self>, Error> {
+    pub async fn start(device: &Device, settings: &Settings) -> Result<Arc<Self>, Error> {
         let mut builder = Endpoint::builder(presets::Minimal)
-            .secret_key(identity.secret().clone())
+            .secret_key(device.endpoint_secret().clone())
             .alpns(vec![FRIENDS_ALPN.to_vec(), ROOM_ALPN.to_vec()])
             .relay_mode(relay_mode(&settings.relays)?);
         if settings.dht {
