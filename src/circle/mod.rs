@@ -5,11 +5,13 @@ use serde::{Deserialize, Serialize};
 use crate::{DeviceList, DevicePublic, Letter, PersonId, Rollover, items::ItemQueue, records::LETTERS, seeds::Seeds, suite::CryptoError};
 
 mod bonds;
+mod profile;
 pub(crate) mod recovery;
 mod requests;
 
 use bonds::Stamp;
 pub(crate) use bonds::{Bonds, Page, Summary, digest};
+pub use profile::OwnProfile;
 
 const SEEN: usize = 64;
 const AWAY: u64 = 7 * 24 * 60 * 60;
@@ -115,6 +117,7 @@ pub struct Circle {
     recovery: Option<(PersonId, crate::RecoveryKey)>,
     pub(crate) recovering: Option<recovery::Recovering>,
     pub(crate) announcing: Vec<recovery::Announce>,
+    profile: Option<OwnProfile>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,6 +173,7 @@ impl Circle {
             recovery: None,
             recovering: None,
             announcing: Vec::new(),
+            profile: None,
         }
     }
 

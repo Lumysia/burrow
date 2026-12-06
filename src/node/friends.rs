@@ -48,6 +48,18 @@ impl Node {
         self.deliver(&person, &Wire::Accept { name, finding, half, recovery }).await
     }
 
+    pub fn set_own_profile(&self, name: String, avatar: crate::Avatar, picture: Option<crate::Attachment>) -> Result<(), Error> {
+        if self.shared.change(|circle| circle.set_profile(name, avatar, picture, now())) {
+            Ok(())
+        } else {
+            Err(Error::Refused("a profile name is at most 256 bytes, and a picture avatar comes with its picture".into()))
+        }
+    }
+
+    pub fn own_profile(&self) -> Option<crate::OwnProfile> {
+        self.shared.circle.read().expect("circle").own_profile().cloned()
+    }
+
     pub async fn decline(&self, person: PersonId) -> Result<(), Error> {
         let answered = self.shared.change(|circle| circle.answer_ask(&person, now()));
         let (_, list, _, _) = answered.ok_or_else(|| Error::Refused("no open request from them".into()))?;

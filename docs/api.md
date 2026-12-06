@@ -31,7 +31,7 @@ Calls that need a person exist only on `Burrow`, so nothing can be sent before s
 | --- | --- |
 | `.message(person:entry:)` | A direct message or letter was stored in the inbox (also one this person sent from another device, `entry.mine`) |
 | `.request(person:name:)`, `.accepted`, `.declined`, `.removed`, `.moved(from:to:)` | Friendship changes; open requests are also in `requests()` |
-| `.profile(person:profile:)` | A friend's name or avatar changed, or their picture arrived (`picture(hash:)`) |
+| `.profile(person:profile:)` | A friend's name or avatar changed, or their picture arrived (`picture(hash:)`); with this person's own id, the profile was set on another of their devices |
 | `.presence(person:device:presence:)` | A friend's device is online, offline or playing |
 | `.devices`, `.thisDeviceRemoved` | This person's device list changed; this device was taken off it |
 | `.room(event:)`, `.roomOpenedAgain` | Room membership; a room this device hosted was opened again after a restart (`room()`) |
@@ -54,7 +54,7 @@ Calls that need a person exist only on `Burrow`, so nothing can be sent before s
 | `conversations() -> [Conversation]` | One per friend, newest first: `person`, `count`, `unread`, `last` |
 | `messages(person:before:limit:) -> [InboxEntry]` | Newest first; pass the last `seq` as `before` for the next page |
 | `markRead(person:upTo:)`, `forgetConversation(person:)` | Everything up to that `seq` is read; drop a conversation and the attachments only it named |
-| `setProfile(name:avatar:) -> Profile` | `NewAvatar.animal(name:)` or `.picture(bytes:)` (at most `maxPicture()` bytes). Friends get it now and whenever they are next reached; pictures are asked for and answered inside |
+| `setProfile(name:avatar:) -> Profile` | `NewAvatar.animal(name:)` or `.picture(bytes:)` (at most `maxPicture()` bytes). The person's other devices take it over, picture included, and friends get it now and whenever they are next reached; pictures are asked for and answered inside |
 | `picture(hash:) -> Data?` | A picture a profile names, once it arrived |
 | `devices() -> [DeviceInfo]` | `device`, `label`, `added`, `this`, `keeper` |
 | `addDevice(code:label:asKeeper:ui:)`, `removeDevice(device:)`, `renameDevice(device:label:)` | Keeper only |

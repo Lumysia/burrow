@@ -55,6 +55,7 @@ pub(crate) struct Bonds {
     asks: Vec<(PersonId, super::requests::Ask)>,
     recovery: Option<(PersonId, crate::RecoveryKey)>,
     announcing: Vec<super::recovery::Announce>,
+    profile: Option<super::OwnProfile>,
 }
 
 fn summary(person: &PersonId, friend: &Friend) -> Summary {
@@ -90,6 +91,7 @@ impl Circle {
             asks: Vec::new(),
             recovery: self.offered_recovery(),
             announcing: self.announcing.clone(),
+            profile: self.profile.clone(),
         };
         let newest_first = self.rollovers.iter().rev().map(|p| (p.statement.clone(), p.list.clone(), p.followed.iter().copied().collect()));
         let mut parts: Vec<Bonds> = newest_first.map(|r| part(Vec::new(), vec![r], Vec::new(), Vec::new(), Vec::new())).collect();
@@ -148,6 +150,7 @@ impl Circle {
         changed |= self.merge_asks(bonds.asks, now);
         changed |= self.take_recovery(bonds.recovery);
         changed |= self.take_announcements(bonds.announcing, now);
+        changed |= self.take_profile(bonds.profile, now);
         for (old, new) in bonds.moved {
             if let std::collections::btree_map::Entry::Vacant(entry) = self.moved.entry(old) {
                 entry.insert(new);
