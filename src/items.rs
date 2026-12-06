@@ -181,7 +181,8 @@ pub(crate) enum Taken {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ItemQueue {
-    waiting: std::collections::BTreeMap<EndpointId, Vec<(u64, Item)>>,
+    items: std::collections::BTreeMap<[u8; 16], Item>,
+    waiting: std::collections::BTreeMap<EndpointId, Vec<(u64, [u8; 16])>>,
     received: std::collections::BTreeMap<[u8; 16], Received>,
     receipts: std::collections::BTreeMap<EndpointId, std::collections::BTreeSet<[u8; 16]>>,
     #[serde(skip)]
@@ -192,26 +193,36 @@ impl ItemQueue {
     pub(crate) fn put(&mut self, endpoint: EndpointId, item: Item, now: u64) {
         let queue = self.waiting.entry(endpoint).or_default();
         queue.retain(|(until, _)| *until > now);
-        if queue.iter().any(|(_, queued)| queued.id == item.id) {
-            return;
+        if !queue.iter().any(|(_, queued)| *queued == item.id) {
+            if queue.len() >= QUEUE_PER_DEVICE {
+                queue.remove(0);
+            }
+            queue.push((now.saturating_add(QUEUE_LIFE), item.id));
+            self.items.entry(item.id).or_insert(item);
         }
-        if queue.len() >= QUEUE_PER_DEVICE {
-            queue.remove(0);
-        }
-        queue.push((now.saturating_add(QUEUE_LIFE), item));
+        self.prune();
+    }
+
+    fn prune(&mut self) {
+        let held: std::collections::BTreeSet<[u8; 16]> = self.waiting.values().flatten().map(|(_, id)| *id).collect();
+        self.items.retain(|id, _| held.contains(id));
+    }
+
+    fn queued(&self, endpoint: &EndpointId, now: u64) -> impl Iterator<Item = &[u8; 16]> {
+        self.waiting.get(endpoint).into_iter().flatten().filter(move |(until, _)| *until > now).map(|(_, id)| id)
     }
 
     pub(crate) fn waiting_for(&self, endpoint: &EndpointId, now: u64) -> Vec<Item> {
-        self.waiting.get(endpoint).into_iter().flatten().filter(|(until, _)| *until > now).map(|(_, item)| item.clone()).collect()
+        self.queued(endpoint, now).filter_map(|id| self.items.get(id).cloned()).collect()
     }
 
     pub(crate) fn unreached_for(&self, endpoint: &EndpointId, now: u64) -> Vec<Item> {
-        let waiting = self.waiting.get(endpoint).into_iter().flatten().filter(|(until, _)| *until > now);
-        waiting.filter(|(_, item)| !self.reached.contains(&(*endpoint, item.id))).map(|(_, item)| item.clone()).collect()
+        let unreached = self.queued(endpoint, now).filter(|id| !self.reached.contains(&(*endpoint, **id)));
+        unreached.filter_map(|id| self.items.get(id).cloned()).collect()
     }
 
     pub(crate) fn holds(&self, endpoint: &EndpointId, id: &[u8; 16]) -> bool {
-        self.waiting.get(endpoint).is_some_and(|queue| queue.iter().any(|(_, item)| &item.id == id))
+        self.waiting.get(endpoint).is_some_and(|queue| queue.iter().any(|(_, queued)| queued == id))
     }
 
     pub(crate) fn reached(&mut self, endpoint: EndpointId, id: [u8; 16]) {
@@ -223,7 +234,7 @@ impl ItemQueue {
     }
 
     pub(crate) fn anywhere(&self, id: &[u8; 16]) -> bool {
-        self.waiting.values().any(|queue| queue.iter().any(|(_, item)| &item.id == id))
+        self.waiting.values().any(|queue| queue.iter().any(|(_, queued)| queued == id))
     }
 
     pub(crate) fn endpoints(&self) -> Vec<EndpointId> {
@@ -233,10 +244,13 @@ impl ItemQueue {
     pub(crate) fn delivered(&mut self, endpoint: &EndpointId, id: &[u8; 16]) {
         self.reached.remove(&(*endpoint, *id));
         if let Some(queue) = self.waiting.get_mut(endpoint) {
-            queue.retain(|(_, item)| &item.id != id);
+            queue.retain(|(_, queued)| queued != id);
             if queue.is_empty() {
                 self.waiting.remove(endpoint);
             }
+        }
+        if !self.anywhere(id) {
+            self.items.remove(id);
         }
     }
 
@@ -245,6 +259,7 @@ impl ItemQueue {
             self.waiting.remove(endpoint);
             self.receipts.remove(endpoint);
         }
+        self.prune();
     }
 
     #[cfg(test)]
@@ -374,6 +389,29 @@ mod tests {
         assert_eq!(item.open(&phone, known).unwrap().id, item.id, "the sender's own devices read it too");
         assert_eq!(item.open(&stranger, known), Err(CryptoError::Open));
         assert_eq!(item.open(&tablet, |_, _| Some(stranger.public())), Err(CryptoError::Signature), "a forged sender fails");
+    }
+
+    #[test]
+    fn an_item_for_many_devices_is_kept_once_until_the_last_one_takes_it() {
+        let (sakura, phone) = person();
+        let devices: Vec<Device> = (0..5).map(|_| Device::generate()).collect();
+        let publics: Vec<DevicePublic> = devices.iter().map(Device::public).collect();
+        let draft = Draft { from: sakura.id(), to: sakura.id(), sent: 7, kind: 1, content: b"hello" };
+        let item = Item::seal(&phone, draft, &publics).unwrap();
+        let size = postcard::to_stdvec(&item).unwrap().len();
+        let (mut queue, now) = (ItemQueue::default(), crate::now());
+        for device in &devices {
+            queue.put(device.endpoint(), item.clone(), now);
+        }
+        let kept = postcard::to_stdvec(&queue).unwrap().len();
+        assert!(kept < size + 512, "one copy for five devices: {kept} bytes for a {size}-byte item");
+        assert_eq!(queue.waiting_for(&devices[4].endpoint(), now), vec![item.clone()]);
+        for device in &devices[..4] {
+            queue.delivered(&device.endpoint(), &item.id);
+        }
+        assert_eq!(queue.waiting_for(&devices[4].endpoint(), now), vec![item.clone()], "still held for the last device");
+        queue.delivered(&devices[4].endpoint(), &item.id);
+        assert!(queue.items.is_empty() && !queue.anywhere(&item.id), "gone once every device took it");
     }
 
     #[test]
