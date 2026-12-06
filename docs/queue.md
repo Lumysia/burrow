@@ -16,6 +16,9 @@ Known gaps and rare issues, in no particular order.
 - Groups: an entry signed by a device the group does not know yet waits among at most 4,096 pending entries until the `Devices` change that names it arrives; junk from a member's device fills that space.
 - Groups: the DHT path for group address records is not covered by a test (the tests run with the DHT off).
 - Moments: the device that posted a friends moment passes reactions on; when that device is gone, reactions reach only the author's devices.
+- Groups: a member that opened a removed person's concurrent post before the removal reached it keeps showing it; members that got the removal first never do (no retraction event yet).
+- Groups: a `Moved` that starts at an identity the seat never held waits among the pending entries and stalls its writer's later operations; only that writer's own feed suffers.
+- Groups: a recovered person comes back into a group only through a friend in it; with none, an admin adds them again.
 - Groups: a device away for more than 30 days cannot read what was written more than 30 days before it came back (secrets and data entries are dropped after 30 days).
 - Recovery: a direct message sent to a friend's old identity before the sender followed their recovery stays sealed to the old devices and is never delivered; it should be sealed again for the new devices when the sender follows the rollover.
 - Linking: a keeper handover whose new device stops after the list names it keeper leaves that device in the list; the old keeper keeps the root and says so, and the device has to be removed by hand.

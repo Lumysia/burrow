@@ -32,7 +32,7 @@ A device's KEM and signing keys serve both Burrow's own protocols and its groups
 
 ## Members: people and devices
 
-The auth graph has people as members: a person id is the author of an operation, and roles say what they may do. The key agreement has devices as members, because each device holds its own keys. A group's devices are the devices on the current lists of its people.
+The auth graph has seats as members: a seat is named by the person id it was added under, holds that person's current device list, and is the author of their entries; roles say what a seat may do. The key agreement has devices as members, because each device holds its own keys. A group's devices are the devices on the lists its seats hold. Apps see people, not seats: a member is shown as the person whose list the seat holds.
 
 | Role | Reads | Posts | Adds people | Removes people, changes roles |
 | --- | --- | --- | --- | --- |
@@ -41,14 +41,25 @@ The auth graph has people as members: a person id is the author of an operation,
 | Inviter | yes | yes | as Readers or Members | |
 | Admin | yes | yes | with any role | yes |
 
-Anyone may leave. People in a group need not be friends: an add carries the added person's signed device list and a prekey bundle for each of their devices, so every member can check the newcomer and open a channel to each device. When a person's device list changes, the device that signed the new list tells each of their groups (`Devices`): new devices are welcomed, removed ones are cut off by a new group secret.
+Anyone may leave. People in a group need not be friends: an add carries the added person's signed device list and a prekey bundle for each of their devices, so every member can check the newcomer and open a channel to each device. When a person's device list changes, their keeper device tells each of their groups (`Devices`): new devices are welcomed, removed ones are cut off by a new group secret. A device that learns of a group from its own or a friend's device but lacks its first entry asks that device for everything (an empty `Have`), so a device linked after a group exists joins it the next time it meets one of the group's devices.
 
+### Rollovers and recovery
+
+A rollover gives a person a new identity, and a recovery from the phrase is a rollover too, so a seat follows them with `Moved { seat, chain, person }`: the rollover statements and lists from the seat's holder to the new identity (at most four links, each signed by both the old and the new root), and the new person with prekey bundles. Any member's device may write it, since the chain is the authority: the person's own devices after a rollover, or a friend's device that followed their rollover or recovery (a recovered device holds no group, so a friend in the group brings it back). It welcomes the new devices, rotates the group secret away from devices left behind, and keeps the seat's role. From then on the seat takes only lists of the new person: someone who kept the old root can no longer sign a list or a `Devices` for it, and their devices are cut off.
+
+Two rollovers from the same root (an owner and a thief racing) would otherwise leave members disagreeing on who holds the seat, depending on which they saw first. So each seat keeps the path of identities it held, and a `Moved` whose chain starts on that path is taken only if it agrees with it: one that only repeats the path changes nothing, one that extends it moves the seat, and one that branches off empties the seat (its devices are cut off) everywhere, whatever the order. An admin then adds the right person again. A `Moved` whose chain starts at an identity the seat never held waits, as another device's `Moved` may still be on its way. Without a friend in the group who sees the recovery, a recovered person has to be added again.
 ## Entries
 
 Everything a device writes into a group is an entry, signed by that device under `"group entry"` and checked against the author's device list as the group knows it. Each device keeps two numbered feeds per group:
 
 - **Operations** (create, add, remove, role, devices, prekey, rotate), numbered 1, 2, 3 and kept for the life of the group. Each names the auth operations it builds on (`deps`: the heads of the auth graph when it was written). A device applies a device's operations in order, and only once everything they name is applied.
-- **Data** (messages, the group's name, posts, comments, likes), numbered separately and kept 30 days. Each names the last operation its device had written (`after`) and the auth heads, and is encrypted under a group secret it names. A member reads it once it holds that secret and its author was allowed to post at the heads it names.
+- **Data** (messages, the group's name, posts, comments, likes), numbered separately and kept 30 days. Each names the last operation its device had written (`after`) and the auth heads, and is encrypted under a group secret it names. A member reads it once it holds that secret and its author was allowed to post at the heads it names, and not past a cut (below).
+
+Entries dated more than a day ahead of a device's clock wait, unstored, until that time comes, so no one can pin the group's name or keep an entry from expiring by dating it far ahead.
+
+### Cuts
+
+Strong remove settles concurrent membership changes, but a data entry names its own heads, so a removed person could keep writing data that claims heads from before the removal, under secrets that are still kept. So a `Remove`, and a `Role` that takes away posting, carries a cut: for each of the seat's devices, the highest data number the writer held. Every member refuses that seat's data above the cut unless the entry's history (its heads and its device's last operation) includes the cut's operation, that is, unless its author had seen the removal and was let back in since. All members decide the same way, and what is lost is what the removed person wrote concurrently that the remover had not yet seen.
 
 Devices compare what they hold with `Have` (per device: the highest operation number held without gaps, and for data the highest number with the gaps below it) and send each other what is missing. Any member's device can pass on any entry, since entries are signed by their authors, so the device that links two others need not be online.
 
@@ -124,3 +135,4 @@ Moments are kept 30 days. Their attachments are fetched from the author's device
 - A secret's recipients are what its writer claims; a member who lies about them only hurts their own group's healing.
 - A device away for more than 30 days misses what was written while it was away beyond that window.
 - The device that posted a friends moment passes reactions on; if that device is gone, reactions reach only the author.
+- A member that opened a removed person's concurrent post before the removal reached it keeps showing it, while members that got the removal first never show it.

@@ -7,10 +7,12 @@ use super::events::{BurrowEvent, entry};
 use super::inbox::{InboxEntry, InboxEntryKind, Incoming};
 use super::storage::{StorageKind, Store, keys};
 use super::{App, circle::person};
-use crate::groups::{Bundle, DataId, Door, Entry, Event, Group, GroupError, GroupId, GroupKeys, GroupWire, Have, Payload, Person, Role};
+use crate::groups::{
+    Bundle, Change, DataId, Door, Entry, Event, Group, GroupError, GroupId, GroupKeys, GroupWire, Have, MAX_CHAIN, Payload, Person, Role,
+};
 use crate::node::GroupIn;
 use crate::session::Peer;
-use crate::{Attachment, Device, Error, Node, PersonId};
+use crate::{Attachment, Device, DeviceList, Error, Node, PersonId, Rollover};
 
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct GroupInfo {
@@ -364,6 +366,7 @@ impl App {
     }
 
     pub(crate) async fn sync_groups(&self) {
+        self.group_quiet.lock().expect("quiet").clear();
         let groups = self.groups.lock().await;
         let outgoing: Vec<Outgoing> = groups
             .groups
@@ -389,16 +392,29 @@ impl App {
         let mut changed = Vec::new();
         let own = self.node.person().and_then(|me| self.person_with_keys(&groups, me).ok());
         let keeper = self.node.own_list().and_then(|list| list.keeper()) == Some(self.node.id());
+        let moves = self.moves(&groups);
         let Groups { keys, groups: all, .. } = &mut *groups;
         for (id, group) in all.iter_mut().filter(|(_, group)| group.is_member()) {
+            let before: BTreeSet<EndpointId> = group.devices().into_iter().collect();
             let mut entries = group.refresh_prekey(&self.ground.device, keys, now).unwrap_or_default();
             if keeper && let Some(own) = &own {
                 entries.extend(group.update_devices(&self.ground.device, keys, own.clone(), now).unwrap_or_default());
             }
-            if !entries.is_empty() {
-                outgoing.push(Outgoing { to: group.devices(), wires: GroupWire::batches(entries), dial: true });
-                changed.push(*id);
+            for member in group.members() {
+                if let Some((chain, person)) = moves.get(&member.person) {
+                    entries.extend(group.move_seat(&self.ground.device, keys, chain.clone(), person.clone(), now).unwrap_or_default());
+                }
             }
+            if entries.is_empty() {
+                continue;
+            }
+            let after: BTreeSet<EndpointId> = group.devices().into_iter().collect();
+            outgoing.push(Outgoing { to: before.union(&after).copied().collect(), wires: GroupWire::batches(entries), dial: true });
+            let welcomed: Vec<EndpointId> = after.difference(&before).copied().collect();
+            if !welcomed.is_empty() {
+                outgoing.push(Outgoing { to: welcomed, wires: GroupWire::batches(group.wanted(&Have::new(*id))), dial: true });
+            }
+            changed.push(*id);
         }
         for id in changed {
             if let Err(error) = self.save_group(&groups, id, true).await {
@@ -412,6 +428,27 @@ impl App {
         }
     }
 
+    fn moves(&self, groups: &Groups) -> BTreeMap<PersonId, (Vec<(Rollover, DeviceList)>, Person)> {
+        let circle = self.node.circle();
+        let mut moves = BTreeMap::new();
+        for member in groups.groups.values().filter(|group| group.is_member()).flat_map(Group::members) {
+            let mut chain: Vec<(Rollover, DeviceList)> = Vec::new();
+            let mut at = member.person;
+            while chain.len() < MAX_CHAIN
+                && let Some(link) = circle.rollover_from(&at)
+            {
+                at = link.0.to();
+                chain.push(link);
+            }
+            if !chain.is_empty()
+                && let Ok(person) = self.person_with_keys(groups, at)
+            {
+                moves.insert(member.person, (chain, person));
+            }
+        }
+        moves
+    }
+
     pub(crate) async fn handle_group(self: &Arc<Self>, peer: Peer, heard: GroupIn) {
         let device = peer.device.endpoint;
         let own = peer.person().is_some() && peer.person() == self.node.person();
@@ -419,6 +456,7 @@ impl App {
         let mut groups = self.groups.lock().await;
         match heard {
             GroupIn::Met => {
+                self.group_quiet.lock().expect("quiet").remove(&device);
                 let wires: Vec<GroupWire> = groups
                     .groups
                     .values()
@@ -434,13 +472,20 @@ impl App {
                     if fresh {
                         self.save_bundles(&groups);
                     }
-                    if fresh && own {
+                    if fresh {
                         drop(groups);
                         self.keep_groups().await;
                     }
                 }
             }
             GroupIn::Wire(GroupWire::Have(have)) => {
+                if !groups.groups.contains_key(&have.group) {
+                    drop(groups);
+                    if own || friend {
+                        self.send_out(Outgoing { to: vec![device], wires: vec![GroupWire::Have(Have::new(have.group))], dial: false });
+                    }
+                    return;
+                }
                 let Some(group) = groups.groups.get(&have.group).filter(|g| g.is_member() && g.devices().contains(&device)) else {
                     return;
                 };
@@ -455,7 +500,12 @@ impl App {
                     if !(own || friend) {
                         return;
                     }
-                    let Some(first) = entries.iter().find(|entry| entry.op().is_some_and(|op| op.seq == 1)) else { return };
+                    let Some(first) = entries.iter().find(|entry| entry.op().is_some_and(|op| matches!(op.change, Change::Create { .. })))
+                    else {
+                        drop(groups);
+                        self.send_out(Outgoing { to: vec![device], wires: vec![GroupWire::Have(Have::new(id))], dial: false });
+                        return;
+                    };
                     let Some(me) = self.node.person() else { return };
                     let Some(group) = Group::join(first, me, self.node.id(), &groups.keys) else { return };
                     groups.groups.insert(id, group);

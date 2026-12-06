@@ -142,6 +142,7 @@ async fn members_who_are_not_friends_talk_while_the_one_who_links_them_is_away()
 
     let (Opening::Ready(bo), mut bo_heard) = open(&bo_storage).await else { panic!("a set-up storage is ready") };
     introduce(&[&ada, &bo, &cy]);
+    bo.catch_up().await;
     let mut caught_up = Vec::new();
     while caught_up.len() < 3 {
         caught_up.push(bo_heard.group_line(&group).await.1);
@@ -217,6 +218,48 @@ async fn moments_reach_their_audience_and_comments_show_between_mutual_friends()
     dee_heard.until(|e| matches!(e, BurrowEvent::MomentDeleted { moment } if moment == &posted.moment).then_some(())).await;
     assert!(dee.moments(None, 10).await.iter().all(|m| m.moment != posted.moment));
     for app in [ada, bo, cy, dee] {
+        app.close().await.unwrap();
+    }
+}
+
+struct Link {
+    code: Option<mpsc::UnboundedSender<String>>,
+}
+
+#[async_trait::async_trait]
+impl app::BurrowLinkUi for Link {
+    fn show_code(&self, _code: String, link: String) {
+        let _ = self.code.as_ref().expect("only the new device shows a code").send(link);
+    }
+
+    async fn confirm_words(&self, _words: Vec<String>) -> bool {
+        true
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_linked_after_the_group_exists_joins_it() {
+    let (_, ada, mut ada_heard) = person("Phone").await;
+    let (_, bo, mut bo_heard) = person("Phone").await;
+    introduce(&[&ada, &bo]);
+    befriend(&ada, &bo, &mut ada_heard, &mut bo_heard).await;
+    let group = create(&bo, "Book club", vec![ada.me().unwrap().person]).await;
+    assert_eq!(joined(&mut ada_heard).await, group);
+
+    let laptop_storage = Arc::new(MemoryStorage::default());
+    let (Opening::NeedsSetup(setup), mut laptop_heard) = open(&laptop_storage).await else { panic!("a fresh storage needs setup") };
+    let (code, mut shown) = mpsc::unbounded_channel();
+    let joining = tokio::spawn(async move { setup.link_this_device(Arc::new(Link { code: Some(code) })).await });
+    let link = shown.recv().await.unwrap();
+    ada.add_device(&link, "Laptop".into(), false, Arc::new(Link { code: None })).await.unwrap();
+    let laptop = joining.await.unwrap().unwrap();
+    introduce(&[&ada, &bo, &laptop]);
+    assert_eq!(joined(&mut laptop_heard).await, group);
+    bo.send_to_group(&group, "chapter two tonight".into(), None, Vec::new()).await.unwrap();
+    assert_eq!(laptop_heard.group_line(&group).await.1, "chapter two tonight");
+    laptop.send_to_group(&group, "from the laptop".into(), None, Vec::new()).await.unwrap();
+    assert_eq!(bo_heard.group_line(&group).await.1, "from the laptop");
+    for app in [ada, bo, laptop] {
         app.close().await.unwrap();
     }
 }

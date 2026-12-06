@@ -30,6 +30,10 @@ impl DataFeed {
         self.gaps.remove(&number)
     }
 
+    pub fn high(&self) -> u64 {
+        self.high
+    }
+
     pub fn lose(&mut self, number: u64) {
         if number > self.floor && number <= self.high {
             self.gaps.insert(number);

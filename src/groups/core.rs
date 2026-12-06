@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::entry::{Change, Direct, Entry, Person};
 use super::keys::{Dcgka, DcgkaState, GroupKeys, Members, identity_key, rng};
+use super::seats::Cut;
 use super::{Actor, DeviceId, GroupId, MAX_PEOPLE, MayAdd, OpId, Role, suite};
 use crate::identity::{DeviceList, PersonId};
 use crate::suite::{VerifyingKey, derive};
@@ -73,8 +74,8 @@ pub(crate) enum Outcome {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Changed {
-    Role { person: PersonId, role: Option<Role> },
-    Devices { person: PersonId },
+    Role { seat: PersonId, role: Option<Role> },
+    Devices { seat: PersonId },
     Welcomed,
 }
 
@@ -84,6 +85,8 @@ pub(crate) struct Core {
     pub me: DeviceId,
     auth: AuthState,
     pub people: BTreeMap<PersonId, DeviceList>,
+    pub moves: BTreeMap<PersonId, Vec<PersonId>>,
+    pub cuts: BTreeMap<OpId, Cut>,
     pub gone: BTreeSet<DeviceId>,
     #[serde(with = "super::keys::without_keys")]
     dcgka: DcgkaState,
@@ -105,6 +108,8 @@ impl Core {
             me,
             auth: Auth::init(),
             people: BTreeMap::new(),
+            moves: BTreeMap::new(),
+            cuts: BTreeMap::new(),
             gone: BTreeSet::new(),
             dcgka: Dcgka::init(me, keys.manager(), KeyRegistry::init(), Members::default()),
             secrets: SecretBundle::init(),
@@ -127,6 +132,10 @@ impl Core {
 
     pub fn has(&self, op: &OpId) -> bool {
         self.clocks.contains_key(op)
+    }
+
+    pub fn clock(&self, op: &OpId) -> Option<u64> {
+        self.clocks.get(op).copied()
     }
 
     pub fn roles(&self) -> BTreeMap<PersonId, Role> {
@@ -162,7 +171,11 @@ impl Core {
             Some(Change::Create { members, .. }) => {
                 members.iter().find(|(person, _)| person.list.person() == author).and_then(|(person, _)| listed(&person.list))
             }
-            Some(Change::Devices { person }) if person.list.person() == author => {
+            Some(Change::Devices { person }) => {
+                let known = self.people.get(&author).filter(|known| known.person() == person.list.person())?;
+                listed(known).or_else(|| listed(&person.list))
+            }
+            Some(Change::Moved { seat, person, .. }) if *seat == author => {
                 self.people.get(&author).and_then(listed).or_else(|| listed(&person.list))
             }
             _ => self.people.get(&author).and_then(listed),
@@ -186,6 +199,10 @@ impl Core {
         self.feeds.get(&device).copied().unwrap_or(0) + 1 == op.seq
             && entry.body.deps.iter().all(|dep| self.has(dep))
             && (self.signer(entry).is_some() || self.gone.contains(&device))
+            && match &op.change {
+                Change::Moved { seat, chain, .. } => self.may_follow(seat, chain),
+                _ => true,
+            }
     }
 
     pub fn apply(&mut self, entry: &Entry, source: Source) -> Outcome {
@@ -253,13 +270,13 @@ impl Core {
         let after = next.roles();
         for person in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
             if before.get(person) != after.get(person) {
-                changed.push(Changed::Role { person: *person, role: after.get(person).copied() });
+                changed.push(Changed::Role { seat: *person, role: after.get(person).copied() });
             }
         }
-        if let Change::Devices { person } = &op.change
-            && next.devices() != devices_before
-        {
-            changed.push(Changed::Devices { person: person.list.person() });
+        match &op.change {
+            Change::Devices { .. } if next.devices() != devices_before => changed.push(Changed::Devices { seat: entry.author() }),
+            Change::Moved { seat, .. } if next.devices() != devices_before => changed.push(Changed::Devices { seat: *seat }),
+            _ => {}
         }
         *self = next;
         Outcome::Accepted(changed)
@@ -276,6 +293,7 @@ impl Core {
         let op = entry.op()?;
         let author = entry.author();
         let mut next = self.clone();
+        let mut cut = None;
         let action = match &op.change {
             Change::Create { nonce, members } => {
                 if !self.clocks.is_empty()
@@ -306,9 +324,15 @@ impl Core {
                 next.take_person(person)?;
                 GroupAction::Add { member: GroupMember::Individual(Actor::person(person.list.person())), access: role.access() }
             }
-            Change::Remove { person } => GroupAction::Remove { member: GroupMember::Individual(Actor::person(*person)) },
-            Change::Role { person, role } => {
+            Change::Remove { person, seen } => {
+                cut = Some(Cut::new(*person, seen)?);
+                GroupAction::Remove { member: GroupMember::Individual(Actor::person(*person)) }
+            }
+            Change::Role { person, role, seen } => {
                 let current = self.role_at(&entry.body.deps, person)?;
+                if !role.may_post() {
+                    cut = Some(Cut::new(*person, seen)?);
+                }
                 let member = GroupMember::Individual(Actor::person(*person));
                 if role.access().level >= current.access().level {
                     GroupAction::Promote { member, access: role.access() }
@@ -318,7 +342,7 @@ impl Core {
             }
             Change::Devices { person } => {
                 let known = self.people.get(&author)?;
-                if person.list.person() != author || person.list.version() <= known.version() {
+                if person.list.person() != known.person() || person.list.version() <= known.version() {
                     return None;
                 }
                 self.role_at(&entry.body.deps, &author)?;
@@ -328,7 +352,7 @@ impl Core {
                     .filter(|old| person.list.find(&old.device.endpoint).is_none())
                     .map(|old| DeviceId::from(old.device.endpoint))
                     .collect();
-                next.take_person(person)?;
+                next.take_list(author, person)?;
                 next.gone.extend(dropped);
                 return Some(next);
             }
@@ -345,17 +369,34 @@ impl Core {
                 self.role_at(&entry.body.deps, &author)?;
                 return Some(next);
             }
+            Change::Moved { seat, chain, person } => {
+                self.role_at(&entry.body.deps, &author)?;
+                self.role_at(&entry.body.deps, seat)?;
+                next.follow(*seat, chain, person)?;
+                return Some(next);
+            }
         };
         let auth = AuthOp { id: entry.op_id()?, author: Actor::person(author), deps: entry.body.deps.clone(), group: self.actor(), action };
         next.auth = Auth::process(next.auth, &auth).ok()?;
+        if let Some(cut) = cut {
+            next.cuts.insert(auth.id, cut);
+        }
         Some(next)
     }
 
     pub fn take_person(&mut self, person: &Person) -> Option<()> {
+        self.take_list(person.list.person(), person)
+    }
+
+    pub fn take_list(&mut self, seat: PersonId, person: &Person) -> Option<()> {
         self.take_bundles(person)?;
         let list = &person.list;
-        if self.people.get(&list.person()).is_none_or(|known| known.version() < list.version()) {
-            self.people.insert(list.person(), list.clone());
+        match self.people.get(&seat) {
+            Some(known) if known.person() != list.person() => return None,
+            Some(known) if known.version() >= list.version() => {}
+            _ => {
+                self.people.insert(seat, list.clone());
+            }
         }
         Some(())
     }
