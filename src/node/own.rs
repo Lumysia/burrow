@@ -56,3 +56,38 @@ impl Node {
         }
     }
 }
+
+impl Shared {
+    pub(super) fn share_bonds(&self) {
+        let revision = self.circle.read().expect("circle").revision();
+        if self.shared_revision.swap(revision, std::sync::atomic::Ordering::Relaxed) == revision {
+            return;
+        }
+        let (Some(node), Ok(runtime)) = (self.node.get().and_then(std::sync::Weak::upgrade), tokio::runtime::Handle::try_current()) else {
+            return;
+        };
+        runtime.spawn(async move {
+            for session in node.live_own() {
+                send_bonds(&session, &node.shared).await;
+            }
+        });
+    }
+}
+
+pub(super) async fn send_bonds(session: &Session, shared: &Shared) {
+    let parts = shared.circle.read().expect("circle").bonds_in_parts();
+    for part in parts {
+        if write(session, &Wire::Bonds(Box::new(part))).await.is_err() {
+            return;
+        }
+    }
+}
+
+pub(super) async fn answer_bonds(session: &Session, shared: &Shared, wanted: &[PersonId]) {
+    let entries = shared.circle.read().expect("circle").bonded(wanted);
+    for batch in crate::messages::batches(entries) {
+        if write(session, &Wire::Bonded(batch)).await.is_err() {
+            return;
+        }
+    }
+}

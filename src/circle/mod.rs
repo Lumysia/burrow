@@ -4,6 +4,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{DeviceList, DevicePublic, Letter, PersonId, Rollover, items::ItemQueue, records::LETTERS, seeds::Seeds, suite::CryptoError};
 
+mod bonds;
+
+use bonds::Stamp;
+pub(crate) use bonds::{Bonds, Summary};
+
 const SEEN: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -34,6 +39,25 @@ pub struct Friend {
     seen: BTreeSet<u64>,
     ack_due: Option<u64>,
     pub push: BTreeMap<iroh::EndpointId, Vec<crate::PushTarget>>,
+    stamp: Stamp,
+}
+
+impl Friend {
+    fn new(name: String, list: DeviceList, finding: Option<Keyed>, pair: Keyed, stamp: Stamp) -> Self {
+        Friend {
+            name,
+            list,
+            finding,
+            pair,
+            told: None,
+            outbox: Vec::new(),
+            next_letter: 1,
+            seen: BTreeSet::new(),
+            ack_due: None,
+            push: BTreeMap::new(),
+            stamp,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +66,9 @@ pub struct Circle {
     tickets: Vec<Ticket>,
     friends: BTreeMap<PersonId, Friend>,
     moved: BTreeMap<PersonId, PersonId>,
+    removed: BTreeMap<PersonId, Stamp>,
+    #[serde(skip)]
+    revision: u64,
     rollovers: Vec<PendingRollover>,
     pub(crate) items: ItemQueue,
     pub(crate) seeds: Seeds,
@@ -90,6 +117,8 @@ impl Circle {
             tickets: Vec::new(),
             friends: BTreeMap::new(),
             moved: BTreeMap::new(),
+            removed: BTreeMap::new(),
+            revision: 0,
             rollovers: Vec::new(),
             items: ItemQueue::default(),
             seeds: Seeds::default(),
@@ -134,21 +163,9 @@ impl Circle {
     }
 
     pub(crate) fn add(&mut self, name: String, list: DeviceList, finding: Option<Keyed>, pair: [u8; 32]) {
-        self.friends.insert(
-            list.person(),
-            Friend {
-                name,
-                list,
-                finding,
-                pair: Keyed::first(pair),
-                told: None,
-                outbox: Vec::new(),
-                next_letter: 1,
-                seen: BTreeSet::new(),
-                ack_due: None,
-                push: BTreeMap::new(),
-            },
-        );
+        let stamp = Stamp::after(crate::now(), self.removed.get(&list.person()).copied());
+        self.friends.insert(list.person(), Friend::new(name, list, finding, Keyed::first(pair), stamp));
+        self.revision += 1;
     }
 
     pub(crate) fn queue_letter(&mut self, person: &PersonId, body: Vec<u8>, now: u64) -> Option<Vec<Letter>> {
@@ -209,6 +226,7 @@ impl Circle {
             None => {
                 let secret = crate::suite::random();
                 self.tickets.push(Ticket { secret, expires: now.saturating_add(TICKET_LIFE) });
+                self.revision += 1;
                 secret
             }
         }
@@ -224,6 +242,7 @@ impl Circle {
 
     pub(crate) fn rotate_finding(&mut self) {
         self.finding = self.finding.next();
+        self.revision += 1;
     }
 
     pub(crate) fn rekey(&mut self) {
@@ -256,20 +275,29 @@ impl Circle {
         if pair < friend.pair {
             friend.told = None;
         }
+        self.revision += 1;
     }
 
-    pub(crate) fn remove(&mut self, person: &PersonId) -> bool {
+    fn forget(&mut self, person: &PersonId) -> Option<Friend> {
         for pending in &mut self.rollovers {
             pending.waiting.remove(person);
         }
         self.rollovers.retain(|p| !p.waiting.is_empty());
-        let Some(friend) = self.friends.remove(person) else {
-            return false;
-        };
+        let friend = self.friends.remove(person)?;
+        self.revision += 1;
         let endpoints: Vec<_> = friend.list.devices().iter().map(|e| e.device.endpoint).collect();
         self.items.forget(&endpoints);
         self.seeds.forget_friend(person);
         self.access.forget_person(person);
+        Some(friend)
+    }
+
+    pub(crate) fn remove(&mut self, person: &PersonId) -> bool {
+        let Some(friend) = self.forget(person) else {
+            return false;
+        };
+        let stamp = Stamp::after(crate::now(), Some(friend.stamp.max(self.removed.get(person).copied().unwrap_or(friend.stamp))));
+        self.removed.insert(*person, stamp);
         true
     }
 
@@ -286,6 +314,7 @@ impl Circle {
         }
         if list.follows(&friend.list, now) {
             replace_list(friend, list.clone());
+            self.revision += 1;
             return Seen::Updated;
         }
         if list.version() > friend.list.version() && list.issued() <= now.saturating_add(crate::identity::SKEW) {
@@ -305,6 +334,7 @@ impl Circle {
             return false;
         }
         replace_list(friend, presented.clone());
+        self.revision += 1;
         true
     }
 
@@ -363,6 +393,7 @@ impl Circle {
         self.friends.remove(&old);
         self.moved.insert(old, rollover.to());
         self.friends.insert(rollover.to(), friend);
+        self.revision += 1;
         Ok(rollover.to())
     }
 }

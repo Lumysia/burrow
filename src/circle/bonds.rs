@@ -1,0 +1,202 @@
+use super::*;
+
+const TOMBSTONE_LIFE: u64 = 90 * 24 * 60 * 60;
+const MAX_TICKETS: usize = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct Stamp {
+    at: u64,
+    nonce: u64,
+}
+
+impl Stamp {
+    pub(crate) fn after(now: u64, before: Option<Stamp>) -> Self {
+        let at = before.map_or(now, |b| now.max(b.at.saturating_add(1)));
+        Self { at, nonce: u64::from_le_bytes(crate::suite::random()) }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Summary {
+    person: PersonId,
+    stamp: Stamp,
+    name: String,
+    list: u64,
+    pair: Keyed,
+    finding: Option<Keyed>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Bonds {
+    finding: Keyed,
+    tickets: Vec<Ticket>,
+    moved: Vec<(PersonId, PersonId)>,
+    removed: Vec<(PersonId, Stamp)>,
+    friends: Vec<Summary>,
+}
+
+fn summary(person: &PersonId, friend: &Friend) -> Summary {
+    Summary {
+        person: *person,
+        stamp: friend.stamp,
+        name: friend.name.clone(),
+        list: friend.list.version(),
+        pair: friend.pair,
+        finding: friend.finding,
+    }
+}
+
+impl Circle {
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn bonds(&self) -> Bonds {
+        Bonds {
+            finding: self.finding,
+            tickets: self.tickets.clone(),
+            moved: self.moved.iter().map(|(old, new)| (*old, *new)).collect(),
+            removed: self.removed.iter().map(|(person, stamp)| (*person, *stamp)).collect(),
+            friends: self.friends.iter().map(|(person, friend)| summary(person, friend)).collect(),
+        }
+    }
+
+    pub(crate) fn bonds_in_parts(&self) -> Vec<Bonds> {
+        let Bonds { finding, tickets, moved, removed, friends } = self.bonds();
+        let mut parts: Vec<Bonds> = crate::messages::batches(friends)
+            .into_iter()
+            .map(|friends| Bonds { finding, tickets: Vec::new(), moved: Vec::new(), removed: Vec::new(), friends })
+            .collect();
+        if parts.is_empty() {
+            parts.push(Bonds { finding, tickets: Vec::new(), moved: Vec::new(), removed: Vec::new(), friends: Vec::new() });
+        }
+        (parts[0].tickets, parts[0].moved, parts[0].removed) = (tickets, moved, removed);
+        parts
+    }
+
+    pub(crate) fn bonded(&self, wanted: &[PersonId]) -> Vec<(Summary, DeviceList)> {
+        wanted.iter().filter_map(|person| self.friends.get(person).map(|f| (summary(person, f), f.list.clone()))).collect()
+    }
+
+    pub(crate) fn merge_bonds(&mut self, bonds: Bonds, now: u64) -> Vec<PersonId> {
+        let mut changed = false;
+        if bonds.finding > self.finding {
+            self.finding = bonds.finding;
+            changed = true;
+        }
+        for ticket in bonds.tickets {
+            if ticket.expires > now && !self.tickets.iter().any(|t| t.secret == ticket.secret) {
+                self.tickets.push(ticket);
+                changed = true;
+            }
+        }
+        self.tickets.retain(|t| t.expires > now);
+        self.tickets.sort_by_key(|t| std::cmp::Reverse(t.expires));
+        self.tickets.truncate(MAX_TICKETS);
+        for (person, stamp) in bonds.removed {
+            changed |= self.take_tombstone(person, stamp);
+        }
+        for (old, new) in bonds.moved {
+            if let std::collections::btree_map::Entry::Vacant(entry) = self.moved.entry(old) {
+                entry.insert(new);
+                changed = true;
+            }
+        }
+        let mut wanted = Vec::new();
+        for summary in bonds.friends {
+            if self.buried(&summary) {
+                continue;
+            }
+            match self.friends.get_mut(&summary.person) {
+                Some(friend) => {
+                    if summary.list > friend.list.version() {
+                        wanted.push(summary.person);
+                    }
+                    changed |= take_summary(friend, &summary);
+                }
+                None => wanted.push(summary.person),
+            }
+        }
+        changed |= self.settle_moves();
+        let horizon = now.saturating_sub(TOMBSTONE_LIFE);
+        self.removed.retain(|_, stamp| stamp.at >= horizon);
+        if changed {
+            self.revision += 1;
+        }
+        wanted
+    }
+
+    pub(crate) fn merge_bonded(&mut self, entries: Vec<(Summary, DeviceList)>) {
+        let mut changed = false;
+        for (summary, list) in entries {
+            if list.person() != summary.person || list.verify().is_err() || self.buried(&summary) {
+                continue;
+            }
+            match self.friends.get_mut(&summary.person) {
+                Some(friend) => {
+                    if list.version() > friend.list.version() {
+                        friend.list = list;
+                        changed = true;
+                    }
+                    changed |= take_summary(friend, &summary);
+                }
+                None => {
+                    let mut friend = Friend::new(summary.name.clone(), list, summary.finding, summary.pair, summary.stamp);
+                    take_summary(&mut friend, &summary);
+                    self.friends.insert(summary.person, friend);
+                    changed = true;
+                }
+            }
+        }
+        changed |= self.settle_moves();
+        if changed {
+            self.revision += 1;
+        }
+    }
+
+    fn buried(&self, summary: &Summary) -> bool {
+        self.moved.contains_key(&summary.person) || self.removed.get(&summary.person).is_some_and(|stamp| *stamp >= summary.stamp)
+    }
+
+    fn take_tombstone(&mut self, person: PersonId, stamp: Stamp) -> bool {
+        if self.removed.get(&person).is_some_and(|known| *known >= stamp) {
+            return false;
+        }
+        self.removed.insert(person, stamp);
+        if self.friends.get(&person).is_some_and(|f| f.stamp < stamp) {
+            self.forget(&person);
+        }
+        true
+    }
+
+    fn settle_moves(&mut self) -> bool {
+        let settled: Vec<PersonId> = self
+            .moved
+            .iter()
+            .filter(|(old, new)| self.friends.contains_key(old) && self.friends.contains_key(new))
+            .map(|(old, _)| *old)
+            .collect();
+        for old in &settled {
+            self.friends.remove(old);
+        }
+        !settled.is_empty()
+    }
+}
+
+fn take_summary(friend: &mut Friend, summary: &Summary) -> bool {
+    let mut changed = false;
+    if summary.stamp > friend.stamp {
+        friend.stamp = summary.stamp;
+        friend.name = summary.name.clone();
+        changed = true;
+    }
+    if summary.pair > friend.pair {
+        friend.pair = summary.pair;
+        changed = true;
+    }
+    if summary.finding > friend.finding {
+        friend.finding = summary.finding;
+        changed = true;
+    }
+    changed
+}

@@ -94,6 +94,24 @@ pub(crate) enum Wire {
     Took(Vec<[u8; 16]>),
     Lists(Vec<DeviceList>),
     ListsWanted { after: u64 },
+    Bonds(Box<crate::circle::Bonds>),
+    BondsWanted(Vec<crate::PersonId>),
+    Bonded(Vec<(crate::circle::Summary, DeviceList)>),
+}
+
+pub(crate) fn batches<T: Serialize>(items: Vec<T>) -> Vec<Vec<T>> {
+    let mut batches: Vec<Vec<T>> = Vec::new();
+    let mut size = 0;
+    for item in items {
+        let len = postcard::to_stdvec(&item).map_or(MAX_MESSAGE, |bytes| bytes.len());
+        if batches.is_empty() || size + len > MAX_MESSAGE / 2 {
+            batches.push(Vec::new());
+            size = 0;
+        }
+        size += len;
+        batches.last_mut().expect("a batch").push(item);
+    }
+    batches
 }
 
 impl Wire {
@@ -117,6 +135,9 @@ impl Wire {
             Wire::Nothing => return None,
             Wire::Lists(lists) => (11, encoded(lists)),
             Wire::ListsWanted { after } => (12, encoded(after)),
+            Wire::Bonds(bonds) => (23, encoded(bonds.as_ref())),
+            Wire::BondsWanted(persons) => (24, encoded(persons)),
+            Wire::Bonded(entries) => (25, encoded(entries)),
         };
         let version = if [2, 13].contains(&kind) { 2 } else { 1 };
         Some(encoded(&Envelope { id: u64::from_le_bytes(crate::suite::random()), kind, version, body }))
@@ -170,6 +191,15 @@ impl Wire {
         if version == 2 && kind == 13 {
             let (finding, pair) = crate::strict(&body)?;
             return Some(Wire::Keys { finding, pair });
+        }
+        if version == 1 && kind == 23 {
+            return Some(Wire::Bonds(Box::new(crate::strict(&body)?)));
+        }
+        if version == 1 && kind == 24 {
+            return Some(Wire::BondsWanted(crate::strict(&body)?));
+        }
+        if version == 1 && kind == 25 {
+            return Some(Wire::Bonded(crate::strict(&body)?));
         }
         if version == 1 && kind == 11 {
             return Some(Wire::Lists(crate::strict(&body)?));
