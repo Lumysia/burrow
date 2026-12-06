@@ -53,7 +53,7 @@ async fn removing_a_device_gives_every_friend_new_keys() {
     })
     .await;
     let now = keys(&on_phone, &haru.id()).unwrap().0;
-    assert!(now > pair && now.secret != pair.secret);
+    assert_ne!(now, pair);
     assert!(*on_phone.circle().finding() > finding && on_phone.circle().finding().secret != finding.secret);
 }
 
@@ -147,4 +147,37 @@ async fn a_hold_does_not_let_its_sender_fetch_what_the_holder_got_elsewhere() {
     write(&session, &Wire::Hold { tag: [1; 32], item: Box::new(item), blobs: vec![blob] }).await.unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(on_laptop.fetch_attachment(haru.id(), &note).await.is_err(), "naming a hash in a Hold grants nothing");
+}
+
+#[tokio::test]
+async fn a_removed_device_cannot_read_letters_left_under_the_pair_that_followed() {
+    let testnet = n0_mainline::Testnet::new(5).await.unwrap();
+    let dht = Settings { relays: Relays::None, dht: true, bootstrap: testnet.bootstrap.clone(), data: None, storage: None };
+    let (sakura, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let both = sakura.list(vec![entry(&phone, "Phone"), entry(&laptop, "Laptop")]);
+    let on_phone = Node::start(&phone, Saved::new(Some(both.clone()), Circle::default()), &dht).await.unwrap();
+    let on_tablet =
+        Node::start(&tablet, Saved::new(Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default()), &dht).await.unwrap();
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+    let stolen = on_phone.circle().friend(&haru.id()).unwrap().pair;
+
+    on_phone.set_list(both.changed(&sakura, |d| d.truncate(1))).await.unwrap();
+    let agreed = || on_phone.circle().friend(&haru.id()).map(|f| f.pair) == on_tablet.circle().friend(&sakura.id()).map(|f| f.pair);
+    until("haru took the new half", || agreed() && on_tablet.circle().friend(&sakura.id()).unwrap().pair != stolen).await;
+    on_phone.close().await;
+    on_tablet.post(sakura.id(), b"only for the phone").await.unwrap();
+
+    let records = crate::Records::with_bootstrap(&testnet.bootstrap).unwrap();
+    let new_pair = on_tablet.circle().friend(&sakura.id()).unwrap().pair;
+    let mut letters = Vec::new();
+    for _ in 0..40 {
+        letters = records.letters(&new_pair, &tablet.endpoint()).await;
+        if !letters.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    assert!(!letters.is_empty(), "the letter is there for whoever holds the new pair");
+    assert!(records.letters(&stolen, &tablet.endpoint()).await.is_empty(), "and nothing is under the pair the laptop knew");
 }

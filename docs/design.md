@@ -75,6 +75,7 @@ The pattern is a standard one (a signed-KEM handshake in the shape of Noise KK w
 - **Recovery**: the recovery phrase is strongly recommended at setup (one screen, skippable with a clear warning), entered under "I already have one". No reliance on iCloud Keychain sync.
 - **Devices list**: rename and remove on the keeper (or with the phrase), and "Forget this player". Lists form a chain: each has a version one above the list it replaces and names that list's hash, and carries the time it was issued. Friends keep the newest list of each person with the friend, so a removed device stays refused after a restart, and they refuse a list dated more than a day ahead.
 - **New keys**: a rollover statement signed by the old and the new identity key, sent to friends with the new list. The first valid rollover a friend sees for an old key wins; after it, lists signed by the old key are refused.
+- **Shared secrets have owners**: a friendship's pair secret is derived from two halves, one per person, and each half, like a person's finding secret, is changed only by that person's devices and stamped with their signed list version. Two people's lists change independently, so a single shared counter cannot order rotations from both sides; with owners, nothing is merged across people, a receiver can bound every secret by a list it verified, and a removed device's keys always lose to the ones made under the list that removed it.
 - **Migration from 0.1**: today's key becomes the identity, and the device gets a new device key.
 
 ## Under a censoring network

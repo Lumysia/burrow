@@ -121,11 +121,13 @@ impl Room {
         let (sender, mut guests) = mpsc::channel::<Session>(16);
         node.take_rooms(Some(sender));
         let shared = room.shared.clone();
+        let node_for_guests = node.clone();
         let mut tasks = room.tasks.lock().expect("tasks");
         tasks.spawn(async move {
             let mut links = JoinSet::new();
             while let Some(session) = guests.recv().await {
                 let session = Arc::new(session);
+                node_for_guests.guard(&session);
                 let shared = shared.clone();
                 links.spawn(async move { shared.guest_link(session).await });
             }
