@@ -57,8 +57,7 @@ async fn a_new_device_joins_its_person_from_a_qr_code() {
     assert!(joined.root.is_none(), "the root stays on the keeper");
     assert!(joined.circle.friend(&haru.id()).is_some(), "the friends come along");
 
-    fresh.set_list(joined.list.clone()).await;
-    fresh.set_circle(joined.circle);
+    fresh.adopt(&joined).await;
     fresh.learn(haru_node.addr());
     fresh.send(haru.id(), &Message::Presence(Presence::Online)).await.unwrap();
     let (peer, message) = timeout(Duration::from_secs(10), haru_node.next_message()).await.unwrap().unwrap();
@@ -86,5 +85,9 @@ async fn a_short_code_finds_the_new_device_and_the_keeper_role_can_move() {
     let laptop = Device::generate();
     let fresh = Node::start(&laptop, None, Circle::new(), &settings(Some(&testnet.bootstrap))).await.unwrap();
     let joined = link(&keeper, &sakura, &laptop, &fresh, |offer| offer.display_code().to_lowercase(), true).await;
-    assert_eq!(joined.root.map(|r| r.id()), Some(sakura.id()), "the new keeper holds the root");
+    let root = joined.root.expect("the new keeper holds a root");
+    assert_eq!(root.id(), joined.list.person(), "a fresh identity");
+    assert_ne!(root.id(), sakura.id(), "the old root no longer counts");
+    assert_ne!(root.recovery_phrase(), sakura.recovery_phrase());
+    assert_eq!(keeper.own_list().map(|l| l.person()), Some(root.id()), "the old keeper is a plain device of the new identity");
 }

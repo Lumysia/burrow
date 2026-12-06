@@ -23,10 +23,10 @@ Everything decoded from the network is decoded strictly: trailing bytes make it 
 
 ## People and devices
 
-- A person's identity key is made from a 32-byte root that each of their devices holds. The recovery phrase is the root as 24 BIP 39 English words.
+- A person's identity key is made from a 32-byte root held only by the keeper device and in the recovery phrase, the root as 24 BIP 39 English words. Other devices hold their own keys and the signed device list. Moving the keeper role is a rollover to a fresh root that only the new keeper gets.
 - A person's id is `derive(suite, "person", [identity key])` with its suite, written as lower-case base32 of `suite (u16, big-endian) ‖ hash`.
 - A device has its own signing key, KEM key and iroh key. The iroh key is its address on the network and nothing more.
-- A device list names a person's devices (signing key, KEM key, endpoint id, label, when added), carries a version (1 for the first, one more each change), the hash of the list it replaces (`derive(suite, "device list", [list])`), the time it was issued, and is signed by the identity key under the context `"device list"`. A list replaces a known one when its version is higher, it was issued no more than a day ahead of the reader's clock and not more than a day before the known one, and, when its version is exactly one higher, it names the known list's hash. Readers keep the newest list per person and refuse devices left out of it.
+- A device list names a person's devices (signing key, KEM key, endpoint id, label, when added), carries a version (1 for the first, one more each change), the hash of the list it replaces (`derive(suite, "device list", [list])`), the time it was issued, and is signed by the identity key under the context `"device list"`. A list follows a known one when its version is exactly one higher, it names the known list's hash, and it was issued no more than a day ahead of the reader's clock and not more than a day before the known one. A list further ahead is taken only with every list between, each following the one before: the reader asks the device that showed it (`ListsWanted`) and checks the chain from what it knows. Devices keep the last 64 lists of their person. Readers keep the newest list per person and refuse devices left out of it.
 - A rollover moves a person to new identity keys: old key, new key and the time, signed by both under `"rollover"`. A friend follows it when the old key is the one on the list it keeps, the keys differ, and the time is within a day of now and not more than a day before that list. The first one followed wins; the old person's lists are refused after it.
 - Invite links: `<scheme>://friend/<person id>/<endpoint id in z-base-32>/<finding secret, lower-case base32>`. The finding secret is the person's, shared by all their devices and given to friends; it is what lets someone find their devices' addresses.
 
@@ -57,7 +57,7 @@ Over that session, each message on its own unidirectional stream, postcard-encod
 1. Keeper: `Token(derive(suite, "link keeper", [code secret, binding]))`, where the code secret is `derive_key("burrow link code", code)` and `binding` is the session's.
 2. New device: checks it, answers `Token(derive(suite, "link device", ...))`. A wrong token ends the session on either side.
 3. Both show four BIP 39 words from `derive(suite, "link words", [binding])`, 11 bits each. The person compares them.
-4. Keeper, once confirmed: `Grant { list, circle, root }`: the next device list with the new device in it, the circle, and the identity's root only when the keeper role moves to the new device. The new device checks the list names it with its own keys and is signed by the person it is talking to.
+4. Keeper, once confirmed: `Grant { lists, circle, root }`: the device lists ending with the next one, which has the new device in it, and the circle. When the keeper role moves, the keeper rolls the person over to a fresh identity, the list is that identity's first, and `root` is the fresh root, which only the new keeper ever holds. The new device checks the lists form a chain and that the last names it with its own keys, signed by the person it is talking to or by the root it was given.
 
 ## Messages between friends
 
@@ -73,9 +73,11 @@ One message per unidirectional stream, as one frame: `Envelope { kind: u16, vers
 | 6 | Profile | name, avatar (`Animal { name }` or `Picture { hash }`) |
 | 7 | PictureAsk | BLAKE3 hash |
 | 8 | Picture | hash, bytes (at most 64 KiB) |
-| 9 | Rollover | the rollover statement and the new device list |
+| 9 | Rollover | the rollover statement and the new device list. Sent to every friend, and again whenever a friend who has not had it is met, until each has |
+| 11 | Lists | device lists of the sender's person, oldest first |
+| 12 | ListsWanted | the version the asker knows; the answer is `Lists` with every later list |
 
-Request, Accept and Decline come from anyone; Accept and Decline count only after a request this side sent, and Request from someone whose device list checks out. Everything else is read only from friends.
+Request, Accept and Decline come from anyone; Accept and Decline count only after a request this side sent, and Request from someone whose device list checks out. Everything else is read only from friends, and only from devices on their list.
 
 ## Rooms
 

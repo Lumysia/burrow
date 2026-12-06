@@ -139,7 +139,8 @@ async fn friends_follow_a_rollover() {
     let (sakura, haru) = (person().await, person().await);
     befriend(&sakura, &haru).await;
     let next_identity = Identity::generate();
-    let list = sakura.node.roll_over(&sakura.identity, &next_identity).await.unwrap();
+    let devices = sakura.node.own_list().unwrap().devices().to_vec();
+    let list = sakura.node.roll_over(&sakura.identity, &next_identity, devices).await.unwrap();
     assert_eq!(list.person(), next_identity.id());
     assert_eq!(next(&haru.node).await.1, Message::Moved { person: next_identity.id().to_text() });
     let circle = haru.node.circle();
@@ -147,4 +148,63 @@ async fn friends_follow_a_rollover() {
     assert_eq!(circle.friend(&next_identity.id()).map(|f| f.name.clone()), Some("Sakura".into()));
     haru.node.send(next_identity.id(), &Message::Presence(Presence::Online)).await.unwrap();
     assert_eq!(next(&sakura.node).await, (Some(haru.identity.id()), Message::Presence(Presence::Online)));
+}
+
+async fn restart(who: &Person, circle: Circle) -> Arc<Node> {
+    let list = who.node.own_list();
+    who.node.close().await;
+    Node::start(&who.device, list, circle, &local()).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_friend_who_missed_lists_fetches_the_ones_between() {
+    let (sakura, haru) = (person().await, person().await);
+    befriend(&sakura, &haru).await;
+    let saved = haru.node.circle();
+    haru.node.close().await;
+
+    let laptop = Device::generate();
+    let first = sakura.node.own_list().unwrap();
+    let second = first.changed(&sakura.identity, |d| d.push(entry(&laptop, "Laptop")));
+    sakura.node.set_list(second.clone()).await;
+    let third = second.changed(&sakura.identity, |d| d.iter_mut().for_each(|e| e.label = "Old".into()));
+    sakura.node.set_list(third.clone()).await;
+
+    let haru_again = Node::start(&haru.device, haru.node.own_list(), saved, &local()).await.unwrap();
+    introduce(&[&sakura.node, &haru_again]);
+    sakura.node.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.unwrap();
+    timeout(Duration::from_secs(10), async {
+        while haru_again.circle().friend(&sakura.identity.id()).map(|f| f.list.version()) != Some(third.version()) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the lists between were fetched and the chain checked");
+}
+
+#[tokio::test]
+async fn a_friend_offline_during_a_rollover_follows_it_later() {
+    let (sakura, haru) = (person().await, person().await);
+    befriend(&sakura, &haru).await;
+    let saved = haru.node.circle();
+    let haru_again = restart(&haru, saved).await;
+    haru_again.close().await;
+
+    let next_identity = Identity::generate();
+    let devices = sakura.node.own_list().unwrap().devices().to_vec();
+    sakura.node.roll_over(&sakura.identity, &next_identity, devices).await.unwrap();
+
+    let haru_back = Node::start(&haru.device, haru.node.own_list(), haru_again.circle(), &local()).await.unwrap();
+    introduce(&[&sakura.node, &haru_back]);
+    sakura.node.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.ok();
+    let moved = timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some((_, Message::Moved { person })) = haru_back.next_message().await {
+                return person;
+            }
+        }
+    })
+    .await
+    .expect("the rollover arrived when they met again");
+    assert_eq!(moved, next_identity.id().to_text());
 }

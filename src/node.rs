@@ -14,7 +14,7 @@ use n0_watcher::Watcher;
 use tokio::sync::{Mutex, mpsc};
 
 use crate::{
-    Circle, Device, DeviceList, Error, Identity, Invite, Letter, PersonId, RecordKey, Records,
+    Circle, Device, DeviceEntry, DeviceList, Error, Identity, Invite, Letter, PersonId, RecordKey, Records,
     circle::Seen,
     messages::{MAX_MESSAGE, Message, Wire},
     now,
@@ -46,7 +46,8 @@ const HANDSHAKES: usize = 32;
 const RATE_PER_SOURCE: u32 = 30;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 
-const REPUBLISH: Duration = Duration::from_secs(50 * 60);
+const REPUBLISH: Duration = Duration::from_secs(45 * 60);
+const HISTORY: usize = 64;
 
 pub struct Node {
     endpoint: Endpoint,
@@ -55,6 +56,7 @@ pub struct Node {
     shared: Arc<Shared>,
     links: Mutex<HashMap<EndpointId, Arc<Session>>>,
     messages: Mutex<mpsc::Receiver<(Peer, Message)>>,
+    sender: mpsc::Sender<(Peer, Message)>,
 }
 
 struct Shared {
@@ -62,6 +64,7 @@ struct Shared {
     handshakes: tokio::sync::Semaphore,
     recent: std::sync::Mutex<HashMap<EndpointId, (std::time::Instant, u32)>>,
     circle: RwLock<Circle>,
+    history: RwLock<Vec<DeviceList>>,
     strangers: RwLock<HashMap<PersonId, DeviceList>>,
     asked: std::sync::Mutex<HashMap<PersonId, [u8; 32]>>,
     asking: std::sync::Mutex<HashMap<PersonId, Asking>>,
@@ -95,14 +98,14 @@ impl Shared {
             return false;
         };
         match self.circle.write().expect("circle").see(list, &peer.device, now()) {
-            Seen::Current | Seen::Updated => return true,
+            Seen::Current | Seen::Updated | Seen::Gap(_) => return true,
             Seen::Stale => return false,
             Seen::Stranger => {}
         }
         let mut strangers = self.strangers.write().expect("strangers");
         match strangers.get(&list.person()) {
             Some(known) if known == list => true,
-            Some(known) if !list.supersedes(known, now()) => known.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device),
+            Some(known) if !list.follows(known, now()) => known.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device),
             _ => {
                 strangers.insert(list.person(), list.clone());
                 true
@@ -110,8 +113,20 @@ impl Shared {
         }
     }
 
-    fn friend(&self, person: &PersonId) -> bool {
-        self.circle.read().expect("circle").friend(person).is_some()
+    fn lists_after(&self, after: u64) -> Vec<DeviceList> {
+        self.history.read().expect("history").iter().filter(|l| l.version() > after).cloned().collect()
+    }
+
+    fn fill(&self, peer: &Peer, lists: Vec<DeviceList>) {
+        let Some(presented) = &peer.list else { return };
+        let between: Vec<DeviceList> =
+            lists.into_iter().filter(|l| l.person() == presented.person() && l.version() < presented.version()).collect();
+        let mut between = between;
+        between.sort_by_key(DeviceList::version);
+        let mut circle = self.circle.write().expect("circle");
+        let Some(known) = circle.friend(&presented.person()).map(|f| f.list.version()) else { return };
+        between.retain(|l| l.version() > known);
+        circle.extend(presented, &between, now());
     }
 
     fn take(&self, peer: &Peer, wire: Wire) -> Option<Message> {
@@ -129,8 +144,11 @@ impl Shared {
             }
             Wire::Message(Message::Decline) => self.asked.lock().expect("asked").remove(&person).map(|_| Message::Decline),
             Wire::Message(Message::Remove) => self.circle.write().expect("circle").remove(&person).then_some(Message::Remove),
-            Wire::Nothing | Wire::Message(Message::Moved { .. } | Message::Request { .. } | Message::Accept { .. }) => None,
-            Wire::Message(message) => self.friend(&person).then_some(message),
+            Wire::Nothing
+            | Wire::Lists(_)
+            | Wire::ListsWanted { .. }
+            | Wire::Message(Message::Moved { .. } | Message::Request { .. } | Message::Accept { .. }) => None,
+            Wire::Message(message) => self.circle.read().expect("circle").knows(&person, &peer.device).then_some(message),
             Wire::Rollover(rollover) => {
                 let (statement, list) = *rollover;
                 let moved = self.circle.write().expect("circle").roll_over(&statement, &list, now()).ok()?;
@@ -156,9 +174,10 @@ impl Node {
         let endpoint = builder.bind().await?;
         let (sender, messages) = mpsc::channel(64);
         let shared = Arc::new(Shared {
-            local: RwLock::new(Local { device: device.clone(), list }),
+            local: RwLock::new(Local { device: device.clone(), list: list.clone() }),
             handshakes: tokio::sync::Semaphore::new(HANDSHAKES),
             recent: std::sync::Mutex::default(),
+            history: RwLock::new(list.iter().cloned().collect()),
             circle: RwLock::new(circle),
             strangers: RwLock::default(),
             asked: std::sync::Mutex::default(),
@@ -166,11 +185,13 @@ impl Node {
             rooms: std::sync::Mutex::new(None),
             linking: std::sync::Mutex::new(None),
         });
-        tokio::spawn(accept(endpoint.clone(), sender, shared.clone()));
+        tokio::spawn(accept(endpoint.clone(), sender.clone(), shared.clone()));
         if let Some(records) = &records {
             tokio::spawn(publish(endpoint.clone(), records.clone(), shared.clone()));
         }
-        Ok(Arc::new(Self { endpoint, known, records, shared, links: Mutex::default(), messages: Mutex::new(messages) }))
+        let node = Arc::new(Self { endpoint, known, records, shared, links: Mutex::default(), messages: Mutex::new(messages), sender });
+        tokio::spawn(upkeep(Arc::downgrade(&node)));
+        Ok(node)
     }
 
     pub fn id(&self) -> EndpointId {
@@ -194,6 +215,16 @@ impl Node {
     }
 
     pub async fn set_list(self: &Arc<Self>, list: DeviceList) {
+        {
+            let mut history = self.shared.history.write().expect("history");
+            if history.last().is_some_and(|last| list.follows(last, now())) {
+                history.push(list.clone());
+                let extra = history.len().saturating_sub(HISTORY);
+                history.drain(..extra);
+            } else if history.last() != Some(&list) {
+                *history = vec![list.clone()];
+            }
+        }
         self.shared.local.write().expect("local").list = Some(list);
         self.links.lock().await.clear();
         let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
@@ -205,19 +236,23 @@ impl Node {
         }
     }
 
-    pub async fn roll_over(self: &Arc<Self>, from: &Identity, to: &Identity) -> Result<DeviceList, Error> {
+    pub async fn roll_over(self: &Arc<Self>, from: &Identity, to: &Identity, devices: Vec<DeviceEntry>) -> Result<DeviceList, Error> {
         let old = self.shared.local.read().expect("local").list.clone().ok_or_else(|| Error::Handshake("no device list".into()))?;
         if old.key() != &from.public() {
             return Err(Error::Handshake("not this person's identity".into()));
         }
-        let list = to.list(old.devices().to_vec());
-        let wire = Wire::Rollover(Box::new((from.roll_over(to), list.clone())));
-        let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
-        for person in friends {
-            let _ = self.deliver(&person, &wire).await;
-        }
+        let list = to.list(devices);
+        self.shared.circle.write().expect("circle").start_rollover(from.roll_over(to), list.clone());
         self.set_list(list.clone()).await;
         Ok(list)
+    }
+
+    pub fn history(&self) -> Vec<DeviceList> {
+        self.shared.history.read().expect("history").clone()
+    }
+
+    pub fn set_history(&self, lists: Vec<DeviceList>) {
+        *self.shared.history.write().expect("history") = lists;
     }
 
     pub fn invite(&self) -> Option<Invite> {
@@ -418,6 +453,7 @@ impl Node {
         }
         let session = Arc::new(session);
         links.insert(to.id, session.clone());
+        tokio::spawn(serve(session.clone(), self.sender.clone(), self.shared.clone()));
         Ok(session)
     }
 }
@@ -449,7 +485,7 @@ async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>)
                     continue;
                 }
             }
-            _ = tokio::time::sleep(REPUBLISH) => {}
+            _ = tokio::time::sleep(jittered(REPUBLISH)) => {}
         }
     }
 }
@@ -495,24 +531,71 @@ async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Message)>, share
                 (Purpose::Link, _, Some(linking)) => {
                     let _ = linking.send(session).await;
                 }
-                _ => read(session, sender, shared).await,
+                _ => serve(Arc::new(session), sender, shared).await,
             }
         });
     }
 }
 
-async fn read(session: Session, sender: mpsc::Sender<(Peer, Message)>, shared: Arc<Shared>) {
+async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Message)>, shared: Arc<Shared>) {
+    let peer = session.peer().clone();
+    if let Some(person) = peer.person() {
+        let known = shared.circle.read().expect("circle").friend(&person).map(|f| f.list.version());
+        if let (Some(known), Some(list)) = (known, &peer.list)
+            && list.version() > known
+        {
+            let _ = write(&session, &Wire::ListsWanted { after: known }).await;
+        }
+        let pending = shared.circle.read().expect("circle").rollover_for(&person);
+        if let Some(rollover) = pending
+            && write(&session, &Wire::Rollover(Box::new(rollover))).await.is_ok()
+        {
+            shared.circle.write().expect("circle").rollover_delivered(&person);
+        }
+    }
     while let Ok(mut stream) = session.accept_uni().await {
         let Ok(bytes) = stream.read_all(MAX_MESSAGE).await else {
             continue;
         };
-        let Some(message) = Wire::decode(&bytes).and_then(|wire| shared.take(session.peer(), wire)) else {
+        let Some(wire) = Wire::decode(&bytes) else {
             continue;
         };
-        if sender.send((session.peer().clone(), message)).await.is_err() {
+        let message = match wire {
+            Wire::ListsWanted { after } => {
+                let lists = shared.lists_after(after);
+                let session = session.clone();
+                tokio::spawn(async move { write(&session, &Wire::Lists(lists)).await });
+                None
+            }
+            Wire::Lists(lists) => {
+                shared.fill(&peer, lists);
+                None
+            }
+            wire => shared.take(&peer, wire),
+        };
+        if let Some(message) = message
+            && sender.send((peer.clone(), message)).await.is_err()
+        {
             return;
         }
     }
+}
+
+async fn upkeep(node: std::sync::Weak<Node>) {
+    loop {
+        tokio::time::sleep(jittered(REPUBLISH)).await;
+        let Some(node) = node.upgrade() else { return };
+        let waiting = node.shared.circle.read().expect("circle").waiting_for_rollover();
+        for person in waiting {
+            let _ = node.reach(&person).await;
+        }
+    }
+}
+
+pub(crate) fn jittered(base: Duration) -> Duration {
+    let spread = base.as_millis() as u64 / 5;
+    let offset = u64::from_le_bytes(crate::suite::random()) % (2 * spread + 1);
+    (base + Duration::from_millis(offset)).saturating_sub(Duration::from_millis(spread))
 }
 
 fn relay_mode(relays: &Relays) -> Result<RelayMode, Error> {

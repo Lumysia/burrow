@@ -49,9 +49,9 @@ Free functions: `readInvite(link:) -> BurrowInvite?` (`person`, `device`, to sho
 
 ### Adding a device
 
-On the new device, start a node with no list (`list: nil`), then `node.offerLink(device:scheme:)` gives an offer (`code` to type, `link` for a QR code) and a `BurrowJoining`. `joining.meet()` waits for the keeper and gives a `BurrowMeeting` whose `words()` the screen shows; `meeting.joined()` then gives `list`, `circle` and, when the keeper role moved here, `identity`. Keep them, then `node.setList(list:)` and `node.setCircle(circle:)` (or start the node again with them).
+On the new device, start a node with no list (`list: nil`), then `node.offerLink(device:scheme:)` gives an offer (`code` to type, `link` for a QR code) and a `BurrowJoining`. `joining.meet()` waits for the keeper and gives a `BurrowMeeting` whose `words()` the screen shows; `meeting.joined(node:)` puts the new list, the device lists before it and the circle on the node, and gives `list`, `circle` and, when the keeper role moved here, `identity`: a fresh identity whose recovery phrase this device should show now, since the old phrase no longer counts. Keep them.
 
-On the keeper, `node.linkDevice(codeOrLink:)` finds the new device and gives a `BurrowLinking` whose `words()` must match the other screen; `confirm(node:identity:label:makeKeeper:)` signs the new list, hands it over and tells friends. With `makeKeeper` the root moves along and this device should forget it. `node.stopLinking()` stops waiting on the new device.
+On the keeper, `node.linkDevice(codeOrLink:)` finds the new device and gives a `BurrowLinking` whose `words()` must match the other screen; `confirm(node:identity:label:makeKeeper:)` signs the new list, hands it over and tells friends. With `makeKeeper` the person moves to a fresh identity that only the new device holds; friends follow it (also those offline now, when they are next met), and this device's old root and the old recovery phrase stop counting. `node.stopLinking()` stops waiting on the new device.
 
 ## BurrowNode
 
