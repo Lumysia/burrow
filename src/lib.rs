@@ -1,3 +1,4 @@
+mod circle;
 mod ffi;
 mod identity;
 mod mailbox;
@@ -8,6 +9,7 @@ mod room;
 pub mod session;
 pub mod suite;
 
+pub use circle::{Circle, Friend};
 pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, PersonId, Rollover, invite, read_invite};
 pub use mailbox::{Letter, SLOTS};
 pub use messages::{Avatar, MAX_PICTURE, Message, Presence, picture_hash};

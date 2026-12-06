@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::{DeviceList, Rollover};
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum Message {
     Request { name: String },
@@ -10,6 +12,7 @@ pub enum Message {
     Profile { name: String, avatar: Avatar },
     PictureAsk { hash: Vec<u8> },
     Picture { hash: Vec<u8>, bytes: Vec<u8> },
+    Moved { person: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -44,8 +47,31 @@ fn encoded<T: Serialize>(value: &T) -> Vec<u8> {
     postcard::to_stdvec(value).expect("a message encodes")
 }
 
+pub(crate) enum Wire {
+    Message(Message),
+    Rollover(Box<(Rollover, DeviceList)>),
+}
+
+impl Wire {
+    pub(crate) fn encode(&self) -> Option<Vec<u8>> {
+        let (kind, body) = match self {
+            Wire::Rollover(rollover) => (9, encoded(rollover.as_ref())),
+            Wire::Message(message) => return message.encode(),
+        };
+        Some(encoded(&Envelope { kind, version: 1, body }))
+    }
+
+    pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
+        let Envelope { kind, version, body } = crate::strict(bytes)?;
+        if kind == 9 && version == 1 {
+            return Some(Wire::Rollover(Box::new(crate::strict(&body)?)));
+        }
+        Message::decode(bytes).map(Wire::Message)
+    }
+}
+
 impl Message {
-    pub(crate) fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Option<Vec<u8>> {
         let (kind, body) = match self {
             Message::Request { name } => (1, encoded(name)),
             Message::Accept { name } => (2, encoded(name)),
@@ -55,8 +81,9 @@ impl Message {
             Message::Profile { name, avatar } => (6, encoded(&(name, avatar))),
             Message::PictureAsk { hash } => (7, encoded(hash)),
             Message::Picture { hash, bytes } => (8, encoded(&(hash, bytes))),
+            Message::Moved { .. } => return None,
         };
-        encoded(&Envelope { kind, version: 1, body })
+        Some(encoded(&Envelope { kind, version: 1, body }))
     }
 
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
@@ -98,7 +125,7 @@ mod tests {
             Message::PictureAsk { hash: picture_hash(&picture) },
             Message::Picture { hash: picture_hash(&picture), bytes: picture.clone() },
         ] {
-            let bytes = message.encode();
+            let bytes = message.encode().unwrap();
             assert!(bytes.len() <= MAX_MESSAGE, "the largest picture fits a message");
             assert_eq!(Message::decode(&bytes), Some(message));
         }

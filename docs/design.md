@@ -67,11 +67,13 @@ The pattern is a standard one (a signed-KEM handshake in the shape of Noise KK w
 
 ## People and devices (0.2)
 
-- A person has an **identity key**. Each device has its own **device key**, certified by the identity. Friends see one person. Rooms and connections use the device key, so two devices online at once never clash. Friends, name and avatar belong to the identity and travel with it.
+- A person has an **identity key**, made from a root that lives in two places only: the recovery phrase, and one **keeper** device (the first one, unless the role moves). Each device has its own **device key**, listed in a device list the identity signs; that signed list is every device's certificate. Friends see one person. Rooms and connections use the device key, so two devices online at once never clash. Friends, name and avatar belong to the identity and travel with it.
 - **First start**: "Create my player" (one tap, a made-up name, editable later) or "I already have one".
-- **Adding a device**: the new device shows a QR code and a short code. An existing device scans or types it, both screens show the same few words to confirm, and the identity is handed over end to end encrypted over a direct connection. Nothing for the user to copy.
-- **Recovery**: an optional recovery phrase, shown once, entered under "I already have one". No reliance on iCloud Keychain sync.
-- **Devices list**: rename, remove (which revokes the device's certificate), and "Forget this player".
+- **Adding a device**: the new device shows a QR code and a short code. The keeper scans or types it, both screens show the same few words to confirm, and the keeper signs a new list with the new device in it and hands it over end to end encrypted over a direct connection. Nothing for the user to copy. On a device that is not the keeper, "Add a device" says to do it on the keeper, by its name, or to enter the recovery phrase.
+- **Why a keeper**: a device that held the root could sign itself back onto the list after being removed, or move the person to keys it controls. With the root on one device and in the phrase, removing a stolen phone means something.
+- **Recovery**: the recovery phrase is strongly recommended at setup (one screen, skippable with a clear warning), entered under "I already have one". No reliance on iCloud Keychain sync.
+- **Devices list**: rename and remove on the keeper (or with the phrase), and "Forget this player". Lists form a chain: each has a version one above the list it replaces and names that list's hash, and carries the time it was issued. Friends keep the newest list of each person with the friend, so a removed device stays refused after a restart, and they refuse a list dated more than a day ahead.
+- **New keys**: a rollover statement signed by the old and the new identity key, sent to friends with the new list. The first valid rollover a friend sees for an old key wins; after it, lists signed by the old key are refused.
 - **Migration from 0.1**: today's key becomes the identity, and the device gets a new device key.
 
 ## Under a censoring network

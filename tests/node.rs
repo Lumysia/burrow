@@ -1,119 +1,148 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
-use burrow::{Avatar, Device, DeviceEntry, Identity, MAX_PICTURE, Message, Node, Presence, Relays, Settings, picture_hash};
+use burrow::{
+    Avatar, Circle, Device, DeviceEntry, DeviceList, Identity, MAX_PICTURE, Message, Node, PersonId, Presence, Relays, Settings,
+    picture_hash,
+};
+use tokio::time::timeout;
 
 fn local() -> Settings {
     Settings { relays: Relays::None, dht: false }
 }
 
-async fn person() -> (Identity, Device, Arc<Node>) {
+fn entry(device: &Device, label: &str) -> DeviceEntry {
+    DeviceEntry { device: device.public(), label: label.into(), added: 0 }
+}
+
+struct Person {
+    identity: Identity,
+    device: Device,
+    node: Arc<Node>,
+}
+
+async fn person() -> Person {
     let (identity, device) = (Identity::generate(), Device::generate());
-    let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
-    let node = Node::start(&device, Some(list), &local()).await.unwrap();
-    (identity, device, node)
+    let list = identity.list(vec![entry(&device, "Phone")]);
+    let node = Node::start(&device, Some(list), Circle::default(), &local()).await.unwrap();
+    Person { identity, device, node }
+}
+
+fn introduce(nodes: &[&Arc<Node>]) {
+    for a in nodes {
+        for b in nodes {
+            if !Arc::ptr_eq(a, b) {
+                a.learn(b.addr());
+            }
+        }
+    }
+}
+
+async fn next(node: &Node) -> (Option<PersonId>, Message) {
+    let (peer, message) = timeout(Duration::from_secs(10), node.next_message()).await.expect("a message").expect("open");
+    (peer.person(), message)
+}
+
+async fn befriend(a: &Person, b: &Person) {
+    introduce(&[&a.node, &b.node]);
+    a.node.request(b.device.endpoint(), b.identity.id(), "Sakura".into()).await.unwrap();
+    assert_eq!(next(&b.node).await, (Some(a.identity.id()), Message::Request { name: "Sakura".into() }));
+    b.node.accept(a.identity.id(), "Haru".into()).await.unwrap();
+    assert_eq!(next(&a.node).await, (Some(b.identity.id()), Message::Accept { name: "Haru".into() }));
 }
 
 #[test]
 fn a_relay_must_be_an_address() {
     let settings = Settings { relays: Relays::Own(vec!["not a url".into()]), dht: false };
-    let started = tokio::runtime::Runtime::new().unwrap().block_on(Node::start(&Device::generate(), None, &settings));
+    let started = tokio::runtime::Runtime::new().unwrap().block_on(Node::start(&Device::generate(), None, Circle::default(), &settings));
     assert!(matches!(started, Err(burrow::Error::Relay(url)) if url == "not a url"));
 }
 
 #[tokio::test]
-async fn friends_send_each_other_messages() {
-    let (sakura_id, _, sakura) = person().await;
-    let (haru_id, _, haru) = person().await;
+async fn friends_talk_and_strangers_are_not_heard() {
+    let (sakura, haru, stranger) = (person().await, person().await, person().await);
+    befriend(&sakura, &haru).await;
+    assert_eq!(sakura.node.circle().friend(&haru.identity.id()).map(|f| f.name.clone()), Some("Haru".into()));
+    assert_eq!(haru.node.circle().friend(&sakura.identity.id()).map(|f| f.name.clone()), Some("Sakura".into()));
 
-    sakura.send(haru.addr(), &Message::Request { name: "Sakura".into() }).await.unwrap();
-    assert_eq!(
-        haru.next_message().await.map(|(p, m)| (p.person().unwrap(), m)),
-        Some((sakura_id.id(), Message::Request { name: "Sakura".into() }))
-    );
+    let playing = Message::Presence(Presence::Playing { title_id: 7, game: "Kart".into(), room: None });
+    sakura.node.send(haru.identity.id(), &playing).await.unwrap();
+    assert_eq!(next(&haru.node).await, (Some(sakura.identity.id()), playing));
 
-    haru.send(sakura.addr(), &Message::Accept { name: "Haru".into() }).await.unwrap();
-    assert_eq!(
-        sakura.next_message().await.map(|(p, m)| (p.person().unwrap(), m)),
-        Some((haru_id.id(), Message::Accept { name: "Haru".into() }))
-    );
+    introduce(&[&stranger.node, &haru.node]);
+    assert!(stranger.node.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.is_err(), "not a friend of theirs");
+    assert!(sakura.node.send(haru.identity.id(), &Message::Remove).await.is_err(), "friendship has its own calls");
 
-    let playing = Message::Presence(Presence::Playing {
-        title_id: 0x0100_0000_0000_1000,
-        game: "Kart".into(),
-        room: Some("burrow-test://room/K7P4-QX2M-9TDA".into()),
-    });
-    sakura.send(haru.addr(), &playing).await.unwrap();
-    sakura.send(haru.addr(), &Message::Presence(Presence::Offline)).await.unwrap();
-    assert_eq!(haru.next_message().await.map(|(p, m)| (p.person().unwrap(), m)), Some((sakura_id.id(), playing)));
-    assert_eq!(
-        haru.next_message().await.map(|(p, m)| (p.person().unwrap(), m)),
-        Some((sakura_id.id(), Message::Presence(Presence::Offline)))
-    );
+    sakura.node.send(haru.identity.id(), &Message::Presence(Presence::Offline)).await.unwrap();
+    assert_eq!(next(&haru.node).await.1, Message::Presence(Presence::Offline));
+}
 
-    sakura.close().await;
-    haru.close().await;
+#[tokio::test]
+async fn a_request_goes_only_to_the_person_asked_for() {
+    let (sakura, haru, other) = (person().await, person().await, person().await);
+    introduce(&[&sakura.node, &haru.node]);
+    assert!(sakura.node.request(haru.device.endpoint(), other.identity.id(), "Sakura".into()).await.is_err());
 }
 
 #[tokio::test]
 async fn a_friend_asks_for_a_picture_and_gets_it() {
-    let (sakura_id, _, sakura) = person().await;
-    let (haru_id, _, haru) = person().await;
+    let (sakura, haru) = (person().await, person().await);
+    befriend(&sakura, &haru).await;
     let picture: Vec<u8> = (0..MAX_PICTURE).map(|i| (i % 251) as u8).collect();
     let hash = picture_hash(&picture);
 
     let profile = Message::Profile { name: "Sakura".into(), avatar: Avatar::Picture { hash: hash.clone() } };
-    sakura.send(haru.addr(), &profile).await.unwrap();
-    assert_eq!(haru.next_message().await.map(|(p, m)| (p.person().unwrap(), m)), Some((sakura_id.id(), profile)));
-
-    haru.send(sakura.addr(), &Message::PictureAsk { hash: hash.clone() }).await.unwrap();
-    assert_eq!(
-        sakura.next_message().await.map(|(p, m)| (p.person().unwrap(), m)),
-        Some((haru_id.id(), Message::PictureAsk { hash: hash.clone() }))
-    );
-
-    sakura.send(haru.addr(), &Message::Picture { hash: hash.clone(), bytes: picture.clone() }).await.unwrap();
-    let Some((from, Message::Picture { hash: got, bytes })) = haru.next_message().await else { panic!("a picture") };
-    assert_eq!((from.person(), &got), (Some(sakura_id.id()), &hash));
-    assert_eq!(picture_hash(&bytes), got, "the picture is the one its hash names");
-
-    sakura.close().await;
-    haru.close().await;
+    sakura.node.send(haru.identity.id(), &profile).await.unwrap();
+    assert_eq!(next(&haru.node).await.1, profile);
+    haru.node.send(sakura.identity.id(), &Message::PictureAsk { hash: hash.clone() }).await.unwrap();
+    assert_eq!(next(&sakura.node).await.1, Message::PictureAsk { hash: hash.clone() });
+    sakura.node.send(haru.identity.id(), &Message::Picture { hash: hash.clone(), bytes: picture.clone() }).await.unwrap();
+    let (_, Message::Picture { hash: got, bytes }) = next(&haru.node).await else { panic!("a picture") };
+    assert_eq!((picture_hash(&bytes), got), (hash.clone(), hash));
 }
 
 #[tokio::test]
 async fn a_device_without_a_person_is_refused() {
-    let (_, _, haru) = person().await;
-    let stranger = Node::start(&Device::generate(), None, &local()).await.unwrap();
-    assert!(stranger.send(haru.addr(), &Message::Decline).await.is_err());
-    stranger.close().await;
-    haru.close().await;
+    let haru = person().await;
+    let stranger = Node::start(&Device::generate(), None, Circle::default(), &local()).await.unwrap();
+    introduce(&[&stranger, &haru.node]);
+    assert!(stranger.request(haru.device.endpoint(), haru.identity.id(), "?".into()).await.is_err());
 }
 
 #[tokio::test]
-async fn a_removed_device_is_refused() {
-    let (sakura_id, phone, sakura) = person().await;
-    let (_, _, haru) = person().await;
-    sakura.send(haru.addr(), &Message::Request { name: "Sakura".into() }).await.unwrap();
-    haru.next_message().await.unwrap();
-
+async fn a_removed_device_stays_refused_after_a_restart() {
+    let (sakura, haru) = (person().await, person().await);
     let laptop = Device::generate();
-    let entry = |device: &Device, label: &str| DeviceEntry { device: device.public(), label: label.into(), added: 0 };
-    let old = sakura_id.list(vec![entry(&phone, "Phone"), entry(&laptop, "Laptop")]);
-    let laptop_node = Node::start(&laptop, Some(old.clone()), &local()).await.unwrap();
-    laptop_node.send(haru.addr(), &Message::Decline).await.unwrap();
-    haru.next_message().await.unwrap();
+    let both = sakura.identity.list(vec![entry(&sakura.device, "Phone"), entry(&laptop, "Laptop")]);
+    sakura.node.set_list(both.clone()).await;
+    befriend(&sakura, &haru).await;
+    assert_eq!(haru.node.circle().friend(&sakura.identity.id()).map(|f| f.list.clone()), Some(both.clone()));
 
-    let newer = old.changed(&sakura_id, |devices| devices.retain(|d| d.device.endpoint != laptop.endpoint()));
-    sakura.close().await;
-    let sakura = Node::start(&phone, Some(newer.clone()), &local()).await.unwrap();
-    sakura.send(haru.addr(), &Message::Remove).await.unwrap();
-    assert_eq!(haru.next_message().await.unwrap().1, Message::Remove);
-    assert_eq!(haru.list(&sakura_id.id()), Some(newer));
+    let phone_only: DeviceList = both.changed(&sakura.identity, |d| d.retain(|e| e.device.endpoint != laptop.endpoint()));
+    sakura.node.set_list(phone_only.clone()).await;
+    sakura.node.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.unwrap();
+    next(&haru.node).await;
+    let saved = haru.node.circle().to_bytes();
+    assert_eq!(Circle::from_bytes(&saved).unwrap().friend(&sakura.identity.id()).map(|f| f.list.clone()), Some(phone_only));
+    haru.node.close().await;
 
-    laptop_node.close().await;
-    let laptop_again = Node::start(&laptop, Some(old), &local()).await.unwrap();
-    assert!(laptop_again.send(haru.addr(), &Message::Decline).await.is_err(), "the newest list leaves it out");
-    for node in [laptop_again, sakura, haru] {
-        node.close().await;
-    }
+    let haru_list = haru.identity.list(vec![entry(&haru.device, "Phone")]);
+    let haru_again = Node::start(&haru.device, Some(haru_list), Circle::from_bytes(&saved).unwrap(), &local()).await.unwrap();
+    let thief = Node::start(&laptop, Some(both), Circle::default(), &local()).await.unwrap();
+    introduce(&[&thief, &haru_again]);
+    assert!(thief.request(haru.device.endpoint(), haru.identity.id(), "Sakura".into()).await.is_err(), "the removed laptop");
+}
+
+#[tokio::test]
+async fn friends_follow_a_rollover() {
+    let (sakura, haru) = (person().await, person().await);
+    befriend(&sakura, &haru).await;
+    let next_identity = Identity::generate();
+    let list = sakura.node.roll_over(&sakura.identity, &next_identity).await.unwrap();
+    assert_eq!(list.person(), next_identity.id());
+    assert_eq!(next(&haru.node).await.1, Message::Moved { person: next_identity.id().to_text() });
+    let circle = haru.node.circle();
+    assert!(circle.friend(&sakura.identity.id()).is_none());
+    assert_eq!(circle.friend(&next_identity.id()).map(|f| f.name.clone()), Some("Sakura".into()));
+    haru.node.send(next_identity.id(), &Message::Presence(Presence::Online)).await.unwrap();
+    assert_eq!(next(&sakura.node).await, (Some(haru.identity.id()), Message::Presence(Presence::Online)));
 }

@@ -6,13 +6,13 @@ This page describes `main`. [CHANGELOG.md](../CHANGELOG.md) says what changed si
 
 ## People and devices
 
-A person is a `BurrowIdentity`; this device is a `BurrowDevice`; the person's devices are a `BurrowDeviceList`. On first start, make all three and keep them:
+A person is a `BurrowIdentity`; this device is a `BurrowDevice`; the person's devices are a `BurrowDeviceList`. The identity's root lives only in the recovery phrase and on the keeper device (the first one, unless moved); other devices keep their device secret and the list. On first start, make all three and keep them:
 
 ```swift
 let identity = BurrowIdentity.generate()
 let device = BurrowDevice.generate()
 let list = identity.firstList(device: device, label: "iPhone")
-// Keychain: identity.root(), device.secret() (this device only, no sync); next to them: list.bytes()
+// Keychain: identity.root() (keeper only), device.secret() (this device only, no sync); next to them: list.bytes()
 ```
 
 ### BurrowIdentity
@@ -27,6 +27,7 @@ let list = identity.firstList(device: device, label: "iPhone")
 | `id() -> String` | Who this person is to everyone else |
 | `friendCode() -> String` | Twelve digits for recognising someone. Not proof |
 | `firstList(device:label:) -> BurrowDeviceList` | The device list of a new person: just this device |
+| `removeDevice(list:endpoint:) -> BurrowDeviceList`, `renameDevice(list:endpoint:label:)` | The next list, signed. Keeper only; then `node.setList(list:)` and keep it |
 | `invite(scheme:device:) -> String` | The link (or QR code) that adds this person, reaching them at `device`, under the app's own URL scheme |
 
 ### BurrowDevice
@@ -53,14 +54,21 @@ This device online: reachable by its endpoint id, found on the Mainline DHT. Eve
 
 | Call | What |
 | --- | --- |
-| `start(device:list:relays:)` | Starts the node. `relays`: nil for n0's public relays, a list of relay URLs, or an empty list for direct connections only |
-| `send(to:message:) -> BurrowPeer` | Sends one `Message` to a device, and says whose it is (`person`, `device`). Throws when it cannot be reached, fails the handshake or refuses |
-| `nextMessage() -> BurrowMessage?` | The next message (`from: BurrowPeer`, `message`), nil once the node is closed |
+| `start(device:list:circle:relays:)` | Starts the node. `circle`: the bytes `circle()` gave last time, nil the first time. `relays`: nil for n0's public relays, a list of relay URLs, or an empty list for direct connections only |
+| `circle() -> Data` | The friends and their newest device lists. Keep it after every friendship message and after `setList`, and pass it to `start` |
+| `friends() -> [BurrowFriend]` | `person`, `name`, `devices` |
+| `request(person:device:name:)` | Asks someone to be friends, at the device an invite named. Throws when that device is not theirs |
+| `accept(person:name:)`, `decline(person:)` | Answers a `.request` |
+| `remove(person:)` | Ends a friendship, telling them |
+| `send(person:message:)` | Sends a `Message` to a friend's devices. Friendship messages have their own calls |
+| `setList(list:)` | A newer list of this person's devices; friends who are reachable learn it at once |
+| `rollOver(from:to:) -> BurrowDeviceList` | Moves this person to new identity keys (keeper only): friends follow, and get `.moved(person:)` |
+| `nextMessage() -> BurrowMessage?` | The next message (`from: BurrowPeer`, `message`), nil once the node is closed. Only friends' messages and friendship messages come through |
 | `close()` | Closes the node |
 
 A device that is not on its person's newest list is refused, so a removed device stops reaching anyone who has seen the newer list.
 
-`Message`: `.request(name:)`, `.accept(name:)`, `.decline`, `.remove`, `.presence(Presence)`, `.profile(name:avatar:)`, `.pictureAsk(hash:)`, `.picture(hash:bytes:)`. `Presence`: `.offline`, `.online`, `.playing(titleId:game:room:)`. `Avatar`: `.animal(name:)` or `.picture(hash:)`.
+`Message`: `.request(name:)`, `.accept(name:)`, `.decline`, `.remove`, `.moved(person:)`, `.presence(Presence)`, `.profile(name:avatar:)`, `.pictureAsk(hash:)`, `.picture(hash:bytes:)`. `Presence`: `.offline`, `.online`, `.playing(titleId:game:room:)`. `Avatar`: `.animal(name:)` or `.picture(hash:)`.
 
 Pictures: send a profile when two people become friends and whenever the name or avatar changes. A friend who does not have the picture its hash names asks with `.pictureAsk`, and the owner answers with `.picture`. Keep a picture only when `hashPicture(bytes:)` equals the hash, and only up to `maxPicture()` bytes. Cache pictures by hash.
 
