@@ -100,11 +100,15 @@ pub(crate) enum Wire {
 }
 
 pub(crate) fn batches<T: Serialize>(items: Vec<T>) -> Vec<Vec<T>> {
+    batches_within(items, MAX_MESSAGE / 2)
+}
+
+pub(crate) fn batches_within<T: Serialize>(items: Vec<T>, budget: usize) -> Vec<Vec<T>> {
     let mut batches: Vec<Vec<T>> = Vec::new();
     let mut size = 0;
     for item in items {
         let len = postcard::to_stdvec(&item).map_or(MAX_MESSAGE, |bytes| bytes.len());
-        if batches.is_empty() || size + len > MAX_MESSAGE / 2 {
+        if batches.is_empty() || size + len > budget {
             batches.push(Vec::new());
             size = 0;
         }

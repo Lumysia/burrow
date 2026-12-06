@@ -12,6 +12,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - A new invite or finding secret is published at once, not at the next address change or hourly round. Every dial to one's own or a friend's device (catching up, deliveries, attachments) looks the address up on the DHT when it has none, so two devices started from saved state alone find each other.
 
+- Own devices: tombstones of ended friendships no longer expire (the newest 4096 are kept), so a device back after months cannot restore a removed friend. A keeper's new list and its new keys are saved as one change. A device's list history is extended only when the newer list is taken. Sync parts split tombstones and moves under the size budget too. A device away from its siblings for over a week waits briefly for one before publishing its address.
+
 - Linking: a new device gets the person's friendships and keys but none of the keeper's own letters, receipts, queues or push targets. A keeper handover is built from the list as it is once the device confirmed and fails ("link again") if the list changed before the move, so a removed device cannot come back with it. If the grant cannot be sent, the keeper takes the device off its list again.
 
 - **Breaking** A stranger must show a live invite in the handshake (protocol 2, a proof bound to the connection) to be let in for friendship; without one it is refused before the listener's person and devices are shown. `request` with a dead or wrong ticket now throws. Device list history goes only to one's own devices and friends.

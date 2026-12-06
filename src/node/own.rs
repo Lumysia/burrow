@@ -36,10 +36,9 @@ impl Shared {
         if !presented.follows_through(&ours, &between, now()) || presented.find(&me.endpoint).map(|e| &e.device) != Some(&me) {
             return;
         }
-        self.history.write().expect("history").extend(between);
         if let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade) {
             let presented = presented.clone();
-            tokio::spawn(async move { node.install_list(presented, super::Install::Follow).await });
+            tokio::spawn(async move { node.install_list(presented, super::Install::Follow(between)).await });
         }
     }
 }

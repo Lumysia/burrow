@@ -1,6 +1,6 @@
 use super::*;
 
-const TOMBSTONE_LIFE: u64 = 90 * 24 * 60 * 60;
+const MAX_TOMBSTONES: usize = 4096;
 const MAX_TICKETS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -63,15 +63,32 @@ impl Circle {
 
     pub(crate) fn bonds_in_parts(&self) -> Vec<Bonds> {
         let Bonds { finding, tickets, moved, removed, friends } = self.bonds();
-        let mut parts: Vec<Bonds> = crate::messages::batches(friends)
-            .into_iter()
-            .map(|friends| Bonds { finding, tickets: Vec::new(), moved: Vec::new(), removed: Vec::new(), friends })
-            .collect();
-        if parts.is_empty() {
-            parts.push(Bonds { finding, tickets: Vec::new(), moved: Vec::new(), removed: Vec::new(), friends: Vec::new() });
+        let budget = crate::messages::MAX_MESSAGE / 4;
+        let (mut friends, mut moved, mut removed) = (
+            crate::messages::batches_within(friends, budget).into_iter(),
+            crate::messages::batches_within(moved, budget).into_iter(),
+            crate::messages::batches_within(removed, budget).into_iter(),
+        );
+        let mut parts = vec![Bonds {
+            finding,
+            tickets,
+            moved: moved.next().unwrap_or_default(),
+            removed: removed.next().unwrap_or_default(),
+            friends: friends.next().unwrap_or_default(),
+        }];
+        loop {
+            let (m, r, f) = (moved.next(), removed.next(), friends.next());
+            if m.is_none() && r.is_none() && f.is_none() {
+                return parts;
+            }
+            parts.push(Bonds {
+                finding,
+                tickets: Vec::new(),
+                moved: m.unwrap_or_default(),
+                removed: r.unwrap_or_default(),
+                friends: f.unwrap_or_default(),
+            });
         }
-        (parts[0].tickets, parts[0].moved, parts[0].removed) = (tickets, moved, removed);
-        parts
     }
 
     pub(crate) fn bonded(&self, wanted: &[PersonId]) -> Vec<(Summary, DeviceList)> {
@@ -80,6 +97,7 @@ impl Circle {
 
     pub(crate) fn merge_bonds(&mut self, bonds: Bonds, now: u64) -> Vec<PersonId> {
         let mut changed = false;
+        self.synced = now;
         let ahead = |stamp: &Stamp| stamp.at > now.saturating_add(crate::identity::SKEW);
         if bonds.finding.lists <= self.own && bonds.finding > self.finding {
             self.finding = bonds.finding;
@@ -120,8 +138,7 @@ impl Circle {
             }
         }
         changed |= self.settle_moves();
-        let horizon = now.saturating_sub(TOMBSTONE_LIFE);
-        self.removed.retain(|_, stamp| stamp.at >= horizon);
+        self.keep_tombstones();
         if changed {
             self.revision += 1;
         }
@@ -134,6 +151,7 @@ impl Circle {
         for (summary, list) in entries {
             if list.person() != summary.person
                 || list.verify().is_err()
+                || list.issued() > now.saturating_add(crate::identity::SKEW)
                 || self.buried(&summary)
                 || summary.stamp.at > now.saturating_add(crate::identity::SKEW)
             {
@@ -160,6 +178,13 @@ impl Circle {
         changed |= self.settle_moves();
         if changed {
             self.revision += 1;
+        }
+    }
+
+    pub(super) fn keep_tombstones(&mut self) {
+        while self.removed.len() > MAX_TOMBSTONES {
+            let Some(oldest) = self.removed.iter().min_by_key(|(_, stamp)| **stamp).map(|(person, _)| *person) else { break };
+            self.removed.remove(&oldest);
         }
     }
 
