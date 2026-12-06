@@ -193,8 +193,11 @@ async fn a_friend_who_missed_lists_fetches_the_ones_between() {
     let first = sakura.node.own_list().unwrap();
     let second = first.changed(&sakura.identity, |d| d.push(entry(&laptop, "Laptop")));
     sakura.node.set_list(second.clone()).await;
-    let third = second.changed(&sakura.identity, |d| d.iter_mut().for_each(|e| e.label = "Old".into()));
-    sakura.node.set_list(third.clone()).await;
+    let mut third = second.clone();
+    for round in 0..12 {
+        third = third.changed(&sakura.identity, |d| d.iter_mut().for_each(|e| e.label = format!("Old {round}")));
+        sakura.node.set_list(third.clone()).await;
+    }
 
     let haru_again = Node::start(&haru.device, haru.node.own_list(), saved, &local()).await.unwrap();
     introduce(&[&sakura.node, &haru_again]);
@@ -205,7 +208,7 @@ async fn a_friend_who_missed_lists_fetches_the_ones_between() {
         }
     })
     .await
-    .expect("the lists between were fetched and the chain checked");
+    .expect("the lists between were fetched, in more than one message, and the chain checked");
 }
 
 #[tokio::test]

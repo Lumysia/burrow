@@ -10,6 +10,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - Items: a commitment to the content key, so every recipient opens the same plaintext; wrap keys also bind the encapsulation and the recipient's endpoint; items come only from friends' or one's own devices, are dropped before any work if their id was already taken, and are refused when more than 45 days old or a day ahead. Item format changed.
 
+- A friend many list versions behind gets them in several messages under the size budget instead of one that was too big to read. A direct message whose item would not fit one message is refused when it is sent, rather than queued and never delivered.
+
 - Letters are numbered and published per sending device, so two devices of one person no longer overwrite each other's letters or have one's dropped as already seen. The letter record key takes the sending device's endpoint id, and `LettersRead` (version 2) names the device it acknowledges.
 
 - Roadmap: Tor, HTTP/3 mimicry beyond the `h3` ALPN, voice in rooms, public lobbies and holders who are not the recipient's friends are dropped; Nostr relays are the discovery fallback (design.md).

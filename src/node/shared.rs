@@ -149,13 +149,11 @@ impl Shared {
             lists.into_iter().filter(|l| l.person() == presented.person() && l.version() < presented.version()).collect();
         let mut between = between;
         between.sort_by_key(DeviceList::version);
-        let mut circle = self.circle.write().expect("circle");
-        let Some(known) = circle.friend(&presented.person()).map(|f| f.list.version()) else { return };
-        between.retain(|l| l.version() > known);
-        if circle.extend(presented, &between, now()) {
-            drop(circle);
-            self.changes.send_modify(|count| *count += 1);
-        }
+        self.change(|circle| {
+            let Some(known) = circle.friend(&presented.person()).map(|f| f.list.version()) else { return };
+            between.retain(|l| l.version() > known);
+            circle.extend(presented, &between, now());
+        });
     }
 
     pub(super) fn take(&self, peer: &Peer, wire: Wire) -> Option<Message> {
