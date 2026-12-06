@@ -366,6 +366,7 @@ impl App {
     }
 
     pub(crate) async fn sync_groups(&self) {
+        self.group_quiet.lock().expect("quiet").clear();
         let groups = self.groups.lock().await;
         let outgoing: Vec<Outgoing> = groups
             .groups
@@ -455,6 +456,7 @@ impl App {
         let mut groups = self.groups.lock().await;
         match heard {
             GroupIn::Met => {
+                self.group_quiet.lock().expect("quiet").remove(&device);
                 let wires: Vec<GroupWire> = groups
                     .groups
                     .values()
