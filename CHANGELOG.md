@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- A burst of direct messages is handed over once per message, not once per send: each send used to resend every message still on its way, so a hundred quick sends could take longer than twenty seconds to arrive.
+
 ## 0.3.0
 
 - CLI: `stop` answers once `run` has closed everything, so `burrow stop F && burrow run F` works. `device link` prints the four words as soon as both sides have them, before anyone types `yes` (a first line `{"words":[...],"confirm":"on the new device"}`). Errors no longer start with "a message did not go through:" (`Error::Stream` shows its text alone).

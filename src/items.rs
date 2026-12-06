@@ -221,6 +221,20 @@ impl ItemQueue {
         unreached.filter_map(|id| self.items.get(id).cloned()).collect()
     }
 
+    pub(crate) fn claim_unreached(&mut self, endpoint: &EndpointId, now: u64) -> Vec<Item> {
+        let claimed = self.unreached_for(endpoint, now);
+        for item in &claimed {
+            self.reached.insert((*endpoint, item.id));
+        }
+        claimed
+    }
+
+    pub(crate) fn unreach(&mut self, endpoint: &EndpointId, ids: &[[u8; 16]]) {
+        for id in ids {
+            self.reached.remove(&(*endpoint, *id));
+        }
+    }
+
     pub(crate) fn holds(&self, endpoint: &EndpointId, id: &[u8; 16]) -> bool {
         self.waiting.get(endpoint).is_some_and(|queue| queue.iter().any(|(_, queued)| queued == id))
     }

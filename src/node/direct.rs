@@ -94,13 +94,15 @@ impl Node {
 
     pub(super) async fn flush(&self, endpoint: EndpointId, owner: PersonId, again: bool) {
         let waiting = {
-            let circle = self.shared.circle.read().expect("circle");
-            if again { circle.items.waiting_for(&endpoint, now()) } else { circle.items.unreached_for(&endpoint, now()) }
+            let mut circle = self.shared.circle.write().expect("circle");
+            if again { circle.items.waiting_for(&endpoint, now()) } else { circle.items.claim_unreached(&endpoint, now()) }
         };
         if waiting.is_empty() {
             return;
         }
         let Ok(session) = self.link(endpoint.into(), Some(owner)).await else {
+            let ids: Vec<[u8; 16]> = waiting.iter().map(|item| item.id).collect();
+            self.shared.circle.write().expect("circle").items.unreach(&endpoint, &ids);
             if self.circle().friend(&owner).is_some()
                 && let Some(node) = self.shared.node.get().and_then(std::sync::Weak::upgrade)
             {
@@ -175,9 +177,11 @@ impl Node {
 }
 
 pub(super) async fn hand_over(session: &Session, shared: &Shared, waiting: Vec<Item>) {
-    for item in waiting {
+    let ids: Vec<[u8; 16]> = waiting.iter().map(|item| item.id).collect();
+    for (sent, item) in waiting.into_iter().enumerate() {
         let id = item.id;
         if write(session, &Wire::Item(Box::new(item))).await.is_err() {
+            shared.circle.write().expect("circle").items.unreach(&session.remote(), &ids[sent..]);
             return;
         }
         shared.circle.write().expect("circle").items.reached(session.remote(), id);

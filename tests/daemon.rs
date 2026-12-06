@@ -116,7 +116,17 @@ async fn an_always_on_device_delivers_what_the_phone_could_not() {
     let saved = on_tablet.circle();
     on_tablet.close().await;
     on_phone.send_direct(haru.id(), "the server has it", None, Vec::new()).await.unwrap();
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    let server_has_it = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_burrow")).args(["inbox", dir]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).contains("the server has it")
+    };
+    timeout(Duration::from_secs(10), async {
+        while !server_has_it() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the phone handed its own copy to the always-on device");
     on_phone.close().await;
 
     let back = Node::start(&tablet, Saved::new(Some(haru_list), saved), &local()).await.unwrap();
