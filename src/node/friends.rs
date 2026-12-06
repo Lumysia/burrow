@@ -8,13 +8,16 @@ impl Node {
     }
 
     pub async fn request(&self, invite: &Invite, name: String) -> Result<(), Error> {
+        self.shared.invitations.lock().expect("invitations").insert(invite.device, invite.ticket);
         let session = match self.link(invite.device.into(), Some(invite.person)).await {
-            Ok(session) => session,
+            Ok(session) => Ok(session),
             Err(_) => {
                 self.locate(&invite.ticket, &invite.device).await;
-                self.link(invite.device.into(), Some(invite.person)).await?
+                self.link(invite.device.into(), Some(invite.person)).await
             }
         };
+        self.shared.invitations.lock().expect("invitations").remove(&invite.device);
+        let session = session?;
         let pair = crate::suite::random();
         self.shared.asked.lock().expect("asked").insert(invite.person, pair);
         write(&session, &Wire::Request { name, ticket: invite.ticket, pair }).await

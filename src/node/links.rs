@@ -169,12 +169,13 @@ pub(super) async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Messa
             let room = shared.rooms.lock().expect("rooms").clone();
             let linking = shared.linking.lock().expect("linking").clone();
             let admit = |peer: &Peer| match peer.purpose {
-                Purpose::Friends => shared.current(peer),
+                Purpose::Friends => shared.current(peer) && (peer.invited || shared.related(peer)),
                 Purpose::Room => room.as_ref().is_some_and(|r| !r.is_closed()) && shared.whole(peer),
                 Purpose::Link => linking.as_ref().is_some_and(|l| !l.is_closed()) && shared.current(peer),
                 Purpose::Blobs => shared.current(peer) && peer.person().is_some_and(|p| shared.owner(&peer.device.endpoint) == Some(p)),
             };
-            let session = Session::accept(connection, &shared.local(), time, admit).await;
+            let tickets = shared.circle.read().expect("circle").tickets(now());
+            let session = Session::accept(connection, &Local { tickets, ..shared.local() }, time, admit).await;
             drop(permit);
             let Ok(session) = session else {
                 return;
@@ -258,6 +259,9 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
         }
         let message = match wire {
             Wire::ListsWanted { after } => {
+                if !shared.related(&peer) {
+                    continue;
+                }
                 let lists = shared.lists_after(after);
                 let session = session.clone();
                 tokio::spawn(async move {

@@ -80,6 +80,8 @@ impl Shared {
         match seen {
             Seen::Updated => {
                 self.changes.send_modify(|count| *count += 1);
+                self.close_revoked();
+                self.share_bonds();
                 return Some(true);
             }
             Seen::Current => return Some(true),
@@ -109,6 +111,18 @@ impl Shared {
         self.close_revoked();
         self.share_bonds();
         result
+    }
+
+    pub(super) fn related(&self, peer: &Peer) -> bool {
+        let Some(person) = peer.person() else { return false };
+        self.local.read().expect("local").list.as_ref().is_some_and(|l| l.person() == person)
+            || self.asked.lock().expect("asked").contains_key(&person)
+            || self
+                .circle
+                .read()
+                .expect("circle")
+                .friends()
+                .any(|(known, friend)| *known == person || friend.list.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device))
     }
 
     pub(super) fn member(&self, peer: &Peer) -> bool {
