@@ -37,6 +37,10 @@ impl Default for Settings {
     }
 }
 
+const HANDSHAKES: usize = 32;
+const RATE_PER_SOURCE: u32 = 30;
+const RATE_WINDOW: Duration = Duration::from_secs(60);
+
 pub struct Node {
     endpoint: Endpoint,
     shared: Arc<Shared>,
@@ -46,11 +50,22 @@ pub struct Node {
 
 struct Shared {
     local: RwLock<Local>,
+    handshakes: tokio::sync::Semaphore,
+    recent: std::sync::Mutex<HashMap<EndpointId, (std::time::Instant, u32)>>,
     lists: RwLock<HashMap<PersonId, DeviceList>>,
     rooms: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
 }
 
 impl Shared {
+    fn allowed(&self, from: EndpointId) -> bool {
+        let mut recent = self.recent.lock().expect("recent");
+        let now = std::time::Instant::now();
+        recent.retain(|_, (since, _)| now.duration_since(*since) < RATE_WINDOW);
+        let (_, count) = recent.entry(from).or_insert((now, 0));
+        *count += 1;
+        *count <= RATE_PER_SOURCE
+    }
+
     fn local(&self) -> Local {
         self.local.read().expect("local").clone()
     }
@@ -85,6 +100,8 @@ impl Node {
             local: RwLock::new(Local { device: device.clone(), list }),
             lists: RwLock::default(),
             rooms: std::sync::Mutex::new(None),
+            handshakes: tokio::sync::Semaphore::new(HANDSHAKES),
+            recent: std::sync::Mutex::default(),
         });
         tokio::spawn(accept(endpoint.clone(), sender, shared.clone()));
         Ok(Arc::new(Self { endpoint, shared, links: Mutex::default(), messages: Mutex::new(messages) }))
@@ -176,6 +193,14 @@ async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Message)>, share
             let Ok(connection) = accepting.await else {
                 return;
             };
+            if !shared.allowed(connection.remote_id()) {
+                connection.close(2u32.into(), b"slow down");
+                return;
+            }
+            let Ok(permit) = shared.handshakes.try_acquire() else {
+                connection.close(2u32.into(), b"busy");
+                return;
+            };
             let room = shared.rooms.lock().expect("rooms").clone();
             let admit = |peer: &Peer| {
                 let wanted = match peer.purpose {
@@ -185,7 +210,9 @@ async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Message)>, share
                 };
                 wanted && peer.list.is_some() && shared.current(peer)
             };
-            let Ok(session) = Session::accept(connection, &shared.local(), admit).await else {
+            let session = Session::accept(connection, &shared.local(), admit).await;
+            drop(permit);
+            let Ok(session) = session else {
                 return;
             };
             match (session.peer().purpose, room) {

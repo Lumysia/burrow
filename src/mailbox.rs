@@ -70,7 +70,7 @@ fn read_letter(to: &EndpointId, letter: &[u8], now: u64) -> Option<Letter> {
     let sent = u64::from_be_bytes(*sent);
     let from = EndpointId::from_bytes(from).ok()?;
     from.verify(&signed(to, sent, body), &Signature::from_bytes(signature)).ok()?;
-    (sent + MAX_AGE >= now && sent <= now + SKEW).then(|| Letter { from, sent, body: body.to_vec() })
+    (sent.saturating_add(MAX_AGE) >= now && sent <= now.saturating_add(SKEW)).then(|| Letter { from, sent, body: body.to_vec() })
 }
 
 #[cfg(test)]

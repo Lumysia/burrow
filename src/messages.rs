@@ -60,24 +60,24 @@ impl Message {
     }
 
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
-        let Envelope { kind, version, body } = postcard::from_bytes(bytes).ok()?;
+        let Envelope { kind, version, body } = crate::strict(bytes)?;
         if version != 1 {
             return None;
         }
         let body = body.as_slice();
         Some(match kind {
-            1 => Message::Request { name: postcard::from_bytes(body).ok()? },
-            2 => Message::Accept { name: postcard::from_bytes(body).ok()? },
+            1 => Message::Request { name: crate::strict(body)? },
+            2 => Message::Accept { name: crate::strict(body)? },
             3 => Message::Decline,
             4 => Message::Remove,
-            5 => Message::Presence(postcard::from_bytes(body).ok()?),
+            5 => Message::Presence(crate::strict(body)?),
             6 => {
-                let (name, avatar) = postcard::from_bytes(body).ok()?;
+                let (name, avatar) = crate::strict(body)?;
                 Message::Profile { name, avatar }
             }
-            7 => Message::PictureAsk { hash: postcard::from_bytes(body).ok()? },
+            7 => Message::PictureAsk { hash: crate::strict(body)? },
             8 => {
-                let (hash, bytes) = postcard::from_bytes(body).ok()?;
+                let (hash, bytes) = crate::strict(body)?;
                 Message::Picture { hash, bytes }
             }
             _ => return None,

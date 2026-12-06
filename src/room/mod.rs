@@ -345,7 +345,7 @@ impl Shared {
         let Ok(mut hello) = session.accept_uni().await else { return };
         let Ok(bytes) = hello.read_all(MAX_CONTROL).await else { return };
         let Some((&UNI_CONTROL, rest)) = bytes.split_first() else { return };
-        let Ok(Control::Hello { name, token: theirs }) = postcard::from_bytes(rest) else { return };
+        let Some(Control::Hello { name, token: theirs }) = crate::strict(rest) else { return };
         if theirs != token(&self.secret, &session) {
             session.close(DENIED, b"wrong room secret");
             return;
@@ -396,7 +396,7 @@ impl Shared {
                     match bytes.split_first() {
                         Some((&UNI_DATAGRAM, packet)) => shared.packet(link, packet),
                         Some((&UNI_CONTROL, rest)) => {
-                            if let Ok(Control::Roster { members, you }) = postcard::from_bytes(rest)
+                            if let Some(Control::Roster { members, you }) = crate::strict(rest)
                                 && !shared.hosting
                             {
                                 shared.slot.store(you, Ordering::Relaxed);
@@ -413,18 +413,18 @@ impl Shared {
                 let shared = self.clone();
                 tokio::spawn(async move {
                     let Ok(Some(first)) = receive.recv().await else { return };
-                    match postcard::from_bytes(&first) {
-                        Ok(Control::Open { to }) if shared.hosting && to == HOST => {
+                    match crate::strict(&first) {
+                        Some(Control::Open { to }) if shared.hosting && to == HOST => {
                             let _ = shared.streams.send((link, send, receive)).await;
                         }
-                        Ok(Control::Open { to }) if shared.hosting => {
+                        Some(Control::Open { to }) if shared.hosting => {
                             let Some(other) = shared.session(to) else { return };
                             let Ok((mut out, back)) = other.open_bi().await else { return };
                             if out.send(&encode(&Control::Opened { from: link })).await.is_ok() {
                                 tokio::join!(pipe(receive, out), pipe(back, send));
                             }
                         }
-                        Ok(Control::Opened { from }) if !shared.hosting => {
+                        Some(Control::Opened { from }) if !shared.hosting => {
                             let _ = shared.streams.send((from, send, receive)).await;
                         }
                         _ => {}

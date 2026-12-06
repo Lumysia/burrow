@@ -18,7 +18,15 @@ Not goals: anonymity against a global observer (use Tor or Veilid for that), lar
 
 **Transport: iroh (0.1).** [iroh](https://github.com/n0-computer/iroh) gives QUIC connections dialled by public key, with hole punching and a relay when punching fails. Datagrams for real-time traffic, streams for everything else. Compared with the others: libp2p's public relays only help set up hole punching and about a third of punches fail; Tailscale needs an account and a control server; WebRTC has free STUN but no free TURN.
 
-**Discovery: the Mainline DHT (0.1).** Signed records on BitTorrent's DHT, run by millions of peers. No DNS server of ours or n0's.
+**Discovery (from 0.2).** Finding a device means finding a small pointer: the device's addresses, sealed so that only people who know the person can read them, published under a key that changes every day and that only they can derive. The pointer is the same wherever it comes from, and several sources are asked at once behind one seam, the first answer that opens and leads to a device passing the handshake wins:
+
+1. **Friends** (0.2 or 0.3): friends who are connected pass each other the pointers they know, so a circle finds itself without any public network.
+2. **The local network** (0.2 or 0.3): mDNS on the LAN, and Apple's nearby networking (Multipeer, AWDL) through the Swift layer, which work with no internet at all.
+3. **The Mainline DHT** (0.2): BEP 44 records under the blinded keys, read as a client, within BEP 44's sizes and republished about hourly.
+4. **Nostr relays**, after the censorship basics: the same sealed pointers as events on many public relays over WebSocket on 443, with a list the user can change.
+5. **Tor onion services** through Arti, last.
+
+Invite links also carry the last pointer they knew. iroh's own Mainline publishing, which puts a device's addresses in plain text under its endpoint id, is not used.
 
 **Relays (0.1).** The one piece someone has to run. n0's public relays are free but rate-limited and meant for development. Apps use them by default and say so, and take the user's own relays, or none, instead. A relay only ever sees encrypted traffic.
 
@@ -42,7 +50,7 @@ Harvest-now-decrypt-later is real for anything recorded today, and recent guidan
 - hybrid signatures over the whole transcript, ML-DSA-65 and Ed25519, both of which must verify, made with the device key and backed by the device's certificate from its identity;
 - a peer that fails any of it is dropped.
 
-The pattern is a standard one (a signed-KEM handshake in the shape of Noise KK with a hybrid KEM, or HPKE plus signatures), not something new. Primitives come from audited crates only (RustCrypto `ml-kem`, `ml-dsa`, `x-wing`, or `aws-lc-rs`), checked against their test vectors. QUIC itself also gets X25519MLKEM768 key exchange if iroh lets us switch rustls to aws-lc-rs with that group. That is a bonus, not what we rely on.
+The pattern is a standard one (a signed-KEM handshake in the shape of Noise KK with a hybrid KEM, or HPKE plus signatures), not something new. Primitives come from maintained crates, checked against published test vectors: ML-DSA from `aws-lc-rs` (AWS-LC, whose ML-DSA is in modules submitted for FIPS 140-3 validation), X-Wing from RustCrypto's `x-wing` (on RustCrypto `ml-kem`; neither has had an independent audit). AWS-LC's ML-KEM is formally verified and FIPS-validated, but `aws-lc-rs` has no X-Wing and no key generation from an X-Wing seed, so the KEM moves there when it does. QUIC itself also gets X25519MLKEM768 key exchange if iroh lets us switch rustls to aws-lc-rs with that group. That is a bonus, not what we rely on.
 
 **DHT records become pointers.** A DHT record carries only a pointer and a hash. The real record (presence, room, letter) is signed with hybrid signatures and sealed with the hybrid KEM, fetched directly or from seeders, and verified before use. ML-KEM public keys (1184 bytes) do not fit a DHT value (1000 bytes) or a short link, so links and records carry a hash of them, and the key itself travels over a direct connection or with seeded data.
 
@@ -81,7 +89,7 @@ What we build, in this order:
 1. **Proxies for everything.** SOCKS5 with UDP ASSOCIATE, and the system proxy, so someone behind a firewall can ride the VPN or proxy client they already use. Per-connection routing is respected: nothing goes around the proxy.
 2. **Blinded, rotating DHT keys.** As Tor v3 onion services do: records are published under a key derived from the identity and the current time period, so watchers can neither list who uses Burrow, nor link one person's records across periods, nor read addresses (records only hold encrypted pointers, see "DHT records become pointers"). BEP 44 still signs with an Ed25519 key, the blinded one, which is fine for an address.
 3. **Relays on plain HTTPS.** A relay reachable as HTTPS or WebSocket on port 443, behind any domain or CDN the user picks. No hard dependency on n0's domains.
-4. **QUIC that looks like HTTP/3.** Go through what iroh's handshake exposes in cleartext (SNI, ALPN, the certificate type, Initial sizes) and make it look like an ordinary HTTP/3 client where iroh lets us.
+4. **QUIC that looks like HTTP/3.** The ALPN is already `h3` (0.2). Go through what iroh's handshake exposes in cleartext (SNI, ALPN, the certificate type, Initial sizes) and make it look like an ordinary HTTP/3 client where iroh lets us.
 5. **Later: Tor as an optional transport**, through Arti (Tor in Rust), with bridges.
 
 What this does not stop: a state that blocks or throttles UDP, blocks whole IP ranges, or whitelists what may pass. The proxy path is the answer to those, and it is only as good as the proxy. Burrow tries not to stand out; it does not promise to get through.
