@@ -69,7 +69,15 @@ impl Options {
             _ => Relays::Own(relays),
         };
         let storage = self.value("--storage").map(|s| s.parse().map_err(|_| "--storage takes a number of bytes")).transpose()?;
-        Ok(Settings { relays, dht: !self.has("--no-dht"), bootstrap: Vec::new(), data: Some(self.folder.path().to_path_buf()), storage })
+        let proxy = self.value("--proxy").map(|text| burrow::Proxy::choose(&text).map_err(|e| e.to_string())).transpose()?.flatten();
+        Ok(Settings {
+            relays,
+            proxy,
+            dht: !self.has("--no-dht"),
+            bootstrap: Vec::new(),
+            data: Some(self.folder.path().to_path_buf()),
+            storage,
+        })
     }
 }
 

@@ -4,7 +4,7 @@ use super::*;
 use crate::{Device, DeviceEntry, Identity, Relays, Saved};
 
 fn local() -> Settings {
-    Settings { relays: Relays::None, dht: false, bootstrap: Vec::new(), data: None, storage: None }
+    Settings { relays: Relays::None, proxy: None, dht: false, bootstrap: Vec::new(), data: None, storage: None }
 }
 
 fn entry(device: &Device, label: &str) -> DeviceEntry {
@@ -155,7 +155,7 @@ async fn a_hold_does_not_let_its_sender_fetch_what_the_holder_got_elsewhere() {
 #[tokio::test]
 async fn a_removed_device_cannot_read_letters_left_under_the_pair_that_followed() {
     let testnet = n0_mainline::Testnet::new(5).await.unwrap();
-    let dht = Settings { relays: Relays::None, dht: true, bootstrap: testnet.bootstrap.clone(), data: None, storage: None };
+    let dht = Settings { relays: Relays::None, proxy: None, dht: true, bootstrap: testnet.bootstrap.clone(), data: None, storage: None };
     let (sakura, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
     let both = sakura.list(vec![entry(&phone, "Phone"), entry(&laptop, "Laptop")]);
@@ -188,7 +188,7 @@ async fn a_removed_device_cannot_read_letters_left_under_the_pair_that_followed(
 #[tokio::test]
 async fn a_letter_kept_for_later_is_a_success_and_arrives_once() {
     let testnet = n0_mainline::Testnet::new(5).await.unwrap();
-    let dht = Settings { relays: Relays::None, dht: true, bootstrap: testnet.bootstrap.clone(), data: None, storage: None };
+    let dht = Settings { relays: Relays::None, proxy: None, dht: true, bootstrap: testnet.bootstrap.clone(), data: None, storage: None };
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
     let on_phone = Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default()), &dht).await.unwrap();
