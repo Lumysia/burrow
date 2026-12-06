@@ -91,6 +91,7 @@ pub(crate) enum Wire {
     Seeded(Vec<crate::Item>),
     Drop(Vec<crate::seeds::DropNotice>),
     Push(Vec<crate::PushTarget>),
+    Took(Vec<[u8; 16]>),
     Lists(Vec<DeviceList>),
     ListsWanted { after: u64 },
 }
@@ -106,6 +107,7 @@ impl Wire {
             Wire::Seeded(items) => (19, encoded(items)),
             Wire::Drop(drops) => (20, encoded(drops)),
             Wire::Push(targets) => (21, encoded(targets)),
+            Wire::Took(ids) => (22, encoded(ids)),
             Wire::Request { name, ticket, pair } => (1, encoded(&(name, ticket, pair))),
             Wire::Finding(finding) => (13, encoded(finding)),
             Wire::Letters(letters) => (14, encoded(letters)),
@@ -142,6 +144,9 @@ impl Wire {
         }
         if version == 1 && kind == 19 {
             return Some(Wire::Seeded(crate::strict(&body)?));
+        }
+        if version == 1 && kind == 22 {
+            return Some(Wire::Took(crate::strict(&body)?));
         }
         if version == 1 && kind == 21 {
             return Some(Wire::Push(crate::strict(&body)?));
