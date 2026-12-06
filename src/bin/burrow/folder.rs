@@ -110,6 +110,10 @@ impl Folder {
         self.write("state", &saved.to_bytes()).map_err(|e| e.to_string())
     }
 
+    pub fn save_bytes(&self, bytes: &[u8]) -> Result<(), String> {
+        self.write("state", bytes).map_err(|e| e.to_string())
+    }
+
     pub fn linked(&self) -> Result<bool, String> {
         Ok(self.saved()?.is_some_and(|saved| saved.list.is_some()))
     }

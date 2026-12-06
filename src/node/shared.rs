@@ -131,6 +131,12 @@ impl Shared {
         result
     }
 
+    pub(super) fn change_if(&self, f: impl FnOnce(&mut Circle) -> bool) {
+        if f(&mut self.circle.write().expect("circle")) {
+            self.changed();
+        }
+    }
+
     pub(super) fn changed(&self) {
         self.changes.send_modify(|count| *count += 1);
         self.close_revoked();
@@ -171,14 +177,6 @@ impl Shared {
 
     pub(super) fn member(&self, peer: &Peer) -> bool {
         self.own_device(peer) || peer.person().is_some_and(|p| self.circle.read().expect("circle").knows(&p, &peer.device))
-    }
-
-    pub(super) fn untold(&self, session: &Session) {
-        if let Some(live) = self.sessions.lock().expect("sessions").get_mut(&session.remote())
-            && std::ptr::eq(live.session.as_ptr(), session)
-        {
-            live.told = None;
-        }
     }
 
     pub(super) fn serve(&self, session: &Arc<Session>, peer: Peer) {
@@ -266,9 +264,9 @@ impl Shared {
             Wire::Rejoin { .. } => None,
             Wire::Keys { finding, half, recovery } => {
                 if self.circle.read().expect("circle").knows(&person, &peer.device) {
-                    self.change(|circle| {
-                        circle.learn_keys(&person, finding, half);
-                        circle.friend_recovery(&person, recovery);
+                    self.change_if(|circle| {
+                        let learned = circle.learn_keys(&person, finding, half);
+                        circle.friend_recovery(&person, recovery) || learned
                     });
                 }
                 None

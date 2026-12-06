@@ -370,18 +370,24 @@ impl Circle {
         Some((self.finding, self.friends.get(person)?.mine))
     }
 
-    pub(crate) fn learn_keys(&mut self, person: &PersonId, finding: Keyed, half: Keyed) {
-        let Some(friend) = self.friends.get_mut(person) else { return };
+    pub(crate) fn learn_keys(&mut self, person: &PersonId, finding: Keyed, half: Keyed) -> bool {
+        let Some(friend) = self.friends.get_mut(person) else { return false };
         let verified = friend.list.version();
+        let mut changed = false;
         let mut known = friend.finding.unwrap_or(Keyed { version: 0, count: 0, secret: [0; 32] });
         if Keyed::take(&mut known, finding, verified) {
             friend.finding = Some(known);
+            changed = true;
         }
         let mut theirs = friend.theirs.unwrap_or(Keyed { version: 0, count: 0, secret: [0; 32] });
         if Keyed::take(&mut theirs, half, verified) {
             friend.theirs = Some(theirs);
+            changed = true;
         }
-        self.revision += 1;
+        if changed {
+            self.revision += 1;
+        }
+        changed
     }
 
     fn forget(&mut self, person: &PersonId) -> Option<Friend> {

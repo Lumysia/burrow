@@ -62,7 +62,7 @@ impl Node {
             let mut theirs = Vec::new();
             for (owner, device) in recipients {
                 let flushing = node.clone();
-                let handle = tokio::spawn(async move { flushing.flush(device.endpoint, owner).await });
+                let handle = tokio::spawn(async move { flushing.flush(device.endpoint, owner, false).await });
                 if owner == person {
                     theirs.push(handle);
                 }
@@ -78,8 +78,11 @@ impl Node {
         Ok(id)
     }
 
-    pub(super) async fn flush(&self, endpoint: EndpointId, owner: PersonId) {
-        let waiting = self.shared.circle.read().expect("circle").items.waiting_for(&endpoint, now());
+    pub(super) async fn flush(&self, endpoint: EndpointId, owner: PersonId, again: bool) {
+        let waiting = {
+            let circle = self.shared.circle.read().expect("circle");
+            if again { circle.items.waiting_for(&endpoint, now()) } else { circle.items.unreached_for(&endpoint, now()) }
+        };
         if waiting.is_empty() {
             return;
         }
@@ -146,7 +149,7 @@ impl Node {
         let endpoints = self.shared.circle.read().expect("circle").items.endpoints();
         for endpoint in endpoints {
             if let Some(owner) = self.shared.owner(&endpoint) {
-                self.flush(endpoint, owner).await;
+                self.flush(endpoint, owner, true).await;
             }
         }
     }
@@ -209,7 +212,12 @@ impl Shared {
         if !crate::items::in_window(opened.sent, now()) {
             return None;
         }
-        let taken = self.change(|circle| circle.items.take(opened.id, opened.sent, from, now()));
+        let mut taken = crate::items::Taken::Full;
+        self.change_if(|circle| {
+            let heard = circle.items.heard_from(&opened.id, from);
+            taken = circle.items.take(opened.id, opened.sent, from, now());
+            !heard && taken != crate::items::Taken::Full
+        });
         if matches!(taken, crate::items::Taken::Kept | crate::items::Taken::Full) {
             return None;
         }
@@ -251,7 +259,7 @@ impl Shared {
         if let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade) {
             tokio::spawn(async move {
                 for endpoint in endpoints {
-                    node.flush(endpoint, friend).await;
+                    node.flush(endpoint, friend, false).await;
                 }
             });
         }

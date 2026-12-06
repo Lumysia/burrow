@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- Fixed a loop that made idle devices rewrite their state many times a second (tens of MB/s) after a keeper handover or a device removal, as long as a friend was online. Whether a session had already been sent the current keys was remembered per endpoint, so a second session to the same device (from both sides dialling at once, or the sessions a device list change left open) never remembered it, and every message on it sent `Keys` again, which the other side answered the same way. Each session now remembers what it was told, sessions replaced after a device list change are closed after a five-second grace, and `Keys`, `Bonds` and repeated items no longer save state when nothing changed. Sending a message or forwarding one from a sibling no longer resends every unconfirmed message to each device: only messages a device has not been sent yet go out, and a fresh session still sends everything waiting. The CLI daemon skips writing a state identical to the last one. `Node::sessions_opened` counts sessions for diagnostics.
+
 - The QUIC transport under Burrow's handshake now prefers the hybrid X25519MLKEM768 key exchange: iroh uses the aws-lc-rs crypto provider (iroh built with `tls-aws-lc-rs` instead of its default `tls-ring`, so ring is no longer a dependency). Peers and relays that offer only X25519 still connect.
 
 - A keeper that hands over its role now signs and takes the list naming the new keeper before it sends the root, so it signs nothing afterwards even if the new device never confirms; no two keepers can sign different next lists.
