@@ -170,6 +170,7 @@ pub(super) async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Messa
                 Purpose::Link => linking.as_ref().is_some_and(|l| !l.is_closed()) && shared.current(peer),
                 Purpose::Blobs => shared.current(peer) && peer.person().is_some_and(|p| shared.owner(&peer.device.endpoint) == Some(p)),
                 Purpose::Recover => super::recovery::answers_recovery(&shared, peer),
+                Purpose::Group => super::groups::admits(&shared, peer),
             };
             let tickets = shared.circle.read().expect("circle").tickets(now());
             let session = Session::accept(connection, &Local { tickets, ..shared.local() }, time, admit).await;
@@ -186,6 +187,7 @@ pub(super) async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Messa
                 }
                 (Purpose::Blobs, _, _) => super::blobs::provide(session, shared).await,
                 (Purpose::Recover, _, _) => super::recovery::answer(session, shared).await,
+                (Purpose::Group, _, _) => super::groups::answer(session, shared).await,
                 _ => serve(Arc::new(session), sender, shared).await,
             }
         });
@@ -259,15 +261,19 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             super::seed::send_drops(&session, &shared, &person).await;
             super::seed::ask(&session, &shared, &person).await;
         }
+        shared.groups.met(&session, shared.member(&peer)).await;
     }
     let mut gathered: Vec<DeviceList> = Vec::new();
     while let Ok(mut stream) = session.accept_uni().await {
-        let Ok(bytes) = stream.read_all(MAX_MESSAGE).await else {
+        let Ok(bytes) = stream.read_all(crate::groups::MAX_GROUP_MESSAGE).await else {
             continue;
         };
         let Some(wire) = Wire::decode(&bytes) else {
             continue;
         };
+        if bytes.len() > MAX_MESSAGE && !matches!(wire, Wire::Group(_)) {
+            continue;
+        }
         if Wire::id(&bytes).is_some_and(|id| !shared.first_time(id)) {
             continue;
         }
@@ -295,6 +301,12 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 if let Some(asker) = peer.person().filter(|p| shared.circle.read().expect("circle").knows(p, &peer.device)) {
                     let (session, shared) = (session.clone(), shared.clone());
                     tokio::spawn(async move { super::seed::answer(&session, &shared, asker, &tags).await });
+                }
+                None
+            }
+            Wire::Group(wire) => {
+                if shared.member(&peer) || shared.groups.knows(&peer.device.endpoint) {
+                    shared.groups.heard(&peer, *wire).await;
                 }
                 None
             }

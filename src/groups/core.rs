@@ -85,6 +85,7 @@ pub(crate) struct Core {
     auth: AuthState,
     pub people: BTreeMap<PersonId, DeviceList>,
     pub gone: BTreeSet<DeviceId>,
+    #[serde(with = "super::keys::without_keys")]
     dcgka: DcgkaState,
     pub secrets: SecretBundleState,
     pub epochs: BTreeMap<GroupSecretId, Epoch>,

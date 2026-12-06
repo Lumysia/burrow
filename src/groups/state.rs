@@ -249,6 +249,13 @@ impl Group {
         Ok((id, entries))
     }
 
+    pub fn recent_secrets(&self, count: usize) -> Vec<[u8; 32]> {
+        let mut held: Vec<_> =
+            self.core.epochs.iter().filter_map(|(id, epoch)| Some((epoch.order?, *self.core.secrets.get(id)?.as_bytes()))).collect();
+        held.sort_by_key(|held| std::cmp::Reverse(held.0));
+        held.into_iter().take(count).map(|(_, secret)| secret).collect()
+    }
+
     fn my_role(&self) -> Result<Role, GroupError> {
         if !self.is_member() {
             return Err(GroupError::NotMember);

@@ -24,6 +24,9 @@ pub enum BurrowEvent {
     ThisDeviceRemoved,
     Room { event: BurrowRoomEvent },
     RoomOpenedAgain,
+    GroupJoined { group: String },
+    GroupChanged { group: String },
+    GroupLeft { group: String },
     NotKept { person: String, id: Vec<u8>, attachment: String, reason: String },
     Trouble { reason: String },
 }
@@ -81,8 +84,8 @@ pub(crate) async fn pump(me: Weak<App>, node: Arc<Node>) {
     }
 }
 
-fn entry(id: Vec<u8>, kind: InboxEntryKind, mine: bool, sent: u64, text: String) -> InboxEntry {
-    InboxEntry { seq: 0, id, kind, mine, sent, received: 0, text, reply_to: None, attachments: Vec::new() }
+pub(crate) fn entry(id: Vec<u8>, kind: InboxEntryKind, author: String, mine: bool, sent: u64, text: String) -> InboxEntry {
+    InboxEntry { seq: 0, id, kind, author, mine, sent, received: 0, text, reply_to: None, attachments: Vec::new() }
 }
 
 impl App {
@@ -100,7 +103,8 @@ impl App {
             let event = match message {
                 Message::Direct { id, with, mine, sent, text, reply_to, attachments } => {
                     confirm.push(id.clone());
-                    let mut entry = entry(id, InboxEntryKind::Direct, mine, sent, text);
+                    let author = if mine { self.node.person().map(|p| p.to_text()).unwrap_or_default() } else { with.clone() };
+                    let mut entry = entry(id, InboxEntryKind::Direct, author, mine, sent, text);
                     entry.reply_to = reply_to;
                     entry.attachments = attachments;
                     incoming.push(Incoming { person: with, entry });
@@ -110,12 +114,17 @@ impl App {
                     let text = String::from_utf8_lossy(&body).into_owned();
                     incoming.push(Incoming {
                         person: from.clone(),
-                        entry: entry(letter_id(&from, sent, &body), InboxEntryKind::Letter, false, sent, text),
+                        entry: entry(letter_id(&from, sent, &body), InboxEntryKind::Letter, from.clone(), false, sent, text),
                     });
                     None
                 }
                 Message::Request { name } => Some(BurrowEvent::Request { person: from, name }),
-                Message::Accept { name } => Some(BurrowEvent::Accepted { person: from, name }),
+                Message::Accept { name } => {
+                    if let Some(friend) = peer.person() {
+                        self.share_prekey(friend).await;
+                    }
+                    Some(BurrowEvent::Accepted { person: from, name })
+                }
                 Message::Decline => Some(BurrowEvent::Declined { person: from }),
                 Message::Remove => {
                     self.forget_profile(&from);
@@ -186,7 +195,14 @@ impl App {
                 let from = from.to_text();
                 let text = String::from_utf8_lossy(&letter.body).into_owned();
                 Incoming {
-                    entry: entry(letter_id(&from, letter.sent, &letter.body), InboxEntryKind::Letter, false, letter.sent, text),
+                    entry: entry(
+                        letter_id(&from, letter.sent, &letter.body),
+                        InboxEntryKind::Letter,
+                        from.clone(),
+                        false,
+                        letter.sent,
+                        text,
+                    ),
                     person: from,
                 }
             })
@@ -213,6 +229,6 @@ impl App {
     }
 }
 
-pub(crate) fn own_entry(id: Vec<u8>, kind: InboxEntryKind, sent: u64, text: String) -> InboxEntry {
-    entry(id, kind, true, sent, text)
+pub(crate) fn own_entry(id: Vec<u8>, kind: InboxEntryKind, me: String, sent: u64, text: String) -> InboxEntry {
+    entry(id, kind, me, true, sent, text)
 }

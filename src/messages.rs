@@ -98,6 +98,7 @@ pub(crate) enum Wire {
     Bonds(Box<crate::circle::Bonds>),
     BondsWanted(Vec<crate::PersonId>),
     Bonded(Vec<(crate::circle::Summary, DeviceList)>),
+    Group(Box<crate::groups::GroupWire>),
 }
 
 pub(crate) fn batches<T: Serialize>(items: Vec<T>) -> Vec<Vec<T>> {
@@ -144,6 +145,7 @@ impl Wire {
             Wire::Bonds(bonds) => (23, encoded(bonds.as_ref())),
             Wire::BondsWanted(persons) => (24, encoded(persons)),
             Wire::Bonded(entries) => (25, encoded(entries)),
+            Wire::Group(wire) => (27, encoded(wire.as_ref())),
         };
         let version = if [15, 23].contains(&kind) {
             2
@@ -217,6 +219,9 @@ impl Wire {
         }
         if version == 1 && kind == 25 {
             return Some(Wire::Bonded(crate::strict(&body)?));
+        }
+        if version == 1 && kind == 27 {
+            return Some(Wire::Group(Box::new(crate::strict(&body)?)));
         }
         if version == 1 && kind == 11 {
             return Some(Wire::Lists(crate::strict(&body)?));

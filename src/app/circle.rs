@@ -107,6 +107,7 @@ impl App {
     pub async fn accept(self: &Arc<Self>, who: &str, name: String) -> Result<(), Error> {
         self.node.accept(person(who)?, name).await?;
         self.tell_profile_if_due(who);
+        self.share_prekey(person(who)?).await;
         Ok(())
     }
 
@@ -132,7 +133,8 @@ impl App {
             None => None,
         };
         let id = self.node.send_direct(person(who)?, &text, reply, attachments.clone()).await?;
-        let mut entry = own_entry(id.to_vec(), InboxEntryKind::Direct, crate::now(), text);
+        let me = self.node.person().map(|p| p.to_text()).unwrap_or_default();
+        let mut entry = own_entry(id.to_vec(), InboxEntryKind::Direct, me, crate::now(), text);
         entry.reply_to = reply_to;
         entry.attachments = attachments;
         self.keep_own(who, entry).await
@@ -143,7 +145,7 @@ impl App {
         let sent = crate::now();
         let me = self.node.person().map(|p| p.to_text()).unwrap_or_default();
         let id = letter_id(&me, sent, text.as_bytes());
-        self.keep_own(who, own_entry(id, InboxEntryKind::Letter, sent, text)).await
+        self.keep_own(who, own_entry(id, InboxEntryKind::Letter, me, sent, text)).await
     }
 
     pub async fn conversations(&self) -> Result<Vec<Conversation>, Error> {

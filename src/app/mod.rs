@@ -5,6 +5,7 @@ use tokio::task::JoinSet;
 mod circle;
 mod devices;
 mod events;
+mod groups;
 mod inbox;
 mod profiles;
 mod rooms;
@@ -14,6 +15,7 @@ pub(crate) use circle::person;
 pub use circle::{DeviceInfo, FriendInfo, Me, RequestInfo};
 pub use devices::BurrowLinkUi;
 pub use events::{BurrowEvent, BurrowEvents};
+pub use groups::{GroupInfo, GroupMemberInfo};
 pub use inbox::{Conversation, InboxEntry, InboxEntryKind, Retention};
 pub use profiles::{NewAvatar, Profile};
 pub use storage::{BurrowStorage, FolderStorage, MemoryStorage, StorageError, StorageKind};
@@ -58,6 +60,7 @@ pub struct App {
     inbox: inbox::Inbox,
     profiles: Mutex<profiles::Profiles>,
     room: tokio::sync::Mutex<Option<Arc<crate::Room>>>,
+    groups: tokio::sync::Mutex<groups::Groups>,
     tasks: Mutex<JoinSet<()>>,
 }
 
@@ -173,6 +176,7 @@ impl App {
         };
         let inbox = inbox::Inbox::open(ground.store.clone(), ground.config.retention).await?;
         let profiles = profiles::Profiles::load(&ground.store).await?;
+        let groups = groups::Groups::load(&ground.store, &ground.device).await?;
         let burrow = Arc::new(Self {
             ground,
             node,
@@ -180,12 +184,14 @@ impl App {
             inbox,
             profiles: Mutex::new(profiles),
             room: tokio::sync::Mutex::new(None),
+            groups: tokio::sync::Mutex::new(groups),
             tasks: Mutex::new(JoinSet::new()),
         });
         if let Some(identity) = identity {
             burrow.hold(identity);
         }
         burrow.run();
+        burrow.start_groups().await;
         Ok(burrow)
     }
 
@@ -208,6 +214,7 @@ impl App {
         self.spawn(Self::keep_saving(me.clone(), self.node.clone()));
         self.spawn(Self::upkeep(me.clone()));
         self.spawn(events::pump(me.clone(), self.node.clone()));
+        self.spawn(groups::pump(me.clone(), self.node.clone()));
         let rehost = self.clone();
         tokio::spawn(async move { rehost.host_again().await });
     }
@@ -229,6 +236,7 @@ impl App {
             if version != shown {
                 shown = version;
                 me.ground.events.event(BurrowEvent::Devices);
+                me.keep_groups().await;
             }
             if node.removed() && !removed {
                 removed = true;
@@ -243,6 +251,7 @@ impl App {
             burrow.node.catch_up().await;
             burrow.collect_letters().await;
             burrow.tell_profiles().await;
+            burrow.keep_groups().await;
             match burrow.inbox.prune_all(crate::now()).await {
                 Ok(dropped) => burrow.forget_attachments(dropped).await,
                 Err(error) => burrow.trouble(error),
@@ -266,6 +275,7 @@ impl App {
         self.node.catch_up().await;
         self.collect_letters().await;
         self.tell_profiles().await;
+        self.sync_groups().await;
     }
 
     pub fn network(&self) -> &Arc<Node> {
