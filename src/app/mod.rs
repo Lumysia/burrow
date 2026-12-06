@@ -14,7 +14,7 @@ mod spam;
 mod storage;
 
 pub(crate) use circle::person;
-pub use circle::{DeviceInfo, FriendInfo, Me, RequestInfo};
+pub use circle::{DeviceInfo, FriendInfo, Me, RequestInfo, SentRequest};
 pub use devices::BurrowLinkUi;
 pub use events::{BurrowEvent, BurrowEvents};
 pub use groups::{GroupInfo, GroupMemberInfo};
@@ -67,6 +67,7 @@ pub struct App {
     groups: tokio::sync::Mutex<groups::Groups>,
     moments: tokio::sync::Mutex<moments::Moments>,
     group_quiet: groups::Quiet,
+    presences: Mutex<std::collections::HashMap<String, std::collections::HashMap<String, crate::Presence>>>,
     tasks: Mutex<JoinSet<()>>,
 }
 
@@ -194,6 +195,7 @@ impl App {
             groups: tokio::sync::Mutex::new(groups),
             moments: tokio::sync::Mutex::new(moments),
             group_quiet: groups::Quiet::default(),
+            presences: Mutex::default(),
             tasks: Mutex::new(JoinSet::new()),
         });
         if let Some(identity) = identity {
@@ -314,6 +316,28 @@ impl App {
 
     pub async fn save_now(&self) -> Result<(), Error> {
         self.ground.save_state(&self.node.saved()).await
+    }
+
+    pub async fn forget_this_device(&self) -> Result<(), Error> {
+        let list = self.node.own_list();
+        if self.holds_root() && list.is_some_and(|l| l.devices().len() > 1) {
+            return Err(Error::Refused(
+                "this device is the keeper; hand the keeper role to another device first (link it with the keeper role)".into(),
+            ));
+        }
+        let mut tasks = std::mem::take(&mut *self.tasks.lock().expect("tasks"));
+        tasks.abort_all();
+        while tasks.join_next().await.is_some() {}
+        self.room.lock().await.take();
+        self.node.close().await;
+        self.ground.store.clear().await?;
+        if let Some(data) = &self.ground.config.settings.data {
+            match std::fs::remove_dir_all(data.join("blobs")) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(Error::Io(error)),
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     pub async fn close(&self) -> Result<(), Error> {

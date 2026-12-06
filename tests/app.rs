@@ -281,3 +281,29 @@ async fn a_single_use_invite_lets_one_person_ask_and_a_block_keeps_them_out() {
         app.close().await.unwrap();
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn presence_sent_requests_and_forgetting_this_device() {
+    let (_, sakura, mut sakura_heard) = person("Sakura").await;
+    let (haru_storage, haru, mut haru_heard) = person("Haru").await;
+    introduce(&[&sakura, &haru]);
+    let haru_id = haru.me().unwrap().person;
+    sakura.request(&haru.invite().unwrap()).await.unwrap();
+    assert_eq!(sakura.sent_requests().iter().map(|r| r.person.clone()).collect::<Vec<_>>(), std::slice::from_ref(&haru_id));
+    let asking = haru_heard
+        .until(|e| matches!(e, BurrowEvent::Request { person, .. } if !person.is_empty()).then(|| sakura.me().unwrap().person))
+        .await;
+    haru.accept(&asking).await.unwrap();
+    sakura_heard.until(|e| matches!(e, BurrowEvent::Accepted { .. }).then_some(())).await;
+    assert!(sakura.sent_requests().is_empty(), "an answered request is no longer waiting");
+
+    assert_eq!(haru.friends()[0].presence, burrow::Presence::Offline, "nothing heard yet");
+    sakura.set_presence(burrow::Presence::Online);
+    haru_heard.until(|e| matches!(e, BurrowEvent::Presence { presence: burrow::Presence::Online, .. }).then_some(())).await;
+    assert_eq!(haru.friends()[0].presence, burrow::Presence::Online, "the friend list shows it, not only the event");
+
+    haru.forget_this_device().await.unwrap();
+    assert!(haru_storage.get("v1/state".into()).unwrap().is_none(), "nothing of this person is left on the device");
+    assert!(haru_storage.get("v1/device".into()).unwrap().is_none());
+    drop(sakura);
+}

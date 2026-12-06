@@ -149,6 +149,7 @@ impl App {
                     }
                 },
                 Message::Presence(presence) => {
+                    self.heard_presence(&from, &peer.device.endpoint.to_z32(), &presence);
                     Some(BurrowEvent::Presence { person: from, device: peer.device.endpoint.to_z32(), presence })
                 }
                 Message::Profile { name, avatar } => self.heard_profile(&from, name, avatar).await,
