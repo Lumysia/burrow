@@ -1,15 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use iroh::EndpointId;
-use p2panda_encryption::data_scheme::{GroupSecretId, SecretBundle, decrypt_data, encrypt_data};
+use p2panda_encryption::data_scheme::{GroupSecretId, encrypt_data};
 use serde::{Deserialize, Serialize};
 
 use super::core::{Changed, Core, Outcome, Source, group_id};
+use super::data::Opening;
 use super::entry::{Body, Change, Content, Data, Entry, Op, Payload, Person, VERSION};
 use super::keys::GroupKeys;
 use super::sync::DataFeed;
-use super::{DataId, DeviceId, GroupId, KEEP, MAX_PAYLOAD, OpId, ROTATE_AFTER, Role};
-use crate::identity::{Device, DeviceList, PersonId};
+use super::{DataId, DeviceId, GroupId, MAX_PAYLOAD, OpId, ROTATE_AFTER, Role};
+use crate::identity::{Device, DeviceList, PersonId, Rollover, SKEW};
 
 pub const MAX_PENDING: usize = 4096;
 
@@ -54,13 +55,13 @@ pub struct Group {
     device: EndpointId,
     pub(crate) ops: BTreeMap<OpId, Entry>,
     pub(crate) data: BTreeMap<DataId, Entry>,
-    opened: BTreeSet<DataId>,
+    pub(super) opened: BTreeSet<DataId>,
     pub(crate) data_feeds: BTreeMap<DeviceId, DataFeed>,
     next_seq: u64,
     next_number: u64,
     left: bool,
-    name: Option<(u64, DataId, String)>,
-    blobs: BTreeMap<[u8; 32], u64>,
+    pub(super) name: Option<(u64, DataId, String)>,
+    pub(super) blobs: BTreeMap<[u8; 32], u64>,
 }
 
 impl Group {
@@ -128,13 +129,13 @@ impl Group {
         self.core
             .roles()
             .into_iter()
-            .map(|(person, role)| Member {
-                person,
+            .map(|(seat, role)| Member {
+                person: self.core.holder(&seat),
                 role,
                 devices: self
                     .core
                     .people
-                    .get(&person)
+                    .get(&seat)
                     .map(|list| list.devices().iter().map(|entry| entry.device.endpoint).collect())
                     .unwrap_or_default(),
             })
@@ -142,11 +143,21 @@ impl Group {
     }
 
     pub fn role(&self, person: &PersonId) -> Option<Role> {
-        self.core.roles().get(person).copied()
+        let seat = self.core.seat_of(person);
+        self.core.roles().get(&seat).copied().filter(|_| self.core.holder(&seat) == *person)
     }
 
     pub fn list(&self, person: &PersonId) -> Option<&DeviceList> {
-        self.core.people.get(person)
+        self.core.people.get(&self.core.seat_of(person)).filter(|list| list.person() == *person)
+    }
+
+    fn seat(&self) -> Option<PersonId> {
+        self.core.seat_of_device(&self.device)
+    }
+
+    fn seen(&self, seat: &PersonId) -> Vec<(DeviceId, u64)> {
+        let devices = self.core.people.get(seat).map(devices_of).unwrap_or_default();
+        devices.into_iter().map(|device| (device, self.data_feeds.get(&device).map_or(0, DataFeed::high))).collect()
     }
 
     pub fn devices(&self) -> Vec<EndpointId> {
@@ -170,16 +181,18 @@ impl Group {
     }
 
     pub fn remove(&mut self, device: &Device, keys: &GroupKeys, person: PersonId, now: u64) -> Result<Vec<Entry>, GroupError> {
-        if person == self.person {
+        let seat = self.core.seat_of(&person);
+        let seen = self.seen(&seat);
+        if Some(seat) == self.seat() {
             self.my_role()?;
-            return self.author_all(device, keys, Change::Remove { person }, Plan::Keep, now);
+            return self.author_all(device, keys, Change::Remove { person: seat, seen }, Plan::Keep, now);
         }
         if !self.my_role()?.may_manage() {
             return Err(GroupError::NotAllowed);
         }
-        let gone: BTreeSet<DeviceId> = self.core.people.get(&person).map(devices_of).unwrap_or_default().into_iter().collect();
+        let gone: BTreeSet<DeviceId> = self.core.people.get(&seat).map(devices_of).unwrap_or_default().into_iter().collect();
         let devices = self.core.devices().difference(&gone).copied().collect();
-        self.author_all(device, keys, Change::Remove { person }, Plan::Rotate(devices), now)
+        self.author_all(device, keys, Change::Remove { person: seat, seen }, Plan::Rotate(devices), now)
     }
 
     pub fn set_role(
@@ -193,13 +206,16 @@ impl Group {
         if !self.my_role()?.may_manage() {
             return Err(GroupError::NotAllowed);
         }
-        self.author_all(device, keys, Change::Role { person, role }, Plan::Keep, now)
+        let seat = self.core.seat_of(&person);
+        let seen = self.seen(&seat);
+        self.author_all(device, keys, Change::Role { person: seat, role, seen }, Plan::Keep, now)
     }
 
     pub fn update_devices(&mut self, device: &Device, keys: &GroupKeys, me: Person, now: u64) -> Result<Vec<Entry>, GroupError> {
         self.my_role()?;
-        let known = self.core.people.get(&self.person).ok_or(GroupError::NotMember)?;
-        if me.list.person() != self.person || me.list.version() <= known.version() {
+        let seat = self.seat().ok_or(GroupError::NotMember)?;
+        let known = self.core.people.get(&seat).ok_or(GroupError::NotMember)?;
+        if me.list.person() != known.person() || me.list.version() <= known.version() {
             return Ok(Vec::new());
         }
         let old: BTreeSet<DeviceId> = devices_of(known).into_iter().collect();
@@ -208,6 +224,25 @@ impl Group {
         let devices: BTreeSet<DeviceId> = self.core.devices().difference(&old).chain(new.iter()).copied().collect();
         let plan = if old.difference(&new).next().is_some() { Plan::WelcomeRotate(added, devices) } else { Plan::Welcome(added, devices) };
         self.author_all(device, keys, Change::Devices { person: me }, plan, now)
+    }
+
+    pub fn move_seat(
+        &mut self,
+        device: &Device,
+        keys: &GroupKeys,
+        chain: Vec<(Rollover, DeviceList)>,
+        person: Person,
+        now: u64,
+    ) -> Result<Vec<Entry>, GroupError> {
+        self.my_role()?;
+        let from = chain.first().map(|(statement, _)| statement.from()).ok_or(GroupError::NotAllowed)?;
+        let seat = self.core.seat_of(&from);
+        let held = self.core.people.get(&seat).filter(|held| held.person() == from).ok_or(GroupError::NotAllowed)?;
+        let old: BTreeSet<DeviceId> = devices_of(held).into_iter().collect();
+        let new: BTreeSet<DeviceId> = devices_of(&person.list).into_iter().collect();
+        let devices: BTreeSet<DeviceId> = self.core.devices().difference(&old).chain(new.iter()).copied().collect();
+        let added = new.difference(&self.core.devices()).copied().collect();
+        self.author_all(device, keys, Change::Moved { seat, chain, person }, Plan::WelcomeRotate(added, devices), now)
     }
 
     pub fn refresh_prekey(&mut self, device: &Device, keys: &GroupKeys, now: u64) -> Result<Vec<Entry>, GroupError> {
@@ -262,10 +297,11 @@ impl Group {
         if !self.is_member() {
             return Err(GroupError::NotMember);
         }
-        self.role(&self.person).ok_or(GroupError::NotMember)
+        let seat = self.seat().ok_or(GroupError::NotMember)?;
+        self.core.roles().get(&seat).copied().ok_or(GroupError::NotMember)
     }
 
-    fn sending_secret(&self, now: u64) -> Option<GroupSecretId> {
+    pub(super) fn sending_secret(&self, now: u64) -> Option<GroupSecretId> {
         let devices = self.core.devices();
         let (secret, _) = self
             .core
@@ -278,7 +314,15 @@ impl Group {
     }
 
     fn body(&self, content: Content, now: u64) -> Body {
-        Body { version: VERSION, group: self.id(), author: self.person, device: self.device, sent: now, deps: self.core.heads(), content }
+        Body {
+            version: VERSION,
+            group: self.id(),
+            author: self.seat().unwrap_or(self.person),
+            device: self.device,
+            sent: now,
+            deps: self.core.heads(),
+            content,
+        }
     }
 
     fn author_all(&mut self, device: &Device, keys: &GroupKeys, change: Change, plan: Plan, now: u64) -> Result<Vec<Entry>, GroupError> {
@@ -294,7 +338,9 @@ impl Group {
                     core.take_bundles(person).ok_or(GroupError::MissingKeys)?;
                 }
             }
-            Change::Add { person, .. } | Change::Devices { person } => core.take_bundles(person).ok_or(GroupError::MissingKeys)?,
+            Change::Add { person, .. } | Change::Devices { person } | Change::Moved { person, .. } => {
+                core.take_bundles(person).ok_or(GroupError::MissingKeys)?
+            }
             _ => {}
         }
         let (secret, shared, direct) = match plan {
@@ -333,7 +379,7 @@ impl Group {
     pub fn receive(&mut self, entries: Vec<Entry>, keys: &GroupKeys, now: u64) -> Received {
         let mut received = Received::default();
         for entry in entries {
-            if entry.group() != self.id() {
+            if entry.group() != self.id() || entry.sent() > now.saturating_add(SKEW) {
                 continue;
             }
             match entry.content() {
@@ -378,8 +424,8 @@ impl Group {
                         progress = true;
                         received.events.extend(changes.into_iter().map(|change| match change {
                             Changed::Welcomed => Event::Joined,
-                            Changed::Role { person, role } => Event::Member { person, role },
-                            Changed::Devices { person } => Event::Devices { person },
+                            Changed::Role { seat, role } => Event::Member { person: self.core.holder(&seat), role },
+                            Changed::Devices { seat } => Event::Devices { person: self.core.holder(&seat) },
                         }));
                     }
                 }
@@ -406,7 +452,7 @@ impl Group {
                 Opening::Opened(payload) => {
                     self.opened.insert(id);
                     self.take_payload(id, entry.sent(), &payload);
-                    received.events.push(Event::Data { id, author: entry.author(), sent: entry.sent(), payload });
+                    received.events.push(Event::Data { id, author: self.core.holder(&entry.author()), sent: entry.sent(), payload });
                 }
             }
         }
@@ -416,79 +462,6 @@ impl Group {
         }
         self.prune(now);
     }
-
-    fn open(&self, entry: &Entry) -> Opening {
-        let Content::Data(data) = entry.content() else { return Opening::Refused };
-        let device = DeviceId::from(entry.device());
-        if self.core.feeds.get(&device).copied().unwrap_or(0) < data.after || !entry.body.deps.iter().all(|dep| self.core.has(dep)) {
-            return Opening::Wait;
-        }
-        let Some(key) = self.core.signer(entry) else {
-            return if self.core.gone.contains(&device) { Opening::Refused } else { Opening::Wait };
-        };
-        if entry.verify(&key).is_err() {
-            return Opening::Forged;
-        }
-        if !self.core.role_at(&entry.body.deps, &entry.author()).is_some_and(Role::may_post) {
-            return Opening::Refused;
-        }
-        let Some(secret) = self.core.secrets.get(&data.secret) else { return Opening::Wait };
-        let Ok(plaintext) = decrypt_data(&data.ciphertext, secret, data.nonce) else { return Opening::Refused };
-        match crate::strict::<Payload>(&plaintext) {
-            Some(payload) => Opening::Opened(payload),
-            None => Opening::Refused,
-        }
-    }
-
-    pub fn blobs(&self) -> impl Iterator<Item = &[u8; 32]> {
-        self.blobs.keys()
-    }
-
-    fn take_payload(&mut self, id: DataId, sent: u64, payload: &Payload) {
-        if let Payload::Message { attachments, .. } | Payload::Post { attachments, .. } = payload {
-            for attachment in attachments {
-                if let Ok(hash) = <[u8; 32]>::try_from(attachment.hash.as_slice()) {
-                    self.blobs.insert(hash, sent);
-                }
-            }
-        }
-        if let Payload::Info { name } = payload
-            && self.name.as_ref().is_none_or(|(at, known, _)| (*at, *known) < (sent, id))
-        {
-            self.name = Some((sent, id, name.clone()));
-        }
-    }
-
-    fn store_data(&mut self, entry: Entry) -> bool {
-        let Some(id) = entry.data_id() else { return false };
-        let feed = self.data_feeds.entry(id.device).or_default();
-        if self.data.contains_key(&id) || !feed.take(id.number) {
-            return false;
-        }
-        self.data.insert(id, entry);
-        true
-    }
-
-    fn prune(&mut self, now: u64) {
-        let old: Vec<DataId> = self.data.iter().filter(|(_, entry)| entry.sent() + KEEP < now).map(|(id, _)| *id).collect();
-        for id in old {
-            self.data.remove(&id);
-            self.opened.remove(&id);
-            self.data_feeds.entry(id.device).or_default().expire(id.number);
-        }
-        self.blobs.retain(|_, sent| *sent + KEEP >= now);
-        let keep = self.sending_secret(now);
-        let stale: Vec<GroupSecretId> = self
-            .core
-            .secrets
-            .secrets()
-            .filter(|secret| secret.timestamp() + KEEP < now && Some(secret.id()) != keep)
-            .map(|secret| secret.id())
-            .collect();
-        for secret in stale {
-            self.core.secrets = SecretBundle::remove(self.core.secrets.clone(), &secret).0;
-        }
-    }
 }
 
 enum Plan {
@@ -496,13 +469,6 @@ enum Plan {
     Rotate(BTreeSet<DeviceId>),
     Welcome(Vec<DeviceId>, BTreeSet<DeviceId>),
     WelcomeRotate(Vec<DeviceId>, BTreeSet<DeviceId>),
-}
-
-enum Opening {
-    Wait,
-    Forged,
-    Refused,
-    Opened(Payload),
 }
 
 fn devices_of(list: &DeviceList) -> Vec<DeviceId> {

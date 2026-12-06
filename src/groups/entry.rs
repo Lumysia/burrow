@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use super::keys::Dgm;
 use super::{DataId, DeviceId, GroupId, MAX_ENTRY, OpId, Role};
 use crate::attachments::Attachment;
-use crate::identity::{Device, DeviceList, PersonId};
+use crate::identity::{Device, DeviceList, PersonId, Rollover};
 use crate::suite::{CryptoError, Tagged, VerifyingKey};
 
 const ENTRY: &str = "group entry";
@@ -59,9 +59,10 @@ pub struct Data {
 pub enum Change {
     Create { nonce: [u8; 16], members: Vec<(Person, Role)> },
     Add { person: Person, role: Role },
-    Remove { person: PersonId },
-    Role { person: PersonId, role: Role },
+    Remove { person: PersonId, seen: Vec<(DeviceId, u64)> },
+    Role { person: PersonId, role: Role, seen: Vec<(DeviceId, u64)> },
     Devices { person: Person },
+    Moved { seat: PersonId, chain: Vec<(Rollover, DeviceList)>, person: Person },
     Prekey { bundle: LongTermKeyBundle },
     Rotate,
 }

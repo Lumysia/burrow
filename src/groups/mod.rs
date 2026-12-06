@@ -1,6 +1,8 @@
 mod core;
+mod data;
 mod entry;
 mod keys;
+mod seats;
 mod state;
 mod sync;
 #[cfg(test)]
@@ -17,8 +19,9 @@ use serde::{Deserialize, Serialize};
 use crate::identity::PersonId;
 use crate::suite::{Digest, SUITE_1};
 
-pub use entry::{Content, Entry, Payload, Person};
+pub use entry::{Change, Content, Entry, Payload, Person};
 pub use keys::GroupKeys;
+pub use seats::MAX_CHAIN;
 pub use state::{Event, Group, GroupError, Member};
 pub use sync::Have;
 pub use wire::{Door, GroupWire, MAX_GROUP_MESSAGE};

@@ -105,6 +105,7 @@ pub struct Circle {
     tickets: Vec<Ticket>,
     friends: BTreeMap<PersonId, Friend>,
     moved: BTreeMap<PersonId, PersonId>,
+    rolled: BTreeMap<PersonId, (Rollover, DeviceList)>,
     removed: BTreeMap<PersonId, Stamp>,
     #[serde(skip)]
     revision: u64,
@@ -161,6 +162,7 @@ impl Circle {
             tickets: Vec::new(),
             friends: BTreeMap::new(),
             moved: BTreeMap::new(),
+            rolled: BTreeMap::new(),
             removed: BTreeMap::new(),
             revision: 0,
             own: 0,
@@ -242,6 +244,14 @@ impl Circle {
 
     pub fn moved_to(&self, person: &PersonId) -> Option<PersonId> {
         self.moved.get(person).copied()
+    }
+
+    pub(crate) fn rollover_from(&self, person: &PersonId) -> Option<(Rollover, DeviceList)> {
+        self.rolled.get(person).cloned()
+    }
+
+    fn keep_rollover(&mut self, statement: &Rollover, list: &DeviceList) {
+        self.rolled.entry(statement.from()).or_insert_with(|| (statement.clone(), list.clone()));
     }
 
     pub(crate) fn add(&mut self, name: String, list: DeviceList, mine: Keyed, finding: Option<Keyed>, half: Option<Keyed>) {
@@ -486,6 +496,7 @@ impl Circle {
     }
 
     pub(crate) fn start_rollover(&mut self, statement: Rollover, list: DeviceList) {
+        self.keep_rollover(&statement, &list);
         if self.rollovers.iter().any(|p| p.statement == statement) {
             return;
         }
@@ -571,6 +582,7 @@ impl Circle {
         }
         let friend = Friend { list: list.clone(), finding: None, theirs: None, recovery: None, ..friend.clone() };
         self.friends.remove(&old);
+        self.keep_rollover(rollover, list);
         self.moved.insert(old, rollover.to());
         self.friends.insert(rollover.to(), friend);
         self.revision += 1;
