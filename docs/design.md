@@ -66,6 +66,26 @@ The pattern is a standard one (a signed-KEM handshake in the shape of Noise KK w
 - **Devices list**: rename, remove (which revokes the device's certificate), and "Forget this player".
 - **Migration from 0.1**: today's key becomes the identity, and the device gets a new device key.
 
+## Under a censoring network
+
+Some people will use Burrow behind a national firewall. The threat: deep packet inspection of every first packet, blocking by SNI, IP and port, decrypting QUIC Initial packets at scale (their keys come from the packet itself, see [Zohaib et al., USENIX Security 2025](https://gfw.report/publications/usenixsecurity25/en/)), passive blocking of traffic that looks fully random ([Wu et al., USENIX Security 2023](https://gfw.report/publications/usenixsecurity23/en/)), and running its own DHT nodes to watch who publishes what.
+
+What Burrow shows today, honestly:
+
+- **QUIC Initials are readable by anyone on the path.** iroh's ClientHello carries an SNI derived from the endpoint id and ALPNs naming the protocol, and its raw-public-key TLS is unusual. That is a clean fingerprint.
+- **DHT records are linkable.** A record's key comes from a public key that does not change, so a watcher can follow one person over time and read the addresses in it.
+- **n0's relays** live on a few well-known domains, which are easy to list and block.
+
+What we build, in this order:
+
+1. **Proxies for everything.** SOCKS5 with UDP ASSOCIATE, and the system proxy, so someone behind a firewall can ride the VPN or proxy client they already use. Per-connection routing is respected: nothing goes around the proxy.
+2. **Blinded, rotating DHT keys.** As Tor v3 onion services do: records are published under a key derived from the identity and the current time period, so watchers can neither list who uses Burrow, nor link one person's records across periods, nor read addresses (records only hold encrypted pointers, see "DHT records become pointers"). BEP 44 still signs with an Ed25519 key, the blinded one, which is fine for an address.
+3. **Relays on plain HTTPS.** A relay reachable as HTTPS or WebSocket on port 443, behind any domain or CDN the user picks. No hard dependency on n0's domains.
+4. **QUIC that looks like HTTP/3.** Go through what iroh's handshake exposes in cleartext (SNI, ALPN, the certificate type, Initial sizes) and make it look like an ordinary HTTP/3 client where iroh lets us.
+5. **Later: Tor as an optional transport**, through Arti (Tor in Rust), with bridges.
+
+What this does not stop: a state that blocks or throttles UDP, blocks whole IP ranges, or whitelists what may pass. The proxy path is the answer to those, and it is only as good as the proxy. Burrow tries not to stand out; it does not promise to get through.
+
 ## Groups, messages and posts
 
 Groups are in scope: friends circles, group messages and group posts.
@@ -122,4 +142,5 @@ No server of ours, and no other app needed where it can be avoided.
 2. 0.2: people and devices, the post-quantum handshake, suites and capabilities, pointer records, a plain room API.
 3. 0.3: direct messages with attachments, seeding, notifications.
 4. 0.4: groups (vendored p2panda encryption with hybrid primitives) and posts.
-5. Then: voice in rooms (Opus over the session, push-to-talk or open mic, mute per person); block, mute and per-friend presence visibility (a blocked peer is dropped at the handshake); opt-in public lobbies per topic on the DHT, off by default and clearly marked; events with a time and RSVPs, each device scheduling its own reminder; quick capture of a screenshot or the last 30 seconds into a post.
+5. Under a censoring network: proxies, blinded DHT keys, HTTPS relays, then the QUIC handshake (see that section).
+6. Then: voice in rooms (Opus over the session, push-to-talk or open mic, mute per person); block, mute and per-friend presence visibility (a blocked peer is dropped at the handshake); opt-in public lobbies per topic on the DHT, off by default and clearly marked; events with a time and RSVPs, each device scheduling its own reminder; quick capture of a screenshot or the last 30 seconds into a post.
