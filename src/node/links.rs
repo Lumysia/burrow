@@ -401,6 +401,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 }
                 moved
             }
+            Wire::Rejoin { half, recovery, proof } => super::recovery::take_rejoin(&session, &shared, &peer, half, recovery, proof),
             Wire::Followed(to) => {
                 let message = shared.take(&peer, Wire::Followed(to));
                 shared.untold(&session);
@@ -436,15 +437,16 @@ pub(super) async fn tell(session: &Session, shared: &Shared, person: &PersonId) 
     if !shared.circle.read().expect("circle").knows(person, &session.peer().device) {
         return;
     }
-    let Some(keys) = shared.circle.read().expect("circle").keys_for(person) else { return };
+    let Some((finding, half)) = shared.circle.read().expect("circle").keys_for(person) else { return };
+    let keys = (finding, half, shared.circle.read().expect("circle").recovery_key());
     let told = |sessions: &HashMap<EndpointId, super::Live>| {
         sessions.get(&session.remote()).filter(|live| std::ptr::eq(live.session.as_ptr(), session)).map(|live| live.told)
     };
     if told(&shared.sessions.lock().expect("sessions")) == Some(Some(keys)) {
         return;
     }
-    let (finding, half) = keys;
-    if write(session, &Wire::Keys { finding, half }).await.is_ok()
+    let (finding, half, recovery) = keys;
+    if write(session, &Wire::Keys { finding, half, recovery }).await.is_ok()
         && let Some(live) = shared.sessions.lock().expect("sessions").get_mut(&session.remote())
         && std::ptr::eq(live.session.as_ptr(), session)
     {

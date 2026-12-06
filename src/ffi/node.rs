@@ -110,6 +110,14 @@ impl BurrowNode {
         self.node.confirm(&ids).await;
     }
 
+    pub fn hold_recovery_key(&self, identity: Arc<BurrowIdentity>) {
+        self.node.hold_recovery_key(&identity.identity);
+    }
+
+    pub fn recovering(&self) -> bool {
+        self.node.recovering()
+    }
+
     pub fn is_keeper(&self) -> bool {
         self.node.is_keeper()
     }

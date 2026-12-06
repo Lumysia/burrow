@@ -68,6 +68,10 @@ impl Identity {
         &self.root
     }
 
+    pub fn recovery_key(&self) -> [u8; 32] {
+        crate::suite::derive(SUITE_1, "recovery", &[self.root.as_slice()])
+    }
+
     pub fn recovery_phrase(&self) -> String {
         bip39::Mnemonic::from_entropy(self.root.as_slice()).expect("32 bytes are valid entropy").to_string()
     }

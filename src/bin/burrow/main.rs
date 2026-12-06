@@ -127,11 +127,29 @@ fn init(options: Options) -> Result<(), String> {
 
 async fn recover(options: Options) -> Result<(), String> {
     let phrase = ask("Recovery phrase: ").await;
-    let identity = Identity::from_recovery_phrase(&phrase).ok_or("those are not the words of a recovery phrase")?;
-    first_list(&options, &identity)?;
-    options.folder.keep_identity(&identity)?;
-    println!("Person {}", identity.id().to_text());
-    println!("This folder holds the root again: it is the keeper. Friends will take the new device list when they next meet this device.");
+    println!();
+    let old = Identity::from_recovery_phrase(&phrase).ok_or("those are not the words of a recovery phrase")?;
+    let folder = &options.folder;
+    if let Some(list) = folder.saved()?.and_then(|saved| saved.list) {
+        let named = list.keeper() == Some(folder.device()?.public().endpoint);
+        if list.person() == old.id() && named && folder.identity()?.is_none() {
+            folder.keep_identity(&old)?;
+            println!("This folder holds the root again; the device list already names it as keeper.");
+            return Ok(());
+        }
+        return Err("this folder already belongs to a person. Recovery is for when no device is left: link a new device from one that is, or recover into an empty folder".into());
+    }
+    let device = folder.new_device()?;
+    let fresh = Identity::generate();
+    let label = options.value("--label").unwrap_or_else(|| "This device".into());
+    folder.save(&burrow::recovered(&old, &fresh, DeviceEntry { device: device.public(), label, added: burrow_now() }))?;
+    folder.keep_identity(&fresh)?;
+    println!("Person {} (recovered from {})", fresh.id().to_text(), old.id().to_text());
+    println!("Your new recovery phrase. Write it down; the old one speaks only for the old identity now:");
+    println!("{}", fresh.recovery_phrase());
+    println!(
+        "While `run` runs, friends who cannot reach your old devices find this one for the next 30 days and ask to be friends again: see `burrow requests`."
+    );
     Ok(())
 }
 
