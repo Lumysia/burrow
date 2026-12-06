@@ -8,6 +8,7 @@ use crate::{
 
 pub const MAX_WRAPS: usize = 64;
 pub const MAX_CONTENT: usize = 48 * 1024;
+pub const MAX_ITEM: usize = crate::messages::MAX_MESSAGE - 4096;
 const VERSION: u8 = 2;
 const SIGNED: &str = "burrow item";
 
@@ -105,7 +106,11 @@ impl Item {
         signed.signature = device.sign(SIGNED, &statement(&id, &digest, &signed));
         let plain = postcard::to_stdvec(&signed).expect("an item encodes");
         let body = aead_seal(&derive(suite, "item body", &[&key]), 0, &digest, &plain);
-        Ok(Self { version: VERSION, suite, id, commit, wraps, body })
+        let item = Self { version: VERSION, suite, id, commit, wraps, body };
+        if postcard::to_stdvec(&item).map_or(true, |bytes| bytes.len() > MAX_ITEM) {
+            return Err(CryptoError::Malformed);
+        }
+        Ok(item)
     }
 
     pub fn open(
@@ -255,6 +260,17 @@ mod tests {
         assert_eq!(item.open(&phone, known).unwrap().id, item.id, "the sender's own devices read it too");
         assert_eq!(item.open(&stranger, known), Err(CryptoError::Open));
         assert_eq!(item.open(&tablet, |_, _| Some(stranger.public())), Err(CryptoError::Signature), "a forged sender fails");
+    }
+
+    #[test]
+    fn an_item_that_would_not_fit_one_message_is_refused_when_sealed() {
+        let ((sakura, phone), (haru, _)) = (person(), person());
+        let devices: Vec<DevicePublic> = (0..MAX_WRAPS).map(|_| Device::generate().public()).collect();
+        let draft = |content| Draft { from: sakura.id(), to: haru.id(), sent: 7, kind: 1, content };
+        assert_eq!(Item::seal(&phone, draft(b"hi"), &devices).err(), Some(CryptoError::Malformed), "64 wraps do not fit");
+        let item = Item::seal(&phone, draft(&[1; 8 * 1024]), &devices[..16]).unwrap();
+        let wire = crate::messages::Wire::Hold { tag: [0; 32], item: Box::new(item), blobs: vec![([0; 32], u64::MAX); 16] };
+        assert!(wire.encode().unwrap().len() <= crate::messages::MAX_MESSAGE, "even handed over with every attachment");
     }
 
     #[test]

@@ -108,13 +108,13 @@ One message per unidirectional stream, as one frame: `Envelope { id: u64, kind: 
 | 21 | Push | where to wake the sending device: up to four push targets (ntfy, Gotify, UnifiedPush, webhook), each a public https address. Sent to friends and to the person's own devices on meeting and when it changes; an empty list clears it |
 | 16 | Followed | the person id the sender now follows the other side as, sent after taking a rollover (or on getting one already taken) |
 | 11 | Lists | device lists of the sender's person, oldest first |
-| 12 | ListsWanted | the version the asker knows; the answer is `Lists` with every later list |
+| 12 | ListsWanted | the version the asker knows; the answer is every later list, in `Lists` messages of at most half a message's budget each, oldest first. The asker gathers them over the session until the chain to the list it was shown is whole |
 
 Request, Accept and Decline come from anyone; Accept and Decline count only after a request this side sent, and Request from someone whose device list checks out. Everything else is read only from friends, and only from devices on their list.
 
 ## Items
 
-An item is something one person sends that only named devices can read: a direct message now, later attachments and posts. `Item { version: 2, suite, id, commit, wraps, body }`, postcard-encoded:
+An item is something one person sends that only named devices can read: a direct message now, later attachments and posts. `Item { version: 2, suite, id, commit, wraps, body }`, postcard-encoded: An encoded item is at most 4096 bytes under the message budget, so it fits a `Hold` with its attachment hashes; a sender refuses to seal a bigger one (too many devices or too long).
 
 - `id` is 16 random bytes.
 - A fresh 32-byte content key is wrapped for every recipient device: `Wrap { ciphertext, key }`, where `ciphertext` is an X-Wing encapsulation to the device's KEM key and `key` is the content key sealed under `derive(suite, "item key", [shared, id, BLAKE3(ciphertext), recipient endpoint])`, counter 0, `id` as associated data. Wraps do not name their device; a device tries each. At most 64.

@@ -244,6 +244,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             super::seed::ask(&session, &shared, &person).await;
         }
     }
+    let mut gathered: Vec<DeviceList> = Vec::new();
     while let Ok(mut stream) = session.accept_uni().await {
         let Ok(bytes) = stream.read_all(MAX_MESSAGE).await else {
             continue;
@@ -258,7 +259,13 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             Wire::ListsWanted { after } => {
                 let lists = shared.lists_after(after);
                 let session = session.clone();
-                tokio::spawn(async move { write(&session, &Wire::Lists(lists)).await });
+                tokio::spawn(async move {
+                    for batch in crate::messages::batches(lists) {
+                        if write(&session, &Wire::Lists(batch)).await.is_err() {
+                            return;
+                        }
+                    }
+                });
                 None
             }
             Wire::SeedWanted(tags) => {
@@ -306,7 +313,12 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 None
             }
             Wire::Lists(lists) => {
-                shared.fill(&peer, lists);
+                gathered.extend(lists);
+                gathered.sort_by_key(DeviceList::version);
+                gathered.dedup_by_key(|l| (l.person(), l.version()));
+                let extra = gathered.len().saturating_sub(super::HISTORY);
+                gathered.drain(..extra);
+                shared.fill(&peer, gathered.clone());
                 None
             }
             Wire::Bonds(bonds) => {
