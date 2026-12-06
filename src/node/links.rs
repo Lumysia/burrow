@@ -162,7 +162,9 @@ pub(super) async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Messa
             };
             let room = shared.rooms.lock().expect("rooms").clone();
             let linking = shared.linking.lock().expect("linking").clone();
+            let joining = shared.circle.read().expect("circle").is_joining();
             let admit = |peer: &Peer| match peer.purpose {
+                _ if joining && !shared.own_device(peer) => false,
                 Purpose::Friends => shared.current(peer) && (peer.invited || shared.related(peer)),
                 Purpose::Room => room.as_ref().is_some_and(|r| !r.is_closed()) && shared.whole(peer),
                 Purpose::Link => linking.as_ref().is_some_and(|l| !l.is_closed()) && shared.current(peer),
@@ -194,7 +196,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
         let member = shared.member(&peer);
         let mut sessions = shared.sessions.lock().expect("sessions");
         sessions.retain(|_, live| live.session.strong_count() > 0);
-        sessions.insert(session.remote(), super::Live { session: Arc::downgrade(&session), member });
+        sessions.insert(session.remote(), super::Live { session: Arc::downgrade(&session), member, told: None });
     }
     if let Some(person) = peer.person() {
         let known = shared.circle.read().expect("circle").friend(&person).map(|f| f.list.version());
@@ -225,14 +227,14 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 break;
             }
         }
-        let waiting = shared.circle.read().expect("circle").items.waiting_for(&session.remote(), now());
-        super::direct::hand_over(&session, &shared, waiting).await;
-        super::direct::send_receipts(&session, &shared).await;
         if shared.own_device(&peer) {
             let push = shared.circle.read().expect("circle").push.clone();
             let _ = write(&session, &Wire::Push(push)).await;
             super::own::send_bonds(&session, &shared).await;
         }
+        let waiting = shared.circle.read().expect("circle").items.waiting_for(&session.remote(), now());
+        super::direct::hand_over(&session, &shared, waiting).await;
+        super::direct::send_receipts(&session, &shared).await;
         if shared.circle.read().expect("circle").knows(&person, &peer.device) {
             let push = shared.circle.read().expect("circle").push.clone();
             let _ = write(&session, &Wire::Push(push)).await;
@@ -265,7 +267,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                         }
                     }
                     if let Some(person) = session.peer().person() {
-                        shared.change(|circle| circle.untold(&person));
+                        shared.untold(&session);
                         tell(&session, &shared, &person).await;
                     }
                 });
@@ -380,6 +382,11 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 }
                 moved
             }
+            Wire::Followed(to) => {
+                let message = shared.take(&peer, Wire::Followed(to));
+                shared.untold(&session);
+                message
+            }
             wire => shared.take(&peer, wire),
         };
         if let Some(person) = peer.person() {
@@ -410,10 +417,18 @@ pub(super) async fn tell(session: &Session, shared: &Shared, person: &PersonId) 
     if !shared.circle.read().expect("circle").knows(person, &session.peer().device) {
         return;
     }
-    let keys = shared.circle.read().expect("circle").keys_for(person);
-    if let Some((finding, half)) = keys
-        && write(session, &Wire::Keys { finding, half }).await.is_ok()
+    let Some(keys) = shared.circle.read().expect("circle").keys_for(person) else { return };
+    let told = |sessions: &HashMap<EndpointId, super::Live>| {
+        sessions.get(&session.remote()).filter(|live| std::ptr::eq(live.session.as_ptr(), session)).map(|live| live.told)
+    };
+    if told(&shared.sessions.lock().expect("sessions")) == Some(Some(keys)) {
+        return;
+    }
+    let (finding, half) = keys;
+    if write(session, &Wire::Keys { finding, half }).await.is_ok()
+        && let Some(live) = shared.sessions.lock().expect("sessions").get_mut(&session.remote())
+        && std::ptr::eq(live.session.as_ptr(), session)
     {
-        shared.change(|circle| circle.told(person, (finding, half)));
+        live.told = Some(keys);
     }
 }

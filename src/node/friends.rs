@@ -8,6 +8,9 @@ impl Node {
     }
 
     pub async fn request(&self, invite: &Invite, name: String) -> Result<(), Error> {
+        if self.circle().is_joining() {
+            return Err(Error::Stream("this device has not met another of its own yet".into()));
+        }
         self.shared.invitations.lock().expect("invitations").insert(invite.device, invite.ticket);
         let session = match self.link(invite.device.into(), Some(invite.person)).await {
             Ok(session) => Ok(session),

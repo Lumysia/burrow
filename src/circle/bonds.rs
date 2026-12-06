@@ -30,6 +30,7 @@ pub(crate) struct Summary {
 pub(crate) struct Bonds {
     finding: Keyed,
     tickets: Vec<Ticket>,
+    rollovers: Vec<(Rollover, DeviceList, Vec<PersonId>)>,
     moved: Vec<(PersonId, PersonId)>,
     removed: Vec<(PersonId, Stamp)>,
     friends: Vec<Summary>,
@@ -56,6 +57,7 @@ impl Circle {
         Bonds {
             finding: self.finding,
             tickets: self.tickets.clone(),
+            rollovers: self.rollovers.iter().map(|p| (p.statement.clone(), p.list.clone(), p.followed.iter().copied().collect())).collect(),
             moved: self.moved.iter().map(|(old, new)| (*old, *new)).collect(),
             removed: self.removed.iter().map(|(person, stamp)| (*person, *stamp)).collect(),
             friends: self.friends.iter().map(|(person, friend)| summary(person, friend)).collect(),
@@ -63,20 +65,32 @@ impl Circle {
     }
 
     pub(crate) fn bonds_in_parts(&self) -> Vec<Bonds> {
-        let Bonds { finding, tickets, moved, removed, friends } = self.bonds();
+        let Bonds { finding, tickets, rollovers, moved, removed, friends } = self.bonds();
         let budget = crate::messages::MAX_MESSAGE / 4;
         let (mut friends, mut moved, mut removed) = (
             crate::messages::batches_within(friends, budget).into_iter(),
             crate::messages::batches_within(moved, budget).into_iter(),
             crate::messages::batches_within(removed, budget).into_iter(),
         );
-        let mut parts = vec![Bonds {
+        let mut parts: Vec<Bonds> = rollovers
+            .into_iter()
+            .map(|rollover| Bonds {
+                finding,
+                tickets: Vec::new(),
+                rollovers: vec![rollover],
+                moved: Vec::new(),
+                removed: Vec::new(),
+                friends: Vec::new(),
+            })
+            .collect();
+        parts.push(Bonds {
             finding,
             tickets,
+            rollovers: Vec::new(),
             moved: moved.next().unwrap_or_default(),
             removed: removed.next().unwrap_or_default(),
             friends: friends.next().unwrap_or_default(),
-        }];
+        });
         loop {
             let (m, r, f) = (moved.next(), removed.next(), friends.next());
             if m.is_none() && r.is_none() && f.is_none() {
@@ -85,6 +99,7 @@ impl Circle {
             parts.push(Bonds {
                 finding,
                 tickets: Vec::new(),
+                rollovers: Vec::new(),
                 moved: m.unwrap_or_default(),
                 removed: r.unwrap_or_default(),
                 friends: f.unwrap_or_default(),
@@ -97,10 +112,11 @@ impl Circle {
     }
 
     pub(crate) fn merge_bonds(&mut self, bonds: Bonds, now: u64) -> Vec<PersonId> {
-        let mut changed = false;
+        let joining = std::mem::take(&mut self.joining);
+        let mut changed = joining;
         self.synced = now;
         let ahead = |stamp: &Stamp| stamp.at > now.saturating_add(crate::identity::SKEW);
-        if bonds.finding.version <= self.own && bonds.finding > self.finding {
+        if bonds.finding.version <= self.own && (joining || bonds.finding > self.finding) {
             self.finding = bonds.finding;
             changed = true;
         }
@@ -115,6 +131,20 @@ impl Circle {
         self.tickets.truncate(MAX_TICKETS);
         for (person, stamp) in bonds.removed.into_iter().filter(|(_, stamp)| !ahead(stamp)) {
             changed |= self.take_tombstone(person, stamp);
+        }
+        for (statement, list, followed) in bonds.rollovers {
+            if statement.to() != list.person() || list.verify().is_err() || statement.verify().is_err() {
+                continue;
+            }
+            if self.local_person().is_none_or(|me| me != statement.to()) {
+                continue;
+            }
+            self.start_rollover(statement.clone(), list);
+            if let Some(pending) = self.rollovers.iter_mut().find(|p| p.statement == statement) {
+                let before = pending.followed.len();
+                pending.followed.extend(followed);
+                changed |= pending.followed.len() != before;
+            }
         }
         for (old, new) in bonds.moved {
             if let std::collections::btree_map::Entry::Vacant(entry) = self.moved.entry(old) {

@@ -141,6 +141,14 @@ impl Shared {
         self.own_device(peer) || peer.person().is_some_and(|p| self.circle.read().expect("circle").knows(&p, &peer.device))
     }
 
+    pub(super) fn untold(&self, session: &Session) {
+        if let Some(live) = self.sessions.lock().expect("sessions").get_mut(&session.remote())
+            && std::ptr::eq(live.session.as_ptr(), session)
+        {
+            live.told = None;
+        }
+    }
+
     pub(super) fn serve(&self, session: &Arc<Session>, peer: Peer) {
         let mut serving = self.serving.lock().expect("serving");
         serving.retain(|(s, _)| s.strong_count() > 0 && !std::ptr::eq(s.as_ptr(), Arc::as_ptr(session)));
@@ -274,10 +282,7 @@ impl Shared {
             }
             Wire::Followed(to) => {
                 if self.circle.read().expect("circle").knows(&person, &peer.device) {
-                    self.change(|circle| {
-                        circle.rollover_followed(&person, &to);
-                        circle.untold(&person);
-                    });
+                    self.change(|circle| circle.rollover_followed(&person, &to));
                 }
                 None
             }

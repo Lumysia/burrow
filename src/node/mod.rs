@@ -95,6 +95,7 @@ pub struct Node {
 pub(super) struct Live {
     session: std::sync::Weak<Session>,
     member: bool,
+    told: Option<(Keyed, Keyed)>,
 }
 
 struct Shared {
@@ -460,8 +461,13 @@ impl Node {
 
 async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>) {
     let siblings = shared.local().list.is_some_and(|list| list.devices().len() > 1);
-    let away = shared.circle.read().expect("circle").away_long(now());
-    if siblings && away {
+    let (away, joining) = {
+        let circle = shared.circle.read().expect("circle");
+        (circle.away_long(now()), circle.is_joining())
+    };
+    if joining {
+        let _ = shared.settled.subscribe().wait_for(|done| *done).await;
+    } else if siblings && away {
         let mut settled = shared.settled.subscribe();
         let _ = tokio::time::timeout(SETTLE_TIME, settled.wait_for(|done| *done)).await;
     }

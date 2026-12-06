@@ -89,6 +89,17 @@ async fn an_always_on_device_delivers_what_the_phone_could_not() {
     let daemon: EndpointAddr = postcard::from_bytes(&bytes).unwrap();
     on_phone.learn(daemon.clone());
     on_phone.catch_up().await;
+    let knows_haru = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_burrow")).args(["status", dir]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).contains("1 friends")
+    };
+    timeout(Duration::from_secs(10), async {
+        while !knows_haru() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the always-on device took the friendships from the phone");
 
     let saved = on_tablet.circle();
     on_tablet.close().await;

@@ -53,6 +53,8 @@ async fn link(
             && joined.root.is_some()
         {
             meeting.stored(joined).await.expect("the keeper moved");
+            fresh.adopt(joined).await.unwrap();
+            meeting.live().await;
         }
         joined
     });
@@ -78,9 +80,17 @@ async fn a_new_device_joins_its_person_from_a_qr_code() {
     keeper.learn(fresh.addr());
     let joined = link(&keeper, &sakura, &laptop, &fresh, |offer| offer.link("burrow-test"), false).await;
     assert!(joined.root.is_none(), "the root stays on the keeper");
-    assert!(joined.circle.friend(&haru.id()).is_some(), "the friends come along");
+    assert!(joined.circle.friend(&haru.id()).is_none(), "the grant carries no friends");
 
     fresh.adopt(&joined).await.unwrap();
+    fresh.catch_up().await;
+    timeout(Duration::from_secs(10), async {
+        while fresh.circle().friend(&haru.id()).is_none() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the friends come along from the keeper");
     fresh.learn(haru_node.addr());
     fresh.send(haru.id(), &Message::Presence(Presence::Online)).await.unwrap();
     let (peer, message) = timeout(Duration::from_secs(10), haru_node.next_message()).await.unwrap().unwrap();
@@ -239,7 +249,6 @@ async fn after_a_handover_both_keepers_and_the_friend_hold_the_same_pair() {
     let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(None)).await.unwrap();
     keeper.learn(fresh.addr());
     let joined = link(keeper, identity, &laptop, &fresh, |offer| offer.link("burrow-test"), true).await;
-    fresh.adopt(&joined).await.unwrap();
     let new_id = joined.list.person();
     for node in [keeper, &fresh] {
         node.learn(haru.2.addr());
@@ -258,4 +267,76 @@ async fn after_a_handover_both_keepers_and_the_friend_hold_the_same_pair() {
     })
     .await
     .expect("one pair across the old keeper, the new keeper and the friend");
+}
+
+#[tokio::test]
+async fn a_handover_with_many_friends_fits_and_the_new_keeper_gets_them_all() {
+    let sakura = person(None).await;
+    let (identity, keeper) = (&sakura.0, &sakura.2);
+    let mut friends = Vec::new();
+    for _ in 0..58 {
+        let friend = person(None).await;
+        befriend(&sakura, &friend).await;
+        friends.push(friend);
+    }
+    let laptop = Device::generate();
+    let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(None)).await.unwrap();
+    keeper.learn(fresh.addr());
+    fresh.learn(keeper.addr());
+    let joined = link(keeper, identity, &laptop, &fresh, |offer| offer.link("burrow-test"), true).await;
+    let new_id = joined.list.person();
+    timeout(Duration::from_secs(30), async {
+        while friends.iter().any(|f| fresh.circle().friend(&f.0.id()).is_none()) {
+            fresh.catch_up().await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("all 58 friendships reach the new keeper");
+    assert_eq!(fresh.own_list().map(|l| l.person()), Some(new_id));
+}
+
+#[tokio::test]
+async fn a_half_sent_to_the_old_keeper_after_the_handover_reaches_the_new_one() {
+    let sakura = person(None).await;
+    let haru = person(None).await;
+    befriend(&sakura, &haru).await;
+    let (identity, keeper) = (&sakura.0, &sakura.2);
+    let laptop = Device::generate();
+    let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(None)).await.unwrap();
+    keeper.learn(fresh.addr());
+    fresh.learn(keeper.addr());
+    let joined = link(keeper, identity, &laptop, &fresh, |offer| offer.link("burrow-test"), true).await;
+    let new_id = joined.list.person();
+    timeout(Duration::from_secs(10), async {
+        while fresh.circle().friend(&haru.0.id()).is_none() {
+            fresh.catch_up().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the new keeper took the friendship");
+
+    keeper.learn(haru.2.addr());
+    haru.2.learn(keeper.addr());
+    timeout(Duration::from_secs(10), async {
+        while keeper.pair_with(&haru.0.id()).is_none() || haru.2.pair_with(&new_id) != keeper.pair_with(&haru.0.id()) {
+            keeper.catch_up().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("haru followed through the old keeper and both hold the new pair");
+    keeper.close().await;
+
+    fresh.learn(haru.2.addr());
+    haru.2.learn(fresh.addr());
+    timeout(Duration::from_secs(10), async {
+        while fresh.pair_with(&haru.0.id()).is_none() || fresh.pair_with(&haru.0.id()) != haru.2.pair_with(&new_id) {
+            fresh.catch_up().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the new keeper gets the half from haru itself, with the old keeper gone");
 }
