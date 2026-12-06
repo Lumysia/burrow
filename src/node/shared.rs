@@ -1,0 +1,172 @@
+use super::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Source {
+    Ip(std::net::IpAddr),
+    Endpoint(EndpointId),
+}
+
+impl Source {
+    pub(super) fn of(addr: &IncomingAddr) -> Option<Self> {
+        match addr {
+            IncomingAddr::Ip(addr) => Some(Self::Ip(match addr.ip().to_canonical() {
+                std::net::IpAddr::V6(ip) => std::net::IpAddr::V6((u128::from(ip) & !0u128 << 64).into()),
+                ip => ip,
+            })),
+            IncomingAddr::Relay { endpoint_id, .. } => Some(Self::Endpoint(*endpoint_id)),
+            _ => None,
+        }
+    }
+}
+
+impl Shared {
+    pub(super) fn known(&self, endpoint: &EndpointId) -> bool {
+        let own = self.local.read().expect("local").list.as_ref().is_some_and(|list| list.find(endpoint).is_some());
+        own || self.circle.read().expect("circle").friends().any(|(_, friend)| friend.list.find(endpoint).is_some())
+    }
+
+    pub(super) fn allowed(&self, from: Source) -> bool {
+        let mut recent = self.recent.lock().expect("recent");
+        let now = std::time::Instant::now();
+        recent.retain(|_, (since, _)| now.duration_since(*since) < RATE_WINDOW);
+        let (_, count) = recent.entry(from).or_insert((now, 0));
+        *count += 1;
+        *count <= RATE_PER_SOURCE
+    }
+
+    pub(super) fn first_time(&self, id: u64) -> bool {
+        let mut heard = self.heard.lock().expect("heard");
+        if heard.contains(&id) {
+            return false;
+        }
+        if heard.len() >= HEARD {
+            heard.pop_front();
+        }
+        heard.push_back(id);
+        true
+    }
+
+    pub(super) fn local(&self) -> Local {
+        self.local.read().expect("local").clone()
+    }
+
+    pub(super) fn current(&self, peer: &Peer) -> bool {
+        self.standing(peer).is_some()
+    }
+
+    pub(super) fn whole(&self, peer: &Peer) -> bool {
+        self.standing(peer) == Some(true)
+    }
+
+    pub(super) fn standing(&self, peer: &Peer) -> Option<bool> {
+        let Some(list) = &peer.list else {
+            return None;
+        };
+        let seen = self.circle.write().expect("circle").see(list, &peer.device, now());
+        match seen {
+            Seen::Updated => {
+                self.changes.send_modify(|count| *count += 1);
+                return Some(true);
+            }
+            Seen::Current => return Some(true),
+            Seen::Gap(_) => return Some(false),
+            Seen::Stale => return None,
+            Seen::Stranger => {}
+        }
+        let mut strangers = self.strangers.write().expect("strangers");
+        match strangers.get(&list.person()) {
+            Some(known) if known == list => Some(true),
+            Some(known) if !list.follows(known, now()) => {
+                known.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device).then_some(true)
+            }
+            _ => {
+                if strangers.len() >= MAX_STRANGERS {
+                    strangers.clear();
+                }
+                strangers.insert(list.person(), list.clone());
+                Some(true)
+            }
+        }
+    }
+
+    pub(super) fn change<R>(&self, f: impl FnOnce(&mut Circle) -> R) -> R {
+        let result = f(&mut self.circle.write().expect("circle"));
+        self.changes.send_modify(|count| *count += 1);
+        result
+    }
+
+    pub(super) fn lists_after(&self, after: u64) -> Vec<DeviceList> {
+        self.history.read().expect("history").iter().filter(|l| l.version() > after).cloned().collect()
+    }
+
+    pub(super) fn fill(&self, peer: &Peer, lists: Vec<DeviceList>) {
+        let Some(presented) = &peer.list else { return };
+        let between: Vec<DeviceList> =
+            lists.into_iter().filter(|l| l.person() == presented.person() && l.version() < presented.version()).collect();
+        let mut between = between;
+        between.sort_by_key(DeviceList::version);
+        let mut circle = self.circle.write().expect("circle");
+        let Some(known) = circle.friend(&presented.person()).map(|f| f.list.version()) else { return };
+        between.retain(|l| l.version() > known);
+        if circle.extend(presented, &between, now()) {
+            drop(circle);
+            self.changes.send_modify(|count| *count += 1);
+        }
+    }
+
+    pub(super) fn take(&self, peer: &Peer, wire: Wire) -> Option<Message> {
+        let person = peer.person()?;
+        let list = peer.list.clone()?;
+        match wire {
+            Wire::Request { name, ticket, pair } => {
+                if !self.circle.read().expect("circle").valid_ticket(&ticket, now()) {
+                    return None;
+                }
+                let mut asking = self.asking.lock().expect("asking");
+                if asking.len() >= MAX_ASKING && !asking.contains_key(&person) || asking.get(&person).is_some_and(|a| a.pair == pair) {
+                    return None;
+                }
+                asking.insert(person, Asking { name: name.clone(), list, pair });
+                Some(Message::Request { name })
+            }
+            Wire::Accept { name, finding } => {
+                let pair = self.asked.lock().expect("asked").remove(&person)?;
+                self.change(|circle| circle.add(name.clone(), list, Some(finding), pair));
+                Some(Message::Accept { name })
+            }
+            Wire::Finding(finding) => {
+                if self.circle.read().expect("circle").knows(&person, &peer.device) {
+                    self.change(|circle| circle.learn_finding(&person, finding));
+                }
+                None
+            }
+            Wire::Message(Message::Decline) => self.asked.lock().expect("asked").remove(&person).map(|_| Message::Decline),
+            Wire::Message(Message::Remove) => {
+                let removed = self.change(|circle| {
+                    let removed = circle.remove(&person);
+                    if removed {
+                        circle.rotate_finding();
+                    }
+                    removed
+                });
+                removed.then_some(Message::Remove)
+            }
+            Wire::Followed(to) => {
+                self.change(|circle| circle.rollover_followed(&person, &to));
+                None
+            }
+            Wire::Nothing
+            | Wire::Lists(_)
+            | Wire::ListsWanted { .. }
+            | Wire::Letters(_)
+            | Wire::LettersRead { .. }
+            | Wire::Message(Message::Moved { .. } | Message::Request { .. } | Message::Accept { .. } | Message::Letter { .. }) => None,
+            Wire::Message(message) => self.circle.read().expect("circle").knows(&person, &peer.device).then_some(message),
+            Wire::Rollover(rollover) => {
+                let (statement, list) = *rollover;
+                let moved = self.change(|circle| circle.roll_over(&statement, &list, now())).ok()?;
+                Some(Message::Moved { person: moved.to_text() })
+            }
+        }
+    }
+}
