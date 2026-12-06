@@ -55,6 +55,24 @@ impl Folder {
         std::fs::rename(partial, path)
     }
 
+    pub fn keep_room(&self, name: &str, secret: &[u8; 32], members: &[burrow::Member]) {
+        let room = serde_json::json!({ "name": name, "secret": data_encoding::HEXLOWER.encode(secret), "members": members });
+        if let Err(error) = self.write("room", room.to_string().as_bytes()) {
+            eprintln!("could not keep the room: {error}");
+        }
+    }
+
+    pub fn hosted_room(&self) -> Option<(String, [u8; 32], Vec<burrow::Member>)> {
+        let room: serde_json::Value = serde_json::from_slice(&self.read("room")?).ok()?;
+        let secret = data_encoding::HEXLOWER.decode(room["secret"].as_str()?.as_bytes()).ok()?.try_into().ok()?;
+        let members = serde_json::from_value(room["members"].clone()).ok()?;
+        Some((room["name"].as_str()?.to_string(), secret, members))
+    }
+
+    pub fn forget_room(&self) {
+        let _ = std::fs::remove_file(self.0.join("room"));
+    }
+
     pub fn device(&self) -> Result<Device, String> {
         let bytes = self.read("device").ok_or("this folder has no device key")?;
         Device::from_bytes(&bytes).map_err(|_| "the device file does not read".to_string())

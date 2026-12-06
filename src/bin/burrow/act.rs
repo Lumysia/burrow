@@ -5,7 +5,7 @@ use iroh::EndpointId;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-use crate::{inbox::Inbox, wire::Request};
+use crate::{Folder, inbox::Inbox, wire::Request};
 
 pub struct Daemon {
     pub node: Arc<Node>,
@@ -210,14 +210,18 @@ impl Daemon {
                 Ok(json!({ "posted": who }))
             }
             Request::RoomHost { name, secret } => {
-                let room = Room::host(node.clone(), name, room_secret(&secret)).await.map_err(|e| e.to_string())?;
-                self.watch_room(room.clone());
+                self.leave_room().await;
+                let secret = room_secret(&secret);
+                let room = Room::host(node.clone(), name.clone(), secret).await.map_err(|e| e.to_string())?;
+                self.folder.keep_room(&name, &secret, &room.members());
+                self.watch_room(room.clone(), Some((name, secret)));
                 *self.room.lock().await = Some(room);
                 Ok(json!({ "hosting": node.id().to_z32() }))
             }
             Request::RoomJoin { host, name, secret } => {
+                self.leave_room().await;
                 let room = Room::join(node.clone(), endpoint(&host)?, name, room_secret(&secret)).await.map_err(|e| e.to_string())?;
-                self.watch_room(room.clone());
+                self.watch_room(room.clone(), None);
                 let slot = room.slot();
                 *self.room.lock().await = Some(room);
                 Ok(json!({ "joined": host, "slot": slot }))
@@ -237,8 +241,9 @@ impl Daemon {
                 Ok(json!({ "you": room.slot(), "members": members }))
             }
             Request::RoomLeave => {
-                let room = self.room.lock().await.take().ok_or("not in a room")?;
-                room.close();
+                if !self.leave_room().await {
+                    return Err("not in a room".into());
+                }
                 Ok(json!({ "left": true }))
             }
             Request::PushSet { urls } => {
@@ -256,7 +261,25 @@ impl Daemon {
         }
     }
 
-    fn watch_room(&self, room: Arc<Room>) {
+    pub async fn leave_room(&self) -> bool {
+        let Some(room) = self.room.lock().await.take() else { return false };
+        room.close();
+        self.folder.forget_room();
+        true
+    }
+
+    pub async fn host_again(&self) {
+        let Some((name, secret, members)) = self.folder.hosted_room() else { return };
+        match Room::host_again(self.node.clone(), name.clone(), secret, members).await {
+            Ok(room) => {
+                self.watch_room(room.clone(), Some((name, secret)));
+                *self.room.lock().await = Some(room);
+            }
+            Err(error) => eprintln!("could not host the room again: {error}"),
+        }
+    }
+
+    fn watch_room(&self, room: Arc<Room>, hosted: Option<(String, [u8; 32])>) {
         let events = self.room_events.clone();
         let heard = room.clone();
         tokio::spawn(async move {
@@ -264,10 +287,13 @@ impl Daemon {
                 events.push(json!({ "event": "said", "from": from, "text": String::from_utf8_lossy(&data) })).await;
             }
         });
-        let events = self.room_events.clone();
+        let (events, folder) = (self.room_events.clone(), Folder(self.folder.path().to_path_buf()));
         tokio::spawn(async move {
             while let Some(event) = room.next_event().await {
                 events.push(room_event(&event)).await;
+                if let Some((name, secret)) = &hosted {
+                    folder.keep_room(name, secret, &room.members());
+                }
             }
         });
     }
