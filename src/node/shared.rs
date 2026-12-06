@@ -1,5 +1,7 @@
 use super::*;
 
+const REVOKED: u32 = 3;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Source {
     Ip(std::net::IpAddr),
@@ -67,10 +69,6 @@ impl Shared {
             .is_some_and(|l| peer.person() == Some(l.person()) && l.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device))
     }
 
-    pub(super) fn sends_items(&self, person: &PersonId, peer: &Peer) -> bool {
-        self.own_device(peer) || self.circle.read().expect("circle").knows(person, &peer.device)
-    }
-
     pub(super) fn standing(&self, peer: &Peer) -> Option<bool> {
         let Some(list) = &peer.list else {
             return None;
@@ -108,7 +106,32 @@ impl Shared {
     pub(super) fn change<R>(&self, f: impl FnOnce(&mut Circle) -> R) -> R {
         let result = f(&mut self.circle.write().expect("circle"));
         self.changes.send_modify(|count| *count += 1);
+        self.close_revoked();
         result
+    }
+
+    pub(super) fn member(&self, peer: &Peer) -> bool {
+        self.own_device(peer) || peer.person().is_some_and(|p| self.circle.read().expect("circle").knows(&p, &peer.device))
+    }
+
+    pub(super) fn close_revoked(&self) {
+        let live: Vec<(Arc<Session>, bool)> = {
+            let sessions = self.sessions.lock().expect("sessions");
+            sessions.values().filter_map(|live| Some((live.session.upgrade()?, live.member))).collect()
+        };
+        for (session, member) in live {
+            match (member, self.member(session.peer())) {
+                (true, false) => session.close(REVOKED, b"no longer a current device of this circle"),
+                (false, true) => {
+                    if let Some(live) = self.sessions.lock().expect("sessions").get_mut(&session.remote())
+                        && std::ptr::eq(live.session.as_ptr(), Arc::as_ptr(&session))
+                    {
+                        live.member = true;
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     pub(super) fn lists_after(&self, after: u64) -> Vec<DeviceList> {
@@ -162,6 +185,9 @@ impl Shared {
             }
             Wire::Message(Message::Decline) => self.asked.lock().expect("asked").remove(&person).map(|_| Message::Decline),
             Wire::Message(Message::Remove) => {
+                if !self.circle.read().expect("circle").knows(&person, &peer.device) {
+                    return None;
+                }
                 let removed = self.change(|circle| {
                     let removed = circle.remove(&person);
                     if removed {
@@ -207,7 +233,9 @@ impl Shared {
                 None
             }
             Wire::Followed(to) => {
-                self.change(|circle| circle.rollover_followed(&person, &to));
+                if self.circle.read().expect("circle").knows(&person, &peer.device) {
+                    self.change(|circle| circle.rollover_followed(&person, &to));
+                }
                 None
             }
             Wire::Nothing

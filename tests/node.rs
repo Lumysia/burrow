@@ -111,6 +111,32 @@ async fn a_device_without_a_person_is_refused() {
 }
 
 #[tokio::test]
+async fn a_friend_closes_the_session_of_a_device_that_was_removed() {
+    let (sakura, haru) = (person().await, person().await);
+    let laptop = Device::generate();
+    let both = sakura.identity.list(vec![entry(&sakura.device, "Phone"), entry(&laptop, "Laptop")]);
+    sakura.node.set_list(both.clone()).await;
+    befriend(&sakura, &haru).await;
+    let on_laptop = Node::start(&laptop, Some(both.clone()), sakura.node.circle(), &local()).await.unwrap();
+    introduce(&[&on_laptop, &haru.node, &sakura.node]);
+    on_laptop.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.unwrap();
+    assert_eq!(next(&haru.node).await.1, Message::Presence(Presence::Online));
+
+    let phone_only = both.changed(&sakura.identity, |d| d.retain(|e| e.device.endpoint != laptop.endpoint()));
+    sakura.node.set_list(phone_only.clone()).await;
+    sakura.node.send(haru.identity.id(), &Message::Presence(Presence::Offline)).await.unwrap();
+    assert_eq!(next(&haru.node).await.1, Message::Presence(Presence::Offline));
+    assert_eq!(haru.node.circle().friend(&sakura.identity.id()).map(|f| f.list.clone()), Some(phone_only));
+    timeout(Duration::from_secs(10), async {
+        while on_laptop.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("haru no longer talks to the removed laptop");
+}
+
+#[tokio::test]
 async fn a_removed_device_stays_refused_after_a_restart() {
     let (sakura, haru) = (person().await, person().await);
     let laptop = Device::generate();

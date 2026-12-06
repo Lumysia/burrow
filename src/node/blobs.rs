@@ -390,7 +390,7 @@ impl Node {
 
 pub(super) async fn provide(session: Session, shared: Arc<Shared>) {
     let Some(asker) = session.peer().person() else { return };
-    let mine = shared.local().list.is_some_and(|list| list.person() == asker);
+    let peer = session.peer().clone();
     let mask = EventMask { get: RequestMode::Intercept, get_many: RequestMode::Disabled, ..EventMask::DEFAULT };
     let (events, mut requests) = EventSender::channel(16, mask);
     let checking = shared.clone();
@@ -398,7 +398,8 @@ pub(super) async fn provide(session: Session, shared: Arc<Shared>) {
         while let Some(request) = requests.recv().await {
             if let ProviderMessage::GetRequestReceived(request) = request {
                 let hash = *request.inner.request.hash.as_bytes();
-                let allowed = mine || checking.circle.read().expect("circle").access.allowed(&hash, &asker);
+                let allowed = checking.own_device(&peer)
+                    || (checking.member(&peer) && checking.circle.read().expect("circle").access.allowed(&hash, &asker));
                 let _ = request.tx.send(if allowed { Ok(()) } else { Err(AbortReason::Permission) }).await;
             }
         }
