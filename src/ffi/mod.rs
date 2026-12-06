@@ -2,11 +2,12 @@ use std::sync::Arc;
 
 use iroh::EndpointId;
 
-use crate::session::Peer;
-
+mod node;
 mod room;
 
-use crate::{Device, DeviceEntry, DeviceList, Identity, Message, Node, PersonId, RecordKey, Records, Relays, Settings};
+pub use node::BurrowNode;
+
+use crate::{Device, DeviceEntry, DeviceList, Identity, PersonId, RecordKey, Records};
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 #[uniffi(flat_error)]
@@ -19,7 +20,7 @@ pub enum BurrowError {
 
 #[derive(uniffi::Object)]
 pub struct BurrowIdentity {
-    identity: Identity,
+    pub(crate) identity: Identity,
 }
 
 #[uniffi::export]
@@ -62,14 +63,38 @@ impl BurrowIdentity {
         Arc::new(BurrowDeviceList { list: self.identity.list(vec![entry]) })
     }
 
+    pub fn remove_device(&self, list: Arc<BurrowDeviceList>, endpoint: String) -> Result<Arc<BurrowDeviceList>, BurrowError> {
+        let endpoint = self::endpoint(&endpoint)?;
+        self.change(&list, |devices| devices.retain(|d| d.device.endpoint != endpoint))
+    }
+
+    pub fn rename_device(
+        &self,
+        list: Arc<BurrowDeviceList>,
+        endpoint: String,
+        label: String,
+    ) -> Result<Arc<BurrowDeviceList>, BurrowError> {
+        let endpoint = self::endpoint(&endpoint)?;
+        self.change(&list, |devices| devices.iter_mut().filter(|d| d.device.endpoint == endpoint).for_each(|d| d.label = label.clone()))
+    }
+
     pub fn invite(&self, scheme: String, device: Arc<BurrowDevice>) -> String {
         crate::invite(&scheme, &self.identity.id(), &device.device.endpoint())
     }
 }
 
+impl BurrowIdentity {
+    fn change(&self, list: &BurrowDeviceList, change: impl FnOnce(&mut Vec<DeviceEntry>)) -> Result<Arc<BurrowDeviceList>, BurrowError> {
+        if list.list.key() != &self.identity.public() {
+            return Err(BurrowError::Key("a list of another person".into()));
+        }
+        Ok(Arc::new(BurrowDeviceList { list: list.list.changed(&self.identity, change) }))
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct BurrowDeviceList {
-    list: DeviceList,
+    pub(crate) list: DeviceList,
 }
 
 #[derive(uniffi::Record)]
@@ -111,7 +136,7 @@ impl BurrowDeviceList {
 
 #[derive(uniffi::Object)]
 pub struct BurrowDevice {
-    device: Device,
+    pub(crate) device: Device,
 }
 
 #[uniffi::export]
@@ -203,57 +228,4 @@ impl BurrowRecords {
 
 pub(crate) fn endpoint(id: &str) -> Result<EndpointId, BurrowError> {
     EndpointId::from_z32(id).map_err(|_| BurrowError::Key(id.into()))
-}
-
-#[derive(uniffi::Object)]
-pub struct BurrowNode {
-    pub(crate) node: Arc<Node>,
-}
-
-#[derive(uniffi::Record)]
-pub struct BurrowPeer {
-    pub person: String,
-    pub device: String,
-}
-
-impl From<&Peer> for BurrowPeer {
-    fn from(peer: &Peer) -> Self {
-        Self { person: peer.person().map(|p| p.to_text()).unwrap_or_default(), device: peer.device.endpoint.to_z32() }
-    }
-}
-
-#[derive(uniffi::Record)]
-pub struct BurrowMessage {
-    pub from: BurrowPeer,
-    pub message: Message,
-}
-
-#[uniffi::export(async_runtime = "tokio")]
-impl BurrowNode {
-    #[uniffi::constructor]
-    pub async fn start(
-        device: Arc<BurrowDevice>,
-        list: Arc<BurrowDeviceList>,
-        relays: Option<Vec<String>>,
-    ) -> Result<Arc<Self>, BurrowError> {
-        let relays = match relays {
-            None => Relays::Public,
-            Some(urls) if urls.is_empty() => Relays::None,
-            Some(urls) => Relays::Own(urls),
-        };
-        Ok(Arc::new(Self { node: Node::start(&device.device, Some(list.list.clone()), &Settings { relays, dht: true }).await? }))
-    }
-
-    pub async fn send(&self, to: String, message: Message) -> Result<BurrowPeer, BurrowError> {
-        Ok(BurrowPeer::from(&self.node.send(endpoint(&to)?, &message).await?))
-    }
-
-    pub async fn next_message(&self) -> Option<BurrowMessage> {
-        let (from, message) = self.node.next_message().await?;
-        Some(BurrowMessage { from: BurrowPeer::from(&from), message })
-    }
-
-    pub async fn close(&self) {
-        self.node.close().await;
-    }
 }

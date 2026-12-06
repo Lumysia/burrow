@@ -1,9 +1,10 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, RwLock},
     time::Duration,
 };
 
+use iroh::address_lookup::MemoryLookup;
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl,
     endpoint::{ConnectOptions, IdleTimeout, QuicTransportConfig, presets},
@@ -12,8 +13,10 @@ use iroh_mainline_address_lookup::DhtAddressLookup;
 use tokio::sync::{Mutex, mpsc};
 
 use crate::{
-    Device, DeviceList, Error, PersonId,
-    messages::{MAX_MESSAGE, Message},
+    Circle, Device, DeviceList, Error, Identity, PersonId,
+    circle::Seen,
+    mailbox::now,
+    messages::{MAX_MESSAGE, Message, Wire},
     session::{ALPN, Local, Peer, Purpose, Session},
 };
 
@@ -43,6 +46,7 @@ const RATE_WINDOW: Duration = Duration::from_secs(60);
 
 pub struct Node {
     endpoint: Endpoint,
+    known: MemoryLookup,
     shared: Arc<Shared>,
     links: Mutex<HashMap<EndpointId, Arc<Session>>>,
     messages: Mutex<mpsc::Receiver<(Peer, Message)>>,
@@ -52,7 +56,10 @@ struct Shared {
     local: RwLock<Local>,
     handshakes: tokio::sync::Semaphore,
     recent: std::sync::Mutex<HashMap<EndpointId, (std::time::Instant, u32)>>,
-    lists: RwLock<HashMap<PersonId, DeviceList>>,
+    circle: RwLock<Circle>,
+    strangers: RwLock<HashMap<PersonId, DeviceList>>,
+    asked: std::sync::Mutex<HashSet<PersonId>>,
+    asking: std::sync::Mutex<HashMap<PersonId, (String, DeviceList)>>,
     rooms: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
 }
 
@@ -72,25 +79,62 @@ impl Shared {
 
     fn current(&self, peer: &Peer) -> bool {
         let Some(list) = &peer.list else {
-            return true;
+            return false;
         };
-        let mut lists = self.lists.write().expect("lists");
-        match lists.get(&list.person()) {
-            Some(known) if known.version() >= list.version() => known.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device),
+        match self.circle.write().expect("circle").see(list, &peer.device, now()) {
+            Seen::Current | Seen::Updated => return true,
+            Seen::Stale => return false,
+            Seen::Stranger => {}
+        }
+        let mut strangers = self.strangers.write().expect("strangers");
+        match strangers.get(&list.person()) {
+            Some(known) if known == list => true,
+            Some(known) if !list.supersedes(known, now()) => known.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device),
             _ => {
-                lists.insert(list.person(), list.clone());
+                strangers.insert(list.person(), list.clone());
                 true
+            }
+        }
+    }
+
+    fn friend(&self, person: &PersonId) -> bool {
+        self.circle.read().expect("circle").friend(person).is_some()
+    }
+
+    fn take(&self, peer: &Peer, wire: Wire) -> Option<Message> {
+        let person = peer.person()?;
+        let list = peer.list.clone()?;
+        match wire {
+            Wire::Message(Message::Request { name }) => {
+                self.asking.lock().expect("asking").insert(person, (name.clone(), list));
+                Some(Message::Request { name })
+            }
+            Wire::Message(Message::Accept { name }) => {
+                self.asked.lock().expect("asked").remove(&person).then_some(())?;
+                self.circle.write().expect("circle").add(name.clone(), list);
+                Some(Message::Accept { name })
+            }
+            Wire::Message(Message::Decline) => self.asked.lock().expect("asked").remove(&person).then_some(Message::Decline),
+            Wire::Message(Message::Remove) => self.circle.write().expect("circle").remove(&person).then_some(Message::Remove),
+            Wire::Message(Message::Moved { .. }) => None,
+            Wire::Message(message) => self.friend(&person).then_some(message),
+            Wire::Rollover(rollover) => {
+                let (statement, list) = *rollover;
+                let moved = self.circle.write().expect("circle").roll_over(&statement, &list, now()).ok()?;
+                Some(Message::Moved { person: moved.to_text() })
             }
         }
     }
 }
 
 impl Node {
-    pub async fn start(device: &Device, list: Option<DeviceList>, settings: &Settings) -> Result<Arc<Self>, Error> {
+    pub async fn start(device: &Device, list: Option<DeviceList>, circle: Circle, settings: &Settings) -> Result<Arc<Self>, Error> {
+        let known = MemoryLookup::new();
         let mut builder = Endpoint::builder(presets::Minimal)
             .secret_key(device.endpoint_secret().clone())
             .alpns(vec![ALPN.to_vec()])
-            .relay_mode(relay_mode(&settings.relays)?);
+            .relay_mode(relay_mode(&settings.relays)?)
+            .address_lookup(known.clone());
         if settings.dht {
             builder = builder.address_lookup(DhtAddressLookup::builder());
         }
@@ -98,13 +142,16 @@ impl Node {
         let (sender, messages) = mpsc::channel(64);
         let shared = Arc::new(Shared {
             local: RwLock::new(Local { device: device.clone(), list }),
-            lists: RwLock::default(),
-            rooms: std::sync::Mutex::new(None),
             handshakes: tokio::sync::Semaphore::new(HANDSHAKES),
             recent: std::sync::Mutex::default(),
+            circle: RwLock::new(circle),
+            strangers: RwLock::default(),
+            asked: std::sync::Mutex::default(),
+            asking: std::sync::Mutex::default(),
+            rooms: std::sync::Mutex::new(None),
         });
         tokio::spawn(accept(endpoint.clone(), sender, shared.clone()));
-        Ok(Arc::new(Self { endpoint, shared, links: Mutex::default(), messages: Mutex::new(messages) }))
+        Ok(Arc::new(Self { endpoint, known, shared, links: Mutex::default(), messages: Mutex::new(messages) }))
     }
 
     pub fn id(&self) -> EndpointId {
@@ -115,30 +162,83 @@ impl Node {
         self.endpoint.addr()
     }
 
-    pub fn set_list(&self, list: DeviceList) {
-        self.shared.local.write().expect("local").list = Some(list);
-    }
-
-    pub fn list(&self, person: &PersonId) -> Option<DeviceList> {
-        self.shared.lists.read().expect("lists").get(person).cloned()
-    }
-
-    pub async fn send(&self, to: impl Into<EndpointAddr>, message: &Message) -> Result<Peer, Error> {
-        let to = to.into();
-        let session = self.link(to.clone()).await?;
-        if let Err(error) = write(&session, message).await {
-            self.links.lock().await.remove(&to.id);
-            return Err(error);
-        }
-        Ok(session.peer().clone())
-    }
-
-    pub async fn next_message(&self) -> Option<(Peer, Message)> {
-        self.messages.lock().await.recv().await
+    pub fn learn(&self, addr: EndpointAddr) {
+        self.known.add_endpoint_info(addr);
     }
 
     pub fn person(&self) -> Option<PersonId> {
         self.shared.local.read().expect("local").list.as_ref().map(DeviceList::person)
+    }
+
+    pub fn circle(&self) -> Circle {
+        self.shared.circle.read().expect("circle").clone()
+    }
+
+    pub async fn set_list(self: &Arc<Self>, list: DeviceList) {
+        self.shared.local.write().expect("local").list = Some(list);
+        self.links.lock().await.clear();
+        let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
+        for person in friends {
+            let node = self.clone();
+            tokio::spawn(async move {
+                let _ = node.reach(&person).await;
+            });
+        }
+    }
+
+    pub async fn roll_over(self: &Arc<Self>, from: &Identity, to: &Identity) -> Result<DeviceList, Error> {
+        let old = self.shared.local.read().expect("local").list.clone().ok_or_else(|| Error::Handshake("no device list".into()))?;
+        if old.key() != &from.public() {
+            return Err(Error::Handshake("not this person's identity".into()));
+        }
+        let list = to.list(old.devices().to_vec());
+        let wire = Wire::Rollover(Box::new((from.roll_over(to), list.clone())));
+        let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
+        for person in friends {
+            let _ = self.deliver(&person, &wire).await;
+        }
+        self.set_list(list.clone()).await;
+        Ok(list)
+    }
+
+    pub async fn request(&self, to: impl Into<EndpointAddr>, person: PersonId, name: String) -> Result<(), Error> {
+        let session = self.link(to.into(), Some(person)).await?;
+        self.shared.asked.lock().expect("asked").insert(person);
+        write(&session, &Wire::Message(Message::Request { name })).await
+    }
+
+    pub async fn accept(&self, person: PersonId, name: String) -> Result<(), Error> {
+        let (their_name, list) =
+            self.shared.asking.lock().expect("asking").remove(&person).ok_or_else(|| Error::Stream("no request from them".into()))?;
+        self.shared.circle.write().expect("circle").add(their_name, list);
+        self.deliver(&person, &Wire::Message(Message::Accept { name })).await
+    }
+
+    pub async fn decline(&self, person: PersonId) -> Result<(), Error> {
+        let (_, list) =
+            self.shared.asking.lock().expect("asking").remove(&person).ok_or_else(|| Error::Stream("no request from them".into()))?;
+        self.deliver_to(&list, &Wire::Message(Message::Decline)).await
+    }
+
+    pub async fn remove(&self, person: PersonId) -> Result<(), Error> {
+        let friend = self.shared.circle.read().expect("circle").friend(&person).cloned();
+        let friend = friend.ok_or_else(|| Error::Stream("not a friend".into()))?;
+        let sent = self.deliver_to(&friend.list, &Wire::Message(Message::Remove)).await;
+        self.shared.circle.write().expect("circle").remove(&person);
+        sent
+    }
+
+    pub async fn send(&self, person: PersonId, message: &Message) -> Result<(), Error> {
+        match message {
+            Message::Request { .. } | Message::Accept { .. } | Message::Decline | Message::Remove | Message::Moved { .. } => {
+                Err(Error::Stream("friendship has its own calls".into()))
+            }
+            _ => self.deliver(&person, &Wire::Message(message.clone())).await,
+        }
+    }
+
+    pub async fn next_message(&self) -> Option<(Peer, Message)> {
+        self.messages.lock().await.recv().await
     }
 
     pub(crate) fn take_rooms(&self, rooms: Option<mpsc::Sender<Session>>) {
@@ -152,21 +252,70 @@ impl Node {
             .build();
         let options = ConnectOptions::new().with_transport_config(config);
         let connection = self.endpoint.connect_with_opts(to, ALPN, options).await?.await?;
-        Session::dial(connection, &self.shared.local(), Purpose::Room).await
+        let session = Session::dial(connection, &self.shared.local(), Purpose::Room).await?;
+        if !self.shared.current(session.peer()) {
+            return Err(Error::Handshake("not a current device of a person".into()));
+        }
+        Ok(session)
     }
 
     pub async fn close(&self) {
         self.endpoint.close().await;
     }
 
-    async fn link(&self, to: EndpointAddr) -> Result<Arc<Session>, Error> {
+    async fn reach(&self, person: &PersonId) -> Result<(), Error> {
+        let friend = self.shared.circle.read().expect("circle").friend(person).cloned();
+        let friend = friend.ok_or_else(|| Error::Stream("not a friend".into()))?;
+        let mut last = Error::Stream("no devices".into());
+        for entry in friend.list.devices() {
+            match self.link(entry.device.endpoint.into(), Some(*person)).await {
+                Ok(_) => return Ok(()),
+                Err(error) => last = error,
+            }
+        }
+        Err(last)
+    }
+
+    async fn deliver(&self, person: &PersonId, wire: &Wire) -> Result<(), Error> {
+        let friend = self.shared.circle.read().expect("circle").friend(person).cloned();
+        let friend = friend.ok_or_else(|| Error::Stream("not a friend".into()))?;
+        self.deliver_to(&friend.list, wire).await
+    }
+
+    async fn deliver_to(&self, list: &DeviceList, wire: &Wire) -> Result<(), Error> {
+        let mut delivered = false;
+        let mut last = Error::Stream("no devices".into());
+        for entry in list.devices() {
+            let to: EndpointAddr = entry.device.endpoint.into();
+            let sent = match self.link(to, Some(list.person())).await {
+                Ok(session) => write(&session, wire).await,
+                Err(error) => Err(error),
+            };
+            match sent {
+                Ok(()) => delivered = true,
+                Err(error) => {
+                    self.links.lock().await.remove(&entry.device.endpoint);
+                    last = error;
+                }
+            }
+        }
+        if delivered { Ok(()) } else { Err(last) }
+    }
+
+    async fn link(&self, to: EndpointAddr, person: Option<PersonId>) -> Result<Arc<Session>, Error> {
         let mut links = self.links.lock().await;
-        if let Some(session) = links.get(&to.id).filter(|s| s.connection().close_reason().is_none()) {
+        if let Some(session) = links.get(&to.id).filter(|s| s.connection().close_reason().is_none())
+            && person.is_none_or(|p| session.peer().person() == Some(p))
+        {
             return Ok(session.clone());
         }
         let connection = self.endpoint.connect(to.clone(), ALPN).await?;
         let session = Session::dial(connection, &self.shared.local(), Purpose::Friends).await?;
-        if session.peer().list.is_none() || !self.shared.current(session.peer()) {
+        if person.is_some_and(|p| session.peer().person() != Some(p)) {
+            session.close(0, b"not who was asked for");
+            return Err(Error::Handshake("the device belongs to someone else".into()));
+        }
+        if !self.shared.current(session.peer()) {
             session.close(0, b"not a current device of a person");
             return Err(Error::Handshake("not a current device of a person".into()));
         }
@@ -176,9 +325,10 @@ impl Node {
     }
 }
 
-async fn write(session: &Session, message: &Message) -> Result<(), Error> {
+async fn write(session: &Session, wire: &Wire) -> Result<(), Error> {
+    let bytes = wire.encode().ok_or_else(|| Error::Stream("not a message that travels".into()))?;
     let mut stream = session.open_uni().await?;
-    stream.send(&message.encode()).await?;
+    stream.send(&bytes).await?;
     stream.finish().await
 }
 
@@ -208,7 +358,7 @@ async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Message)>, share
                     Purpose::Room => room.is_some(),
                     Purpose::Link => false,
                 };
-                wanted && peer.list.is_some() && shared.current(peer)
+                wanted && shared.current(peer)
             };
             let session = Session::accept(connection, &shared.local(), admit).await;
             drop(permit);
@@ -219,20 +369,21 @@ async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Message)>, share
                 (Purpose::Room, Some(room)) => {
                     let _ = room.send(session).await;
                 }
-                _ => read(session, sender).await,
+                _ => read(session, sender, shared).await,
             }
         });
     }
 }
 
-async fn read(session: Session, sender: mpsc::Sender<(Peer, Message)>) {
+async fn read(session: Session, sender: mpsc::Sender<(Peer, Message)>, shared: Arc<Shared>) {
     while let Ok(mut stream) = session.accept_uni().await {
         let Ok(bytes) = stream.read_all(MAX_MESSAGE).await else {
             continue;
         };
-        if let Some(message) = Message::decode(&bytes)
-            && sender.send((session.peer().clone(), message)).await.is_err()
-        {
+        let Some(message) = Wire::decode(&bytes).and_then(|wire| shared.take(session.peer(), wire)) else {
+            continue;
+        };
+        if sender.send((session.peer().clone(), message)).await.is_err() {
             return;
         }
     }

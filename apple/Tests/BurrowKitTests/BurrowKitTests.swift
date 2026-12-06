@@ -19,6 +19,19 @@ final class BurrowKitTests: XCTestCase {
         XCTAssertEqual(invite?.device, device.endpoint())
     }
 
+    func testTheKeeperChangesTheDeviceList() throws {
+        let person = BurrowIdentity.generate()
+        let phone = BurrowDevice.generate()
+        let laptop = BurrowDevice.generate()
+        let first = person.firstList(device: phone, label: "Phone")
+        XCTAssertEqual(first.devices().map(\.label), ["Phone"])
+        let renamed = try person.renameDevice(list: first, endpoint: phone.endpoint(), label: "Old phone")
+        XCTAssertEqual(renamed.devices().map(\.label), ["Old phone"])
+        XCTAssertGreaterThan(renamed.version(), first.version())
+        XCTAssertThrowsError(try BurrowIdentity.generate().removeDevice(list: renamed, endpoint: laptop.endpoint()))
+        XCTAssertEqual(try BurrowDeviceList.fromBytes(bytes: renamed.bytes()).person(), person.id())
+    }
+
     func testRoomSecrets() async throws {
         XCTAssertEqual(newRoomSecret().count, 32)
         let secret = await roomSecret(topic: "kart", passphrase: "Blue Shell")

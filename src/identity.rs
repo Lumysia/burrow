@@ -7,6 +7,7 @@ use crate::suite::{CryptoError, Digest, KemPublic, KemSecret, SUITE_1, SigningKe
 
 const DEVICE_LIST: &str = "device list";
 const ROLLOVER: &str = "rollover";
+pub const SKEW: u64 = 24 * 60 * 60;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct PersonId(pub Digest);
@@ -88,11 +89,17 @@ impl Identity {
     }
 
     pub fn list(&self, devices: Vec<DeviceEntry>) -> DeviceList {
-        self.list_after(0, devices)
+        self.list_after(None, devices)
     }
 
-    fn list_after(&self, version: u64, devices: Vec<DeviceEntry>) -> DeviceList {
-        let body = DeviceListBody { person: self.id(), version: crate::mailbox::now_micros().max(version + 1), devices };
+    fn list_after(&self, previous: Option<&DeviceList>, devices: Vec<DeviceEntry>) -> DeviceList {
+        let body = DeviceListBody {
+            person: self.id(),
+            version: previous.map_or(1, |p| p.body.version + 1),
+            previous: previous.map(DeviceList::digest),
+            issued: crate::mailbox::now(),
+            devices,
+        };
         let signature = self.sign(DEVICE_LIST, &postcard::to_stdvec(&body).expect("encodes"));
         DeviceList { key: self.public(), body, signature }
     }
@@ -178,6 +185,8 @@ pub struct DeviceEntry {
 struct DeviceListBody {
     person: PersonId,
     version: u64,
+    previous: Option<Digest>,
+    issued: u64,
     devices: Vec<DeviceEntry>,
 }
 
@@ -189,6 +198,22 @@ pub struct DeviceList {
 }
 
 impl DeviceList {
+    pub fn digest(&self) -> Digest {
+        Digest::of(self.key.suite(), "device list", &postcard::to_stdvec(self).expect("encodes"))
+    }
+
+    pub fn issued(&self) -> u64 {
+        self.body.issued
+    }
+
+    pub fn supersedes(&self, known: &DeviceList, now: u64) -> bool {
+        self.body.person == known.body.person
+            && self.body.version > known.body.version
+            && self.body.issued <= now.saturating_add(SKEW)
+            && self.body.issued.saturating_add(SKEW) >= known.body.issued
+            && (self.body.version != known.body.version + 1 || self.body.previous == Some(known.digest()))
+    }
+
     pub fn verify(&self) -> Result<(), CryptoError> {
         if self.body.person != PersonId::of(&self.key) {
             return Err(CryptoError::Signature);
@@ -219,7 +244,7 @@ impl DeviceList {
     pub fn changed(&self, identity: &Identity, change: impl FnOnce(&mut Vec<DeviceEntry>)) -> DeviceList {
         let mut devices = self.body.devices.clone();
         change(&mut devices);
-        identity.list_after(self.body.version, devices)
+        identity.list_after(Some(self), devices)
     }
 }
 
@@ -238,6 +263,16 @@ pub struct Rollover {
 }
 
 impl Rollover {
+    pub fn follows(&self, known: &DeviceList, now: u64) -> Result<(), CryptoError> {
+        if self.body.old != known.key || self.body.old == self.body.new {
+            return Err(CryptoError::Signature);
+        }
+        if self.body.at > now.saturating_add(SKEW) || self.body.at.saturating_add(SKEW) < known.body.issued {
+            return Err(CryptoError::Signature);
+        }
+        self.verify()
+    }
+
     pub fn verify(&self) -> Result<(), CryptoError> {
         let message = postcard::to_stdvec(&self.body).expect("encodes");
         self.body.old.verify(ROLLOVER, &message, &self.old_signature)?;

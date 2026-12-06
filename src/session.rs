@@ -21,6 +21,7 @@ const PROTOCOL: u16 = 1;
 const MAX_HANDSHAKE: usize = 256 * 1024;
 pub const MAX_FRAME: usize = 1024 * 1024;
 const HANDSHAKE_TIME: Duration = Duration::from_secs(15);
+const DELIVERY_TIME: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Purpose {
@@ -434,7 +435,13 @@ impl Sender {
 
     pub async fn finish(mut self) -> Result<(), Error> {
         self.frame(END, &[]).await?;
-        self.stream.finish().map_err(|e| Error::Stream(e.to_string()))
+        self.stream.finish().map_err(|e| Error::Stream(e.to_string()))?;
+        match tokio::time::timeout(DELIVERY_TIME, self.stream.stopped()).await {
+            Ok(Ok(None)) => Ok(()),
+            Ok(Ok(Some(_))) => Err(Error::Stream("the other side stopped reading".into())),
+            Ok(Err(e)) => Err(Error::Stream(e.to_string())),
+            Err(_) => Err(Error::Stream("not delivered in time".into())),
+        }
     }
 }
 
@@ -457,6 +464,7 @@ impl Receiver {
         self.counter += 1;
         if *flag == END {
             self.ended = true;
+            self.stream.read_to_end(0).await.map_err(|e| Error::Stream(e.to_string()))?;
             return Ok(None);
         }
         Ok(Some(data))

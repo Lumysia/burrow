@@ -23,10 +23,6 @@ pub(crate) fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs())
 }
 
-pub(crate) fn now_micros() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_micros() as u64)
-}
-
 fn slot(to: &EndpointId, index: u8) -> RecordKey {
     RecordKey::derive("mailbox v1", &[to.as_bytes().as_slice(), &[index]].concat())
 }
