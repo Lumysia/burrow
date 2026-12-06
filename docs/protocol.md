@@ -1,0 +1,62 @@
+# Burrow wire protocol
+
+What goes over a connection between two Burrow devices, for anyone writing a compatible implementation or reviewing this one. Structures are encoded with [postcard](https://docs.rs/postcard). The plan and the reasons are in [design.md](design.md).
+
+## Suites
+
+A suite is a whole set of algorithms under one number. Keys, signatures, hashes and sealed items carry the number they were made with (`Tagged { suite: u16, bytes }`), so data made under an old suite still reads after a switch as long as the suite is not below the build's floor. Each release lists what it speaks, best first, and raises the floor when an old suite is retired.
+
+Suite 1:
+
+| Part | Algorithm |
+| --- | --- |
+| KEM | X-Wing (ML-KEM-768 with X25519), 32-byte seed |
+| Signatures | ML-DSA-65 and Ed25519 over the same message, both must verify. Both keys come from one 32-byte seed. The message is `"burrow hybrid signature" ‖ suite ‖ len(context) ‖ context ‖ message`, and ML-DSA's context string is `"burrow"` |
+| AEAD | ChaCha20-Poly1305, 96-bit nonce = 32 zero bits ‖ a 64-bit counter |
+| Hash and KDF | BLAKE3. `derive(suite, context, parts)` is BLAKE3's key derivation under `"burrow suite <n> <context>"` over each part prefixed with its length (u64, big-endian) |
+
+Sealing to a KEM key: encapsulate, `key = derive(suite, "seal", [shared, context])`, encrypt with counter 0 and the context as associated data.
+
+Test vectors: `tests/vectors/` (X-Wing's own, an ML-DSA-65 example key, and frozen suite 1 data every release must still read).
+
+## People and devices
+
+- A person's identity key is made from a 32-byte root that each of their devices holds. The recovery phrase is the root as 24 BIP 39 English words.
+- A person's id is `derive(suite, "person", [identity key])` with its suite, written as lower-case base32 of `suite (u16, big-endian) ‖ hash`.
+- A device has its own signing key, KEM key and iroh key. The iroh key is its address on the network and nothing more.
+- A device list names a person's devices (signing key, KEM key, endpoint id, label, when added), carries a version (microseconds since 1970, always larger than the list it replaces) and is signed by the identity key under the context `"device list"`. Readers keep the newest list per person and refuse devices left out of it.
+- A rollover moves a person to new identity keys: old key, new key and the time, signed by both under `"rollover"`.
+- Invite links: `<scheme>://friend/<person id>/<endpoint id in z-base-32>`.
+
+## Connections
+
+Every connection uses the ALPN `burrow/1`. Before anything else, the dialler opens a bidirectional stream for the handshake. Handshake messages are framed as a u32 big-endian length and the bytes, at most 256 KiB.
+
+1. Dialler: `Hello { protocol: 1, suites, shares }`, an ephemeral KEM key per offered suite, best first.
+2. Listener: picks the best suite both speak at or above its floor, encapsulates to that share, and answers `Reply { choice, proof }`. `choice` is `Choice { suite, suites, ciphertext }` with the listener's own suites. The transcript starts as `derive(suite, "transcript hello", [zero, hello ‖ choice ‖ exported ‖ dialler endpoint ‖ listener endpoint])`, where `exported` is 32 bytes of TLS keying material from the QUIC connection (label `"burrow handshake"`, empty context). `handshake = derive(suite, "handshake", [shared, transcript])`. `proof` is the listener's `Proof` sealed with `derive(suite, "listener proof", [handshake])`, counter 0, the transcript as associated data.
+3. Dialler: checks that the listener picked the best suite both offered, opens the proof and checks it, adds it to the transcript (`"transcript listener"`), and sends its own proof sealed with `"dialler proof"`.
+4. Listener: checks the dialler's proof, adds it (`"transcript dialler"`), decides whether to let the dialler in, and if so sends an empty frame sealed with `"admitted"` and finishes the stream. A dialler that hears nothing was refused.
+
+A `Proof` is `{ body, signature }`, where `body` is `ProofBody { device, list, capabilities, purpose }` and the signature is the device's, under `"handshake listener"` or `"handshake dialler"`, over `transcript ‖ body`. It holds when the device is the endpoint on the other end of the QUIC connection, its key is of the chosen suite, the signature verifies, and the list (when there is one) is signed by its person and names this device with these keys. A device with no list is one that is not part of a person yet; only linking accepts it.
+
+`purpose` is what the dialler wants: `Friends`, `Room` or `Link`. `capabilities` maps feature names to versions (`friends`, `profiles`, `rooms`, `link`), so newer and older builds can tell what the other side does.
+
+After the handshake: `dialler to listener = derive(suite, "dialler to listener", [handshake, transcript])`, and `listener to dialler` the same way. Each side sends with its own direction's key.
+
+- **Streams.** The sender writes a random 16-byte salt, then frames: `flag (u8) ‖ sealed`, where the stream key is `derive(suite, "stream", [direction key, salt])`, the counter counts frames from 0 and the flag is the associated data. Flag 0 is data, flag 1 the end. A stream that stops without an end frame was cut.
+- **Datagrams.** `counter (u64, big-endian) ‖ sealed` under `derive(suite, "datagram", [direction key])`. Datagrams that do not open are dropped.
+
+## Messages between friends
+
+One message per unidirectional stream, as one frame: `Envelope { kind: u16, version: u16, body }`. A kind or version a build does not know is skipped. Messages are at most 65 KiB.
+
+| Kind | Message | Body (version 1) |
+| --- | --- | --- |
+| 1 | Request | name |
+| 2 | Accept | name |
+| 3 | Decline | empty |
+| 4 | Remove | empty |
+| 5 | Presence | `Offline`, `Online` or `Playing { title_id, game, room }` |
+| 6 | Profile | name, avatar (`Animal { name }` or `Picture { hash }`) |
+| 7 | PictureAsk | BLAKE3 hash |
+| 8 | Picture | hash, bytes (at most 64 KiB) |

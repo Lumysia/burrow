@@ -1,7 +1,3 @@
-//! Cipher suites (docs/design.md, "Crypto agility"). A suite is a whole set of algorithms under one number, and every
-//! key, signature and sealed item carries the number it was made with, so data made under an old suite still reads
-//! after a switch, as long as the suite is not below the floor.
-
 use chacha20poly1305::{
     ChaCha20Poly1305, KeyInit, Nonce,
     aead::{Aead, Payload},
@@ -13,11 +9,8 @@ use ml_dsa::{
 use serde::{Deserialize, Serialize};
 use x_wing::{Decapsulate, Decapsulator, Encapsulate, KeyExport};
 
-/// Suite 1: ML-KEM-768 with X25519 (X-Wing), ML-DSA-65 with Ed25519, ChaCha20-Poly1305 and BLAKE3.
 pub const SUITE_1: u16 = 1;
-/// What this build speaks, best first.
 pub const SUITES: &[u16] = &[SUITE_1];
-/// The oldest suite this build accepts. Releases raise it and delete what falls below.
 pub const FLOOR: u16 = SUITE_1;
 
 const ML_DSA_KEY: usize = 1952;
@@ -43,19 +36,16 @@ fn accepted(suite: u16) -> Result<(), CryptoError> {
     if suite >= FLOOR && SUITES.contains(&suite) { Ok(()) } else { Err(CryptoError::Suite(suite)) }
 }
 
-/// The best suite both sides speak, none when nothing is in common above the floor.
 pub fn choose(theirs: &[u16]) -> Option<u16> {
     SUITES.iter().copied().find(|s| *s >= FLOOR && theirs.contains(s))
 }
 
-/// Bytes under the suite that made them.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Tagged {
     pub suite: u16,
     pub bytes: Vec<u8>,
 }
 
-/// A hash under its suite: BLAKE3-256 in suite 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Digest {
     pub suite: u16,
@@ -68,7 +58,6 @@ impl Digest {
     }
 }
 
-/// A key from key material, bound to a suite and a purpose. Each part is length-prefixed, so parts cannot run together.
 pub fn derive(suite: u16, context: &str, parts: &[&[u8]]) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new_derive_key(&format!("burrow suite {suite} {context}"));
     for part in parts {
@@ -89,7 +78,6 @@ fn signed_message(suite: u16, context: &str, message: &[u8]) -> Vec<u8> {
         .concat()
 }
 
-/// A hybrid signing key, ML-DSA-65 and Ed25519, both from one 32-byte seed.
 #[derive(Clone)]
 pub struct SigningKey {
     suite: u16,
@@ -122,7 +110,6 @@ impl SigningKey {
         VerifyingKey { suite: self.suite, ml: Box::new(self.ml.verifying_key()), ed: self.ed.verifying_key() }
     }
 
-    /// Both halves sign the same message, prefixed with the suite and `context`, the purpose of the signature.
     pub fn sign(&self, context: &str, message: &[u8]) -> Tagged {
         let message = signed_message(self.suite, context, message);
         let ml = self.ml.sign_randomized(&message, b"burrow", &mut SysRng).expect("ML-DSA signs");
@@ -162,7 +149,6 @@ impl VerifyingKey {
         Digest::of(self.suite, "verifying key", &self.to_tagged().bytes)
     }
 
-    /// Both halves must verify.
     pub fn verify(&self, context: &str, message: &[u8], signature: &Tagged) -> Result<(), CryptoError> {
         if signature.suite != self.suite {
             return Err(CryptoError::Signature);
@@ -190,7 +176,6 @@ impl<'de> Deserialize<'de> for VerifyingKey {
     }
 }
 
-/// A hybrid KEM key pair: X-Wing, ML-KEM-768 with X25519, from a 32-byte seed.
 #[derive(Clone)]
 pub struct KemSecret {
     suite: u16,
@@ -223,7 +208,6 @@ impl KemSecret {
         Ok(self.key.decapsulate(&ciphertext).into())
     }
 
-    /// Opens what `KemPublic::seal` sealed to this key with the same `context`.
     pub fn open(&self, context: &str, sealed: &Sealed) -> Result<Vec<u8>, CryptoError> {
         let shared = self.decapsulate(&sealed.ciphertext)?;
         aead_open(&derive(self.suite, "seal", &[&shared, context.as_bytes()]), 0, context.as_bytes(), &sealed.body)
@@ -236,7 +220,6 @@ pub struct KemPublic {
     key: Box<x_wing::EncapsulationKey>,
 }
 
-/// Something sealed to one KEM key: the encapsulation and the encrypted body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sealed {
     pub ciphertext: Tagged,
@@ -264,13 +247,11 @@ impl KemPublic {
         Digest::of(self.suite, "kem key", &self.to_tagged().bytes)
     }
 
-    /// A fresh shared secret and its encapsulation, which only the holder of the secret key turns back into it.
     pub fn encapsulate(&self) -> (Tagged, [u8; 32]) {
         let (ciphertext, shared) = self.key.encapsulate_with_rng(&mut UnwrapErr(SysRng));
         (Tagged { suite: self.suite, bytes: ciphertext.to_vec() }, shared.into())
     }
 
-    /// Seals `message` to this key. `context` names what it is and must match when it is opened.
     pub fn seal(&self, context: &str, message: &[u8]) -> Sealed {
         let (ciphertext, shared) = self.encapsulate();
         let body = aead_seal(&derive(self.suite, "seal", &[&shared, context.as_bytes()]), 0, context.as_bytes(), message);
@@ -296,7 +277,6 @@ fn nonce(counter: u64) -> Nonce {
     nonce.into()
 }
 
-/// ChaCha20-Poly1305 under a key that never sees the same counter twice.
 pub fn aead_seal(key: &[u8; 32], counter: u64, aad: &[u8], message: &[u8]) -> Vec<u8> {
     ChaCha20Poly1305::new(key.into()).encrypt(&nonce(counter), Payload { msg: message, aad }).expect("a message under 256 GiB")
 }

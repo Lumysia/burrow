@@ -1,15 +1,3 @@
-//! The handshake every connection runs before anything else (docs/design.md, "A post-quantum handshake on every
-//! connection"), and the encryption of everything after it.
-//!
-//! The dialler opens a stream and offers its suites, with an ephemeral KEM key for each. The other side picks the best
-//! suite both speak, encapsulates to the dialler's key, and proves who it is: its device keys, its person's device list,
-//! what it can do, and a signature over the transcript so far, all sealed under a key from the shared secret. The
-//! dialler checks the choice was the best common one, then proves itself the same way, and hears whether it was let
-//! in. Both transcripts cover the
-//! offers, both endpoint ids and keying material exported from QUIC's TLS session, so nobody in the middle can change
-//! the suite or move the handshake to another connection. Everything after it on the connection, streams and
-//! datagrams, is sealed with keys from the KEM secret and the whole transcript.
-
 use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicU64, Ordering},
@@ -28,38 +16,29 @@ use crate::{
     suite::{self, KemPublic, KemSecret, SUITES, Tagged, aead_open, aead_seal, derive, random},
 };
 
-/// The protocol every Burrow connection speaks. What a connection is for travels inside the handshake.
 pub const ALPN: &[u8] = b"burrow/1";
 const PROTOCOL: u16 = 1;
 const MAX_HANDSHAKE: usize = 256 * 1024;
-/// The largest sealed frame on a stream.
 pub const MAX_FRAME: usize = 1024 * 1024;
 const HANDSHAKE_TIME: Duration = Duration::from_secs(15);
 const SALT: usize = 16;
 
-/// What a connection is for, said by the dialler.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Purpose {
-    /// Messages between friends (and requests from people who want to be).
     Friends,
-    /// A room's traffic.
     Room,
-    /// A new device joining its person.
     Link,
 }
 
-/// What a side can do, by feature and version, so older and newer builds still talk and a missing feature degrades cleanly.
 pub type Capabilities = BTreeMap<String, u16>;
 
 pub fn capabilities() -> Capabilities {
     [("friends", 1), ("profiles", 1), ("rooms", 1), ("link", 1)].into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }
 
-/// Who is on the other end, as the handshake proved it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Peer {
     pub device: DevicePublic,
-    /// Their person's device list, which names this device. None for a device that is not part of a person yet (linking).
     pub list: Option<DeviceList>,
     pub capabilities: Capabilities,
     pub purpose: Purpose,
@@ -72,7 +51,6 @@ impl Peer {
     }
 }
 
-/// This side of a connection: its device and, once it belongs to a person, their device list.
 #[derive(Clone)]
 pub struct Local {
     pub device: Device,
@@ -83,7 +61,6 @@ pub struct Local {
 struct Hello {
     protocol: u16,
     suites: Vec<u16>,
-    /// An ephemeral KEM key for each offered suite, in the same order.
     shares: Vec<Tagged>,
 }
 
@@ -131,7 +108,6 @@ async fn write_frame(stream: &mut SendStream, bytes: &[u8]) -> Result<(), Error>
     stream.write_all(bytes).await.map_err(|e| Error::Stream(e.to_string()))
 }
 
-/// The next frame, None when the stream ended cleanly before it.
 async fn read_frame(stream: &mut RecvStream, max: usize) -> Result<Option<Vec<u8>>, Error> {
     let mut length = [0u8; 4];
     match stream.read_exact(&mut length).await {
@@ -207,7 +183,6 @@ fn keys(secret: &[u8; 32], transcript: &Transcript, dialler: bool) -> Keys {
     Keys { suite, send, receive }
 }
 
-/// A connection after its handshake: who is on the other end, and sealed streams and datagrams to them.
 pub struct Session {
     connection: Connection,
     peer: Peer,
@@ -216,7 +191,6 @@ pub struct Session {
 }
 
 impl Session {
-    /// Runs the handshake as the side that dialled.
     pub async fn dial(connection: Connection, local: &Local, purpose: Purpose) -> Result<Self, Error> {
         tokio::time::timeout(HANDSHAKE_TIME, Self::dial_inner(connection, local, purpose)).await.map_err(|_| fail("timed out"))?
     }
@@ -258,8 +232,6 @@ impl Session {
         Ok(Self { connection, peer, keys: keys(&handshake, &transcript, true), datagrams: AtomicU64::new(0) })
     }
 
-    /// Runs the handshake as the side that was dialled. `admit` decides, once the dialler is known, whether to go on;
-    /// the dialler hears either way.
     pub async fn accept(connection: Connection, local: &Local, admit: impl FnOnce(&Peer) -> bool) -> Result<Self, Error> {
         tokio::time::timeout(HANDSHAKE_TIME, Self::accept_inner(connection, local, admit)).await.map_err(|_| fail("timed out"))?
     }
@@ -346,7 +318,6 @@ impl Session {
         derive(self.keys.suite, "datagram", &[base])
     }
 
-    /// The largest datagram `send_datagram` takes now, None when the other side takes none.
     pub fn max_datagram(&self) -> Option<usize> {
         self.connection.max_datagram_size().map(|size| size.saturating_sub(8 + 16))
     }
@@ -358,7 +329,6 @@ impl Session {
         self.connection.send_datagram(packet).map_err(|e| Error::Stream(e.to_string()))
     }
 
-    /// The next datagram that opens. Ones that do not are dropped.
     pub async fn read_datagram(&self) -> Result<Vec<u8>, Error> {
         let key = self.datagram_key(&self.keys.receive);
         loop {
@@ -377,8 +347,6 @@ impl Session {
     }
 }
 
-/// A sealed stream out. Each `send` is one frame the other side reads whole; `finish` marks the end, so a stream cut
-/// short is told apart from one that ended.
 pub struct Sender {
     stream: SendStream,
     key: [u8; 32],
@@ -412,7 +380,6 @@ impl Sender {
     }
 }
 
-/// A sealed stream in.
 pub struct Receiver {
     stream: RecvStream,
     suite: u16,
@@ -423,7 +390,6 @@ pub struct Receiver {
 }
 
 impl Receiver {
-    /// The next frame, None once the sender finished. An error when the stream was cut or tampered with.
     pub async fn recv(&mut self) -> Result<Option<Vec<u8>>, Error> {
         if self.ended {
             return Ok(None);
@@ -447,7 +413,6 @@ impl Receiver {
         Ok(Some(data))
     }
 
-    /// Everything until the sender finished, as long as it stays under `max` bytes.
     pub async fn read_all(&mut self, max: usize) -> Result<Vec<u8>, Error> {
         let mut out = Vec::new();
         while let Some(frame) = self.recv().await? {

@@ -12,16 +12,12 @@ use n0_mainline::{Dht, MutableItem, SigningKey};
 use crate::{Device, Error};
 
 const ROOM_HOST: &[u8] = b"nx2a-online room host v1";
-/// A room record older than this is a room that closed.
 const ROOM_AGE: u64 = 24 * 60 * 60;
 
-/// Small signed records on the Mainline DHT, sealed so that only those who can derive their key read them. A record
-/// lives about two hours on the DHT unless it is published again.
 pub struct Records {
     dht: Dht,
 }
 
-/// Where a record lives and how it is sealed, both derived from what its readers share.
 pub struct RecordKey {
     signer: SigningKey,
     seal: [u8; 32],
@@ -34,8 +30,6 @@ impl RecordKey {
         Self { signer: SigningKey::from_bytes(&seed), seal }
     }
 
-    /// A room of one game, found by everyone who knows its passphrase and by no one else. The key is stretched with
-    /// Argon2id, salted with the game, as anyone walking the DHT can try passphrases against it offline.
     pub fn room(title_id: u64, passphrase: &str) -> Self {
         let normalized = passphrase.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
         let salt = [b"nx2a-online room v2 ".as_slice(), &title_id.to_be_bytes()].concat();
@@ -71,7 +65,6 @@ impl Records {
         Ok(Self { dht: Dht::client()? })
     }
 
-    /// A DHT of the given nodes only (tests, a private network).
     pub fn with_bootstrap(bootstrap: &[String]) -> Result<Self, Error> {
         Ok(Self { dht: Dht::builder().bootstrap(bootstrap).build()? })
     }
@@ -83,11 +76,9 @@ impl Records {
         Ok(())
     }
 
-    /// The newest value of the record that opens with its key, None when there is none.
     pub async fn read(&self, key: &RecordKey) -> Option<Vec<u8>> {
         let mut items = self.dht.get_mutable(key.signer.verifying_key().as_bytes(), None, None).await.ok()?;
         let mut newest: Option<MutableItem> = None;
-        // seq is the writer's clock in microseconds. One far ahead would hide every later write until it expires, so it is not read.
         let latest = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_micros() as i64) + 86_400_000_000;
         while let Some(item) = items.next().await {
             if item.seq() > latest {
@@ -100,7 +91,6 @@ impl Records {
         key.open(newest?.value())
     }
 
-    /// Opens a room: its record names the host, signed by the host, so it can only name a player who opened it.
     pub async fn open_room(&self, room: &RecordKey, host: &Device) -> Result<(), Error> {
         let opened = crate::mailbox::now();
         let signature = host.endpoint_secret().sign(&room_signed(room, opened, &host.endpoint()));
@@ -108,7 +98,6 @@ impl Records {
         self.publish(room, &value).await
     }
 
-    /// The host of a room, when its record is signed by them and is less than a day old.
     pub async fn find_room(&self, room: &RecordKey) -> Option<EndpointId> {
         let value = self.read(room).await?;
         let (host, rest) = value.split_first_chunk::<32>()?;

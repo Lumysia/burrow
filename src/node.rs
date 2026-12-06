@@ -17,10 +17,8 @@ use crate::{
     session::{ALPN, Local, Peer, Purpose, Session},
 };
 
-/// Where connections go when hole punching fails.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Relays {
-    /// n0's public relays: free, rate-limited, meant for development and testing.
     #[default]
     Public,
     Own(Vec<String>),
@@ -30,7 +28,6 @@ pub enum Relays {
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub relays: Relays,
-    /// Publish this device's addresses on the Mainline DHT and find others there.
     pub dht: bool,
 }
 
@@ -40,7 +37,6 @@ impl Default for Settings {
     }
 }
 
-/// This device on the network: reachable by its key, talking to other people's devices after a handshake.
 pub struct Node {
     endpoint: Endpoint,
     shared: Arc<Shared>,
@@ -50,7 +46,6 @@ pub struct Node {
 
 struct Shared {
     local: RwLock<Local>,
-    /// The newest device list seen of each person. A device left out of it is refused.
     lists: RwLock<HashMap<PersonId, DeviceList>>,
     rooms: std::sync::Mutex<Option<mpsc::Sender<Connection>>>,
 }
@@ -60,7 +55,6 @@ impl Shared {
         self.local.read().expect("local").clone()
     }
 
-    /// Whether a peer's device is still on its person's newest list, keeping the list when it is newer.
     fn current(&self, peer: &Peer) -> bool {
         let Some(list) = &peer.list else {
             return true;
@@ -76,11 +70,9 @@ impl Shared {
     }
 }
 
-/// The protocol of a room's traffic until rooms run on sessions too (relay.rs).
 pub const ROOM_ALPN: &[u8] = b"burrow/room/0";
 
 impl Node {
-    /// `list`: this device's person's device list, None for a device that is not part of a person yet.
     pub async fn start(device: &Device, list: Option<DeviceList>, settings: &Settings) -> Result<Arc<Self>, Error> {
         let mut builder = Endpoint::builder(presets::Minimal)
             .secret_key(device.endpoint_secret().clone())
@@ -108,18 +100,14 @@ impl Node {
         self.endpoint.addr()
     }
 
-    /// A newer device list for this device's person, shown in every handshake from now on.
     pub fn set_list(&self, list: DeviceList) {
         self.shared.local.write().expect("local").list = Some(list);
     }
 
-    /// The newest device list seen of a person.
     pub fn list(&self, person: &PersonId) -> Option<DeviceList> {
         self.shared.lists.read().expect("lists").get(person).cloned()
     }
 
-    /// A message to a device, by key alone (found on the DHT) or with addresses already known. The connection stays
-    /// open for the next one. Gives back who it reached, as the handshake proved it.
     pub async fn send(&self, to: impl Into<EndpointAddr>, message: &Message) -> Result<Peer, Error> {
         let to = to.into();
         let session = self.link(to.clone()).await?;
@@ -130,17 +118,14 @@ impl Node {
         Ok(session.peer().clone())
     }
 
-    /// The next message from another person's device, None once the node is closed.
     pub async fn next_message(&self) -> Option<(Peer, Message)> {
         self.messages.lock().await.recv().await
     }
 
-    /// Room connections from other devices go to `rooms` from now on (one room at a time).
     pub(crate) fn take_rooms(&self, rooms: Option<mpsc::Sender<Connection>>) {
         *self.shared.rooms.lock().expect("rooms") = rooms;
     }
 
-    /// A connection for a room: a keep-alive every second and 15 quiet seconds before it counts as gone (relay.rs).
     pub(crate) async fn connect_room(&self, to: impl Into<EndpointAddr>) -> Result<Connection, Error> {
         let config = QuicTransportConfig::builder()
             .keep_alive_interval(Duration::from_secs(1))

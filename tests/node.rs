@@ -6,7 +6,6 @@ fn local() -> Settings {
     Settings { relays: Relays::None, dht: false }
 }
 
-/// A person with one device, online.
 async fn person() -> (Identity, Device, Arc<Node>) {
     let (identity, device) = (Identity::generate(), Device::generate());
     let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
