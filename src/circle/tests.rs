@@ -1,0 +1,122 @@
+use super::*;
+use crate::{Device, DeviceEntry, Identity};
+
+fn entry(device: &Device) -> DeviceEntry {
+    DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }
+}
+
+#[test]
+fn a_newer_list_replaces_the_one_kept_and_an_older_one_does_not() {
+    let (identity, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
+    let both = identity.list(vec![entry(&phone), entry(&laptop)]);
+    let mut circle = Circle::new();
+    circle.add("Haru".into(), both.clone(), Some(Keyed::first([1; 32])), [2; 32]);
+    let now = crate::now();
+    assert_eq!(circle.see(&both, &laptop.public(), now), Seen::Current);
+
+    let phone_only = both.changed(&identity, |d| d.retain(|e| e.device.endpoint == phone.endpoint()));
+    assert_eq!(circle.see(&phone_only, &phone.public(), now), Seen::Updated);
+    let circle = Circle::from_bytes(&circle.to_bytes()).unwrap();
+    let mut circle = circle;
+    assert_eq!(circle.see(&both, &laptop.public(), now), Seen::Stale, "the removed laptop, after a restart");
+    assert_eq!(circle.see(&both, &phone.public(), now), Seen::Current, "the phone with an old list");
+}
+
+#[test]
+fn a_list_from_far_ahead_or_off_the_chain_is_refused() {
+    let (identity, phone) = (Identity::generate(), Device::generate());
+    let first = identity.list(vec![entry(&phone)]);
+    let second = first.changed(&identity, |_| {});
+    let now = crate::now();
+    assert!(second.follows(&first, now));
+    assert!(!second.follows(&first, now - 2 * crate::identity::SKEW), "issued in the future");
+    let stray = identity.list(vec![entry(&phone)]).changed(&identity, |_| {});
+    assert!(!stray.follows(&first, now), "version 2 that does not name version 1");
+}
+
+#[test]
+fn a_jump_is_taken_only_with_every_list_between() {
+    let (identity, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
+    let first = identity.list(vec![entry(&phone)]);
+    let second = first.changed(&identity, |d| d.push(entry(&laptop)));
+    let third = second.changed(&identity, |d| d.retain(|e| e.device.endpoint == phone.endpoint()));
+    let mut circle = Circle::new();
+    circle.add("Haru".into(), first.clone(), Some(Keyed::first([1; 32])), [2; 32]);
+    let now = crate::now();
+    assert_eq!(circle.see(&third, &phone.public(), now), Seen::Gap(1));
+    let forged = identity.list(vec![entry(&phone), entry(&laptop)]).changed(&identity, |_| {}).changed(&identity, |_| {});
+    assert!(!circle.extend(&forged, &[], now), "version 3 with no link to version 1");
+    assert!(!circle.extend(&third, &[], now), "the list between is missing");
+    assert!(circle.extend(&third, &[second], now));
+    assert_eq!(circle.friend(&identity.id()).map(|f| f.list.clone()), Some(third));
+}
+
+#[test]
+fn tickets_expire_and_a_rotation_must_be_told() {
+    let mut circle = Circle::new();
+    let now = crate::now();
+    let ticket = circle.ticket(now);
+    assert_eq!(circle.ticket(now + 60), ticket, "one ticket at a time");
+    assert!(circle.valid_ticket(&ticket, now + 60));
+    assert!(!circle.valid_ticket(&[0; 32], now));
+    assert!(!circle.valid_ticket(&ticket, now + TICKET_LIFE), "expired");
+    assert_ne!(circle.ticket(now + TICKET_LIFE), ticket);
+
+    let (identity, phone) = (Identity::generate(), Device::generate());
+    circle.add("Haru".into(), identity.list(vec![entry(&phone)]), Some(Keyed::first([1; 32])), [2; 32]);
+    let keys = circle.keys_for(&identity.id()).unwrap();
+    circle.told(&identity.id(), keys);
+    assert!(circle.keys_for(&identity.id()).is_none());
+    let before = *circle.finding();
+    circle.rotate_finding();
+    assert_ne!(*circle.finding(), before);
+    assert!(circle.keys_for(&identity.id()).is_some(), "the new finding secret goes to remaining friends");
+}
+
+#[test]
+fn a_dropped_device_rotates_the_pair_and_rotations_meet_on_the_larger() {
+    let (identity, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
+    let both = identity.list(vec![entry(&phone), entry(&laptop)]);
+    let mut circle = Circle::new();
+    circle.add("Haru".into(), both.clone(), Some(Keyed::first([1; 32])), [2; 32]);
+    let id = identity.id();
+    let first = circle.friend(&id).unwrap().pair;
+    let renamed = both.changed(&identity, |d| d[0].label = "Old phone".into());
+    assert_eq!(circle.see(&renamed, &phone.public(), crate::now()), Seen::Updated);
+    assert_eq!(circle.friend(&id).unwrap().pair, first, "nothing left the list");
+    let phone_only = renamed.changed(&identity, |d| d.retain(|e| e.device.endpoint == phone.endpoint()));
+    assert_eq!(circle.see(&phone_only, &phone.public(), crate::now()), Seen::Updated);
+    let rotated = circle.friend(&id).unwrap().pair;
+    assert_eq!(rotated.epoch, 1);
+    assert_ne!(rotated.secret, first.secret);
+
+    let theirs = first.next();
+    circle.learn_keys(&id, Keyed::first([1; 32]), theirs);
+    assert_eq!(circle.friend(&id).unwrap().pair, rotated.max(theirs), "both sides end on the same pair");
+    let keys = circle.keys_for(&id).unwrap();
+    circle.told(&id, keys);
+    circle.learn_keys(&id, Keyed::first([1; 32]), first);
+    assert!(circle.keys_for(&id).is_some(), "a friend who is behind is told again");
+    let finding = Keyed { epoch: 1, secret: [9; 32] };
+    circle.learn_keys(&id, finding, first);
+    circle.learn_keys(&id, Keyed::first([1; 32]), first);
+    assert_eq!(circle.friend(&id).unwrap().finding, Some(finding), "an older finding secret is ignored");
+}
+
+#[test]
+fn friends_follow_a_rollover_once() {
+    let (old, new, phone) = (Identity::generate(), Identity::generate(), Device::generate());
+    let list = old.list(vec![entry(&phone)]);
+    let mut circle = Circle::new();
+    circle.add("Haru".into(), list.clone(), Some(Keyed::first([1; 32])), [2; 32]);
+    let now = crate::now();
+    let new_list = new.list(vec![entry(&phone)]);
+    let rollover = old.roll_over(&new);
+    assert_eq!(circle.roll_over(&rollover, &new_list, now), Ok(new.id()));
+    assert_eq!(circle.friend(&new.id()).map(|f| f.name.as_str()), Some("Haru"));
+    assert_eq!(circle.see(&list, &phone.public(), now), Seen::Stale, "the old key's lists are dead");
+
+    let thief = Identity::generate();
+    let hijack = old.roll_over(&thief);
+    assert!(circle.roll_over(&hijack, &thief.list(vec![entry(&phone)]), now).is_err(), "the first rollover won");
+}

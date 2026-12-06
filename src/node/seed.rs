@@ -21,7 +21,7 @@ impl Node {
         if !undelivered {
             return;
         }
-        let tag = tag(&friend.pair, now() / PERIOD);
+        let tag = tag(&friend.pair.secret, now() / PERIOD);
         let holders: Vec<PersonId> = circle.friends().map(|(p, _)| *p).filter(|p| *p != to).collect();
         let live: Vec<(PersonId, Arc<Session>)> = holders.into_iter().filter_map(|p| Some((p, self.live(&p)?))).take(HOLDERS).collect();
         for (holder, session) in live {
@@ -69,7 +69,7 @@ pub(super) async fn ask(session: &Session, shared: &Shared, holder: &PersonId) {
     let today = now() / PERIOD;
     let (days, pairs) = {
         let circle = shared.circle.read().expect("circle");
-        let pairs: Vec<[u8; 32]> = circle.friends().filter(|(p, _)| *p != holder).map(|(_, f)| f.pair).collect();
+        let pairs: Vec<[u8; 32]> = circle.friends().filter(|(p, _)| *p != holder).map(|(_, f)| f.pair.secret).collect();
         (circle.seeds.days_to_ask(holder, today), pairs)
     };
     let tags: Vec<[u8; 32]> = pairs.iter().flat_map(|pair| days.clone().map(move |day| tag(pair, day))).collect();

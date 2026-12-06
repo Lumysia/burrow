@@ -15,6 +15,7 @@ use tokio::sync::{Mutex, mpsc};
 
 mod blobs;
 mod direct;
+mod friends;
 mod links;
 mod own;
 mod seed;
@@ -193,6 +194,13 @@ impl Node {
     }
 
     pub async fn set_list(self: &Arc<Self>, list: DeviceList) {
+        self.install_list(list, true).await;
+    }
+
+    pub(super) async fn install_list(self: &Arc<Self>, list: DeviceList, authored: bool) {
+        let dropped = self
+            .own_list()
+            .is_some_and(|old| old.person() == list.person() && old.devices().iter().any(|e| list.find(&e.device.endpoint).is_none()));
         {
             let mut history = self.shared.history.write().expect("history");
             if history.last().is_some_and(|last| list.follows(last, now())) {
@@ -204,6 +212,9 @@ impl Node {
             }
         }
         self.shared.local.write().expect("local").list = Some(list);
+        if dropped && authored {
+            self.shared.change(Circle::rekey);
+        }
         self.shared.close_revoked();
         self.links.lock().await.clear();
         self.shared.sessions.lock().expect("sessions").clear();
@@ -246,83 +257,11 @@ impl Node {
         *self.shared.history.write().expect("history") = lists;
     }
 
-    pub fn invite(&self) -> Option<Invite> {
-        let person = self.person()?;
-        let ticket = self.shared.change(|circle| circle.ticket(now()));
-        Some(Invite { person, device: self.id(), ticket })
-    }
-
     pub async fn next_circle(&self) -> Circle {
         let mut changes = self.changes.lock().await;
         let _ = changes.changed().await;
         changes.mark_unchanged();
         self.circle()
-    }
-
-    pub async fn request(&self, invite: &Invite, name: String) -> Result<(), Error> {
-        let session = match self.link(invite.device.into(), Some(invite.person)).await {
-            Ok(session) => session,
-            Err(_) => {
-                self.locate(&invite.ticket, &invite.device).await;
-                self.link(invite.device.into(), Some(invite.person)).await?
-            }
-        };
-        let pair = crate::suite::random();
-        self.shared.asked.lock().expect("asked").insert(invite.person, pair);
-        write(&session, &Wire::Request { name, ticket: invite.ticket, pair }).await
-    }
-
-    pub async fn accept(&self, person: PersonId, name: String) -> Result<(), Error> {
-        let asking =
-            self.shared.asking.lock().expect("asking").remove(&person).ok_or_else(|| Error::Stream("no request from them".into()))?;
-        self.shared.change(|circle| circle.add(asking.name, asking.list, None, asking.pair));
-        let finding = *self.shared.circle.read().expect("circle").finding();
-        self.deliver(&person, &Wire::Accept { name, finding }).await
-    }
-
-    pub async fn decline(&self, person: PersonId) -> Result<(), Error> {
-        let asking =
-            self.shared.asking.lock().expect("asking").remove(&person).ok_or_else(|| Error::Stream("no request from them".into()))?;
-        self.deliver_to(&asking.list, None, &Wire::Message(Message::Decline)).await
-    }
-
-    pub async fn post(&self, person: PersonId, body: &[u8]) -> Result<(), Error> {
-        if body.len() > MAX_LETTER {
-            return Err(Error::Publish("a letter is too long".into()));
-        }
-        let outbox = self.shared.change(|circle| circle.queue_letter(&person, body.to_vec(), now()));
-        let outbox = outbox.ok_or_else(|| Error::Stream("not a friend".into()))?;
-        if let Some(session) = self.live(&person)
-            && write(&session, &Wire::Letters(outbox.clone())).await.is_ok()
-        {
-            return Ok(());
-        }
-        let records = self.records.as_ref().ok_or_else(|| Error::Publish("the friend is away and the DHT is off".into()))?;
-        let pair = self.circle().friend(&person).map(|f| f.pair).ok_or_else(|| Error::Stream("not a friend".into()))?;
-        let me = self.person().ok_or_else(|| Error::Stream("no person".into()))?;
-        records.post(&pair, &me, &outbox).await
-    }
-
-    pub async fn collect(&self) -> Vec<(PersonId, Letter)> {
-        let Some(records) = &self.records else {
-            return Vec::new();
-        };
-        let friends: Vec<(PersonId, [u8; 32])> = self.circle().friends().map(|(p, f)| (*p, f.pair)).collect();
-        let mut fresh = Vec::new();
-        for (person, pair) in friends {
-            let letters = records.letters(&pair, &person).await;
-            if letters.is_empty() {
-                continue;
-            }
-            let new = self.shared.change(|circle| circle.receive_letters(&person, letters));
-            fresh.extend(new.into_iter().map(|letter| (person, letter)));
-            if let Some(up_to) = self.circle().ack_due(&person)
-                && self.deliver(&person, &Wire::LettersRead { up_to }).await.is_ok()
-            {
-                self.shared.change(|circle| circle.acked_by_me(&person));
-            }
-        }
-        fresh
     }
 
     pub async fn publish_room(&self, room: &RecordKey) -> Result<(), Error> {
@@ -337,27 +276,12 @@ impl Node {
         Some(id)
     }
 
-    async fn locate(&self, finding: &[u8; 32], endpoint: &EndpointId) {
+    pub(super) async fn locate(&self, finding: &[u8; 32], endpoint: &EndpointId) {
         if let Some(records) = &self.records
             && let Some(addr) = records.find_address(finding, endpoint).await
         {
             self.learn(addr);
         }
-    }
-
-    pub async fn remove(&self, person: PersonId) -> Result<(), Error> {
-        let friend = self.shared.circle.read().expect("circle").friend(&person).cloned();
-        let friend = friend.ok_or_else(|| Error::Stream("not a friend".into()))?;
-        let sent = self.deliver_to(&friend.list, friend.finding.as_ref(), &Wire::Message(Message::Remove)).await;
-        self.shared.change(|circle| {
-            circle.remove(&person);
-            circle.rotate_finding();
-        });
-        let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
-        for person in friends {
-            let _ = self.reach(&person).await;
-        }
-        sent
     }
 
     pub async fn send(&self, person: PersonId, message: &Message) -> Result<(), Error> {
@@ -432,7 +356,7 @@ async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>)
         if !addr.addrs.is_empty() {
             let secrets: Vec<[u8; 32]> = {
                 let circle = shared.circle.read().expect("circle");
-                std::iter::once(*circle.finding()).chain(circle.tickets(now())).collect()
+                std::iter::once(circle.finding().secret).chain(circle.tickets(now())).collect()
             };
             let mut published = true;
             for secret in &secrets {
@@ -490,3 +414,6 @@ fn relay_mode(relays: &Relays) -> Result<RelayMode, Error> {
         ),
     })
 }
+
+#[cfg(test)]
+mod tests;

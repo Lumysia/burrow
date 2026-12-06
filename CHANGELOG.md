@@ -10,6 +10,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - Items: a commitment to the content key, so every recipient opens the same plaintext; wrap keys also bind the encapsulation and the recipient's endpoint; items come only from friends' or one's own devices, are dropped before any work if their id was already taken, and are refused when more than 45 days old or a day ahead. Item format changed.
 
+- Removing a device gives every friend new keys: the keeper makes a new finding secret and new pair secrets, a friend that sees a device leave a list makes a new pair secret too, and they go out with the new list. Secrets shared beyond one device carry an epoch, and of two the larger wins. Message kind 13 is now `Keys` (version 2) and `Accept` is version 2.
+
 - Revocation: sessions with a device that leaves a friend's list or one's own, or with a removed friend, are closed at once, and removing a friendship, the finding secret, letters and blobs go only to devices that are current at that moment, not to whoever the session was opened with.
 
 - **Breaking** Rooms: `join` returns only after the host has proven it knows the room's secret, on every reconnect too; nothing from the host is delivered and nothing is sent before that. A wrong secret now makes `join` throw instead of returning a room that ends at once.
