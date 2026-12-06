@@ -14,7 +14,7 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - **Breaking** A stranger must show a live invite in the handshake (protocol 2, a proof bound to the connection) to be let in for friendship; without one it is refused before the listener's person and devices are shown. `request` with a dead or wrong ticket now throws. Device list history goes only to one's own devices and friends.
 
-- **Breaking** A direct message counts as delivered only once the receiving app has kept it: call `node.confirm(ids:)` after storing `.direct` messages. Until then the sender keeps it queued and hands it over again, and the receiving node gives it to the app again, so nothing is lost to a crash between arrival and storage. The daemon confirms at once. Seeding is used only for devices an item could not be handed to.
+- **Breaking** A direct message counts as delivered only once the receiving app has kept it: call `node.confirm(ids:)` after storing `.direct` messages. Until then the sender keeps it queued and hands it over again, and the receiving node gives it to the app again, so nothing is lost to a crash between arrival and storage. The daemon confirms at once. Seeding is used only for devices an item could not be handed to. A received message is either pending or kept, never in between; when too many are pending, new ones are refused (and stay with their sender) until the app confirms. The daemon saves its state before it confirms.
 
 - Fetches the node starts itself (held items, the daemon's prefetching) reserve their size under the storage cap before they start, at most four at once, so several at a time cannot overshoot it, and one bigger than the whole cap is refused.
 

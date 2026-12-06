@@ -158,7 +158,6 @@ impl Item {
 pub const QUEUE_PER_DEVICE: usize = 256;
 pub const QUEUE_LIFE: u64 = 30 * 24 * 60 * 60;
 const HEARD_ITEMS: usize = 16384;
-const UNCONFIRMED: usize = 4096;
 pub const ITEM_SKEW: u64 = 24 * 60 * 60;
 pub const ITEM_WINDOW: u64 = QUEUE_LIFE + crate::seeds::MAX_LIFE + ITEM_SKEW;
 
@@ -166,11 +165,24 @@ pub(crate) fn in_window(sent: u64, now: u64) -> bool {
     sent >= now.saturating_sub(ITEM_WINDOW) && sent <= now.saturating_add(ITEM_SKEW)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum Received {
+    Pending { sent: u64, from: std::collections::BTreeSet<EndpointId> },
+    Kept { sent: u64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Taken {
+    New,
+    Again,
+    Kept,
+    Full,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ItemQueue {
     waiting: std::collections::BTreeMap<EndpointId, Vec<(u64, Item)>>,
-    heard: std::collections::BTreeMap<[u8; 16], u64>,
-    unconfirmed: std::collections::BTreeMap<[u8; 16], std::collections::BTreeSet<EndpointId>>,
+    received: std::collections::BTreeMap<[u8; 16], Received>,
     receipts: std::collections::BTreeMap<EndpointId, std::collections::BTreeSet<[u8; 16]>>,
     #[serde(skip)]
     reached: std::collections::BTreeSet<(EndpointId, [u8; 16])>,
@@ -227,25 +239,67 @@ impl ItemQueue {
         }
     }
 
-    pub(crate) fn heard(&self, id: &[u8; 16]) -> bool {
-        self.heard.contains_key(id)
+    #[cfg(test)]
+    fn heard(&self, id: &[u8; 16]) -> bool {
+        self.received.contains_key(id)
     }
 
     pub(crate) fn confirmed(&self, id: &[u8; 16]) -> bool {
-        self.heard(id) && !self.unconfirmed.contains_key(id)
+        matches!(self.received.get(id), Some(Received::Kept { .. }))
     }
 
-    pub(crate) fn await_confirmation(&mut self, id: [u8; 16], from: Option<EndpointId>) {
-        if !self.unconfirmed.contains_key(&id) && self.unconfirmed.len() >= UNCONFIRMED {
-            self.unconfirmed.pop_first();
+    fn room_for_one(&mut self, now: u64) -> bool {
+        if self.received.len() < HEARD_ITEMS {
+            return true;
         }
-        self.unconfirmed.entry(id).or_default().extend(from);
+        self.received.retain(|_, received| match received {
+            Received::Kept { sent } | Received::Pending { sent, .. } => in_window(*sent, now),
+        });
+        while self.received.len() >= HEARD_ITEMS {
+            let oldest = self
+                .received
+                .iter()
+                .filter_map(|(id, received)| match received {
+                    Received::Kept { sent } => Some((*sent, *id)),
+                    Received::Pending { .. } => None,
+                })
+                .min();
+            let Some((_, oldest)) = oldest else { return false };
+            self.received.remove(&oldest);
+        }
+        true
+    }
+
+    pub(crate) fn kept(&mut self, id: [u8; 16], sent: u64, now: u64) -> bool {
+        if self.received.contains_key(&id) || !self.room_for_one(now) {
+            return false;
+        }
+        self.received.insert(id, Received::Kept { sent });
+        true
+    }
+
+    pub(crate) fn take(&mut self, id: [u8; 16], sent: u64, from: Option<EndpointId>, now: u64) -> Taken {
+        match self.received.get_mut(&id) {
+            Some(Received::Kept { .. }) => return Taken::Kept,
+            Some(Received::Pending { from: senders, .. }) => {
+                senders.extend(from);
+                return Taken::Again;
+            }
+            None => {}
+        }
+        if !self.room_for_one(now) {
+            return Taken::Full;
+        }
+        self.received.insert(id, Received::Pending { sent, from: from.into_iter().collect() });
+        Taken::New
     }
 
     pub(crate) fn confirm(&mut self, ids: &[[u8; 16]]) -> Vec<EndpointId> {
         let mut senders = std::collections::BTreeSet::new();
         for id in ids {
-            for endpoint in self.unconfirmed.remove(id).unwrap_or_default() {
+            let Some(Received::Pending { sent, from }) = self.received.get(id).cloned() else { continue };
+            self.received.insert(*id, Received::Kept { sent });
+            for endpoint in from {
                 let receipts = self.receipts.entry(endpoint).or_default();
                 if receipts.len() < QUEUE_PER_DEVICE {
                     receipts.insert(*id);
@@ -267,19 +321,6 @@ impl ItemQueue {
                 self.receipts.remove(endpoint);
             }
         }
-    }
-
-    pub(crate) fn first_time(&mut self, id: [u8; 16], sent: u64, now: u64) -> bool {
-        if self.heard.contains_key(&id) {
-            return false;
-        }
-        self.heard.retain(|_, at| in_window(*at, now));
-        while self.heard.len() >= HEARD_ITEMS {
-            let Some(oldest) = self.heard.iter().min_by_key(|(_, at)| **at).map(|(id, _)| *id) else { break };
-            self.heard.remove(&oldest);
-        }
-        self.heard.insert(id, sent);
-        true
     }
 }
 
@@ -313,6 +354,34 @@ mod tests {
         assert_eq!(item.open(&phone, known).unwrap().id, item.id, "the sender's own devices read it too");
         assert_eq!(item.open(&stranger, known), Err(CryptoError::Open));
         assert_eq!(item.open(&tablet, |_, _| Some(stranger.public())), Err(CryptoError::Signature), "a forged sender fails");
+    }
+
+    #[test]
+    fn a_taken_item_is_pending_until_confirmed_and_pending_ones_are_never_dropped() {
+        let (mut queue, now) = (ItemQueue::default(), crate::now());
+        let (phone, tablet) = (Device::generate().endpoint(), Device::generate().endpoint());
+        assert_eq!(queue.take([1; 16], now, Some(phone), now), Taken::New);
+        assert!(!queue.confirmed(&[1; 16]), "taken in one step, and not kept yet");
+        assert_eq!(queue.take([1; 16], now, Some(tablet), now), Taken::Again);
+        assert_eq!(queue.confirm(&[[1; 16]]), {
+            let mut both = vec![phone, tablet];
+            both.sort();
+            both
+        });
+        assert_eq!(queue.take([1; 16], now, Some(phone), now), Taken::Kept);
+
+        let mut full = ItemQueue::default();
+        for n in 0..HEARD_ITEMS as u32 {
+            let mut id = [0; 16];
+            id[..4].copy_from_slice(&n.to_be_bytes());
+            assert_eq!(full.take(id, now, None, now), Taken::New);
+        }
+        assert_eq!(full.take([9; 16], now, None, now), Taken::Full, "refused, so the sender keeps it");
+        assert!(full.received.values().all(|r| matches!(r, Received::Pending { .. })), "no pending id was dropped or acknowledged");
+        let first = [0; 16];
+        full.confirm(&[first]);
+        assert_eq!(full.take([9; 16], now, None, now), Taken::New, "a kept id makes room");
+        assert!(!full.heard(&first));
     }
 
     #[test]
@@ -360,10 +429,10 @@ mod tests {
         assert!(in_window(now, now) && in_window(now - ITEM_WINDOW, now) && in_window(now + ITEM_SKEW, now));
         assert!(!in_window(now - ITEM_WINDOW - 1, now) && !in_window(now + ITEM_SKEW + 1, now));
         let mut queue = ItemQueue::default();
-        assert!(queue.first_time([1; 16], now, now));
-        assert!(!queue.first_time([1; 16], now, now + 10));
+        assert!(queue.kept([1; 16], now, now));
+        assert!(!queue.kept([1; 16], now, now + 10));
         assert!(queue.heard(&[1; 16]));
-        assert!(queue.first_time([2; 16], now + 2 * ITEM_WINDOW, now + 2 * ITEM_WINDOW));
-        assert!(!queue.heard(&[1; 16]), "outside the window it is forgotten, and refused on its sent time instead");
+        assert!(queue.kept([2; 16], now + 2 * ITEM_WINDOW, now + 2 * ITEM_WINDOW));
+        assert!(queue.room_for_one(now + 2 * ITEM_WINDOW), "when room is needed, ids outside the window go first");
     }
 }

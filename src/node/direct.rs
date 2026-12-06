@@ -45,7 +45,7 @@ impl Node {
             Item::seal(&self.shared.local().device, draft, &devices).map_err(|_| Error::Stream("too many devices or too long".into()))?;
         let id = item.id;
         self.shared.change(|circle| {
-            circle.items.first_time(id, now(), now());
+            circle.items.kept(id, now(), now());
             for (_, device) in &recipients {
                 circle.items.put(device.endpoint, item.clone(), now());
             }
@@ -172,11 +172,7 @@ impl Shared {
     }
 
     pub(super) fn receive_item(&self, item: &Item, from: Option<EndpointId>) -> Option<Message> {
-        let (heard, confirmed) = {
-            let circle = self.circle.read().expect("circle");
-            (circle.items.heard(&item.id), circle.items.confirmed(&item.id))
-        };
-        if confirmed {
+        if self.circle.read().expect("circle").items.confirmed(&item.id) {
             return None;
         }
         let local = self.local();
@@ -195,11 +191,11 @@ impl Shared {
         if !crate::items::in_window(opened.sent, now()) {
             return None;
         }
-        if !heard && !self.change(|circle| circle.items.first_time(opened.id, opened.sent, now())) {
+        let taken = self.change(|circle| circle.items.take(opened.id, opened.sent, from, now()));
+        if matches!(taken, crate::items::Taken::Kept | crate::items::Taken::Full) {
             return None;
         }
-        self.change(|circle| circle.items.await_confirmation(opened.id, from));
-        if mine && !heard {
+        if mine && taken == crate::items::Taken::New {
             self.change(|circle| {
                 for (blob, _) in attachments_of(&opened.content) {
                     circle.access.allow(blob, with);
