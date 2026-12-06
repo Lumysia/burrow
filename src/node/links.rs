@@ -169,6 +169,7 @@ pub(super) async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Messa
                 Purpose::Room => room.as_ref().is_some_and(|r| !r.is_closed()) && shared.whole(peer),
                 Purpose::Link => linking.as_ref().is_some_and(|l| !l.is_closed()) && shared.current(peer),
                 Purpose::Blobs => shared.current(peer) && peer.person().is_some_and(|p| shared.owner(&peer.device.endpoint) == Some(p)),
+                Purpose::Recover => super::recovery::answers_recovery(&shared, peer),
             };
             let tickets = shared.circle.read().expect("circle").tickets(now());
             let session = Session::accept(connection, &Local { tickets, ..shared.local() }, time, admit).await;
@@ -184,6 +185,7 @@ pub(super) async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Messa
                     let _ = linking.send(session).await;
                 }
                 (Purpose::Blobs, _, _) => super::blobs::provide(session, shared).await,
+                (Purpose::Recover, _, _) => super::recovery::answer(session, shared).await,
                 _ => serve(Arc::new(session), sender, shared).await,
             }
         });
@@ -401,7 +403,9 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 }
                 moved
             }
-            Wire::Rejoin { half, recovery, proof } => super::recovery::take_rejoin(&session, &shared, &peer, half, recovery, proof),
+            Wire::Rejoin { name, half, recovery, proof } => {
+                super::recovery::take_rejoin(&session, &shared, &peer, (name, half, recovery, proof))
+            }
             Wire::Followed(to) => {
                 let message = shared.take(&peer, Wire::Followed(to));
                 shared.untold(&session);

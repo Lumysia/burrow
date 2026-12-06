@@ -142,7 +142,7 @@ impl Shared {
             || self.sibling_ahead(peer)
             || peer.person().is_some_and(|person| self.circle.read().expect("circle").has_asked(&person))
             || peer.person().is_some_and(|person| self.circle.read().expect("circle").owes_farewell(&person))
-            || self.circle.read().expect("circle").recovering_key(now()).is_some()
+            || self.circle.read().expect("circle").recovering_now(now())
     }
 
     pub(super) fn friendly(&self, peer: &Peer) -> bool {
@@ -251,10 +251,15 @@ impl Shared {
                 fresh.then_some(Message::Request { name })
             }
             Wire::Accept { name, finding, half, recovery } => {
-                let mine = self.change(|circle| circle.answered(&person, now()))?;
+                let rejoining = self.circle.read().expect("circle").rejoin_of(&person);
+                if rejoining.is_some_and(|old| self.circle.read().expect("circle").moved_to(&old) != Some(person)) {
+                    return None;
+                }
+                let (mine, shown_as, _) = self.change(|circle| circle.answered(&person, now()))?;
                 self.change(|circle| {
                     circle.add(name.clone(), list, mine, Some(finding), Some(half));
                     circle.friend_recovery(&person, recovery);
+                    circle.shown_as(&person, shown_as);
                 });
                 Some(Message::Accept { name })
             }

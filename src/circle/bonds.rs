@@ -24,7 +24,7 @@ pub(crate) struct Summary {
     mine: Keyed,
     theirs: Option<Keyed>,
     finding: Option<Keyed>,
-    recovery: Option<[u8; 32]>,
+    recovery: Option<crate::RecoveryKey>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,7 +53,7 @@ pub(crate) struct Bonds {
     removed: Vec<(PersonId, Stamp)>,
     friends: Vec<Summary>,
     asks: Vec<(PersonId, super::requests::Ask)>,
-    recovery: Option<(PersonId, [u8; 32])>,
+    recovery: Option<(PersonId, crate::RecoveryKey)>,
     announcing: Vec<super::recovery::Announce>,
 }
 

@@ -68,8 +68,15 @@ impl Identity {
         &self.root
     }
 
-    pub fn recovery_key(&self) -> [u8; 32] {
-        crate::suite::derive(SUITE_1, "recovery", &[self.root.as_slice()])
+    pub fn recovery_secret(&self) -> RecoverySecret {
+        RecoverySecret {
+            signer: crate::suite::derive(SUITE_1, "recovery signer", &[self.root.as_slice()]),
+            seal: crate::suite::derive(SUITE_1, "recovery seal", &[self.root.as_slice()]),
+        }
+    }
+
+    pub fn recovery_key(&self) -> RecoveryKey {
+        self.recovery_secret().public()
     }
 
     pub fn recovery_phrase(&self) -> String {
@@ -201,6 +208,37 @@ pub struct DevicePublic {
     pub signing: VerifyingKey,
     pub kem: KemPublic,
     pub endpoint: EndpointId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryKey {
+    pub signer: [u8; 32],
+    pub seal: [u8; 32],
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoverySecret {
+    pub(crate) signer: [u8; 32],
+    pub(crate) seal: [u8; 32],
+}
+
+impl RecoverySecret {
+    pub fn public(&self) -> RecoveryKey {
+        RecoveryKey { signer: crate::records::recovery_signer(&self.signer), seal: self.seal }
+    }
+}
+
+impl Drop for RecoverySecret {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.signer);
+        zeroize::Zeroize::zeroize(&mut self.seal);
+    }
+}
+
+impl fmt::Debug for RecoverySecret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RecoverySecret")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

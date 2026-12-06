@@ -28,7 +28,7 @@ let list = identity.firstList(device: device, label: "iPhone")
 | `id() -> String` | Who this person is to everyone else |
 | `friendCode() -> String` | Twelve digits for recognising someone. Not proof |
 | `firstList(device:label:) -> BurrowDeviceList` | The device list of a new person: just this device |
-| `recoverTo(fresh:device:label:) -> Data` | Recovery, on the identity made from the phrase when no device of the person is left: the saved state (start the node with it) of the fresh identity `fresh`, rolled over from this one, with a list of just this device as keeper. Show `fresh`'s phrase to write down and keep its root; friends who cannot reach the old devices find this one for 30 days and ask again, as `.request` with an empty name |
+| `recoverTo(fresh:device:label:) -> Data` | Recovery, on the identity made from the phrase when no device of the person is left: the saved state (start the node with it) of the fresh identity `fresh`, rolled over from this one, with a list of just this device as keeper. Show `fresh`'s phrase to write down and keep its root; friends who cannot reach the old devices find this one for 30 days and ask again, as `.request` under the name they used with the person; show it, since anyone who once had the old recovery key, ex-friends included, can ask |
 | `removeDevice(list:endpoint:) -> BurrowDeviceList`, `renameDevice(list:endpoint:label:)` | The next list, signed. Keeper only; then `node.setList(list:)` and keep it |
 
 ### BurrowDevice

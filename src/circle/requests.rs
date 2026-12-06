@@ -5,8 +5,8 @@ const CLOSED_FOR: u64 = 30 * 24 * 60 * 60;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Pending {
-    Incoming { name: String, list: Box<DeviceList>, half: Keyed, recovery: Option<[u8; 32]> },
-    Outgoing { half: Keyed },
+    Incoming { name: String, list: Box<DeviceList>, half: Keyed, recovery: Option<crate::RecoveryKey> },
+    Outgoing { half: Keyed, name: String, rejoin_of: Option<PersonId> },
     Closed,
 }
 
@@ -23,7 +23,7 @@ impl Circle {
         name: String,
         list: DeviceList,
         half: Keyed,
-        recovery: Option<[u8; 32]>,
+        recovery: Option<crate::RecoveryKey>,
         now: u64,
     ) -> bool {
         if self.friends.contains_key(&person) {
@@ -42,12 +42,12 @@ impl Circle {
         true
     }
 
-    pub(crate) fn asking(&mut self, person: PersonId, half: Keyed, now: u64) {
+    pub(crate) fn asking(&mut self, person: PersonId, half: Keyed, name: String, rejoin_of: Option<PersonId>, now: u64) {
         let before = self.asks.get(&person).map(|ask| ask.stamp);
         if before.is_none() && self.asks.len() >= MAX_ASKS {
             self.prune_asks(now);
         }
-        self.asks.insert(person, Ask { stamp: Stamp::after(now, before), pending: Pending::Outgoing { half } });
+        self.asks.insert(person, Ask { stamp: Stamp::after(now, before), pending: Pending::Outgoing { half, name, rejoin_of } });
     }
 
     fn close_ask(&mut self, person: &PersonId, now: u64) -> Option<Pending> {
@@ -58,7 +58,7 @@ impl Circle {
         Some(pending)
     }
 
-    pub(crate) fn answer_ask(&mut self, person: &PersonId, now: u64) -> Option<(String, DeviceList, Keyed, Option<[u8; 32]>)> {
+    pub(crate) fn answer_ask(&mut self, person: &PersonId, now: u64) -> Option<(String, DeviceList, Keyed, Option<crate::RecoveryKey>)> {
         if !matches!(self.asks.get(person).map(|ask| &ask.pending), Some(Pending::Incoming { .. })) {
             return None;
         }
@@ -68,12 +68,19 @@ impl Circle {
         }
     }
 
-    pub(crate) fn answered(&mut self, person: &PersonId, now: u64) -> Option<Keyed> {
+    pub(crate) fn rejoin_of(&self, person: &PersonId) -> Option<PersonId> {
+        match self.asks.get(person).map(|ask| &ask.pending) {
+            Some(Pending::Outgoing { rejoin_of, .. }) => *rejoin_of,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn answered(&mut self, person: &PersonId, now: u64) -> Option<(Keyed, String, Option<PersonId>)> {
         if !matches!(self.asks.get(person).map(|ask| &ask.pending), Some(Pending::Outgoing { .. })) {
             return None;
         }
         match self.close_ask(person, now)? {
-            Pending::Outgoing { half } => Some(half),
+            Pending::Outgoing { half, name, rejoin_of } => Some((half, name, rejoin_of)),
             _ => None,
         }
     }

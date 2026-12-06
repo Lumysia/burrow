@@ -30,6 +30,7 @@ pub enum Purpose {
     Room,
     Link,
     Blobs,
+    Recover,
 }
 
 pub type Capabilities = BTreeMap<String, u16>;
@@ -280,7 +281,8 @@ impl Session {
         let peer = check(&proof, &transcript, "listener", them, choice.suite, &[])?;
         transcript.add("listener", &[&proof]);
 
-        let mine = prove(local, local.list.clone(), purpose, &transcript, "dialler");
+        let shown = if purpose == Purpose::Recover { None } else { local.list.clone() };
+        let mine = prove(local, shown, purpose, &transcript, "dialler");
         write_frame(&mut send, &aead_seal(&derive(choice.suite, "dialler proof", &[&handshake]), 0, &transcript.hash, &mine)).await?;
         send.finish().map_err(|e| Error::Stream(e.to_string()))?;
         transcript.add("dialler", &[&mine]);

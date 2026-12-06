@@ -78,12 +78,12 @@ fn encoded<T: Serialize>(value: &T) -> Vec<u8> {
 pub(crate) enum Wire {
     Nothing,
     Message(Message),
-    Request { name: String, ticket: [u8; 32], half: crate::circle::Keyed, recovery: Option<[u8; 32]> },
-    Keys { finding: crate::circle::Keyed, half: crate::circle::Keyed, recovery: Option<[u8; 32]> },
-    Rejoin { half: crate::circle::Keyed, recovery: Option<[u8; 32]>, proof: [u8; 32] },
+    Request { name: String, ticket: [u8; 32], half: crate::circle::Keyed, recovery: Option<crate::RecoveryKey> },
+    Keys { finding: crate::circle::Keyed, half: crate::circle::Keyed, recovery: Option<crate::RecoveryKey> },
+    Rejoin { name: String, half: crate::circle::Keyed, recovery: Option<crate::RecoveryKey>, proof: [u8; 32] },
     Letters(Vec<Letter>),
     LettersRead { device: iroh::EndpointId, up_to: u64 },
-    Accept { name: String, finding: crate::circle::Keyed, half: crate::circle::Keyed, recovery: Option<[u8; 32]> },
+    Accept { name: String, finding: crate::circle::Keyed, half: crate::circle::Keyed, recovery: Option<crate::RecoveryKey> },
     Rollover(Box<(Rollover, DeviceList)>),
     Followed(crate::PersonId),
     Item(Box<crate::Item>),
@@ -133,7 +133,7 @@ impl Wire {
             Wire::Took(ids) => (22, encoded(ids)),
             Wire::Request { name, ticket, half, recovery } => (1, encoded(&(name, ticket, half, recovery))),
             Wire::Keys { finding, half, recovery } => (13, encoded(&(finding, half, recovery))),
-            Wire::Rejoin { half, recovery, proof } => (26, encoded(&(half, recovery, proof))),
+            Wire::Rejoin { name, half, recovery, proof } => (26, encoded(&(name, half, recovery, proof))),
             Wire::Letters(letters) => (14, encoded(letters)),
             Wire::LettersRead { device, up_to } => (15, encoded(&(device, up_to))),
             Wire::Accept { name, finding, half, recovery } => (2, encoded(&(name, finding, half, recovery))),
@@ -170,8 +170,8 @@ impl Wire {
             return Some(Wire::Accept { name, finding, half, recovery });
         }
         if version == 1 && kind == 26 {
-            let (half, recovery, proof) = crate::strict(&body)?;
-            return Some(Wire::Rejoin { half, recovery, proof });
+            let (name, half, recovery, proof) = crate::strict(&body)?;
+            return Some(Wire::Rejoin { name, half, recovery, proof });
         }
         if version == 1 && kind == 17 {
             let (tag, item, blobs): ([u8; 32], crate::Item, Vec<crate::seeds::BlobRef>) = crate::strict(&body)?;

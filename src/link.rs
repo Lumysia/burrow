@@ -67,6 +67,12 @@ async fn hear(session: &Session, time: Duration) -> Result<LinkMessage, Error> {
     tokio::time::timeout(time, read).await.map_err(|_| Error::Handshake("the other device did not answer".into()))?
 }
 
+fn handed_unconfirmed() -> Error {
+    Error::Refused(
+        "the device list now names the new device as keeper, but it did not confirm it holds the root. If it lost it, recover the root on it from the phrase; this device no longer signs".into(),
+    )
+}
+
 fn chain_to(list: &DeviceList, mut history: Vec<DeviceList>) -> Vec<DeviceList> {
     history.retain(|l| l.person() == list.person() && l.version() < list.version());
     history.sort_by_key(DeviceList::version);
@@ -305,18 +311,12 @@ impl Linking {
             return Ok(list);
         }
         let named = list.handed_to(identity, self.device.endpoint);
-        say(&self.session, &LinkMessage::Keeper { list: Box::new(named.clone()), root: *identity.root() }).await?;
+        node.set_list(named.clone()).await?;
+        say(&self.session, &LinkMessage::Keeper { list: Box::new(named.clone()), root: *identity.root() })
+            .await
+            .map_err(|_| handed_unconfirmed())?;
         if !matches!(hear(&self.session, HANDOVER_TIME).await, Ok(LinkMessage::Taken)) {
-            return Err(Error::Handshake(
-                "the new device did not confirm it took the keeper role; this device stays the keeper unless the new one shows it is"
-                    .into(),
-            ));
-        }
-        if node.own_list().as_ref() != Some(&named)
-            && let Err(error) = node.set_list(named.clone()).await
-            && node.own_list().as_ref() != Some(&named)
-        {
-            return Err(error);
+            return Err(handed_unconfirmed());
         }
         Ok(named)
     }

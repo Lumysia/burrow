@@ -54,7 +54,10 @@ async fn a_person_who_lost_every_device_recovers_and_friends_come_back() {
     timeout(Duration::from_secs(60), haru_node.catch_up()).await.unwrap();
     until("haru followed the rollover", || haru_node.circle().friend(&fresh.id()).is_some()).await;
     assert!(haru_node.circle().friend(&sakura.id()).is_none(), "the old identity is gone");
-    until("the recovered person sees haru asking", || recovered.circle().requests().iter().any(|(p, _)| *p == haru.id())).await;
+    until("the recovered person sees haru asking, by name", || {
+        recovered.circle().requests().iter().any(|(p, name)| *p == haru.id() && name == "Haru")
+    })
+    .await;
 
     recovered.accept(haru.id(), "Sakura".into()).await.unwrap();
     until("both have keys again", || haru_node.pair_with(&fresh.id()).is_some() && recovered.pair_with(&haru.id()).is_some()).await;

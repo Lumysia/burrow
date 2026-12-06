@@ -29,7 +29,7 @@ impl Node {
         self.shared.invitations.lock().expect("invitations").remove(&invite.device);
         let session = session?;
         let half = self.shared.circle.read().expect("circle").half();
-        self.shared.change(|circle| circle.asking(invite.person, half, now()));
+        self.shared.change(|circle| circle.asking(invite.person, half, name.clone(), None, now()));
         let recovery = self.shared.circle.read().expect("circle").recovery_key();
         write(&session, &Wire::Request { name, ticket: invite.ticket, half, recovery }).await
     }
@@ -42,6 +42,7 @@ impl Node {
         let (finding, recovery) = self.shared.change(|circle| {
             circle.add(their_name, list, half, None, Some(theirs));
             circle.friend_recovery(&person, their_recovery);
+            circle.shown_as(&person, name.clone());
             (*circle.finding(), circle.recovery_key())
         });
         self.deliver(&person, &Wire::Accept { name, finding, half, recovery }).await
