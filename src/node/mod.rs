@@ -17,6 +17,7 @@ use tokio::sync::{Mutex, mpsc};
 mod blobs;
 mod direct;
 mod friends;
+mod gossip;
 mod groups;
 mod keeper;
 mod links;
@@ -149,6 +150,7 @@ struct Shared {
     linking: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
     groups: groups::Hub,
     invite_asks: std::sync::Mutex<HashMap<[u8; 32], (std::time::Instant, u32)>>,
+    gossip: crate::gossip::Gossip,
 }
 
 const MAX_STRANGERS: usize = 256;
@@ -216,6 +218,7 @@ impl Node {
             linking: std::sync::Mutex::new(None),
             groups: groups::Hub::new(),
             invite_asks: std::sync::Mutex::default(),
+            gossip: crate::gossip::Gossip::default(),
         });
         tokio::spawn(accept(endpoint.clone(), sender.clone(), shared.clone()));
         if let Some(records) = &records {
@@ -236,6 +239,7 @@ impl Node {
             sender,
         });
         let _ = node.shared.node.set(Arc::downgrade(&node));
+        tokio::spawn(gossip::spread(Arc::downgrade(&node)));
         if let Some(heard) = &node.lan {
             tokio::spawn(crate::lan::announce(Arc::downgrade(&node), heard.clone()));
         }
@@ -417,17 +421,25 @@ impl Node {
     }
 
     pub(super) async fn locate(&self, finding: &[u8; 32], endpoint: &EndpointId) -> bool {
-        if let Some(addr) = self.lan.as_ref().and_then(|heard| heard.find(finding, endpoint)) {
+        let keys = crate::gossip::wanted(finding, endpoint);
+        let near = self.lan.as_ref().and_then(|heard| heard.find(finding, endpoint));
+        if let Some(addr) = near.or_else(|| self.shared.gossip.find(&keys, endpoint)) {
             self.learn(addr);
             return true;
         }
-        if let Some(records) = &self.records
-            && let Some(addr) = records.find_address(finding, endpoint).await
-        {
+        let boards = async {
+            match &self.records {
+                Some(records) => records.find_address(finding, endpoint).await,
+                None => None,
+            }
+        };
+        let (asked, found) = tokio::join!(self.ask_friends(&keys, endpoint), boards);
+        let found: Vec<EndpointAddr> = asked.into_iter().chain(found).collect();
+        let any = !found.is_empty();
+        for addr in found {
             self.learn(addr);
-            return true;
         }
-        false
+        any
     }
 
     pub async fn send(&self, person: PersonId, message: &Message) -> Result<(), Error> {

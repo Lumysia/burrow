@@ -5,7 +5,6 @@ use std::{
 };
 
 use data_encoding::{BASE64, HEXLOWER};
-use ed25519_dalek::{Signature, Signer, VerifyingKey};
 use futures_util::{SinkExt, StreamExt, future::join_all};
 use n0_mainline::SigningKey;
 use nostr::prelude::{
@@ -14,7 +13,7 @@ use nostr::prelude::{
 use tokio_websockets::{ClientBuilder, Message, WebSocketStream};
 use url::Url;
 
-use super::{Board, Found, Pending};
+use super::{Board, Found, Pending, Signed};
 use crate::{Error, Proxy, proxy::Stream};
 
 pub const NOSTR_RELAYS: [&str; 4] = ["wss://nos.lol", "wss://relay.primal.net", "wss://nostr.mom", "wss://offchain.pub"];
@@ -146,19 +145,12 @@ fn tag(signer: &[u8; 32], salt: Option<&[u8]>) -> String {
     HEXLOWER.encode(hasher.finalize().as_bytes())
 }
 
-fn signed(salt: Option<&[u8]>, seq: i64, value: &[u8]) -> Vec<u8> {
-    postcard::to_stdvec(&("burrow nostr record", salt, seq, value)).expect("encodes")
-}
-
 fn read(event: &Event, signer: &[u8; 32], salt: Option<&[u8]>) -> Option<Found> {
     if event.content.len() > MAX_CONTENT || event.kind != Kind::Custom(KIND) {
         return None;
     }
-    let bytes = BASE64.decode(event.content.as_bytes()).ok()?;
-    let (seq, value, signature): (i64, Vec<u8>, Vec<u8>) = crate::strict(&bytes)?;
-    let signature = Signature::from_slice(&signature).ok()?;
-    VerifyingKey::from_bytes(signer).ok()?.verify_strict(&signed(salt, seq, &value), &signature).ok()?;
-    Some(Found { seq, value })
+    let signed: Signed = crate::strict(&BASE64.decode(event.content.as_bytes()).ok()?)?;
+    signed.verify(signer, salt).then_some(Found { seq: signed.seq, value: signed.value })
 }
 
 impl Board for Nostr {
@@ -166,8 +158,7 @@ impl Board for Nostr {
         Box::pin(async move {
             let author = SecretKey::from_slice(&blake3::derive_key("burrow nostr author", signer.as_bytes()))
                 .map_err(|e| Error::Publish(e.to_string()))?;
-            let signature = signer.sign(&signed(salt, seq, value)).to_bytes().to_vec();
-            let content = BASE64.encode(&postcard::to_stdvec(&(seq, value, signature)).expect("encodes"));
+            let content = BASE64.encode(&postcard::to_stdvec(&Signed::new(signer, salt, seq, value)).expect("encodes"));
             let tag = tag(signer.verifying_key().as_bytes(), salt);
             let event = EventBuilder::new(Kind::Custom(KIND), content)
                 .custom_created_at(Timestamp::from(self.stamp(&tag).await))
