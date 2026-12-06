@@ -124,3 +124,33 @@ async fn friends_learn_where_to_wake_a_device_and_catching_up_pulls_what_waited(
     let (_, _, text, _, _) = direct(&back).await;
     assert_eq!(text, "wake up");
 }
+
+#[tokio::test]
+async fn my_other_device_delivers_what_my_phone_could_not() {
+    let (sakura, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
+    let list = sakura.list(vec![entry(&phone, "Phone"), entry(&laptop, "Laptop")]);
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let haru_list = haru.list(vec![entry(&tablet, "Tablet")]);
+    let on_phone = Node::start(&phone, Some(list.clone()), Circle::default(), &local()).await.unwrap();
+    let on_tablet = Node::start(&tablet, Some(haru_list.clone()), Circle::default(), &local()).await.unwrap();
+    introduce(&[&on_phone, &on_tablet]);
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+    let on_laptop = Node::start(&laptop, Some(list), on_phone.circle(), &local()).await.unwrap();
+    introduce(&[&on_phone, &on_laptop]);
+    let saved = on_tablet.circle();
+    on_tablet.close().await;
+
+    let note = on_phone.attach(vec![5; 70_000], "n".into(), "x".into()).await.unwrap();
+    on_phone.send_direct(haru.id(), "from my phone", None, vec![note.clone()]).await.unwrap();
+    let (_, mine, _, _, _) = direct(&on_laptop).await;
+    assert!(mine);
+    on_laptop.fetch_attachment(sakura.id(), &note).await.unwrap();
+    on_phone.close().await;
+
+    let back = Node::start(&tablet, Some(haru_list), saved, &local()).await.unwrap();
+    introduce(&[&on_laptop, &back]);
+    back.catch_up().await;
+    let (with, _, text, _, _) = direct(&back).await;
+    assert_eq!((with, text.as_str()), (sakura.id().to_text(), "from my phone"));
+    assert_eq!(back.fetch_attachment(sakura.id(), &note).await.unwrap(), vec![5; 70_000], "the laptop had the attachment too");
+}

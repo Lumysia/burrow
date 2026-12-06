@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- A person's devices cover for each other: every device that gets its own copy of a direct message also delivers it to the friend's devices it can reach, and attachments are also fetched from one's own other devices.
+
 - Notifications: `node.setPush(targets:)` registers where friends wake this device (ntfy, Gotify, UnifiedPush or a webhook, public https only), friends learn it over their sessions, and a friend whose message cannot reach the device posts a content-free wake-up, at most every ten minutes. `node.catchUp()` reaches every friend so what waited comes in. New message kind 21.
 
 - Seeding by mutual friends: a direct message that does not reach every device of its friend is handed, sealed, to the friends the sender is connected to, who keep it and its attachments under their own caps and expiry (`setSeeding(policy:)`), and give it to the recipient when they meet. Attachments can come from any friend who has them. New message kinds 17 to 20.
