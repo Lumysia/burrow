@@ -38,7 +38,10 @@ async fn removing_a_device_gives_every_friend_new_keys() {
     let on_tablet =
         Node::start(&tablet, Saved::new(Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default()), &local()).await.unwrap();
     befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
-    let keys = |node: &Node, person: &PersonId| node.circle().friend(person).map(|f| (f.pair, f.finding));
+    let keys = |node: &Node, person: &PersonId| {
+        let circle = node.circle();
+        circle.friend(person).map(|f| (circle.pair(person), f.finding))
+    };
     until("both hold the same keys", || {
         keys(&on_phone, &haru.id()).map(|k| k.0) == keys(&on_tablet, &sakura.id()).map(|k| k.0)
             && keys(&on_tablet, &sakura.id()).and_then(|k| k.1) == Some(*on_phone.circle().finding())
@@ -71,7 +74,7 @@ async fn a_friendship_made_on_one_device_reaches_the_others_and_so_does_its_end(
         Node::start(&tablet, Saved::new(Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default()), &local()).await.unwrap();
     befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
 
-    let pair = |node: &Node| node.circle().friend(&haru.id()).map(|f| f.pair);
+    let pair = |node: &Node| node.circle().pair(&haru.id());
     until("the laptop knows haru", || pair(&on_laptop).is_some() && pair(&on_laptop) == pair(&on_phone)).await;
     assert_eq!(on_laptop.circle().finding(), on_phone.circle().finding());
 
@@ -160,16 +163,16 @@ async fn a_removed_device_cannot_read_letters_left_under_the_pair_that_followed(
     let on_tablet =
         Node::start(&tablet, Saved::new(Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default()), &dht).await.unwrap();
     befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
-    let stolen = on_phone.circle().friend(&haru.id()).unwrap().pair;
+    let stolen = on_phone.circle().pair(&haru.id()).unwrap();
 
     on_phone.set_list(both.changed(&sakura, |d| d.truncate(1))).await.unwrap();
-    let agreed = || on_phone.circle().friend(&haru.id()).map(|f| f.pair) == on_tablet.circle().friend(&sakura.id()).map(|f| f.pair);
-    until("haru took the new half", || agreed() && on_tablet.circle().friend(&sakura.id()).unwrap().pair != stolen).await;
+    let agreed = || on_phone.circle().pair(&haru.id()) == on_tablet.circle().pair(&sakura.id());
+    until("haru took the new half", || agreed() && on_tablet.circle().pair(&sakura.id()).unwrap() != stolen).await;
     on_phone.close().await;
     on_tablet.post(sakura.id(), b"only for the phone").await.unwrap();
 
     let records = crate::Records::with_bootstrap(&testnet.bootstrap).unwrap();
-    let new_pair = on_tablet.circle().friend(&sakura.id()).unwrap().pair;
+    let new_pair = on_tablet.circle().pair(&sakura.id()).unwrap();
     let mut letters = Vec::new();
     for _ in 0..40 {
         letters = records.letters(&new_pair, &tablet.endpoint()).await;

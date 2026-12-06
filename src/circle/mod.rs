@@ -41,10 +41,9 @@ impl Keyed {
     }
 }
 
-fn pair_of(me: &PersonId, mine: &Keyed, them: &PersonId, theirs: Option<&Keyed>) -> [u8; 32] {
-    let theirs = theirs.map_or([0; 32], |k| k.secret);
-    let (first, second) = if me.to_bytes() < them.to_bytes() { (mine.secret, theirs) } else { (theirs, mine.secret) };
-    crate::suite::derive(crate::suite::SUITE_1, "pair", &[&first, &second])
+fn pair_of(me: &PersonId, mine: &Keyed, them: &PersonId, theirs: &Keyed) -> [u8; 32] {
+    let (first, second) = if me.to_bytes() < them.to_bytes() { (mine, theirs) } else { (theirs, mine) };
+    crate::suite::derive(crate::suite::SUITE_1, "pair", &[&first.secret, &second.secret])
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,8 +53,6 @@ pub struct Friend {
     pub(crate) finding: Option<Keyed>,
     pub(crate) mine: Keyed,
     pub(crate) theirs: Option<Keyed>,
-    #[serde(skip)]
-    pub(crate) pair: [u8; 32],
     told: Option<(Keyed, Keyed)>,
     outbox: Vec<Letter>,
     next_letter: u64,
@@ -73,7 +70,6 @@ impl Friend {
             finding,
             mine,
             theirs,
-            pair: [0; 32],
             told: None,
             outbox: Vec::new(),
             next_letter: 1,
@@ -185,7 +181,6 @@ impl Circle {
     pub(crate) fn set_own(&mut self, list: Option<&DeviceList>) {
         self.own = list.map_or(0, DeviceList::version);
         self.me = list.map(DeviceList::person);
-        self.derive_pairs();
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -218,15 +213,12 @@ impl Circle {
         self.moved.get(person).copied()
     }
 
-    pub(crate) fn add(&mut self, name: String, list: DeviceList, mine: Keyed, theirs: Option<(Keyed, Keyed)>) {
+    pub(crate) fn add(&mut self, name: String, list: DeviceList, mine: Keyed, finding: Option<Keyed>, half: Option<Keyed>) {
         let stamp = Stamp::after(crate::now(), self.removed.get(&list.person()).copied());
-        let (finding, half) = match theirs {
-            Some((finding, half)) if finding.version <= list.version() && half.version <= list.version() => (Some(finding), Some(half)),
-            _ => (None, None),
-        };
+        let finding = finding.filter(|f| f.version <= list.version());
+        let half = half.filter(|h| h.version <= list.version());
         let person = list.person();
         self.friends.insert(person, Friend::new(name, list, finding, mine, half, stamp));
-        self.derive_pairs();
         self.revision += 1;
     }
 
@@ -234,11 +226,13 @@ impl Circle {
         Keyed::fresh(self.own)
     }
 
-    pub(crate) fn derive_pairs(&mut self) {
-        let Some(me) = self.me else { return };
-        for (person, friend) in &mut self.friends {
-            friend.pair = pair_of(&me, &friend.mine, person, friend.theirs.as_ref());
-        }
+    pub(crate) fn pair(&self, person: &PersonId) -> Option<[u8; 32]> {
+        let friend = self.friends.get(person)?;
+        Some(pair_of(&self.me?, &friend.mine, person, friend.theirs.as_ref()?))
+    }
+
+    pub(crate) fn pairs(&self) -> impl Iterator<Item = (PersonId, [u8; 32])> + '_ {
+        self.friends.keys().filter_map(|person| Some((*person, self.pair(person)?)))
     }
 
     pub(crate) fn queue_letter(&mut self, person: &PersonId, body: Vec<u8>, now: u64) -> Option<Vec<Letter>> {
@@ -255,7 +249,7 @@ impl Circle {
     }
 
     pub(crate) fn outboxes(&self) -> Vec<(PersonId, [u8; 32], Vec<Letter>)> {
-        self.friends.iter().filter(|(_, f)| !f.outbox.is_empty()).map(|(p, f)| (*p, f.pair, f.outbox.clone())).collect()
+        self.friends.iter().filter(|(_, f)| !f.outbox.is_empty()).filter_map(|(p, f)| Some((*p, self.pair(p)?, f.outbox.clone()))).collect()
     }
 
     pub(crate) fn receive_letters(&mut self, person: &PersonId, from: iroh::EndpointId, letters: Vec<Letter>) -> Vec<Letter> {
@@ -334,23 +328,28 @@ impl Circle {
         for friend in self.friends.values_mut() {
             friend.mine = friend.mine.next(own);
         }
-        self.derive_pairs();
         self.revision += 1;
     }
 
     pub(crate) fn fresh_keys(&mut self) {
-        self.rekey();
+        self.finding = Keyed::fresh(self.own);
+        let own = self.own;
         for friend in self.friends.values_mut() {
-            friend.theirs = None;
-            friend.finding = None;
+            (friend.mine, friend.theirs, friend.finding, friend.told) = (Keyed::fresh(own), None, None, None);
         }
-        self.derive_pairs();
+        self.revision += 1;
     }
 
     pub(crate) fn keys_for(&self, person: &PersonId) -> Option<(Keyed, Keyed)> {
         let friend = self.friends.get(person)?;
         let keys = (self.finding, friend.mine);
         (friend.told != Some(keys)).then_some(keys)
+    }
+
+    pub(crate) fn untold(&mut self, person: &PersonId) {
+        if let Some(friend) = self.friends.get_mut(person) {
+            friend.told = None;
+        }
     }
 
     pub(crate) fn told(&mut self, person: &PersonId, keys: (Keyed, Keyed)) {
@@ -370,7 +369,6 @@ impl Circle {
         if Keyed::take(&mut theirs, half, verified) {
             friend.theirs = Some(theirs);
         }
-        self.derive_pairs();
         self.revision += 1;
     }
 
@@ -489,7 +487,6 @@ impl Circle {
         self.friends.remove(&old);
         self.moved.insert(old, rollover.to());
         self.friends.insert(rollover.to(), friend);
-        self.derive_pairs();
         self.revision += 1;
         Ok(rollover.to())
     }
@@ -504,7 +501,6 @@ impl Drop for Circle {
         }
         for friend in self.friends.values_mut() {
             friend.mine.secret.zeroize();
-            friend.pair.zeroize();
             if let Some(theirs) = &mut friend.theirs {
                 theirs.secret.zeroize();
             }

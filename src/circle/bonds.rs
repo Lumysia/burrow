@@ -176,7 +176,6 @@ impl Circle {
             }
         }
         changed |= self.settle_moves();
-        self.derive_pairs();
         if changed {
             self.revision += 1;
         }

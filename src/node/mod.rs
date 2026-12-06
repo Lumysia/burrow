@@ -113,7 +113,7 @@ struct Shared {
     sessions: std::sync::Mutex<HashMap<EndpointId, Live>>,
     strangers: RwLock<HashMap<PersonId, DeviceList>>,
     asked: std::sync::Mutex<HashMap<PersonId, Keyed>>,
-    serving: std::sync::Mutex<Vec<std::sync::Weak<Session>>>,
+    serving: std::sync::Mutex<Vec<(std::sync::Weak<Session>, Peer)>>,
     asking: std::sync::Mutex<HashMap<PersonId, Asking>>,
     invitations: std::sync::Mutex<HashMap<EndpointId, [u8; 32]>>,
     rooms: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
@@ -123,7 +123,6 @@ struct Shared {
 struct Asking {
     name: String,
     list: DeviceList,
-    finding: Keyed,
     half: Keyed,
 }
 
@@ -218,13 +217,14 @@ impl Node {
     }
 
     pub(super) async fn install_list(self: &Arc<Self>, list: DeviceList, how: Install) -> Result<(), Error> {
+        list.verify().map_err(|_| Error::Handshake("a list that does not verify".into()))?;
         {
             let mut local = self.shared.local.write().expect("local");
             let mut history = self.shared.history.write().expect("history");
             let mut circle = self.shared.circle.write().expect("circle");
             let current = local.list.clone();
             match (&how, &current) {
-                (Install::Change, Some(current)) if current.person() == list.person() && list.follows(current, now()) => {}
+                (Install::Change, Some(current)) if current.person() == list.person() && list.follows_through(current, &[], now()) => {}
                 (Install::Follow(between), Some(current))
                     if current.person() == list.person() && list.follows_through(current, between, now()) =>
                 {
@@ -391,8 +391,9 @@ impl Node {
     }
 
     fn finding_for(&self, endpoint: &EndpointId) -> Option<[u8; 32]> {
+        let own = self.own_list().is_some_and(|list| list.find(endpoint).is_some());
         let circle = self.shared.circle.read().expect("circle");
-        if self.own_list().is_some_and(|list| list.find(endpoint).is_some()) {
+        if own {
             return Some(circle.finding().secret);
         }
         circle.friends().find(|(_, f)| f.list.find(endpoint).is_some()).and_then(|(_, f)| f.finding.map(|k| k.secret))
@@ -409,8 +410,13 @@ impl Node {
         Session::dial(connection, &local, purpose).await
     }
 
-    pub(crate) fn guard(&self, session: &Arc<Session>) {
-        self.shared.serve(session);
+    pub(crate) fn guard(&self, session: &Arc<Session>, list: Option<DeviceList>) -> bool {
+        let peer = Peer { list: list.or_else(|| session.peer().list.clone()), ..session.peer().clone() };
+        if self.shared.dropped(&peer) {
+            return false;
+        }
+        self.shared.serve(session, peer);
+        true
     }
 
     pub(crate) fn take_rooms(&self, rooms: Option<mpsc::Sender<Session>>) {
@@ -425,11 +431,15 @@ impl Node {
         let options = ConnectOptions::new().with_transport_config(config);
         let to: EndpointAddr = to.into();
         let id = to.id;
-        let connection = match self.endpoint.connect_with_opts(to, ALPN, options.clone()).await {
-            Ok(connecting) => connecting.await?,
+        let connect = |to: EndpointAddr| {
+            let options = options.clone();
+            async move { Ok::<_, Error>(self.endpoint.connect_with_opts(to, ALPN, options).await?.await?) }
+        };
+        let connection = match connect(to).await {
+            Ok(connection) => connection,
             Err(error) => match self.finding_for(&id) {
-                Some(finding) if self.locate(&finding, &id).await => self.endpoint.connect_with_opts(id, ALPN, options).await?.await?,
-                _ => return Err(error.into()),
+                Some(finding) if self.locate(&finding, &id).await => connect(id.into()).await?,
+                _ => return Err(error),
             },
         };
         Session::dial(connection, &self.shared.local(), Purpose::Room).await
@@ -442,7 +452,9 @@ impl Node {
 }
 
 async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>) {
-    if shared.circle.read().expect("circle").away_long(now()) && shared.local().list.is_some_and(|list| list.devices().len() > 1) {
+    let siblings = shared.local().list.is_some_and(|list| list.devices().len() > 1);
+    let away = shared.circle.read().expect("circle").away_long(now());
+    if siblings && away {
         let mut settled = shared.settled.subscribe();
         let _ = tokio::time::timeout(SETTLE_TIME, settled.wait_for(|done| *done)).await;
     }

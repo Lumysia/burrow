@@ -88,9 +88,9 @@ One message per unidirectional stream, as one frame: `Envelope { id: u64, kind: 
 
 | Kind | Message | Body (version 1) |
 | --- | --- | --- |
-| 1 | Request | version 3: name, the ticket from the invite, the sender's finding secret and its half, both `Keyed` and at most its list (shown in the handshake). Ignored without a live ticket |
+| 1 | Request | version 3: name, the ticket from the invite, the sender's half as `Keyed`, at most its list (shown in the handshake). Ignored without a live ticket. The finding secret goes only after acceptance, in `Keys` |
 | 2 | Accept | version 3: name, the sender's finding secret and its half, both `Keyed` |
-| 13 | Keys | version 3: `(finding, half)`, both `Keyed`: the sender's person's finding secret and its half of the pair with the receiver. Sent at the start of a session and after either changes, until sent once; a receiver takes each by the rule above |
+| 13 | Keys | version 3: `(finding, half)`, both `Keyed`: the sender's person's finding secret and its half of the pair with the receiver. Sent at the start of a session, after either changes until sent once, and again after answering `ListsWanted`; a receiver takes each by the rule above. Until both halves are there, the two have no pair: letters and seed tags wait |
 | 3 | Decline | empty |
 | 4 | Remove | empty |
 | 5 | Presence | `Offline`, `Online` or `Playing { title_id, game, room }` |
@@ -141,7 +141,7 @@ To fetch, a device dials one of the sender's devices with the purpose `Blobs`. T
 A guest dials the host with the purpose `Room`; the node lets it in only while it hosts a room, and only when the guest's device list is one it has the whole chain to (a list ahead of the chain waits until the lists between are fetched). Over that session:
 
 - The guest's first unidirectional stream carries `0 ‖ Hello { name, token }`, where `token = derive(suite, "room token", [room secret, binding])` and `binding = derive(suite, "binding", [handshake, transcript])` from the session. The host closes the connection with code 1 on a wrong token, on no hello within 30 seconds, or when every slot is taken, and with code 0 when the room closes; a guest does not dial again after either.
-- The host answers, and repeats whenever the room changes, with `0 ‖ Roster { members, you, token, host }` on a unidirectional stream, `host` being the host's signed device list, which the guest checks names the device it reached; where `token = derive(suite, "room host token", [room secret, binding])`; on every join and every reconnect the guest waits up to 30 seconds for the first roster, takes nothing else from the host (streams before it are dropped) and sends nothing but its `Hello` until the token checks out, and leaves a room whose host's token is wrong or missing. Slots are the host's 0, guests from 1; a guest who comes back gets its slot back.
+- The host answers, and repeats whenever the room changes, with `0 ‖ Roster { members, you, token, host }` on a unidirectional stream, `host` being the host's signed device list, which the guest checks names the device it reached and does not leave out of a newer list the guest holds for that person; where `token = derive(suite, "room host token", [room secret, binding])`; on every join and every reconnect the guest waits up to 30 seconds for the first roster, takes nothing else from the host (streams before it are dropped) and sends nothing but its `Hello` until the token checks out, and leaves a room whose host's token is wrong or missing. Slots are the host's 0, guests from 1; a guest who comes back gets its slot back.
 - Datagrams are `slot (u16, big-endian) ‖ data`: to the host, the slot it is for (65535 is everyone); from the host, the slot it came from. One too big for the path goes on a unidirectional stream as `1 ‖ slot ‖ data`.
 - A stream to a member is a bidirectional stream whose first frame is `Open { to }` from a guest or `Opened { from }` from the host. The host passes a guest's stream on to its target frame by frame.
 

@@ -21,7 +21,8 @@ impl Node {
         if !undelivered {
             return;
         }
-        let tag = tag(&friend.pair, now() / PERIOD);
+        let Some(pair) = circle.pair(&to) else { return };
+        let tag = tag(&pair, now() / PERIOD);
         let holders: Vec<PersonId> = circle.friends().map(|(p, _)| *p).filter(|p| *p != to).collect();
         let live: Vec<(PersonId, Arc<Session>)> = holders.into_iter().filter_map(|p| Some((p, self.live(&p)?))).take(HOLDERS).collect();
         for (holder, session) in live {
@@ -54,7 +55,7 @@ impl Node {
             if self.shared.blobs.keep_seed(hash, expires).await.is_err() {
                 return;
             }
-            match self.fetch_blob(from, hash, size, None).await {
+            match self.fetch_from_sender(from, hash, size).await {
                 Ok(()) => self.shared.change(|circle| circle.seeds.fetched(&id, *hash.as_bytes())),
                 Err(_) => {
                     let _ = self.shared.blobs.release(hash).await;
@@ -79,7 +80,7 @@ pub(super) async fn ask(session: &Session, shared: &Shared, holder: &PersonId) {
     let today = now() / PERIOD;
     let (days, pairs) = {
         let circle = shared.circle.read().expect("circle");
-        let pairs: Vec<[u8; 32]> = circle.friends().filter(|(p, _)| *p != holder).map(|(_, f)| f.pair).collect();
+        let pairs: Vec<[u8; 32]> = circle.pairs().filter(|(p, _)| *p != *holder).map(|(_, pair)| pair).collect();
         (circle.seeds.days_to_ask(holder, today), pairs)
     };
     let tags: Vec<[u8; 32]> = pairs.iter().flat_map(|pair| days.clone().map(move |day| tag(pair, day))).collect();

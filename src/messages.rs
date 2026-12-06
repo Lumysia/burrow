@@ -78,7 +78,7 @@ fn encoded<T: Serialize>(value: &T) -> Vec<u8> {
 pub(crate) enum Wire {
     Nothing,
     Message(Message),
-    Request { name: String, ticket: [u8; 32], finding: crate::circle::Keyed, half: crate::circle::Keyed },
+    Request { name: String, ticket: [u8; 32], half: crate::circle::Keyed },
     Keys { finding: crate::circle::Keyed, half: crate::circle::Keyed },
     Letters(Vec<Letter>),
     LettersRead { device: iroh::EndpointId, up_to: u64 },
@@ -130,7 +130,7 @@ impl Wire {
             Wire::Drop(drops) => (20, encoded(drops)),
             Wire::Push(targets) => (21, encoded(targets)),
             Wire::Took(ids) => (22, encoded(ids)),
-            Wire::Request { name, ticket, finding, half } => (1, encoded(&(name, ticket, finding, half))),
+            Wire::Request { name, ticket, half } => (1, encoded(&(name, ticket, half))),
             Wire::Keys { finding, half } => (13, encoded(&(finding, half))),
             Wire::Letters(letters) => (14, encoded(letters)),
             Wire::LettersRead { device, up_to } => (15, encoded(&(device, up_to))),
@@ -160,8 +160,8 @@ impl Wire {
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
         let Envelope { kind, version, body, .. } = crate::strict(bytes)?;
         if version == 3 && kind == 1 {
-            let (name, ticket, finding, half) = crate::strict(&body)?;
-            return Some(Wire::Request { name, ticket, finding, half });
+            let (name, ticket, half) = crate::strict(&body)?;
+            return Some(Wire::Request { name, ticket, half });
         }
         if version == 3 && kind == 2 {
             let (name, finding, half) = crate::strict(&body)?;

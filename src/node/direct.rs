@@ -103,6 +103,10 @@ impl Node {
 
     pub async fn confirm(&self, ids: &[Vec<u8>]) {
         let ids: Vec<[u8; 16]> = ids.iter().filter_map(|id| id.as_slice().try_into().ok()).collect();
+        let pending = ids.iter().any(|id| self.shared.circle.read().expect("circle").items.pending(id));
+        if !pending {
+            return;
+        }
         let senders = self.shared.change(|circle| circle.items.confirm(&ids));
         for endpoint in senders {
             let live = self.shared.sessions.lock().expect("sessions").get(&endpoint).and_then(|live| live.session.upgrade());
@@ -195,7 +199,7 @@ impl Shared {
         if matches!(taken, crate::items::Taken::Kept | crate::items::Taken::Full) {
             return None;
         }
-        if mine && taken == crate::items::Taken::New {
+        if mine {
             self.change(|circle| {
                 for (blob, _) in attachments_of(&opened.content) {
                     circle.access.allow(blob, with);
