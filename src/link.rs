@@ -26,7 +26,7 @@ const MAX_PAGES: u32 = 4096;
 #[derive(Serialize, Deserialize)]
 enum LinkMessage {
     Token([u8; 32]),
-    Grant { list: Box<DeviceList>, finding: crate::circle::Keyed, root: Option<[u8; 32]>, transfer: [u8; 16], pages: u32, digest: [u8; 32] },
+    Grant { list: Box<DeviceList>, finding: crate::circle::Keyed, root: Option<[u8; 32]>, pages: u32, digest: [u8; 32] },
     Page { number: u32, page: Box<crate::circle::Page> },
     Confirmed,
     Live,
@@ -62,6 +62,22 @@ async fn hear(session: &Session, time: Duration) -> Result<LinkMessage, Error> {
         crate::strict(&bytes).ok_or_else(|| Error::Handshake("not a link message".into()))
     };
     tokio::time::timeout(time, read).await.map_err(|_| Error::Handshake("the other device did not answer".into()))?
+}
+
+fn chain_to(list: &DeviceList, mut history: Vec<DeviceList>) -> Vec<DeviceList> {
+    history.retain(|l| l.person() == list.person() && l.version() < list.version());
+    history.sort_by_key(DeviceList::version);
+    let mut chain = Vec::new();
+    let mut next = list;
+    for earlier in history.iter().rev() {
+        if !next.follows(earlier, crate::now()) {
+            break;
+        }
+        chain.push(earlier.clone());
+        next = earlier;
+    }
+    chain.reverse();
+    chain
 }
 
 fn same(a: &[u8; 32], b: &[u8; 32]) -> bool {
@@ -115,6 +131,7 @@ pub struct Meeting {
 
 pub struct Joined {
     pub list: DeviceList,
+    pub history: Vec<DeviceList>,
     pub circle: Circle,
     pub root: Option<Identity>,
 }
@@ -173,10 +190,23 @@ impl Meeting {
         if crate::circle::digest(&received) != digest {
             return Err(Error::Handshake("the snapshot does not match its digest".into()));
         }
+        let history: Vec<DeviceList> = received
+            .iter()
+            .filter_map(|page| match page {
+                crate::circle::Page::Lists(lists) => Some(lists.iter().cloned()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        if let Some((first, between)) = history.split_first()
+            && (first.verify().is_err() || !list.follows_through(first, between, crate::now()))
+        {
+            return Err(Error::Handshake("the list history does not lead to the new list".into()));
+        }
         let mut circle = Circle::joining(finding);
         circle.set_own(Some(&list));
         circle.take_snapshot(received, crate::now());
-        Ok(Joined { list, circle, root })
+        Ok(Joined { list, history, circle, root })
     }
 
     pub async fn live(&self) -> Result<(), Error> {
@@ -188,11 +218,12 @@ pub struct Linking {
     session: Session,
     pub words: Vec<String>,
     pub device: DevicePublic,
-    _slot: tokio::sync::OwnedSemaphorePermit,
+    slot: std::sync::Mutex<Option<tokio::sync::OwnedSemaphorePermit>>,
 }
 
 impl Linking {
     pub async fn confirm(&self, node: &Arc<Node>, identity: &Identity, label: String, keeper: bool) -> Result<DeviceList, Error> {
+        let _slot = self.slot.lock().expect("slot").take();
         if node.own_list().is_none_or(|list| list.key() != &identity.public()) {
             return Err(Error::Handshake("not this person's identity".into()));
         }
@@ -214,30 +245,33 @@ impl Linking {
             }
         };
         let circle = node.circle();
-        let pages = circle.snapshot();
-        let (finding, digest, transfer) = (*circle.finding(), crate::circle::digest(&pages), random::<16>());
+        let mut pages = circle.snapshot();
+        let history = chain_to(&list, node.history());
+        pages.extend(crate::messages::batches(history).into_iter().map(crate::circle::Page::Lists));
+        let (finding, digest) = (*circle.finding(), crate::circle::digest(&pages));
         let root = keeper.then(|| *identity.root());
         let count = u32::try_from(pages.len()).unwrap_or(u32::MAX);
-        let mut sent =
-            say(&self.session, &LinkMessage::Grant { list: Box::new(list.clone()), finding, root, transfer, pages: count, digest }).await;
+        let mut sent = say(&self.session, &LinkMessage::Grant { list: Box::new(list.clone()), finding, root, pages: count, digest }).await;
         for (number, page) in (0..).zip(pages) {
             if sent.is_err() {
                 break;
             }
             sent = say(&self.session, &LinkMessage::Page { number, page: Box::new(page) }).await;
         }
-        if let Err(error) = sent {
-            node.unlist(identity, &self.device).await;
-            return Err(error);
-        }
-        if !keeper {
-            return Ok(list);
-        }
-        match hear(&self.session, HANDOVER_TIME).await {
+        let heard = match sent {
+            Ok(()) => hear(&self.session, if keeper { HANDOVER_TIME } else { CONFIRM_TIME }).await,
+            Err(error) => Err(error),
+        };
+        match heard {
             Ok(LinkMessage::Live) => Ok(list),
-            _ => Err(Error::Handshake(
-                "the new device has the keeper role but did not say it is ready; keep this device's root until it has".into(),
-            )),
+            _ => {
+                node.unlist(identity, &self.device).await;
+                Err(Error::Handshake(if keeper {
+                    "the new device did not say it took the keeper role; it was removed, and this device keeps the root".into()
+                } else {
+                    "the new device did not take the snapshot; it was removed from the list".into()
+                }))
+            }
         }
     }
 }
@@ -248,7 +282,9 @@ impl Node {
             return Err(Error::Handshake("this device already has a list".into()));
         }
         self.set_circle(joined.circle.clone());
-        self.adopt_lists(joined.list.clone(), vec![joined.list.clone()]).await
+        let mut lists = joined.history.clone();
+        lists.push(joined.list.clone());
+        self.adopt_lists(joined.list.clone(), lists).await
     }
 
     pub async fn offer_link(&self) -> Result<(Offer, Joining), Error> {
@@ -292,6 +328,6 @@ impl Node {
         }
         let words = words(&session);
         let device = session.peer().device.clone();
-        Ok(Linking { session, words, device, _slot: slot })
+        Ok(Linking { session, words, device, slot: std::sync::Mutex::new(Some(slot)) })
     }
 }

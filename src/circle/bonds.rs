@@ -30,6 +30,7 @@ pub(crate) struct Summary {
 pub(crate) enum Page {
     Bonds(Bonds),
     Bonded(Vec<(Summary, DeviceList)>),
+    Lists(Vec<DeviceList>),
 }
 
 pub(crate) fn digest(pages: &[Page]) -> [u8; 32] {
@@ -207,6 +208,7 @@ impl Circle {
                     self.merge_bonds(bonds, now);
                 }
                 Page::Bonded(entries) => self.merge_bonded(entries, now),
+                Page::Lists(_) => {}
             }
         }
         if joining.is_some() {

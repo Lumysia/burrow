@@ -157,12 +157,13 @@ async fn link(options: Options) -> Result<(), String> {
         folder.keep_identity(root)?;
         println!("The keeper role moved here: this folder now holds the root.");
     }
-    if joined.root.is_some() {
-        meeting
-            .live()
-            .await
-            .map_err(|e| format!("ready here, but the old keeper did not hear it ({e}); remove the root from it by hand"))?;
-    }
+    meeting.live().await.map_err(|e| {
+        if joined.root.is_some() {
+            format!("ready here, but the old keeper did not hear it ({e}); remove the root from it by hand")
+        } else {
+            format!("ready here, but the keeper did not hear it ({e}); it may have removed this device, so link again")
+        }
+    })?;
     println!("Linked as a device of {}. Name it on the keeper, for example \"home server\".", joined.list.person().to_text());
     node.close().await;
     Ok(())
