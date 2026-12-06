@@ -71,9 +71,19 @@ The pattern is a standard one (a signed-KEM handshake in the shape of Noise KK w
 Groups are in scope: friends circles, group messages and group posts.
 
 - **Direct messages**: sealed and signed end to end. Small ones can also wait in the mailbox, bigger ones are seeded (below).
+- **Attachments, in direct messages and groups**: any type (photos, video, voice messages, files). Each is encrypted with its own key and sent as a content-addressed blob ([iroh-blobs](https://github.com/n0-computer/iroh-blobs), BLAKE3-verified), with a thumbnail or preview, resumable transfer, and the same seeding caps and expiry as posts.
 - **Posts ("moments")**: a picture or a short clip with a line of text, for friends only, expiring after about 30 days.
-- **Groups**: membership as signed operations every member replicates, with roles (who may add or remove). Content is encrypted with a group key that changes when someone leaves (post-compromise security) and on a timer, and a sender ratchet gives forward secrecy within an epoch. Group keys travel to each member device over the post-quantum pairwise channel.
 - **Seeding**: items are encrypted for their audience and seeded by the author's devices and by friends. Friends of friends also seed, as blind relays that cannot read what they hold. Nobody seeds for strangers. No split by size: a per-person cap (smaller for friends of friends) and expiry are the only limits, and both are data the app sets.
+
+### Group encryption
+
+Burrow takes [p2panda](https://github.com/p2panda/p2panda)'s group encryption rather than writing its own: `p2panda-encryption` (key agreement after the DCGKA paper, post-compromise security, a forward-secure message ratchet) and, where they fit, `p2panda-spaces` (multi-device groups) and `p2panda-auth` (membership and roles as an eventually consistent CRDT). They are MIT/Apache-2.0. Burrow carries them as a vendored copy under `vendor/`, with their licence files, a NOTICE and the upstream commit they came from.
+
+The change to them is the primitives, nothing else: X25519 and HPKE become the hybrid KEM (ML-KEM-768 with X25519), XEdDSA and Ed25519 become hybrid signatures (ML-DSA-65 with Ed25519), and every key, signature and ciphertext carries its suite tag. Their DCGKA logic and their tests stay as they are. The diff against upstream is kept small and listed in `vendor/README.md`, so their fixes can come over later. The swap gets its own review round before groups ship.
+
+**Threat model.** Members are trusted with what they can read while they are members. A removed member, or a device taken over and then cleaned up, stops reading new messages after the next update (post-compromise security). A key stolen today does not open old messages (forward secrecy in the message ratchet). Relays, seeders and friends of friends see only ciphertext, sizes and timing. Membership changes made at the same time on two devices converge to the same group. Out of scope: a member who copies what they can read, traffic analysis by a global observer, and a device compromised while it is a member.
+
+**Why not MLS.** MLS (RFC 9420) needs its commits applied in one agreed order, which in practice means a delivery service that orders them. Burrow has no server and members are often offline, so commits would fork. DCGKA is built for exactly that: concurrent changes from members who sync whenever they meet.
 
 ## Prior art: adopt, adapt or own
 
@@ -90,13 +100,26 @@ We looked for something to build on before building more.
 **Recommendation: adapt.**
 
 - **Own** what makes Burrow what it is: people and devices, the post-quantum handshake and suites, the mailbox, the seeding policy. None of the candidates has them in the shape we need, and p2panda's identity is Ed25519 at its core.
-- **Adopt where it is crypto-free or already ours.** iroh stays. `iroh-blobs` for content-addressed seeding (BLAKE3-verified streaming). `p2panda-auth` for group membership if a spike confirms it works with our own ids: it is generic over the author and operation id types and does no cryptography itself, so we sign its operations with our hybrid signatures.
-- **Adapt the group encryption.** `p2panda-encryption` is the design to follow, but it cannot be made post-quantum from outside. Until it has a post-quantum suite, Burrow uses a simpler scheme of the same shape: an epoch group key handed to each member device over the post-quantum pairwise channel, a new epoch on every removal and on a timer, and a hash ratchet per sender inside an epoch. If p2panda takes a hybrid suite later, we can move to it.
+- **Adopt where it is crypto-free or already ours.** iroh stays. `iroh-blobs` for content-addressed seeding (BLAKE3-verified streaming). `p2panda-auth` for group membership: it is generic over the author and operation id types and does no cryptography itself, so its operations are signed with our hybrid signatures.
+- **Adapt the group encryption.** `p2panda-encryption` is the design to follow, and its licence lets us carry it. Its primitives are internal, so Burrow vendors it and swaps them for hybrid ones (see "Group encryption").
 - **Borrow ideas**: Veilid's numbered crypto kinds (our suites), Holepunch's blind peers (friends of friends seeding what they cannot read), Wesh's multi-device account groups.
+
+## Notifications
+
+No server of ours, and no other app needed where it can be avoided.
+
+- **Known in advance** (a game night, a friend's planned room): a local notification each device schedules for itself.
+- **Mac**: a small login item keeps the node up in the background and shows native notifications.
+- **iPhone, app alive**: the node runs while iOS lets it, and background refresh checks the mailbox when iOS allows.
+- **Push providers, built in and pluggable.** A notifier seam in Burrow with three kinds: [ntfy](https://ntfy.sh) (any instance, ntfy.sh by default), [Gotify](https://gotify.net), and a generic UnifiedPush or webhook endpoint. The apps subscribe to the chosen instance themselves (SSE or WebSocket), so on the Mac and while the iPhone app is alive nothing else is installed.
+- **Senders post only a wake-up** with no names or content ("A friend is inviting you to play"). The tap opens the app, which fetches the real message over Burrow.
+- **A closed iPhone app** can only be woken through APNs with the app's own key. For that case the settings offer "also notify through the ntfy app". A self-hosted ntfy needs `upstream-base-url` set to ntfy.sh for instant delivery on iOS, and the app's help says so.
+- **Topics are random secrets**, one per person, and can be rotated.
 
 ## Order
 
 1. 0.1: the library as NX2Apple Online ships it, in its own repository.
 2. 0.2: people and devices, the post-quantum handshake, suites and capabilities, pointer records, a plain room API.
-3. 0.3: direct messages and seeding.
-4. 0.4: groups and posts.
+3. 0.3: direct messages with attachments, seeding, notifications.
+4. 0.4: groups (vendored p2panda encryption with hybrid primitives) and posts.
+5. Then: voice in rooms (Opus over the session, push-to-talk or open mic, mute per person); block, mute and per-friend presence visibility (a blocked peer is dropped at the handshake); opt-in public lobbies per topic on the DHT, off by default and clearly marked; events with a time and RSVPs, each device scheduling its own reminder; quick capture of a screenshot or the last 30 seconds into a post.

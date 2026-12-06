@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds the library for the Mac, iPhone and the Simulator into p2p/apple: BurrowFFI.xcframework, dynamic frameworks (a
+# Builds the library for the Mac, iPhone and the Simulator into apple/: BurrowFFI.xcframework, dynamic frameworks (a
 # static library carries every dependency's code, some 150 MB a platform), and its Swift bindings, which the BurrowKit package
 # there wraps. Needs Xcode and rustup. BURROW_PROFILE=ci builds the same code faster and bigger, for tests (Cargo.toml).
 set -euo pipefail
