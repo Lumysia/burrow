@@ -21,7 +21,7 @@ const PROTOCOL: u16 = 1;
 const MAX_HANDSHAKE: usize = 256 * 1024;
 pub const MAX_FRAME: usize = 1024 * 1024;
 const HANDSHAKE_TIME: Duration = Duration::from_secs(15);
-const DELIVERY_TIME: Duration = Duration::from_secs(30);
+const DELIVERY_TIME: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Purpose {

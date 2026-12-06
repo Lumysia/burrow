@@ -45,6 +45,7 @@ impl Default for Settings {
 const HANDSHAKES: usize = 32;
 const RATE_PER_SOURCE: u32 = 30;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
+const CONNECT_TIME: Duration = Duration::from_secs(10);
 
 const REPUBLISH: Duration = Duration::from_secs(45 * 60);
 const HISTORY: usize = 64;
@@ -449,7 +450,9 @@ impl Node {
     }
 
     pub(crate) async fn dial(&self, to: EndpointAddr, purpose: Purpose) -> Result<Session, Error> {
-        let connection = self.endpoint.connect(to, ALPN).await?;
+        let connection = tokio::time::timeout(CONNECT_TIME, self.endpoint.connect(to, ALPN))
+            .await
+            .map_err(|_| Error::Handshake("no answer".into()))??;
         Session::dial(connection, &self.shared.local(), purpose).await
     }
 
@@ -510,25 +513,40 @@ impl Node {
                 self.locate(finding, &endpoint).await;
                 session = self.link(endpoint.into(), Some(list.person())).await;
             }
-            let sent = match (session, wire) {
+            let connected = session.is_ok();
+            let mut sent = match (session, wire) {
                 (Ok(_), Wire::Nothing) => Ok(()),
                 (Ok(session), wire) => write(&session, wire).await,
                 (Err(error), _) => Err(error),
             };
+            if connected && sent.is_err() {
+                self.forget(&endpoint).await;
+                sent = match self.link(endpoint.into(), Some(list.person())).await {
+                    Ok(session) if matches!(wire, Wire::Nothing) => {
+                        drop(session);
+                        Ok(())
+                    }
+                    Ok(session) => write(&session, wire).await,
+                    Err(error) => Err(error),
+                };
+            }
             match sent {
                 Ok(()) => delivered = true,
-                Err(error) => {
-                    self.links.lock().await.remove(&entry.device.endpoint);
-                    last = error;
-                }
+                Err(error) => last = error,
             }
         }
         if delivered { Ok(()) } else { Err(last) }
     }
 
+    async fn forget(&self, endpoint: &EndpointId) {
+        if let Some(session) = self.links.lock().await.remove(endpoint) {
+            session.close(0, b"gone quiet");
+        }
+        self.shared.sessions.lock().expect("sessions").remove(endpoint);
+    }
+
     async fn link(&self, to: EndpointAddr, person: Option<PersonId>) -> Result<Arc<Session>, Error> {
-        let mut links = self.links.lock().await;
-        if let Some(session) = links.get(&to.id).filter(|s| s.connection().close_reason().is_none())
+        if let Some(session) = self.links.lock().await.get(&to.id).filter(|s| s.connection().close_reason().is_none())
             && person.is_none_or(|p| session.peer().person() == Some(p))
         {
             return Ok(session.clone());
@@ -539,8 +557,7 @@ impl Node {
         {
             return Ok(session);
         }
-        let connection = self.endpoint.connect(to.clone(), ALPN).await?;
-        let session = Session::dial(connection, &self.shared.local(), Purpose::Friends).await?;
+        let session = self.dial(to.clone(), Purpose::Friends).await?;
         if person.is_some_and(|p| session.peer().person() != Some(p)) {
             session.close(0, b"not who was asked for");
             return Err(Error::Handshake("the device belongs to someone else".into()));
@@ -550,7 +567,9 @@ impl Node {
             return Err(Error::Handshake("not a current device of a person".into()));
         }
         let session = Arc::new(session);
-        links.insert(to.id, session.clone());
+        if let Some(old) = self.links.lock().await.insert(to.id, session.clone()) {
+            old.close(0, b"replaced");
+        }
         tokio::spawn(serve(session.clone(), self.sender.clone(), self.shared.clone()));
         Ok(session)
     }
