@@ -16,6 +16,7 @@ use tokio::sync::{Mutex, mpsc};
 mod blobs;
 mod direct;
 mod links;
+mod seed;
 mod shared;
 
 pub use blobs::Progress;
@@ -81,6 +82,7 @@ pub struct Node {
 
 struct Shared {
     blobs: blobs::Blobs,
+    node: std::sync::OnceLock<std::sync::Weak<Node>>,
     local: RwLock<Local>,
     handshakes: tokio::sync::Semaphore,
     known_handshakes: tokio::sync::Semaphore,
@@ -125,6 +127,7 @@ impl Node {
         let blobs = blobs::Blobs::open(settings.data.as_deref(), settings.storage).await?;
         let shared = Arc::new(Shared {
             blobs,
+            node: std::sync::OnceLock::new(),
             local: RwLock::new(Local { device: device.clone(), list: list.clone() }),
             handshakes: tokio::sync::Semaphore::new(HANDSHAKES),
             known_handshakes: tokio::sync::Semaphore::new(KNOWN_HANDSHAKES),
@@ -156,6 +159,7 @@ impl Node {
             messages: Mutex::new(messages),
             sender,
         });
+        let _ = node.shared.node.set(Arc::downgrade(&node));
         tokio::spawn(upkeep(Arc::downgrade(&node)));
         Ok(node)
     }
@@ -451,6 +455,7 @@ async fn upkeep(node: std::sync::Weak<Node>) {
             let _ = node.reach(&person).await;
         }
         node.flush_all().await;
+        node.prune_seeds().await;
         let outboxes = node.shared.circle.read().expect("circle").outboxes();
         if let (Some(records), Some(me)) = (&node.records, node.person()) {
             for (_, pair, letters) in outboxes {

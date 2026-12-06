@@ -86,6 +86,10 @@ pub(crate) enum Wire {
     Rollover(Box<(Rollover, DeviceList)>),
     Followed(crate::PersonId),
     Item(Box<crate::Item>),
+    Hold { tag: [u8; 32], item: Box<crate::Item>, blobs: Vec<crate::seeds::BlobRef> },
+    SeedWanted(Vec<[u8; 32]>),
+    Seeded(Vec<crate::Item>),
+    Drop(Vec<crate::seeds::DropNotice>),
     Lists(Vec<DeviceList>),
     ListsWanted { after: u64 },
 }
@@ -96,6 +100,10 @@ impl Wire {
             Wire::Rollover(rollover) => (9, encoded(rollover.as_ref())),
             Wire::Followed(person) => (16, encoded(person)),
             Wire::Item(item) => (10, encoded(item.as_ref())),
+            Wire::Hold { tag, item, blobs } => (17, encoded(&(tag, item.as_ref(), blobs))),
+            Wire::SeedWanted(tags) => (18, encoded(tags)),
+            Wire::Seeded(items) => (19, encoded(items)),
+            Wire::Drop(drops) => (20, encoded(drops)),
             Wire::Request { name, ticket, pair } => (1, encoded(&(name, ticket, pair))),
             Wire::Finding(finding) => (13, encoded(finding)),
             Wire::Letters(letters) => (14, encoded(letters)),
@@ -122,6 +130,19 @@ impl Wire {
         if version == 1 && kind == 2 {
             let (name, finding) = crate::strict(&body)?;
             return Some(Wire::Accept { name, finding });
+        }
+        if version == 1 && kind == 17 {
+            let (tag, item, blobs): ([u8; 32], crate::Item, Vec<crate::seeds::BlobRef>) = crate::strict(&body)?;
+            return Some(Wire::Hold { tag, item: Box::new(item), blobs });
+        }
+        if version == 1 && kind == 18 {
+            return Some(Wire::SeedWanted(crate::strict(&body)?));
+        }
+        if version == 1 && kind == 19 {
+            return Some(Wire::Seeded(crate::strict(&body)?));
+        }
+        if version == 1 && kind == 20 {
+            return Some(Wire::Drop(crate::strict(&body)?));
         }
         if version == 1 && kind == 10 {
             return Some(Wire::Item(Box::new(crate::strict(&body)?)));

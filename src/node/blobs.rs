@@ -49,6 +49,15 @@ fn got(at: u64, hash: &Hash) -> String {
     format!("got/{at:016x}/{}", hash.to_hex())
 }
 
+fn seed(expires: u64, hash: &Hash) -> String {
+    format!("seed/{expires:016x}/{}", hash.to_hex())
+}
+
+fn seed_expiry(name: &[u8]) -> Option<u64> {
+    let rest = name.strip_prefix(b"seed/")?;
+    u64::from_str_radix(std::str::from_utf8(rest.get(..16)?).ok()?, 16).ok()
+}
+
 impl Blobs {
     pub(super) async fn open(dir: Option<&Path>, cap: Option<u64>) -> Result<Self, Error> {
         let gc = || Some(GcConfig { interval: SWEEP, add_protected: None });
@@ -102,7 +111,8 @@ impl Blobs {
             return Ok(());
         }
         let (tags, mut held, mut total) = self.held().await?;
-        for tag in tags.iter().filter(|t| t.name.as_ref().starts_with(b"got/")) {
+        let seeds = tags.iter().filter(|t| t.name.as_ref().starts_with(b"seed/"));
+        for tag in seeds.chain(tags.iter().filter(|t| t.name.as_ref().starts_with(b"got/"))) {
             if total <= cap {
                 break;
             }
@@ -114,6 +124,24 @@ impl Blobs {
             *count = count.saturating_sub(1);
             if *count == 0 {
                 total = total.saturating_sub(self.size(tag.hash).await);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Blobs {
+    pub(super) async fn keep_seed(&self, hash: Hash, expires: u64) -> Result<(), Error> {
+        self.store().tags().set(seed(expires, &hash), hash).await.map_err(blob_error)
+    }
+
+    pub(super) async fn prune_seeds(&self, held: &std::collections::BTreeSet<[u8; 32]>, now: u64) -> Result<(), Error> {
+        let tags: Vec<TagInfo> =
+            self.store().tags().list_prefix(b"seed/").await.map_err(blob_error)?.try_collect().await.map_err(blob_error)?;
+        for tag in tags {
+            let expired = seed_expiry(tag.name.as_ref()).is_none_or(|expires| expires <= now);
+            if expired || !held.contains(tag.hash.as_bytes()) {
+                self.store().tags().delete(&tag.name).await.map_err(blob_error)?;
             }
         }
         Ok(())
@@ -216,14 +244,33 @@ impl Node {
         let blobs = &self.shared.blobs;
         if !blobs.complete(hash).await {
             blobs.store().tags().set(got(now(), &hash), hash).await.map_err(blob_error)?;
-            self.fetch_from_any(from, hash, total, progress.clone()).await?;
-            blobs.keep_within_cap(Some(hash)).await?;
+            self.fetch_blob(from, hash, total, progress.clone()).await?;
         } else if let Some(progress) = &progress {
             progress(total, total);
         }
         open_into(blobs.store().reader(hash), writer, &key, attachment.size, &|_| {})
             .await
             .map_err(|error| Error::Stream(format!("the attachment: {error}")))
+    }
+
+    pub(super) async fn fetch_blob(&self, from: PersonId, hash: Hash, total: u64, progress: Option<Progress>) -> Result<(), Error> {
+        let fetched = match self.fetch_from_any(from, hash, total, progress.clone()).await {
+            Ok(()) => Ok(()),
+            Err(error) => self.fetch_from_friends(from, hash, total, progress).await.map_err(|_| error),
+        };
+        self.shared.blobs.keep_within_cap(Some(hash)).await?;
+        fetched
+    }
+
+    async fn fetch_from_friends(&self, from: PersonId, hash: Hash, total: u64, progress: Option<Progress>) -> Result<(), Error> {
+        let people: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).filter(|p| *p != from).collect();
+        for person in people {
+            let Some(session) = self.live(&person) else { continue };
+            if self.fetch_from(session.remote(), person, hash, total, progress.clone()).await.is_ok() {
+                return Ok(());
+            }
+        }
+        Err(Error::Stream("no friend has it".into()))
     }
 
     async fn fetch_from_any(&self, from: PersonId, hash: Hash, total: u64, progress: Option<Progress>) -> Result<(), Error> {

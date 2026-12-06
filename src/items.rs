@@ -162,6 +162,14 @@ impl ItemQueue {
         self.waiting.get(endpoint).into_iter().flatten().filter(|(until, _)| *until > now).map(|(_, item)| item.clone()).collect()
     }
 
+    pub(crate) fn holds(&self, endpoint: &EndpointId, id: &[u8; 16]) -> bool {
+        self.waiting.get(endpoint).is_some_and(|queue| queue.iter().any(|(_, item)| &item.id == id))
+    }
+
+    pub(crate) fn anywhere(&self, id: &[u8; 16]) -> bool {
+        self.waiting.values().any(|queue| queue.iter().any(|(_, item)| &item.id == id))
+    }
+
     pub(crate) fn endpoints(&self) -> Vec<EndpointId> {
         self.waiting.keys().copied().collect()
     }

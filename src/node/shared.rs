@@ -152,6 +152,19 @@ impl Shared {
                 removed.then_some(Message::Remove)
             }
             Wire::Item(item) => self.receive_item(&item),
+            Wire::Hold { tag, item, blobs } => {
+                if self.circle.read().expect("circle").knows(&person, &peer.device) {
+                    self.take_hold(person, tag, *item, blobs);
+                }
+                None
+            }
+            Wire::Drop(drops) => {
+                if self.circle.read().expect("circle").knows(&person, &peer.device) {
+                    self.take_drops(person, drops);
+                }
+                None
+            }
+            Wire::SeedWanted(_) | Wire::Seeded(_) => None,
             Wire::Followed(to) => {
                 self.change(|circle| circle.rollover_followed(&person, &to));
                 None

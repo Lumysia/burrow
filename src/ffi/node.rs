@@ -168,6 +168,14 @@ impl BurrowNode {
         Ok(self.node.forget_attachment(&attachment).await?)
     }
 
+    pub fn set_seeding(&self, policy: crate::SeedPolicy) {
+        self.node.set_seeding(policy);
+    }
+
+    pub fn seeding(&self) -> crate::SeedPolicy {
+        self.node.seeding()
+    }
+
     pub async fn storage_used(&self) -> Result<u64, BurrowError> {
         Ok(self.node.storage_used().await?)
     }
