@@ -283,9 +283,13 @@ impl Node {
         if endpoint == self.id() {
             return;
         }
-        let (Some(owner), Some(node)) = (self.shared.owner(&endpoint), self.shared.node.get().and_then(std::sync::Weak::upgrade)) else {
+        let Some(owner) = self.shared.owner(&endpoint) else {
+            if !self.connected(&endpoint) {
+                self.shared.groups.reachable(endpoint);
+            }
             return;
         };
+        let Some(node) = self.shared.node.get().and_then(std::sync::Weak::upgrade) else { return };
         tokio::spawn(async move {
             if let Some(stale) = node.cached(&endpoint, None).await {
                 if !moved {

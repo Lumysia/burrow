@@ -458,6 +458,10 @@ fn two_rollovers_from_one_root_empty_the_seat_in_either_order() {
     theirs.sort();
     assert_eq!(devices, theirs);
     assert_eq!(devices.len(), 2);
+    assert_eq!(a.members().len(), 2);
+    for phone in [&ada.phones[0], &cy.phones[0]] {
+        assert!(phone.events.contains(&Event::Emptied { person: bo.id() }));
+    }
     for phone in [&one, &two] {
         assert!(!devices.contains(&phone.device.endpoint()));
     }
@@ -488,4 +492,72 @@ fn entries_from_the_future_wait_for_their_time() {
     group.receive(entries, keys, later);
     assert_eq!(group.name(), Some("mine forever"));
     group.receive(Vec::new(), keys, u64::MAX);
+}
+
+fn removed_from_three() -> (Someone, Someone, Someone) {
+    let mut ada = Someone::new(1);
+    let mut bo = Someone::new(1);
+    let mut cy = Someone::new(1);
+    start(&mut ada, &[(&bo, Role::Member), (&cy, Role::Member)]);
+    sync(every(vec![&mut ada, &mut bo, &mut cy]));
+    (ada, bo, cy)
+}
+
+fn refused_rotate(cy: &Someone, deps: Vec<OpId>) -> Entry {
+    let body = entry::Body {
+        version: entry::VERSION,
+        group: cy.phones[0].group.as_ref().unwrap().id(),
+        author: cy.id(),
+        device: cy.phones[0].device.endpoint(),
+        sent: now(),
+        deps,
+        content: Content::Op(Box::new(entry::Op { seq: 1, change: Change::Rotate, secret: None, shared: Vec::new(), direct: Vec::new() })),
+    };
+    Entry::sign(&cy.phones[0].device, body)
+}
+
+fn crafted(cy: &mut Someone, text: &str, edit: impl FnOnce(&mut entry::Body)) -> Entry {
+    let mut data = cy.phones[0].say(text).pop().unwrap();
+    edit(&mut data.body);
+    Entry::sign(&cy.phones[0].device, data.body)
+}
+
+fn with_data(edit: impl FnOnce(&mut entry::Data)) -> impl FnOnce(&mut entry::Body) {
+    move |body| {
+        if let Content::Data(data) = &mut body.content {
+            edit(data);
+        }
+    }
+}
+
+#[test]
+fn a_refused_operation_does_not_carry_a_removed_member_past_the_cut() {
+    for through_deps in [false, true] {
+        let (mut ada, mut bo, mut cy) = removed_from_three();
+        let cy_id = cy.id();
+        let removal = ada.phones[0].act(|group, device, keys| group.remove(device, keys, cy_id, now())).expect("removes");
+        sync(vec![&mut ada.phones[0], &mut bo.phones[0]]);
+        let refused = refused_rotate(&cy, vec![removal[0].op_id().unwrap()]);
+        let refused_id = refused.op_id().unwrap();
+        let data = if through_deps {
+            crafted(&mut cy, "after the removal", |body| body.deps.push(refused_id))
+        } else {
+            crafted(&mut cy, "after the removal", with_data(|data| data.after = 1))
+        };
+        bo.phones[0].take(vec![refused, data]);
+        assert!(bo.phones[0].texts().is_empty());
+    }
+}
+
+#[test]
+fn numbers_skipped_before_a_removal_cannot_be_filled_after_it() {
+    let (mut ada, mut bo, mut cy) = removed_from_three();
+    let early = crafted(&mut cy, "reserving", with_data(|data| data.number = 100));
+    ada.phones[0].take(vec![early]);
+    let cy_id = cy.id();
+    ada.phones[0].act(|group, device, keys| group.remove(device, keys, cy_id, now())).expect("removes");
+    sync(vec![&mut ada.phones[0], &mut bo.phones[0]]);
+    let late = crafted(&mut cy, "after the removal", with_data(|data| data.number = 50));
+    bo.phones[0].take(vec![late]);
+    assert!(!bo.phones[0].texts().contains(&"after the removal".to_string()));
 }

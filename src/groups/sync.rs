@@ -30,8 +30,8 @@ impl DataFeed {
         self.gaps.remove(&number)
     }
 
-    pub fn high(&self) -> u64 {
-        self.high
+    pub fn unbroken(&self) -> u64 {
+        self.gaps.first().map_or(self.high, |gap| gap - 1)
     }
 
     pub fn lose(&mut self, number: u64) {

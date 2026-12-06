@@ -184,7 +184,11 @@ impl Daemon {
                     app.set_profile(name, avatar).await.map_err(text)?;
                 }
                 let profile = app.own_profile();
-                Ok(json!({ "name": profile.as_ref().map(|p| p.name.clone()), "avatar": profile.map(|p| format!("{:?}", p.avatar)) }))
+                let avatar = profile.as_ref().map(|p| match &p.avatar {
+                    burrow::Avatar::Animal { name } => json!({ "animal": name }),
+                    burrow::Avatar::Picture { hash } => json!({ "picture": data_encoding::HEXLOWER.encode(hash) }),
+                });
+                Ok(json!({ "name": profile.map(|p| p.name), "avatar": avatar }))
             }
             Request::Name { person, name } => {
                 app.rename_friend(&person, name.clone()).map_err(text)?;

@@ -7,16 +7,17 @@ use crate::groups::{Door, GroupId, GroupWire, MAX_GROUP_MESSAGE};
 const HELLO_TIME: Duration = Duration::from_secs(10);
 
 pub enum GroupIn {
-    Met,
-    Wire(GroupWire),
+    Met(Peer),
+    Wire(Peer, GroupWire),
+    Reachable(EndpointId),
 }
 
 pub(super) struct Hub {
     door: std::sync::RwLock<Door>,
     changed: tokio::sync::watch::Sender<u64>,
     sessions: std::sync::Mutex<HashMap<EndpointId, (GroupId, Arc<Session>)>>,
-    sender: mpsc::Sender<(Peer, GroupIn)>,
-    receiver: Mutex<mpsc::Receiver<(Peer, GroupIn)>>,
+    sender: mpsc::Sender<GroupIn>,
+    receiver: Mutex<mpsc::Receiver<GroupIn>>,
 }
 
 impl Hub {
@@ -28,6 +29,12 @@ impl Hub {
             sessions: std::sync::Mutex::default(),
             sender,
             receiver: Mutex::new(receiver),
+        }
+    }
+
+    pub(super) fn reachable(&self, device: EndpointId) {
+        if self.knows(&device) {
+            let _ = self.sender.try_send(GroupIn::Reachable(device));
         }
     }
 
@@ -58,12 +65,12 @@ impl Hub {
             let _ = write(session, &Wire::Group(Box::new(GroupWire::Prekey(Box::new(prekey))))).await;
         }
         if self.knows(&peer.device.endpoint) {
-            let _ = self.sender.send((peer, GroupIn::Met)).await;
+            let _ = self.sender.send(GroupIn::Met(peer)).await;
         }
     }
 
     pub(super) async fn heard(&self, peer: &Peer, wire: GroupWire) {
-        let _ = self.sender.send((peer.clone(), GroupIn::Wire(wire))).await;
+        let _ = self.sender.send(GroupIn::Wire(peer.clone(), wire)).await;
     }
 }
 
@@ -119,7 +126,7 @@ impl Node {
         self.shared.groups.changed.send_modify(|revision| *revision += 1);
     }
 
-    pub async fn next_group(&self) -> Option<(Peer, GroupIn)> {
+    pub async fn next_group(&self) -> Option<GroupIn> {
         self.shared.groups.receiver.lock().await.recv().await
     }
 

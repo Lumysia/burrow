@@ -28,6 +28,7 @@ pub enum BurrowEvent {
     GroupJoined { group: String },
     GroupChanged { group: String },
     GroupLeft { group: String },
+    GroupSeatEmptied { group: String, person: String },
     Moment { moment: super::MomentInfo },
     MomentDeleted { moment: Vec<u8> },
     NotKept { person: String, id: Vec<u8>, attachment: String, reason: String },

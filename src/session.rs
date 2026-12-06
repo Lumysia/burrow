@@ -650,7 +650,7 @@ mod tests {
     #[tokio::test]
     async fn a_refused_dialler_hears_it() {
         let Pair { dialled, accepted, .. } = pair(false).await;
-        assert!(matches!(dialled, Err(Error::Handshake(_))));
+        assert!(matches!(dialled, Err(Error::Refused(_))));
         assert!(matches!(accepted, Err(Error::Handshake(_))));
     }
 

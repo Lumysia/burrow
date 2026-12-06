@@ -32,6 +32,7 @@ pub enum Event {
     Left,
     Member { person: PersonId, role: Option<Role> },
     Devices { person: PersonId },
+    Emptied { person: PersonId },
     Data { id: DataId, author: PersonId, sent: u64, payload: Payload },
 }
 
@@ -127,7 +128,7 @@ impl Group {
 
     pub fn members(&self) -> Vec<Member> {
         self.core
-            .roles()
+            .seats()
             .into_iter()
             .map(|(seat, role)| Member {
                 person: self.core.holder(&seat),
@@ -157,7 +158,7 @@ impl Group {
 
     fn seen(&self, seat: &PersonId) -> Vec<(DeviceId, u64)> {
         let devices = self.core.people.get(seat).map(devices_of).unwrap_or_default();
-        devices.into_iter().map(|device| (device, self.data_feeds.get(&device).map_or(0, DataFeed::high))).collect()
+        devices.into_iter().map(|device| (device, self.data_feeds.get(&device).map_or(0, DataFeed::unbroken))).collect()
     }
 
     pub fn devices(&self) -> Vec<EndpointId> {
@@ -310,7 +311,7 @@ impl Group {
             .filter(|(secret, epoch)| epoch.order.is_some() && epoch.devices == devices && self.core.secrets.get(secret).is_some())
             .max_by_key(|(_, epoch)| epoch.order)?;
         let made = self.core.secrets.get(secret)?.timestamp();
-        (made + ROTATE_AFTER > now).then_some(*secret)
+        (made.saturating_add(ROTATE_AFTER) > now).then_some(*secret)
     }
 
     fn body(&self, content: Content, now: u64) -> Body {
@@ -426,6 +427,7 @@ impl Group {
                             Changed::Welcomed => Event::Joined,
                             Changed::Role { seat, role } => Event::Member { person: self.core.holder(&seat), role },
                             Changed::Devices { seat } => Event::Devices { person: self.core.holder(&seat) },
+                            Changed::Emptied { seat } => Event::Emptied { person: seat },
                         }));
                     }
                 }

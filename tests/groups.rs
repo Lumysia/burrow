@@ -262,3 +262,25 @@ async fn a_device_linked_after_the_group_exists_joins_it() {
         app.close().await.unwrap();
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_member_who_is_not_a_friend_is_reached_once_its_address_is_known() {
+    let (_, ada, mut ada_heard) = person("Phone").await;
+    let (_, bo, mut bo_heard) = person("Phone").await;
+    let (cy_storage, cy, mut cy_heard) = person("Phone").await;
+    introduce(&[&ada, &bo, &cy]);
+    befriend(&ada, &bo, &mut ada_heard, &mut bo_heard).await;
+    befriend(&cy, &bo, &mut cy_heard, &mut bo_heard).await;
+    let group = create(&bo, "Night walks", vec![ada.me().unwrap().person, cy.me().unwrap().person]).await;
+    assert_eq!(joined(&mut ada_heard).await, group);
+    assert_eq!(joined(&mut cy_heard).await, group);
+    bo.close().await.unwrap();
+    cy.close().await.unwrap();
+    ada.send_to_group(&group, "while you were both away".into(), None, Vec::new()).await.unwrap();
+    let (Opening::Ready(cy), mut cy_heard) = open(&cy_storage).await else { panic!("a set-up storage is ready") };
+    introduce(&[&ada, &cy]);
+    assert_eq!(cy_heard.group_line(&group).await.1, "while you were both away");
+    for app in [ada, cy] {
+        app.close().await.unwrap();
+    }
+}

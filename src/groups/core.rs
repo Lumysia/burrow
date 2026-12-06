@@ -17,7 +17,7 @@ use super::entry::{Change, Direct, Entry, Person};
 use super::keys::{Dcgka, DcgkaState, GroupKeys, Members, identity_key, rng};
 use super::seats::Cut;
 use super::{Actor, DeviceId, GroupId, MAX_PEOPLE, MayAdd, OpId, Role, suite};
-use crate::identity::{DeviceList, PersonId};
+use crate::identity::{DeviceList, PersonId, SKEW};
 use crate::suite::{VerifyingKey, derive};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -76,6 +76,7 @@ pub(crate) enum Outcome {
 pub(crate) enum Changed {
     Role { seat: PersonId, role: Option<Role> },
     Devices { seat: PersonId },
+    Emptied { seat: PersonId },
     Welcomed,
 }
 
@@ -87,6 +88,7 @@ pub(crate) struct Core {
     pub people: BTreeMap<PersonId, DeviceList>,
     pub moves: BTreeMap<PersonId, Vec<PersonId>>,
     pub cuts: BTreeMap<OpId, Cut>,
+    pub auth_ops: BTreeSet<OpId>,
     pub gone: BTreeSet<DeviceId>,
     #[serde(with = "super::keys::without_keys")]
     dcgka: DcgkaState,
@@ -110,6 +112,7 @@ impl Core {
             people: BTreeMap::new(),
             moves: BTreeMap::new(),
             cuts: BTreeMap::new(),
+            auth_ops: BTreeSet::new(),
             gone: BTreeSet::new(),
             dcgka: Dcgka::init(me, keys.manager(), KeyRegistry::init(), Members::default()),
             secrets: SecretBundle::init(),
@@ -136,6 +139,16 @@ impl Core {
 
     pub fn clock(&self, op: &OpId) -> Option<u64> {
         self.clocks.get(op).copied()
+    }
+
+    pub fn names_auth_only(&self, deps: &[OpId]) -> bool {
+        deps.iter().all(|dep| self.auth_ops.contains(dep))
+    }
+
+    pub fn seats(&self) -> BTreeMap<PersonId, Role> {
+        let mut roles = self.roles();
+        roles.retain(|seat, _| self.people.contains_key(seat));
+        roles
     }
 
     pub fn roles(&self) -> BTreeMap<PersonId, Role> {
@@ -228,16 +241,21 @@ impl Core {
         match source {
             Source::Remote => {
                 for direct in op.direct.iter().filter(|direct| direct.recipient == self.me) {
+                    let fresh = |secret: &GroupSecret| secret.timestamp() <= entry.sent().saturating_add(SKEW);
                     match next.take_direct(device, id, direct) {
-                        Some(GroupSecretOutput::Secret(secret)) => next.secrets = SecretBundle::insert(next.secrets, secret),
+                        Some(GroupSecretOutput::Secret(secret)) if fresh(&secret) => {
+                            next.secrets = SecretBundle::insert(next.secrets, secret)
+                        }
                         Some(GroupSecretOutput::Bundle(bundle)) => {
-                            next.secrets = SecretBundle::extend(next.secrets, bundle);
+                            for secret in bundle.secrets().filter(|secret| fresh(secret)) {
+                                next.secrets = SecretBundle::insert(next.secrets, secret.clone());
+                            }
                             if accepted && !next.welcomed {
                                 next.welcomed = true;
                                 changed.push(Changed::Welcomed);
                             }
                         }
-                        Some(GroupSecretOutput::None) | None => {}
+                        Some(_) | None => {}
                     }
                 }
                 if accepted && !next.welcomed && op.secret.is_some_and(|secret| next.secrets.get(&secret).is_some()) {
@@ -275,6 +293,9 @@ impl Core {
         }
         match &op.change {
             Change::Devices { .. } if next.devices() != devices_before => changed.push(Changed::Devices { seat: entry.author() }),
+            Change::Moved { seat, .. } if self.people.contains_key(seat) && !next.people.contains_key(seat) => {
+                changed.push(Changed::Emptied { seat: *seat })
+            }
             Change::Moved { seat, .. } if next.devices() != devices_before => changed.push(Changed::Devices { seat: *seat }),
             _ => {}
         }
@@ -292,6 +313,9 @@ impl Core {
     fn check(&self, entry: &Entry) -> Option<Self> {
         let op = entry.op()?;
         let author = entry.author();
+        if !self.names_auth_only(&entry.body.deps) {
+            return None;
+        }
         let mut next = self.clone();
         let mut cut = None;
         let action = match &op.change {
@@ -318,7 +342,7 @@ impl Core {
                 }
             }
             Change::Add { person, role } => {
-                if self.roles().len() >= MAX_PEOPLE {
+                if self.seats().len() >= MAX_PEOPLE {
                     return None;
                 }
                 next.take_person(person)?;
@@ -381,6 +405,7 @@ impl Core {
         if let Some(cut) = cut {
             next.cuts.insert(auth.id, cut);
         }
+        next.auth_ops.insert(auth.id);
         Some(next)
     }
 
