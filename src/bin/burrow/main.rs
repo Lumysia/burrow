@@ -2,6 +2,7 @@ mod act;
 mod client;
 mod daemon;
 mod folder;
+mod groups;
 mod inbox;
 mod wire;
 
@@ -328,6 +329,47 @@ fn request(command: &str, options: &Options) -> Result<Request, String> {
             "events" => Request::RoomEvents { follow: o.has("--follow") },
             "leave" => Request::RoomLeave,
             other => return Err(format!("unknown room command {other}")),
+        },
+        "groups" => Request::Groups,
+        "group" => match o.word(0, "group command (create, members, add, remove, role, leave, rename, say)")?.as_str() {
+            "create" => Request::GroupCreate {
+                name: o.value("--name").ok_or("--name: the group's name")?,
+                members: o.words.get(1..).map(<[String]>::to_vec).unwrap_or_default(),
+            },
+            "members" => Request::GroupMembers { group: o.word(1, "group")? },
+            "add" => Request::GroupAdd {
+                group: o.word(1, "group")?,
+                person: o.word(2, "person")?,
+                role: o.value("--role").unwrap_or_else(|| "member".into()),
+            },
+            "remove" => Request::GroupRemove { group: o.word(1, "group")?, person: o.word(2, "person")? },
+            "role" => Request::GroupRole { group: o.word(1, "group")?, person: o.word(2, "person")?, role: o.word(3, "role")? },
+            "leave" => Request::GroupLeave { group: o.word(1, "group")? },
+            "rename" => Request::GroupRename { group: o.word(1, "group")?, name: o.rest(2, "name")? },
+            "say" => Request::GroupSay {
+                group: o.word(1, "group")?,
+                text: if o.has("--attach") { o.words.get(2..).map(|w| w.join(" ")).unwrap_or_default() } else { o.rest(2, "text")? },
+                reply: o.value("--reply"),
+                attach: o.values("--attach"),
+            },
+            other => return Err(format!("unknown group command {other}")),
+        },
+        "moments" => Request::Moments {
+            before: o.value("--before").map(|b| b.parse().map_err(|_| "--before takes a time")).transpose()?,
+            limit: o.value("--limit").map(|l| l.parse().map_err(|_| "--limit takes a number")).transpose()?.unwrap_or(20),
+        },
+        "moment" => match o.word(0, "moment command (post, comment, like, unlike, delete)")?.as_str() {
+            "post" => Request::MomentPost {
+                text: if o.has("--attach") { o.words.get(1..).map(|w| w.join(" ")).unwrap_or_default() } else { o.rest(1, "text")? },
+                attach: o.values("--attach"),
+                group: o.value("--group"),
+                to: o.values("--to"),
+            },
+            "comment" => Request::MomentComment { moment: o.word(1, "moment")?, text: o.rest(2, "text")? },
+            "like" => Request::MomentLike { moment: o.word(1, "moment")?, liked: true },
+            "unlike" => Request::MomentLike { moment: o.word(1, "moment")?, liked: false },
+            "delete" => Request::MomentDelete { moment: o.word(1, "moment")? },
+            other => return Err(format!("unknown moment command {other}")),
         },
         "push" => match o.word(0, "push command (set)")?.as_str() {
             "set" => Request::PushSet { urls: o.words[1..].to_vec() },

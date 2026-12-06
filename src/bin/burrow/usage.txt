@@ -35,6 +35,23 @@ Messages
   burrow fetch <folder> <person> <attachment> <file>
   burrow post <folder> <person> <text...>
 
+Groups
+  burrow groups <folder>
+  burrow group <folder> create --name <name> <person>...
+  burrow group <folder> members <group>
+  burrow group <folder> add <group> <person> [--role reader|member|inviter|admin]
+  burrow group <folder> remove <group> <person>
+  burrow group <folder> role <group> <person> <reader|member|inviter|admin>
+  burrow group <folder> leave <group>
+  burrow group <folder> rename <group> <name...>
+  burrow group <folder> say <group> <text...> [--reply <id>] [--attach <file>]...
+
+Moments
+  burrow moments <folder> [--before <time>] [--limit <n>]
+  burrow moment <folder> post <text...> [--attach <file>]... [--group <group> | --to <person>...]
+  burrow moment <folder> comment <moment> <text...>
+  burrow moment <folder> like|unlike|delete <moment>
+
 Rooms
   burrow room <folder> host --secret <words> [--name <name>]
   burrow room <folder> join <host device> --secret <words> [--name <name>]

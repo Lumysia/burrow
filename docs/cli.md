@@ -165,6 +165,48 @@ burrow post <folder> <person> <text...>
 
 A letter is up to 240 bytes, left on the DHT when the friend is away and kept there until they have read it. `post` succeeds once the letter is kept; running it again sends a second letter. `run` picks up the letters friends left (when it starts, then every 15 minutes) and stores them in the inbox.
 
+## Groups
+
+```
+burrow groups <folder>
+burrow group <folder> create --name <name> <person>...
+burrow group <folder> members <group>
+```
+
+`groups` lists this person's groups as `{"group","conversation","name","role","members","active"}`; `active` is false once this person left or was removed. `create` makes a group of these friends with this person as admin and answers the same object. It fails, naming the person, until each friend's devices have shared their group keys with this device, which they do whenever the two meet. `members` lists `{"person","role","devices","friend"}`: members need not be each other's friends.
+
+```
+burrow group <folder> add <group> <person> [--role reader|member|inviter|admin]
+burrow group <folder> remove <group> <person>
+burrow group <folder> role <group> <person> <reader|member|inviter|admin>
+burrow group <folder> leave <group>
+burrow group <folder> rename <group> <name...>
+```
+
+Admins add with any role, remove people and change roles; inviters add friends as readers or members (the default). Readers read and do not post. After a removal or a leave, the next message goes under a new group secret the removed person never gets.
+
+```
+burrow group <folder> say <group> <text...> [--reply <id>] [--attach <file>]...
+```
+
+`{"id","seq"}`. Group messages arrive in `inbox` as `"event":"group"` with `"with":"group-<group>"` and `"author"`, and are read with `messages <folder> group-<group>`. Fetch an attachment from its `author`: `fetch <folder> <author> <attachment> <file>`, whether or not they are a friend.
+
+## Moments
+
+```
+burrow moment <folder> post <text...> [--attach <file>]... [--group <group> | --to <person>...]
+burrow moments <folder> [--before <time>] [--limit <n>]
+```
+
+A moment goes to all friends, to the friends named with `--to`, or to a group. `post` answers the moment, and `moments` lists those this person can see, newest first, as `{"moment","owner","mine","sent","text","group","attachments","comments","likes"}`; `--before` takes a `sent` to page back. Moments are kept 30 days.
+
+```
+burrow moment <folder> comment <moment> <text...>
+burrow moment <folder> like|unlike|delete <moment>
+```
+
+Comments and likes on a friends moment go to its author, who passes them on to the rest of the audience; each reader sees those of people they know. In a group, every member sees them. Only the author deletes. Changes come in `inbox` as `"event":"moment"` (the whole moment again) and `"event":"moment_deleted"`.
+
 ## Rooms
 
 ```

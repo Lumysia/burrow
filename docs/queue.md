@@ -11,3 +11,9 @@ Known gaps and rare issues, in no particular order.
 - The app layer's inbox is per device too: a message sent before a device was linked is not on it, and read marks do not sync.
 - Opt-in following of a friend's block list (design.md, Spam).
 - Direct UDP behind a SOCKS5 proxy (UDP ASSOCIATE) as an iroh custom transport, once iroh's custom transports are stable; until then a proxied node relays everything over TCP.
+- Groups: an entry's secret recipients are what its writer claims; a member who lies about them only breaks healing in its own group.
+- Groups: an inviter demoted at the same time as it adds someone keeps that add (p2panda-auth's strong remove filters only removals and demotions of managers).
+- Groups: an entry signed by a device the group does not know yet waits among at most 4,096 pending entries until the `Devices` change that names it arrives; junk from a member's device fills that space.
+- Groups: the DHT path for group address records is not covered by a test (the tests run with the DHT off).
+- Moments: the device that posted a friends moment passes reactions on; when that device is gone, reactions reach only the author's devices.
+- Groups: a device away for more than 30 days cannot read what was written more than 30 days before it came back (secrets and data entries are dropped after 30 days).
