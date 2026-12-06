@@ -80,4 +80,4 @@ The whole surface is in [docs/api.md](docs/api.md).
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE).
+Mozilla Public License 2.0, see [LICENSE](LICENSE). Releases 0.1.0 and 0.1.1 were published under the MIT licence and stay under it; later versions are MPL-2.0.
