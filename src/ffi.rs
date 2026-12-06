@@ -2,7 +2,9 @@ use std::{collections::HashMap, sync::Arc};
 
 use iroh::EndpointId;
 
-use crate::{Device, Identity, Message, Node, PersonId, RecordKey, Records, Relays, Room, Settings};
+use crate::session::Peer;
+
+use crate::{Device, DeviceEntry, DeviceList, Identity, Message, Node, PersonId, RecordKey, Records, Relays, Room, Settings};
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 #[uniffi(flat_error)]
@@ -57,9 +59,62 @@ impl BurrowIdentity {
         self.identity.id().friend_code()
     }
 
+    /// The first device list of a new person: just this device, under `label` ("iPhone", "Mac").
+    pub fn first_list(&self, device: Arc<BurrowDevice>, label: String) -> Arc<BurrowDeviceList> {
+        let entry = DeviceEntry { device: device.device.public(), label, added: crate::mailbox::now() };
+        Arc::new(BurrowDeviceList { list: self.identity.list(vec![entry]) })
+    }
+
     /// The link (or QR code) for adding this person, reaching them at `device`. `scheme` is the app's own URL scheme.
     pub fn invite(&self, scheme: String, device: Arc<BurrowDevice>) -> String {
         crate::invite(&scheme, &self.identity.id(), &device.device.endpoint())
+    }
+}
+
+/// A person's devices, signed by their identity. Keep `bytes()` next to the identity and start the node with it.
+#[derive(uniffi::Object)]
+pub struct BurrowDeviceList {
+    list: DeviceList,
+}
+
+/// One device in a list.
+#[derive(uniffi::Record)]
+pub struct BurrowDeviceInfo {
+    pub endpoint: String,
+    pub label: String,
+    /// When it was added, in seconds since 1970.
+    pub added: u64,
+}
+
+#[uniffi::export]
+impl BurrowDeviceList {
+    /// Throws unless the bytes are a list its person signed.
+    #[uniffi::constructor]
+    pub fn from_bytes(bytes: Vec<u8>) -> Result<Arc<Self>, BurrowError> {
+        let list: DeviceList = postcard::from_bytes(&bytes).map_err(|_| BurrowError::Key("not a device list".into()))?;
+        list.verify().map_err(|e| BurrowError::Key(e.to_string()))?;
+        Ok(Arc::new(Self { list }))
+    }
+
+    pub fn bytes(&self) -> Vec<u8> {
+        postcard::to_stdvec(&self.list).expect("encodes")
+    }
+
+    pub fn person(&self) -> String {
+        self.list.person().to_text()
+    }
+
+    /// Newer lists have larger versions.
+    pub fn version(&self) -> u64 {
+        self.list.version()
+    }
+
+    pub fn devices(&self) -> Vec<BurrowDeviceInfo> {
+        self.list
+            .devices()
+            .iter()
+            .map(|d| BurrowDeviceInfo { endpoint: d.device.endpoint.to_z32(), label: d.label.clone(), added: d.added })
+            .collect()
     }
 }
 
@@ -170,9 +225,22 @@ pub struct BurrowNode {
     node: Arc<Node>,
 }
 
+/// A device on the other end of a connection, and the person it belongs to.
+#[derive(uniffi::Record)]
+pub struct BurrowPeer {
+    pub person: String,
+    pub device: String,
+}
+
+impl From<&Peer> for BurrowPeer {
+    fn from(peer: &Peer) -> Self {
+        Self { person: peer.person().map(|p| p.to_text()).unwrap_or_default(), device: peer.device.endpoint.to_z32() }
+    }
+}
+
 #[derive(uniffi::Record)]
 pub struct BurrowMessage {
-    pub from: String,
+    pub from: BurrowPeer,
     pub message: Message,
 }
 
@@ -181,22 +249,27 @@ impl BurrowNode {
     /// `relays`: where connections go when hole punching fails, n0's public relays when None, the given ones, or
     /// none at all for an empty list.
     #[uniffi::constructor]
-    pub async fn start(device: Arc<BurrowDevice>, relays: Option<Vec<String>>) -> Result<Arc<Self>, BurrowError> {
+    pub async fn start(
+        device: Arc<BurrowDevice>,
+        list: Arc<BurrowDeviceList>,
+        relays: Option<Vec<String>>,
+    ) -> Result<Arc<Self>, BurrowError> {
         let relays = match relays {
             None => Relays::Public,
             Some(urls) if urls.is_empty() => Relays::None,
             Some(urls) => Relays::Own(urls),
         };
-        Ok(Arc::new(Self { node: Node::start(&device.device, &Settings { relays, dht: true }).await? }))
+        Ok(Arc::new(Self { node: Node::start(&device.device, Some(list.list.clone()), &Settings { relays, dht: true }).await? }))
     }
 
-    pub async fn send(&self, to: String, message: Message) -> Result<(), BurrowError> {
-        Ok(self.node.send(endpoint(&to)?, &message).await?)
+    /// Sends one message to a device, and gives back whose it is.
+    pub async fn send(&self, to: String, message: Message) -> Result<BurrowPeer, BurrowError> {
+        Ok(BurrowPeer::from(&self.node.send(endpoint(&to)?, &message).await?))
     }
 
     pub async fn next_message(&self) -> Option<BurrowMessage> {
         let (from, message) = self.node.next_message().await?;
-        Some(BurrowMessage { from: from.to_z32(), message })
+        Some(BurrowMessage { from: BurrowPeer::from(&from), message })
     }
 
     pub async fn close(&self) {
