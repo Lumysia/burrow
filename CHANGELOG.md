@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+## 0.4.2
+
 - Groups: the cut on a removed member now holds against a modified client. An entry's heads may name only accepted membership changes (an entry naming a refused or other operation is refused), the cut is judged in the auth graph alone, and its numbers are those up to which the remover held every entry, so numbers skipped ahead cannot be filled after a removal. A group secret dated more than a day after the entry carrying it is not taken, so one far-future date cannot stop daily rotation and the 30-day drop. A seat emptied by two rollovers is no longer shown or counted as a member, and apps hear `.groupSeatEmptied(group:person:)` (CLI: `group_seat_emptied`).
 - Groups: a member device that is not a friend is reached as soon as its address is learned (the node tells the app, which sends it `Have`), so a non-friend member that restarts catches up without waiting for the next upkeep.
 - CLI: `profile` prints the avatar as JSON, `{"animal":"cat"}` or `{"picture":"<hex hash>"}`.
