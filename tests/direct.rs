@@ -25,6 +25,7 @@ async fn direct(node: &Arc<Node>) -> (String, bool, String, Option<Vec<u8>>, Vec
     let found = timeout(Duration::from_secs(10), async {
         loop {
             if let Some((_, Message::Direct { id, with, mine, text, reply_to, .. })) = node.next_message().await {
+                node.confirm(std::slice::from_ref(&id)).await;
                 return (with, mine, text, reply_to, id);
             }
         }

@@ -17,7 +17,7 @@ impl Node {
     pub(super) async fn seed_out(&self, to: PersonId, item: Item, blobs: Vec<crate::seeds::BlobRef>) {
         let circle = self.circle();
         let Some(friend) = circle.friend(&to) else { return };
-        let undelivered = friend.list.devices().iter().any(|e| circle.items.holds(&e.device.endpoint, &item.id));
+        let undelivered = friend.list.devices().iter().any(|e| circle.items.unreached(&e.device.endpoint, &item.id));
         if !undelivered {
             return;
         }

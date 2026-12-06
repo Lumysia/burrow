@@ -198,6 +198,9 @@ async fn run(options: Options) -> Result<(), String> {
         tokio::spawn(async move {
             while let Some((_, message)) = node.next_message().await {
                 let Some((from, attachments)) = about(&message, me) else { continue };
+                if let Message::Direct { id, .. } = &message {
+                    node.confirm(std::slice::from_ref(id)).await;
+                }
                 for attachment in attachments {
                     let node: Arc<Node> = node.clone();
                     tokio::spawn(async move {
