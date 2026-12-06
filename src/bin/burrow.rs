@@ -172,14 +172,19 @@ async fn run(options: Options) -> Result<(), String> {
     let address = data_encoding::BASE32_NOPAD.encode(&postcard::to_stdvec(&node.addr()).expect("an address encodes")).to_lowercase();
     println!("Address {address}");
 
+    let (kept, mut to_confirm) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
     let saving = {
         let node = node.clone();
         let folder = Folder(folder.0.clone());
         tokio::spawn(async move {
             loop {
-                let saved = node.next_saved().await;
-                if let Err(error) = folder.save(&saved) {
-                    eprintln!("could not save: {error}");
+                let ids = tokio::select! {
+                    _ = node.next_saved() => Vec::new(),
+                    Some(id) = to_confirm.recv() => vec![id],
+                };
+                match folder.save(&node.saved()) {
+                    Ok(()) => node.confirm(&ids).await,
+                    Err(error) => eprintln!("could not save: {error}"),
                 }
             }
         })
@@ -199,7 +204,7 @@ async fn run(options: Options) -> Result<(), String> {
             while let Some((_, message)) = node.next_message().await {
                 let Some((from, attachments)) = about(&message, me) else { continue };
                 if let Message::Direct { id, .. } = &message {
-                    node.confirm(std::slice::from_ref(id)).await;
+                    let _ = kept.send(id.clone());
                 }
                 for attachment in attachments {
                     let node: Arc<Node> = node.clone();

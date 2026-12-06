@@ -104,6 +104,8 @@ async fn a_direct_message_counts_as_delivered_only_once_the_app_confirms_it() {
     assert_eq!(waiting(&on_phone), 1, "taken in, not yet kept by the app");
 
     let saved = on_tablet.saved();
+    let key: [u8; 16] = id.as_slice().try_into().unwrap();
+    assert!(!saved.circle.items.confirmed(&key), "a snapshot holds it as pending");
     on_tablet.close().await;
     let back = Node::start(&tablet, saved, &local()).await.unwrap();
     on_phone.learn(back.addr());
