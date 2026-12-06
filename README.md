@@ -4,27 +4,27 @@ A friends circle with no servers. Each person is a key made on their own device,
 
 Burrow started inside [NX2Apple Online](https://github.com/Lumysia/nx2apple-online), where it lets people play together and keep a friends list without an account. It lives on its own now so any app can use it.
 
-**Status: early.** Version 0.1 is what NX2Apple Online ships today: players as keys, direct messages between friends, an offline mailbox on the DHT, and rooms. The next versions bring several devices per person, a post-quantum layer on every connection, groups, direct messages and posts. The plan is in [docs/design.md](docs/design.md). Breaking changes are listed in [CHANGELOG.md](CHANGELOG.md), and every release is a tag.
+**Status: early.** 0.2 brings people with several devices, a post-quantum handshake on every connection, sealed records on the DHT and rooms as a plain API. Direct messages with attachments come in 0.3, groups and posts in 0.4. The plan is in [docs/design.md](docs/design.md), the wire format in [docs/protocol.md](docs/protocol.md). Breaking changes are listed in [CHANGELOG.md](CHANGELOG.md), and every release is a tag.
 
-## What it does today
+## What it does
 
-- **A player is a key pair.** Nothing is registered anywhere. An invite link carries the whole public key, so adding someone from a link is safe. A short friend code, made from a hash of the key, is for recognising someone at a glance.
-- **Connections by key**, over [iroh](https://github.com/n0-computer/iroh): QUIC with hole punching, and a relay when punching fails. The relay only ever sees encrypted traffic. You can name your own relays, or none.
-- **Discovery on the Mainline DHT**, the public network BitTorrent uses, through signed records. No server of ours.
-- **Messages between friends**: friend requests, accept, decline, remove, presence. Sent directly when the other side is online.
-- **A mailbox** for someone who is offline: a few DHT slots derived from their key, holding letters sealed to them and signed by the sender, kept for a few days.
-- **Rooms**: found by a topic and a passphrase (the DHT key is derived from both with Argon2id), hosted by one member who forwards datagrams and streams between the others. Members come back on their own after an outage.
+- **A person, several devices.** A person is an identity key whose root lives in a recovery phrase and on one keeper device; each device has its own keys, listed in a device list the identity signs. Friends see one person. A new device joins by QR code or a short code, with four words to compare on both screens. Removing a device sticks, even after friends restart.
+- **Post-quantum on every connection.** Right after QUIC connects, both sides run a handshake with ML-KEM-768 and X25519 (X-Wing) for the keys and ML-DSA-65 and Ed25519 signatures, over negotiated, versioned cipher suites that can't be pushed down. Everything after it is sealed again with those keys, so traffic recorded today stays private if elliptic curves fall.
+- **Connections by key**, over [iroh](https://github.com/n0-computer/iroh): QUIC with hole punching, and a relay when punching fails. Relays only see encrypted traffic. You can name your own relays, or none.
+- **Discovery that doesn't give people away.** Addresses go on the Mainline DHT, the public network BitTorrent uses, sealed and under keys that change every day and that only people with your invite or your friends can derive. Nobody walking the DHT can list who uses Burrow or read their addresses.
+- **Friends**: requests, accept, decline, remove, presence, profiles with an avatar or a picture. Sent directly; short letters can wait on the DHT for a friend who is offline, readable only by the two of you.
+- **Rooms**: a few people's devices sharing datagrams and streams through the one that hosts it, found by a topic and a passphrase or shared by link. Members prove they know the room's secret, and come back on their own after an outage.
 
 ## Layout
 
 | Path | What |
 | --- | --- |
 | `src/` | The Rust crate `burrow` |
-| `src/ffi.rs` | What the Swift bindings see (uniffi) |
+| `src/ffi/` | What the Swift bindings see (UniFFI) |
 | `tests/` | Tests on in-process endpoints and a local DHT testnet |
 | `apple.sh` | Builds `apple/BurrowFFI.xcframework` and the Swift bindings for macOS, iOS and the Simulator |
 | `apple/` | The Swift package `BurrowKit` |
-| `docs/` | The design note and the API overview |
+| `docs/` | The design note, the wire format and the API overview |
 
 ## Build
 
@@ -58,22 +58,18 @@ Then:
 ```swift
 import BurrowKit
 
-let me = BurrowPlayer.generate()              // keep me.secret() in the Keychain, BurrowPlayer.fromSecret(secret:) reads it back
-let node = try await BurrowNode.start(player: me, relays: nil)   // nil: n0's public relays, []: none
-let records = try await BurrowRecords.start()
+let me = BurrowIdentity.generate()                 // keep me.root() in the Keychain, on this keeper device only
+let device = BurrowDevice.generate()               // keep device.secret() in the Keychain, never synced
+let list = me.firstList(device: device, label: "iPhone")   // keep list.bytes()
+let node = try await BurrowNode.start(device: device, list: list, circle: nil, relays: nil)
 
-// Someone's invite link names their key:
-if let friend = invitePlayer(link: link) {
-    try await node.send(to: friend, message: .request(name: "Sunny Otter"))
-}
+// Someone's invite link (node.invite(scheme:) makes yours):
+try await node.request(invite: link, name: "Sunny Otter")
 
-// Messages from others, as they arrive:
+// Messages from friends, and friendship messages, as they arrive:
 while let incoming = await node.nextMessage() {
-    print(incoming.from, incoming.message)
+    print(incoming.from.person, incoming.message)      // save node.circle() after friendship changes
 }
-
-// Letters left while this player was offline:
-for letter in await records.collect(me: me) { /* letter.from, letter.sent, letter.body */ }
 ```
 
 The whole surface is in [docs/api.md](docs/api.md).
