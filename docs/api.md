@@ -64,7 +64,7 @@ Calls that need a person exist only on `Burrow`, so nothing can be sent before s
 | `node() -> BurrowNode` | The node underneath, for what the app layer does not cover |
 | `close()` | Saves what is pending and goes offline |
 
-`BurrowConfig`: `scheme` (default `burrow`), `relays` (nil for n0's public relays, a list, or empty for none), `data` (a folder for attachments, or nil for memory), `storageCap`, `keepDays` and `keepPerConversation` (inbox retention; nil keeps everything), `prefetch` (fetch attachments up to this many bytes as they arrive; 0 for none). `InboxEntry`: `seq` (its place in the conversation), `id`, `kind` (`.direct` or `.letter`), `mine`, `sent`, `received`, `text`, `replyTo`, `attachments`.
+`BurrowConfig`: `scheme` (default `burrow`), `network` (a `BurrowNetwork`, as for `BurrowNode.start`), `data` (a folder for attachments, or nil for memory), `storageCap`, `keepDays` and `keepPerConversation` (inbox retention; nil keeps everything), `prefetch` (fetch attachments up to this many bytes as they arrive; 0 for none). `InboxEntry`: `seq` (its place in the conversation), `id`, `kind` (`.direct` or `.letter`), `mine`, `sent`, `received`, `text`, `replyTo`, `attachments`.
 
 The groups and other features coming later are added to `Burrow` the same way, with their own events.
 

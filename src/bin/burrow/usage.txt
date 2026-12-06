@@ -4,7 +4,7 @@ Start a device
   burrow init <folder> [--label <name>] [--no-root]   a new person; this device is the keeper
   burrow recover <folder> [--label <name>]            the person from their recovery phrase
   burrow link <folder>                                become a device of an existing person
-  burrow run <folder> [--auto-confirm] [--storage <bytes>] [--relay <url>|none]... [--proxy <url>|system] [--no-dht]
+  burrow run <folder> [--prefetch] [--keep-days <n>] [--storage <bytes>] [--relay <url>|none]... [--proxy <url>|system] [--no-dht]
                                                       stay online; every command below talks to it
 
 The person's devices (keeper only for changes)
@@ -24,11 +24,12 @@ Friends
 
 Messages
   burrow send <folder> <person> <text...> [--reply <id>] [--attach <file>]...
+  burrow conversations <folder>
+  burrow messages <folder> <person> [--before <seq>] [--limit <n>]
+  burrow read <folder> <person> [--up-to <seq>]
   burrow inbox <folder> [--follow]
-  burrow confirm <folder> <id>...
   burrow fetch <folder> <person> <attachment> <file>
   burrow post <folder> <person> <text...>
-  burrow letters <folder>
 
 Rooms
   burrow room <folder> host --secret <words> [--name <name>]

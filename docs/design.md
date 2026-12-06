@@ -155,6 +155,18 @@ We looked for something to build on before building more.
 - **Adapt the group encryption.** `p2panda-encryption` is the design to follow, and its licence lets us carry it. Its primitives are internal, so Burrow vendors it and swaps them for hybrid ones (see "Group encryption").
 - **Borrow ideas**: Veilid's numbered crypto kinds (our suites), Holepunch's blind peers (holders seeding what they cannot read), Wesh's multi-device account groups.
 
+## The app layer
+
+Apps build on `Burrow` (`src/app/`), not on the node, because the node leaves a long list of things to do in the right order, and getting one wrong loses friends or makes two keepers.
+
+- **Storage is the app's, the order is ours.** The app implements get, put and delete once; `put` returns when the value is durable and replaces a key in one step. Everything Burrow keeps goes through it under versioned keys (`v1/...`), secrets marked as such so a platform can put them in its keychain. One storage seam instead of a database: a Keychain and a folder are what every platform has, and the CLI's folder is the same thing.
+- **Writes settle per key.** A change marks its key; a quarter second later the newest value of every marked key is written once, and a value equal to the last one written is skipped. Where order matters (setup, each step of a device link, an inbox write before its messages are confirmed) the write happens at once and the next step waits for it.
+- **Stored, then confirmed, then told.** A reader drains the node's messages into memory as they come, so the network never waits on the app. Batches go to the inbox, then the node confirms them, then the app hears of them. A crash in between means the sender hands them over again, and the inbox drops what it already has by id.
+- **Setup is a separate object.** `openBurrow` gives either a ready `Burrow` or a `BurrowSetup`; nothing that needs a person exists before setup, so it cannot be called too early.
+- **One call per side for linking**, with the UI as callbacks (show the code, confirm the words); the root and the snapshot are saved at the right steps inside. The new device does not name itself: the keeper does, as the protocol has it.
+- **Rooms**: the layer hosts, joins, leaves and re-hosts after a restart, and turns membership into events. Datagrams and streams stay on the room, since a game's traffic owns that channel; a chat line is the app's to define.
+- **The inbox** is pages of 64 entries per friend, an index of counts and read marks, and the last 4096 ids per friend to drop repeats. Retention drops whole pages where it can and forgets attachments no kept message names.
+
 ## Notifications
 
 No server of ours, and no other app needed where it can be avoided.

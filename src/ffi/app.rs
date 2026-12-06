@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use super::{
     BurrowError, BurrowNode, BurrowRoom, endpoint,
-    node::{BurrowProgress, watch},
+    node::{BurrowNetwork, BurrowProgress, watch},
     room::secret,
 };
 use crate::{
-    Attachment, PushTarget, Relays, SeedPolicy, Settings,
+    Attachment, PushTarget, SeedPolicy, Settings,
     app::{
         self, App, BurrowEvents, BurrowLinkUi, BurrowStorage, Config, Conversation, DeviceInfo, FriendInfo, InboxEntry, Me, NewAvatar,
         Profile, RequestInfo, Retention, Setup,
@@ -17,8 +17,8 @@ use crate::{
 pub struct BurrowConfig {
     #[uniffi(default = "burrow")]
     pub scheme: String,
-    #[uniffi(default = None)]
-    pub relays: Option<Vec<String>>,
+    #[uniffi(default)]
+    pub network: BurrowNetwork,
     #[uniffi(default = None)]
     pub data: Option<String>,
     #[uniffi(default = None)]
@@ -31,19 +31,16 @@ pub struct BurrowConfig {
     pub prefetch: u64,
 }
 
-impl From<BurrowConfig> for Config {
-    fn from(config: BurrowConfig) -> Self {
-        let relays = match config.relays {
-            None => Relays::Public,
-            Some(urls) if urls.is_empty() => Relays::None,
-            Some(urls) => Relays::Own(urls),
-        };
-        Config {
-            scheme: config.scheme,
-            settings: Settings { relays, dht: true, bootstrap: Vec::new(), data: config.data.map(Into::into), storage: config.storage_cap },
-            retention: Retention { days: config.keep_days, per_conversation: config.keep_per_conversation },
-            prefetch: config.prefetch,
-        }
+impl BurrowConfig {
+    fn config(self) -> Result<Config, BurrowError> {
+        let mut settings = Settings { data: self.data.map(Into::into), storage: self.storage_cap, ..Settings::default() };
+        self.network.apply(&mut settings)?;
+        Ok(Config {
+            scheme: self.scheme,
+            settings,
+            retention: Retention { days: self.keep_days, per_conversation: self.keep_per_conversation },
+            prefetch: self.prefetch,
+        })
     }
 }
 
@@ -79,7 +76,7 @@ pub async fn open_burrow(
     events: Arc<dyn BurrowEvents>,
     config: BurrowConfig,
 ) -> Result<BurrowOpening, BurrowError> {
-    Ok(match app::open(storage, events, config.into()).await? {
+    Ok(match app::open(storage, events, config.config()?).await? {
         app::Opening::Ready(app) => BurrowOpening::Ready { burrow: wrap(app) },
         app::Opening::NeedsSetup(setup) => BurrowOpening::NeedsSetup { setup: Arc::new(BurrowSetup { setup }) },
     })

@@ -10,13 +10,16 @@ Build it with `cargo build --release --bin burrow`; the binary is `target/releas
 
 | File | What |
 | --- | --- |
-| `device` | This device's secret keys. Never copy it to another machine |
-| `root` | The person's root, only on the keeper device. Whoever has it can speak for the person |
-| `state` | The person's device lists, friends and keys, written in one step after every change |
+| `v1/device` | This device's secret keys. Never copy it to another machine |
+| `v1/root` | The person's root, only on the keeper device. Whoever has it can speak for the person |
+| `v1/state` | The person's device lists, friends and keys |
+| `v1/inbox/` | Direct messages and letters, one folder per friend |
+| `v1/profiles`, `v1/pictures/` | This person's profile and friends' profiles and pictures |
+| `v1/room` | The room this device hosts, so `run` opens it again after a restart |
 | `blobs/` | Attachments |
 | `socket` | Where `run` listens while it runs |
 
-The folder is created with mode 0700. If `state` does not read, `run` refuses to start rather than overwrite it.
+The `v1/` files are what the app layer keeps (docs/api.md, "Building an app"); the folder is its storage. Each file is replaced in one step, at most every quarter second and only when it changed. The folder is created with mode 0700. If `v1/state` does not read, or it is there without `v1/device`, `run` refuses to start rather than overwrite it.
 
 ## Starting a device
 
@@ -39,10 +42,10 @@ burrow link <folder>
 Makes this folder a device of a person who already exists. It prints a short code and a link; type the code or give the link to the person's keeper (`burrow device <keeper folder> link <code or link>`). Both sides then print four words; type `yes` here if they match. The keeper sends the person's friends, keys and the rest of their shared state with the device list; `link` checks it all arrived intact and saves it before it finishes. If the keeper hands over the keeper role (`--keeper` on its side), this folder then saves the root, takes the list that names it as keeper, and says so; if that last step fails, this folder holds the root but is not the keeper, and the old keeper stays it.
 
 ```
-burrow run <folder> [--auto-confirm] [--storage <bytes>] [--relay <url>|none]... [--proxy <url>|system] [--no-dht]
+burrow run <folder> [--prefetch] [--keep-days <n>] [--storage <bytes>] [--relay <url>|none]... [--proxy <url>|system] [--no-dht]
 ```
 
-Keeps the device online until Ctrl-C, SIGTERM or `burrow stop <folder>`. It prints `Running as <person> (this device <device id>)`, with the device id in the same form every other command uses; `status` shows its current address. A second `run` on the same folder refuses: `burrow is already running on <folder>`. It keeps catching up with friends and the person's other devices, delivers what they could not, and holds items for friends. `--storage` caps the attachments kept (2 GiB by default, 0 for no limit). `--auto-confirm` confirms every direct message as soon as it is saved and fetches its attachments; use it on a server that only relays. Without it, direct messages stay pending until `burrow confirm`, and their senders keep them until then (see Messages).
+Keeps the device online until Ctrl-C, SIGTERM or `burrow stop <folder>`. It prints `Running as <person> (this device <device id>)`, with the device id in the same form every other command uses; `status` shows its current address. A second `run` on the same folder refuses: `burrow is already running on <folder>`. It keeps catching up with friends and the person's other devices, delivers what they could not, and holds items for friends. `--storage` caps the attachments kept (2 GiB by default, 0 for no limit). Every direct message and letter is stored in the folder's inbox as it arrives, and only then confirmed, so its sender counts it as delivered once it is on disk here. `--prefetch` also fetches every attachment as its message arrives; use it on an always-on device. `--keep-days` drops messages (and the attachments only they named) once they are that many days old; without it the inbox keeps everything.
 
 Only one `run` per folder: a second one refuses to start.
 
@@ -52,15 +55,15 @@ Only one `run` per folder: a second one refuses to start.
 burrow devices <folder>
 ```
 
-`{"version":N,"devices":[{"device":"<id>","label":"...","this":true|false}]}`.
+`{"version":N,"devices":[{"device":"<id>","label":"...","this":true|false,"keeper":true|false}]}`.
 
-The rest need the keeper: the folder with `root` whose device the device list names as keeper (`status` shows `keeper` and `holds_root`).
+The rest need the keeper: the folder with `v1/root` whose device the device list names as keeper (`status` shows `keeper` and `holds_root`).
 
 ```
 burrow device <folder> link <code or link> [--label <name>] [--keeper]
 ```
 
-Finds a device waiting in `burrow link` (one at a time) and hands it the next device list once the person has typed `yes` on the new device after comparing the four words (they are in this command's answer and on the new device's screen; running this command is the keeper's side of the confirmation). Answers `{"words":[...],"version":N,"keeper_moved":false}` once the new device has saved the person's state and says it is ready; if it never says so, the command fails and the device is taken off the list again. With `--keeper` this device then signs a list naming the new device as keeper and sends it with the root; the answer comes once the new device has saved the root and taken that list, and then this folder's `root` is deleted. If the new device does not confirm, the command fails and this folder keeps its root and stays the keeper, unless the list naming the new device reaches it later; `status` tells which.
+Finds a device waiting in `burrow link` (one at a time) and hands it the next device list once the person has typed `yes` on the new device after comparing the four words (they are in this command's answer and on the new device's screen; running this command is the keeper's side of the confirmation). Answers `{"words":[...],"version":N,"keeper_moved":false}` once the new device has saved the person's state and says it is ready; if it never says so, the command fails and the device is taken off the list again. With `--keeper` this device then signs a list naming the new device as keeper and sends it with the root; the answer comes once the new device has saved the root and taken that list, and then this folder's `v1/root` is deleted. If the new device does not confirm, the command fails and this folder keeps its root and stays the keeper, unless the list naming the new device reaches it later; `status` tells which.
 
 ```
 burrow device <folder> remove <device>
@@ -96,7 +99,7 @@ burrow remove <folder> <person>
 burrow friends <folder>
 ```
 
-`{"friends":[{"person":"...","name":"...","devices":[...],"keys_ready":true|false}]}`. `keys_ready` is false until both sides' keys for the friendship have arrived; letters wait until then.
+`{"friends":[{"person":"...","name":"...","profile":"..."|null,"devices":[...],"keys_ready":true|false}]}`. `name` is how they introduced themselves, `profile` the name they set for themselves, if any. `keys_ready` is false until both sides' keys for the friendship have arrived; letters wait until then.
 
 ## Messages
 
@@ -104,40 +107,45 @@ burrow friends <folder>
 burrow send <folder> <person> [<text...>] [--reply <message id>] [--attach <file>]...
 ```
 
-A direct message to a friend's devices (and this person's other devices), up to 16 KiB of text and 16 attachments of any size; with `--attach` the text may be left out. Words after `--` are text even if they start with `--`. `{"id":"<message id>"}`. If the friend is away it waits, and within a few seconds is handed to mutual friends who are connected, to hold; keep `run` running for those seconds after sending.
+A direct message to a friend's devices (and this person's other devices), up to 16 KiB of text and 16 attachments of any size; with `--attach` the text may be left out. Words after `--` are text even if they start with `--`. `{"id":"<message id>","seq":N}`; the message is in the inbox as `mine`. If the friend is away it waits, and within a few seconds is handed to mutual friends who are connected, to hold; keep `run` running for those seconds after sending.
+
+```
+burrow conversations <folder>
+burrow messages <folder> <person> [--before <seq>] [--limit <n>]
+burrow read <folder> <person> [--up-to <seq>]
+```
+
+The inbox, kept in the folder across restarts. `conversations` lists one per friend, newest first: `{"with","count","unread","last"}`. `messages` gives a friend's messages newest first, 50 unless `--limit` says otherwise; pass the last `seq` as `--before` for the next page. Each is `{"event":"direct"|"letter","with","seq","id","mine","sent","text","reply_to","attachments":[{"id","name","mime","size"}]}`. `read` marks everything up to `seq` (the newest by default) as read.
 
 ```
 burrow inbox <folder> [--follow]
 ```
 
-Everything this `run` has received, one event per line (the last thousand), then exits. It lives in memory: after a restart only what is still pending (unconfirmed direct messages, letters not yet read) comes again, while open requests stay in `requests`. Each direct message shows once per run; with `--follow` it then keeps printing new events until interrupted. Events:
+What happened since this `run` started, one event per line (the last thousand), then exits; with `--follow` it then keeps printing new events until interrupted. Messages show here once they are stored, in the same form as in `messages`. Events:
 
 | `event` | Fields |
 | --- | --- |
-| `request` | `from`, `device`, `name` |
+| `direct`, `letter` | as in `messages` |
+| `request` | `from`, `name` |
 | `accepted`, `declined`, `removed` | `from` (and `name` for accepted) |
-| `direct` | `id`, `with` (the friend), `mine` (sent from another device of this person), `sent`, `text`, `reply_to`, `attachments` (`id`, `name`, `mime`, `size`) |
-| `letter` | `from`, `sent`, `text`: letters friends posted, whether they arrived live or were left on the DHT |
-| `not_kept` | `id`, `attachment`, `reason`: with `--auto-confirm`, an attachment of that message could not be kept (too large for the storage cap, or nobody had it) |
-| `presence`, `profile`, `moved`, `picture` | `from` and what changed |
-
-```
-burrow confirm <folder> <message id>...
-```
-
-Says these direct messages are kept. Only then does the sender count them as delivered. A direct message that is not confirmed is handed over again whenever the devices meet, so after a restart it shows up in `inbox` again; that is how an app makes sure nothing is lost between arrival and storage. Each device confirms for itself: confirming on one device does not stop the message from coming to the person's other devices.
+| `moved` | `from`, `to` |
+| `profile` | `from`, `name`: a friend set their name or avatar, or their picture arrived |
+| `presence` | `from`, `device`, `presence` |
+| `devices`, `this_device_removed` | this person's device list changed; this device was taken off it |
+| `not_kept` | `with`, `id`, `attachment`, `reason`: with `--prefetch`, an attachment could not be kept (too large for the storage cap, or nobody had it) |
+| `trouble` | `reason`: something could not be saved; it is retried |
 
 ```
 burrow fetch <folder> <person> <attachment id> <file>
 ```
 
-Fetches an attachment and writes it to the file, replacing a file already there. It asks connected devices first (the sender's, this person's, friends who hold it), then dials the sender's devices; a copy already on this device is used without fetching again. `<person>` is the message's `with`. Decrypting is local work: a debug build manages a few MB/s, a release build much more.
+Fetches an attachment and writes it to the file, replacing a file already there. It asks connected devices first (the sender's, this person's, friends who hold it), then dials the sender's devices; a copy already on this device is used without fetching again. `<person>` is the message's `with`, and the attachment id comes from `messages` or `inbox`. Decrypting is local work: a debug build manages a few MB/s, a release build much more.
 
 ```
 burrow post <folder> <person> <text...>
 ```
 
-A letter is up to 240 bytes, left on the DHT when the friend is away and kept there until they have read it. `post` succeeds once the letter is kept; running it again sends a second letter. `run` picks up the letters friends left and shows them in `inbox` as `letter` events.
+A letter is up to 240 bytes, left on the DHT when the friend is away and kept there until they have read it. `post` succeeds once the letter is kept; running it again sends a second letter. `run` picks up the letters friends left (when it starts, then every 15 minutes) and stores them in the inbox.
 
 ## Rooms
 
@@ -176,7 +184,7 @@ burrow storage <folder> [--cap <bytes>]
 burrow stop <folder>
 ```
 
-`storage` answers `{"used":N,"cap":N}` in bytes; `--cap` sets the cap first (0 for no limit) and drops what is over it at once. The cap covers attachments fetched from friends and items held for them; attachments this device sent stay until forgotten, so `used` can be above the cap. With `--auto-confirm`, an attachment that does not fit shows as a `not_kept` event. `stop` ends `run`.
+`storage` answers `{"used":N,"cap":N}` in bytes; `--cap` sets the cap first (0 for no limit) and drops what is over it at once. The cap covers attachments fetched from friends and items held for them; attachments this device sent stay until forgotten, so `used` can be above the cap. With `--prefetch`, an attachment that does not fit shows as a `not_kept` event. `stop` ends `run`.
 
 Device ids are the 52-character form `status`, `devices` and `friends` show; the 64-character hex form is accepted too.
 
@@ -201,13 +209,13 @@ burrow accept ./alice <bob's person> --name Alice
 burrow friends ./bob                            # Alice, with "keys_ready":true
 ```
 
-A direct message with a file, read and confirmed:
+A direct message with a file, fetched and marked read:
 
 ```
 burrow send ./bob <alice's person> 'here is the photo' --attach photo.jpg
-burrow inbox ./alice                            # a "direct" event with id and attachments
+burrow messages ./alice <bob's person>          # the message, with its attachment ids
 burrow fetch ./alice <bob's person> <attachment id> got.jpg
-burrow confirm ./alice <message id>
+burrow read ./alice <bob's person>
 ```
 
 A letter, and a room:

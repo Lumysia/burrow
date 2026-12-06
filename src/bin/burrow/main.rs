@@ -72,7 +72,9 @@ impl Options {
 
     fn config(&self) -> Result<Config, String> {
         let prefetch = if self.has("--prefetch") { u64::MAX } else { 0 };
-        Ok(Config { settings: self.settings()?, prefetch, ..Config::default() })
+        let days = self.value("--keep-days").map(|d| d.parse().map_err(|_| "--keep-days takes a number of days")).transpose()?;
+        let retention = app::Retention { days, per_conversation: None };
+        Ok(Config { settings: self.settings()?, prefetch, retention, ..Config::default() })
     }
 
     fn settings(&self) -> Result<Settings, String> {
