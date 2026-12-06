@@ -318,6 +318,9 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             Wire::Pointers(pointers) => {
                 if shared.member(&peer) {
                     shared.gossip.take(pointers);
+                    if let Some(node) = shared.node.get().and_then(std::sync::Weak::upgrade) {
+                        node.pointers_arrived();
+                    }
                 }
                 None
             }

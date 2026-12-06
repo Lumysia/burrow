@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- Learning where a friend's or own device is (an address record, a friend's pointer, the LAN, `learn`) dials it at once when there is no session, so what waited for it goes out then instead of at the next catch-up; an address with none of the direct addresses known before replaces a session to the old one.
+
 ## 0.4.0
 
 - Groups follow rollovers and recoveries: a member's seat moves to their new identity with a `Moved` change carrying the rollover chain, written by their own device or by a friend's device in the group, so someone who kept the old root loses the seat and a recovered person gets their groups back. Two rollovers from one root empty the seat on every member. A device linked after a group exists now joins it (it asks for the group's history with an empty `Have`). A device joining a group no longer mistakes another device's first operation for the group's first entry (the join used to fail about half the time when entries came from a member other than the creator). Catching up, and meeting a member device, lift the two-minute pause on dialling members that did not answer.
