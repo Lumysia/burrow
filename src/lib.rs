@@ -1,7 +1,6 @@
 mod circle;
 mod ffi;
 mod identity;
-mod mailbox;
 mod messages;
 mod node;
 mod records;
@@ -10,14 +9,17 @@ pub mod session;
 pub mod suite;
 
 pub use circle::{Circle, Friend};
-pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, PersonId, Rollover, invite, read_invite};
-pub use mailbox::{Letter, SLOTS};
+pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, Invite, PersonId, Rollover};
 pub use messages::{Avatar, MAX_PICTURE, Message, Presence, picture_hash};
 pub use node::{Node, Relays, Settings};
-pub use records::{RecordKey, Records};
+pub use records::{Letter, MAX_LETTER, PERIOD, RecordKey, Records};
 pub use room::{EVERYONE, HOST, KEEP_PLACE, MAX_DATAGRAM, Member, Room, RoomEvent};
 
 uniffi::setup_scaffolding!();
+
+pub(crate) fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs())
+}
 
 pub(crate) fn strict<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<T> {
     let (value, rest) = postcard::take_from_bytes(bytes).ok()?;

@@ -57,7 +57,7 @@ pub enum RoomEvent {
 #[derive(Serialize, Deserialize)]
 enum Control {
     Hello { name: String, token: [u8; 32] },
-    Roster { members: Vec<Member>, you: u16 },
+    Roster { members: Vec<Member>, you: u16, token: [u8; 32] },
     Open { to: u16 },
     Opened { from: u16 },
 }
@@ -100,6 +100,10 @@ pub struct Room {
 
 fn token(secret: &[u8; 32], session: &Session) -> [u8; 32] {
     derive(session.peer().suite, "room token", &[secret, &session.binding()])
+}
+
+fn host_token(secret: &[u8; 32], session: &Session) -> [u8; 32] {
+    derive(session.peer().suite, "room host token", &[secret, &session.binding()])
 }
 
 fn clean(name: &str) -> String {
@@ -301,7 +305,8 @@ impl Shared {
         let sessions: Vec<(u16, Arc<Session>)> =
             self.guests.lock().expect("guests").iter().filter_map(|(slot, g)| Some((*slot, g.session.clone()?))).collect();
         for (slot, session) in sessions {
-            send_control(session, Control::Roster { members: members.clone(), you: slot });
+            let token = host_token(&self.secret, &session);
+            send_control(session, Control::Roster { members: members.clone(), you: slot, token });
         }
     }
 
@@ -390,15 +395,19 @@ impl Shared {
         };
         let uni = async {
             while let Ok(mut stream) = session.accept_uni().await {
-                let shared = self.clone();
+                let (shared, session) = (self.clone(), session.clone());
                 tokio::spawn(async move {
                     let Ok(bytes) = stream.read_all(1 + 2 + MAX_DATAGRAM.max(MAX_CONTROL)).await else { return };
                     match bytes.split_first() {
                         Some((&UNI_DATAGRAM, packet)) => shared.packet(link, packet),
                         Some((&UNI_CONTROL, rest)) => {
-                            if let Some(Control::Roster { members, you }) = crate::strict(rest)
+                            if let Some(Control::Roster { members, you, token }) = crate::strict(rest)
                                 && !shared.hosting
                             {
+                                if token != host_token(&shared.secret, &session) {
+                                    session.close(DENIED, b"the host does not know the room's secret");
+                                    return;
+                                }
                                 shared.slot.store(you, Ordering::Relaxed);
                                 *shared.members.lock().expect("members") = members;
                             }

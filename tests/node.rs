@@ -1,13 +1,13 @@
 use std::{sync::Arc, time::Duration};
 
 use burrow::{
-    Avatar, Circle, Device, DeviceEntry, DeviceList, Identity, MAX_PICTURE, Message, Node, PersonId, Presence, Relays, Settings,
+    Avatar, Circle, Device, DeviceEntry, DeviceList, Identity, Invite, MAX_PICTURE, Message, Node, PersonId, Presence, Relays, Settings,
     picture_hash,
 };
 use tokio::time::timeout;
 
 fn local() -> Settings {
-    Settings { relays: Relays::None, dht: false }
+    Settings { relays: Relays::None, dht: false, bootstrap: Vec::new() }
 }
 
 fn entry(device: &Device, label: &str) -> DeviceEntry {
@@ -44,7 +44,7 @@ async fn next(node: &Node) -> (Option<PersonId>, Message) {
 
 async fn befriend(a: &Person, b: &Person) {
     introduce(&[&a.node, &b.node]);
-    a.node.request(b.device.endpoint(), b.identity.id(), "Sakura".into()).await.unwrap();
+    a.node.request(&b.node.invite().unwrap(), "Sakura".into()).await.unwrap();
     assert_eq!(next(&b.node).await, (Some(a.identity.id()), Message::Request { name: "Sakura".into() }));
     b.node.accept(a.identity.id(), "Haru".into()).await.unwrap();
     assert_eq!(next(&a.node).await, (Some(b.identity.id()), Message::Accept { name: "Haru".into() }));
@@ -52,7 +52,7 @@ async fn befriend(a: &Person, b: &Person) {
 
 #[test]
 fn a_relay_must_be_an_address() {
-    let settings = Settings { relays: Relays::Own(vec!["not a url".into()]), dht: false };
+    let settings = Settings { relays: Relays::Own(vec!["not a url".into()]), dht: false, bootstrap: Vec::new() };
     let started = tokio::runtime::Runtime::new().unwrap().block_on(Node::start(&Device::generate(), None, Circle::default(), &settings));
     assert!(matches!(started, Err(burrow::Error::Relay(url)) if url == "not a url"));
 }
@@ -80,7 +80,9 @@ async fn friends_talk_and_strangers_are_not_heard() {
 async fn a_request_goes_only_to_the_person_asked_for() {
     let (sakura, haru, other) = (person().await, person().await, person().await);
     introduce(&[&sakura.node, &haru.node]);
-    assert!(sakura.node.request(haru.device.endpoint(), other.identity.id(), "Sakura".into()).await.is_err());
+    let wrong = Invite::read(&haru.node.invite().unwrap().link("t").replace(&haru.identity.id().to_text(), &other.identity.id().to_text()))
+        .unwrap();
+    assert!(sakura.node.request(&wrong, "Sakura".into()).await.is_err());
 }
 
 #[tokio::test]
@@ -105,7 +107,7 @@ async fn a_device_without_a_person_is_refused() {
     let haru = person().await;
     let stranger = Node::start(&Device::generate(), None, Circle::default(), &local()).await.unwrap();
     introduce(&[&stranger, &haru.node]);
-    assert!(stranger.request(haru.device.endpoint(), haru.identity.id(), "?".into()).await.is_err());
+    assert!(stranger.request(&haru.node.invite().unwrap(), "?".into()).await.is_err());
 }
 
 #[tokio::test]
@@ -129,7 +131,7 @@ async fn a_removed_device_stays_refused_after_a_restart() {
     let haru_again = Node::start(&haru.device, Some(haru_list), Circle::from_bytes(&saved).unwrap(), &local()).await.unwrap();
     let thief = Node::start(&laptop, Some(both), Circle::default(), &local()).await.unwrap();
     introduce(&[&thief, &haru_again]);
-    assert!(thief.request(haru.device.endpoint(), haru.identity.id(), "Sakura".into()).await.is_err(), "the removed laptop");
+    assert!(thief.request(&haru_again.invite().unwrap(), "Sakura".into()).await.is_err(), "the removed laptop");
 }
 
 #[tokio::test]

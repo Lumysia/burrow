@@ -1,59 +1,65 @@
-use burrow::{Device, RecordKey, Records};
+use std::{sync::Arc, time::Duration};
+
+use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, RecordKey, Records, Relays, Settings};
 use n0_mainline::Testnet;
+use tokio::time::timeout;
 
-#[tokio::test]
-async fn a_room_is_found_by_its_game_and_passphrase_only() {
-    let testnet = Testnet::new(5).await.unwrap();
-    let host = Records::with_bootstrap(&testnet.bootstrap).unwrap();
-    let guest = Records::with_bootstrap(&testnet.bootstrap).unwrap();
-    let player = Device::generate();
+async fn person(bootstrap: &[String]) -> (Identity, Arc<Node>) {
+    let (identity, device) = (Identity::generate(), Device::generate());
+    let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
+    let settings = Settings { relays: Relays::None, dht: true, bootstrap: bootstrap.to_vec() };
+    (identity, Node::start(&device, Some(list), Circle::new(), &settings).await.unwrap())
+}
 
-    host.open_room(&RecordKey::room("kart", "Blue Shell"), &player).await.unwrap();
-
-    assert_eq!(guest.find_room(&RecordKey::room("kart", "  blue   shell ")).await, Some(player.endpoint()));
-    assert_eq!(guest.find_room(&RecordKey::room("kart", "red shell")).await, None);
-    assert_eq!(guest.find_room(&RecordKey::room("golf", "blue shell")).await, None);
+async fn eventually<T>(mut attempt: impl AsyncFnMut() -> Option<T>) -> T {
+    for _ in 0..40 {
+        if let Some(value) = attempt().await {
+            return value;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    panic!("never found");
 }
 
 #[tokio::test]
-async fn the_newest_record_wins() {
+async fn an_address_is_found_only_with_the_secret() {
     let testnet = Testnet::new(5).await.unwrap();
     let records = Records::with_bootstrap(&testnet.bootstrap).unwrap();
-    let room = RecordKey::room("chess", "again");
-    let (first, second) = (Device::generate(), Device::generate());
-
-    records.open_room(&room, &first).await.unwrap();
-    records.open_room(&room, &second).await.unwrap();
-
-    assert_eq!(records.find_room(&room).await, Some(second.endpoint()));
+    let device = Device::generate();
+    let addr = iroh::EndpointAddr::new(device.endpoint()).with_ip_addr("192.0.2.7:4433".parse().unwrap());
+    records.publish_address(&[1; 32], &addr).await.unwrap();
+    assert_eq!(records.find_address(&[1; 32], &device.endpoint()).await, Some(addr));
+    assert_eq!(records.find_address(&[2; 32], &device.endpoint()).await, None);
 }
 
 #[tokio::test]
-async fn a_letter_waits_for_its_reader_only() {
+async fn a_room_is_found_by_its_topic_and_passphrase_only() {
     let testnet = Testnet::new(5).await.unwrap();
     let records = Records::with_bootstrap(&testnet.bootstrap).unwrap();
-    let (sender, reader, other) = (Device::generate(), Device::generate(), Device::generate());
+    let host = iroh::EndpointAddr::new(Device::generate().endpoint()).with_ip_addr("192.0.2.8:4433".parse().unwrap());
+    records.open_room(&RecordKey::room("kart", "Blue Shell"), &host).await.unwrap();
+    assert_eq!(records.find_room(&RecordKey::room("kart", "  blue   shell ")).await, Some(host));
+    assert_eq!(records.find_room(&RecordKey::room("kart", "red shell")).await, None);
+    assert_eq!(records.find_room(&RecordKey::room("golf", "blue shell")).await, None);
+}
 
-    records.post(&sender, reader.endpoint(), b"friend request").await.unwrap();
+#[tokio::test]
+async fn friends_find_each_other_and_leave_letters_through_the_dht() {
+    let testnet = Testnet::new(5).await.unwrap();
+    let (sakura_id, sakura) = person(&testnet.bootstrap).await;
+    let (haru_id, haru) = person(&testnet.bootstrap).await;
+    let invite = haru.invite().unwrap();
 
-    let letters = records.collect(&reader).await;
+    eventually(async || sakura.request(&invite, "Sakura".into()).await.ok()).await;
+    let (_, request) = timeout(Duration::from_secs(20), haru.next_message()).await.unwrap().unwrap();
+    assert_eq!(request, Message::Request { name: "Sakura".into() });
+    haru.accept(sakura_id.id(), "Haru".into()).await.unwrap();
+    let (_, accept) = timeout(Duration::from_secs(20), sakura.next_message()).await.unwrap().unwrap();
+    assert_eq!(accept, Message::Accept { name: "Haru".into() });
+
+    sakura.post(haru_id.id(), b"see you at eight").await.unwrap();
+    let letters = haru.collect().await;
     assert_eq!(letters.len(), 1);
-    assert_eq!((letters[0].from, letters[0].body.as_slice()), (sender.endpoint(), b"friend request".as_slice()));
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    assert!(letters[0].sent.abs_diff(now) < 60, "the letter says when it was written");
-    assert!(records.collect(&other).await.is_empty());
-    assert!(records.collect(&sender).await.is_empty());
-}
-
-#[tokio::test]
-async fn a_room_names_only_a_host_who_signed_it() {
-    let testnet = Testnet::new(5).await.unwrap();
-    let records = Records::with_bootstrap(&testnet.bootstrap).unwrap();
-    let room = RecordKey::room("tennis", "green shell");
-    let (someone, host) = (Device::generate(), Device::generate());
-    let forged = [someone.endpoint().as_bytes().as_slice(), &u64::MAX.to_be_bytes(), &[0; 64]].concat();
-    records.publish(&room, &forged).await.unwrap();
-    assert_eq!(records.find_room(&room).await, None);
-    records.open_room(&room, &host).await.unwrap();
-    assert_eq!(records.find_room(&room).await, Some(host.endpoint()));
+    assert_eq!((letters[0].0, letters[0].1.body.as_slice()), (sakura_id.id(), b"see you at eight".as_slice()));
+    assert!(sakura.collect().await.is_empty(), "a letter is read by the friend it was left for");
 }

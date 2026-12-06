@@ -28,7 +28,6 @@ let list = identity.firstList(device: device, label: "iPhone")
 | `friendCode() -> String` | Twelve digits for recognising someone. Not proof |
 | `firstList(device:label:) -> BurrowDeviceList` | The device list of a new person: just this device |
 | `removeDevice(list:endpoint:) -> BurrowDeviceList`, `renameDevice(list:endpoint:label:)` | The next list, signed. Keeper only; then `node.setList(list:)` and keep it |
-| `invite(scheme:device:) -> String` | The link (or QR code) that adds this person, reaching them at `device`, under the app's own URL scheme |
 
 ### BurrowDevice
 
@@ -46,24 +45,28 @@ let list = identity.firstList(device: device, label: "iPhone")
 | `person() -> String`, `version() -> UInt64` | Whose list, and how new: larger is newer |
 | `devices() -> [BurrowDeviceInfo]` | `endpoint`, `label`, `added` (seconds since 1970) |
 
-Free functions: `readInvite(link:) -> BurrowInvite?` (`person`, `device`), `personFriendCode(id:)`.
+Free functions: `readInvite(link:) -> BurrowInvite?` (`person`, `device`, to show who a link is for), `personFriendCode(id:)`.
 
 ## BurrowNode
 
-This device online: reachable by its endpoint id, found on the Mainline DHT. Every connection starts with a post-quantum handshake in which both sides prove their device and their person's device list; everything after it is encrypted.
+This device online. Its addresses go on the Mainline DHT sealed and under a key that changes daily, which only people who have its person's invite or are their friends can find. Every connection starts with a post-quantum handshake in which both sides prove their device and their person's device list; everything after it is encrypted.
 
 | Call | What |
 | --- | --- |
 | `start(device:list:circle:relays:)` | Starts the node. `circle`: the bytes `circle()` gave last time, nil the first time. `relays`: nil for n0's public relays, a list of relay URLs, or an empty list for direct connections only |
 | `circle() -> Data` | The friends and their newest device lists. Keep it after every friendship message and after `setList`, and pass it to `start` |
 | `friends() -> [BurrowFriend]` | `person`, `name`, `devices` |
-| `request(person:device:name:)` | Asks someone to be friends, at the device an invite named. Throws when that device is not theirs |
+| `invite(scheme:) -> String?` | The link (or QR code) that adds this person, under the app's own URL scheme. It carries the secret that lets people find this person's devices, so share it with people, not publicly |
+| `request(invite:name:)` | Asks the person an invite names to be friends, finding their device on the DHT when needed. Throws when the device is not theirs |
 | `accept(person:name:)`, `decline(person:)` | Answers a `.request` |
 | `remove(person:)` | Ends a friendship, telling them |
 | `send(person:message:)` | Sends a `Message` to a friend's devices. Friendship messages have their own calls |
 | `setList(list:)` | A newer list of this person's devices; friends who are reachable learn it at once |
 | `rollOver(from:to:) -> BurrowDeviceList` | Moves this person to new identity keys (keeper only): friends follow, and get `.moved(person:)` |
 | `nextMessage() -> BurrowMessage?` | The next message (`from: BurrowPeer`, `message`), nil once the node is closed. Only friends' messages and friendship messages come through |
+| `post(person:body:)` | Leaves a friend a short letter (up to 800 bytes) on the DHT, for when they are offline. Deliver directly first |
+| `collect() -> [BurrowLetter]` | The newest letter from each friend (`from`, `sent`, `body`), under 30 days old. Keep the newest `sent` per friend and drop anything not newer |
+| `publishRoom(topic:passphrase:)`, `findRoom(topic:passphrase:) -> String?` | Publishes this device as the host of the room a topic and a passphrase name, and finds a room's host (its endpoint id, ready for `BurrowRoom.join`) |
 | `close()` | Closes the node |
 
 A device that is not on its person's newest list is refused, so a removed device stops reaching anyone who has seen the newer list.
@@ -93,17 +96,3 @@ A few people's devices sharing datagrams and streams through the one that hosts 
 `BurrowStream`: `send(data:)`, `receive() -> Data?` (nil once the other side finished), `finish()`.
 
 Room secrets: `roomSecret(topic:passphrase:)` for a room found by its passphrase (slow on purpose), `newRoomSecret()` for one shared by link. The host sees the room's traffic.
-
-## BurrowRecords
-
-Signed records on the Mainline DHT. Works without a node.
-
-| Call | What |
-| --- | --- |
-| `start()` | A DHT client |
-| `openRoom(topic:passphrase:host:)` | Publishes `host` as the host of the room a topic and a passphrase name |
-| `findRoom(topic:passphrase:) -> String?` | The host's endpoint id, nil when nobody has published one |
-| `post(from:to:body:)` | Leaves a letter in one of a device's four mailbox slots. Keep the body small: it has to fit a DHT value (1000 bytes) |
-| `collect(me:) -> [BurrowLetter]` | This device's letters that open, carry their sender's signature and are under 30 days old. Keep the newest `sent` per sender and drop anything not newer |
-
-A mailbox slot can be overwritten by another sender, so deliver directly first and use the mailbox as a fallback.

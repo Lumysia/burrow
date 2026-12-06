@@ -48,7 +48,10 @@ fn encoded<T: Serialize>(value: &T) -> Vec<u8> {
 }
 
 pub(crate) enum Wire {
+    Nothing,
     Message(Message),
+    Request { name: String, finding: [u8; 32], pair: [u8; 32] },
+    Accept { name: String, finding: [u8; 32] },
     Rollover(Box<(Rollover, DeviceList)>),
 }
 
@@ -56,13 +59,24 @@ impl Wire {
     pub(crate) fn encode(&self) -> Option<Vec<u8>> {
         let (kind, body) = match self {
             Wire::Rollover(rollover) => (9, encoded(rollover.as_ref())),
+            Wire::Request { name, finding, pair } => (1, encoded(&(name, finding, pair))),
+            Wire::Accept { name, finding } => (2, encoded(&(name, finding))),
             Wire::Message(message) => return message.encode(),
+            Wire::Nothing => return None,
         };
         Some(encoded(&Envelope { kind, version: 1, body }))
     }
 
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
         let Envelope { kind, version, body } = crate::strict(bytes)?;
+        if version == 1 && kind == 1 {
+            let (name, finding, pair) = crate::strict(&body)?;
+            return Some(Wire::Request { name, finding, pair });
+        }
+        if version == 1 && kind == 2 {
+            let (name, finding) = crate::strict(&body)?;
+            return Some(Wire::Accept { name, finding });
+        }
         if kind == 9 && version == 1 {
             return Some(Wire::Rollover(Box::new(crate::strict(&body)?)));
         }
@@ -73,15 +87,13 @@ impl Wire {
 impl Message {
     pub(crate) fn encode(&self) -> Option<Vec<u8>> {
         let (kind, body) = match self {
-            Message::Request { name } => (1, encoded(name)),
-            Message::Accept { name } => (2, encoded(name)),
+            Message::Request { .. } | Message::Accept { .. } | Message::Moved { .. } => return None,
             Message::Decline => (3, Vec::new()),
             Message::Remove => (4, Vec::new()),
             Message::Presence(presence) => (5, encoded(presence)),
             Message::Profile { name, avatar } => (6, encoded(&(name, avatar))),
             Message::PictureAsk { hash } => (7, encoded(hash)),
             Message::Picture { hash, bytes } => (8, encoded(&(hash, bytes))),
-            Message::Moved { .. } => return None,
         };
         Some(encoded(&Envelope { kind, version: 1, body }))
     }
@@ -93,8 +105,6 @@ impl Message {
         }
         let body = body.as_slice();
         Some(match kind {
-            1 => Message::Request { name: crate::strict(body)? },
-            2 => Message::Accept { name: crate::strict(body)? },
             3 => Message::Decline,
             4 => Message::Remove,
             5 => Message::Presence(crate::strict(body)?),

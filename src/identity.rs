@@ -97,7 +97,7 @@ impl Identity {
             person: self.id(),
             version: previous.map_or(1, |p| p.body.version + 1),
             previous: previous.map(DeviceList::digest),
-            issued: crate::mailbox::now(),
+            issued: crate::now(),
             devices,
         };
         let signature = self.sign(DEVICE_LIST, &postcard::to_stdvec(&body).expect("encodes"));
@@ -105,7 +105,7 @@ impl Identity {
     }
 
     pub fn roll_over(&self, next: &Identity) -> Rollover {
-        let body = RolloverBody { old: self.public(), new: next.public(), at: crate::mailbox::now() };
+        let body = RolloverBody { old: self.public(), new: next.public(), at: crate::now() };
         let message = postcard::to_stdvec(&body).expect("encodes");
         Rollover { old_signature: self.sign(ROLLOVER, &message), new_signature: next.sign(ROLLOVER, &message), body }
     }
@@ -292,14 +292,27 @@ impl Rollover {
     }
 }
 
-pub fn invite(scheme: &str, person: &PersonId, device: &EndpointId) -> String {
-    format!("{scheme}://friend/{}/{}", person.to_text(), device.to_z32())
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Invite {
+    pub person: PersonId,
+    pub device: EndpointId,
+    pub(crate) finding: [u8; 32],
 }
 
-pub fn read_invite(link: &str) -> Option<(PersonId, EndpointId)> {
-    let (_, rest) = link.trim().split_once("://friend/")?;
-    let (person, device) = rest.split_once('/')?;
-    Some((PersonId::from_text(person)?, EndpointId::from_z32(device).ok()?))
+impl Invite {
+    pub fn link(&self, scheme: &str) -> String {
+        let finding = data_encoding::BASE32_NOPAD.encode(&self.finding).to_lowercase();
+        format!("{scheme}://friend/{}/{}/{finding}", self.person.to_text(), self.device.to_z32())
+    }
+
+    pub fn read(link: &str) -> Option<Self> {
+        let (_, rest) = link.trim().split_once("://friend/")?;
+        let mut parts = rest.split('/');
+        let person = PersonId::from_text(parts.next()?)?;
+        let device = EndpointId::from_z32(parts.next()?).ok()?;
+        let finding = data_encoding::BASE32_NOPAD.decode(parts.next()?.to_uppercase().as_bytes()).ok()?.try_into().ok()?;
+        parts.next().is_none().then_some(Self { person, device, finding })
+    }
 }
 
 #[cfg(test)]
@@ -361,11 +374,11 @@ mod tests {
     }
 
     #[test]
-    fn an_invite_gives_back_the_person_and_device() {
+    fn an_invite_gives_back_the_person_device_and_secret() {
         let (identity, device) = (Identity::generate(), Device::generate());
-        let link = invite("burrow-test", &identity.id(), &device.endpoint());
-        assert_eq!(read_invite(&format!(" {link}\n")), Some((identity.id(), device.endpoint())));
-        assert_eq!(read_invite("burrow-test://friend/nope/nope"), None);
+        let invite = Invite { person: identity.id(), device: device.endpoint(), finding: [9; 32] };
+        assert_eq!(Invite::read(&format!(" {}\n", invite.link("burrow-test"))), Some(invite));
+        assert_eq!(Invite::read("burrow-test://friend/nope/nope/nope"), None);
         assert_eq!(PersonId::from_text(&identity.id().to_text()), Some(identity.id()));
         let code = identity.id().friend_code();
         assert!(code.len() == 14 && code.split('-').all(|g| g.len() == 4 && g.bytes().all(|b| b.is_ascii_digit())), "{code}");
