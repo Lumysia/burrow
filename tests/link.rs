@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, Presence, Relays, Settings};
+use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, Presence, Relays, Saved, Settings};
 use n0_mainline::Testnet;
 use tokio::time::timeout;
 
@@ -26,7 +26,7 @@ async fn befriend(a: &(Identity, Device, Arc<Node>), b: &(Identity, Device, Arc<
 async fn person(bootstrap: Option<&[String]>) -> (Identity, Device, Arc<Node>) {
     let (identity, device) = (Identity::generate(), Device::generate());
     let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
-    let node = Node::start(&device, Some(list), Circle::new(), &settings(bootstrap)).await.unwrap();
+    let node = Node::start(&device, Saved::new(Some(list), Circle::new()), &settings(bootstrap)).await.unwrap();
     (identity, device, node)
 }
 
@@ -74,13 +74,13 @@ async fn a_new_device_joins_its_person_from_a_qr_code() {
     keeper.next_message().await.unwrap();
 
     let laptop = Device::generate();
-    let fresh = Node::start(&laptop, None, Circle::new(), &settings(None)).await.unwrap();
+    let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(None)).await.unwrap();
     keeper.learn(fresh.addr());
     let joined = link(&keeper, &sakura, &laptop, &fresh, |offer| offer.link("burrow-test"), false).await;
     assert!(joined.root.is_none(), "the root stays on the keeper");
     assert!(joined.circle.friend(&haru.id()).is_some(), "the friends come along");
 
-    fresh.adopt(&joined).await;
+    fresh.adopt(&joined).await.unwrap();
     fresh.learn(haru_node.addr());
     fresh.send(haru.id(), &Message::Presence(Presence::Online)).await.unwrap();
     let (peer, message) = timeout(Duration::from_secs(10), haru_node.next_message()).await.unwrap().unwrap();
@@ -91,7 +91,7 @@ async fn a_new_device_joins_its_person_from_a_qr_code() {
 async fn the_wrong_code_links_nothing() {
     let (_, _, keeper) = person(None).await;
     let laptop = Device::generate();
-    let fresh = Node::start(&laptop, None, Circle::new(), &settings(None)).await.unwrap();
+    let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(None)).await.unwrap();
     let (offer, joining) = fresh.offer_link().await.unwrap();
     let link = offer.link("burrow-test");
     let code = link.split('/').nth(3).unwrap().to_string();
@@ -106,7 +106,7 @@ async fn a_short_code_finds_the_new_device_and_the_keeper_role_can_move() {
     let testnet = Testnet::new(5).await.unwrap();
     let (sakura, _, keeper) = person(Some(&testnet.bootstrap)).await;
     let laptop = Device::generate();
-    let fresh = Node::start(&laptop, None, Circle::new(), &settings(Some(&testnet.bootstrap))).await.unwrap();
+    let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(Some(&testnet.bootstrap))).await.unwrap();
     let joined = link(&keeper, &sakura, &laptop, &fresh, |offer| offer.display_code().to_lowercase(), true).await;
     let root = joined.root.expect("the new keeper holds a root");
     assert_eq!(root.id(), joined.list.person(), "a fresh identity");
@@ -120,7 +120,7 @@ async fn one_keeper_meets_and_nothing_is_granted_until_the_device_confirms() {
     let (sakura, _, keeper) = person(None).await;
     let (_, _, other) = person(None).await;
     let laptop = Device::generate();
-    let fresh = Node::start(&laptop, None, Circle::new(), &settings(None)).await.unwrap();
+    let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(None)).await.unwrap();
     let (offer, joining) = fresh.offer_link().await.unwrap();
     let target = offer.link("burrow-test");
     let (linking, meeting) = tokio::join!(keeper.link_device(&target), joining.meet());
@@ -138,7 +138,7 @@ async fn one_keeper_meets_and_nothing_is_granted_until_the_device_confirms() {
 async fn a_handover_that_is_never_stored_keeps_the_old_identity() {
     let (sakura, _, keeper) = person(None).await;
     let laptop = Device::generate();
-    let fresh = Node::start(&laptop, None, Circle::new(), &settings(None)).await.unwrap();
+    let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(None)).await.unwrap();
     let (offer, joining) = fresh.offer_link().await.unwrap();
     let target = offer.link("burrow-test");
     let (linking, meeting) = tokio::join!(keeper.link_device(&target), joining.meet());
@@ -166,7 +166,7 @@ async fn a_new_device_goes_live_only_once_the_keeper_has_moved() {
     befriend(&sakura, &haru).await;
     let (identity, keeper) = (&sakura.0, &sakura.2);
     let laptop = Device::generate();
-    let fresh = Node::start(&laptop, None, Circle::new(), &settings(None)).await.unwrap();
+    let fresh = Node::start(&laptop, Saved::new(None, Circle::new()), &settings(None)).await.unwrap();
     let (offer, joining) = fresh.offer_link().await.unwrap();
     let target = offer.link("burrow-test");
     let (linking, meeting) = tokio::join!(keeper.link_device(&target), joining.meet());
@@ -188,7 +188,7 @@ async fn a_new_device_goes_live_only_once_the_keeper_has_moved() {
     let moved = timeout(Duration::from_millis(500), haru.2.next_message()).await;
     assert!(!matches!(moved, Ok(Some((_, Message::Moved { .. })))));
 
-    let restarted = Node::start(&laptop, Some(joined.list.clone()), joined.circle.clone(), &settings(None)).await.unwrap();
+    let restarted = Node::start(&laptop, Saved::new(Some(joined.list.clone()), joined.circle.clone()), &settings(None)).await.unwrap();
     restarted.learn(haru.2.addr());
     haru.2.learn(restarted.addr());
     let _ = restarted.send(haru.0.id(), &Message::Presence(Presence::Online)).await;

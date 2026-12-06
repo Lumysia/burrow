@@ -50,7 +50,7 @@ impl BurrowNode {
     pub async fn start(
         device: Arc<BurrowDevice>,
         list: Option<Arc<BurrowDeviceList>>,
-        circle: Option<Vec<u8>>,
+        saved: Option<Vec<u8>>,
         relays: Option<Vec<String>>,
         data: Option<String>,
         storage: Option<u64>,
@@ -60,26 +60,23 @@ impl BurrowNode {
             Some(urls) if urls.is_empty() => Relays::None,
             Some(urls) => Relays::Own(urls),
         };
-        let circle = match circle {
-            Some(bytes) => Circle::from_bytes(&bytes).map_err(|e| BurrowError::Key(e.to_string()))?,
-            None => Circle::default(),
+        let saved = match (saved, list) {
+            (Some(bytes), None) => crate::Saved::from_bytes(&bytes).map_err(|e| BurrowError::Key(e.to_string()))?,
+            (None, list) => crate::Saved::new(list.map(|l| l.list.clone()), Circle::default()),
+            (Some(_), Some(_)) => return Err(BurrowError::Key("a list only on the first start, the saved state after".into())),
         };
-        let node = Node::start(
-            &device.device,
-            list.map(|l| l.list.clone()),
-            circle,
-            &Settings { relays, dht: true, bootstrap: Vec::new(), data: data.map(Into::into), storage },
-        )
-        .await?;
+        let node =
+            Node::start(&device.device, saved, &Settings { relays, dht: true, bootstrap: Vec::new(), data: data.map(Into::into), storage })
+                .await?;
         Ok(Arc::new(Self { node }))
     }
 
-    pub fn circle(&self) -> Vec<u8> {
-        self.node.circle().to_bytes()
+    pub fn saved(&self) -> Vec<u8> {
+        self.node.saved().to_bytes()
     }
 
-    pub async fn next_circle(&self) -> Vec<u8> {
-        self.node.next_circle().await.to_bytes()
+    pub async fn next_saved(&self) -> Vec<u8> {
+        self.node.next_saved().await.to_bytes()
     }
 
     pub fn friends(&self) -> Vec<BurrowFriend> {
@@ -99,8 +96,12 @@ impl BurrowNode {
         Ok(())
     }
 
-    pub async fn set_list(&self, list: Arc<BurrowDeviceList>) {
-        self.node.set_list(list.list.clone()).await;
+    pub fn own_list(&self) -> Option<Arc<BurrowDeviceList>> {
+        self.node.own_list().map(|list| Arc::new(BurrowDeviceList { list }))
+    }
+
+    pub async fn set_list(&self, list: Arc<BurrowDeviceList>) -> Result<(), BurrowError> {
+        Ok(self.node.set_list(list.list.clone()).await?)
     }
 
     pub async fn roll_over(&self, from: Arc<BurrowIdentity>, to: Arc<BurrowIdentity>) -> Result<Arc<BurrowDeviceList>, BurrowError> {

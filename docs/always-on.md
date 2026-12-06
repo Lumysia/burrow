@@ -23,11 +23,11 @@ It prints a short code (and a link). On the person's keeper, add a device and ty
 burrow run /var/lib/burrow [--storage <bytes>] [--relay <url>]... [--no-dht]
 ```
 
-The folder holds the device's own secret keys (`device`, unencrypted on disk), the person's device list and history, the circle, and the attachments (`blobs/`). `burrow` creates it, or narrows it, to be readable by its owner only, and writes its files that way. Back it up as a whole, or not at all: a copy of `device` is a copy of the device. If the device is lost or the machine is no longer trusted, remove the device on the keeper.
+The folder holds the device's own secret keys (`device`, unencrypted on disk), `state` (the person's device list and the lists before it, and the circle, as one snapshot written in one step), and the attachments (`blobs/`). `burrow` creates it, or narrows it, to be readable by its owner only, and writes its files that way. Back it up as a whole, or not at all: a copy of `device` is a copy of the device. If the device is lost or the machine is no longer trusted, remove the device on the keeper.
 
 Set `--storage` to what the disk can spare. It caps the attachments kept: 2 GiB unless set, 0 for no limit.
 
-If the circle, the device list or its history does not read, `burrow run` stops with an error instead of starting with an empty one that would overwrite it on the next save; restore the file from a backup. It saves and closes cleanly on SIGINT and SIGTERM, so `systemctl stop` and `docker stop` lose nothing. `status` shows whose device it is, the devices and the friends.
+If `state` does not read, `burrow run` stops with an error instead of starting with an empty one that would overwrite it on the next save; restore the file from a backup. It saves and closes cleanly on SIGINT and SIGTERM, so `systemctl stop` and `docker stop` lose nothing. `status` shows whose device it is, the devices and the friends.
 
 ### systemd
 

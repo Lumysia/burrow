@@ -1,8 +1,8 @@
 use std::{sync::Arc, time::Duration};
 
 use burrow::{
-    Avatar, Circle, Device, DeviceEntry, DeviceList, Identity, Invite, MAX_PICTURE, Message, Node, PersonId, Presence, Relays, Settings,
-    picture_hash,
+    Avatar, Circle, Device, DeviceEntry, DeviceList, Identity, Invite, MAX_PICTURE, Message, Node, PersonId, Presence, Relays, Saved,
+    Settings, picture_hash,
 };
 use tokio::time::timeout;
 
@@ -23,7 +23,7 @@ struct Person {
 async fn person() -> Person {
     let (identity, device) = (Identity::generate(), Device::generate());
     let list = identity.list(vec![entry(&device, "Phone")]);
-    let node = Node::start(&device, Some(list), Circle::default(), &local()).await.unwrap();
+    let node = Node::start(&device, Saved::new(Some(list), Circle::default()), &local()).await.unwrap();
     Person { identity, device, node }
 }
 
@@ -53,7 +53,8 @@ async fn befriend(a: &Person, b: &Person) {
 #[test]
 fn a_relay_must_be_an_address() {
     let settings = Settings { relays: Relays::Own(vec!["not a url".into()]), dht: false, bootstrap: Vec::new(), data: None, storage: None };
-    let started = tokio::runtime::Runtime::new().unwrap().block_on(Node::start(&Device::generate(), None, Circle::default(), &settings));
+    let started =
+        tokio::runtime::Runtime::new().unwrap().block_on(Node::start(&Device::generate(), Saved::new(None, Circle::default()), &settings));
     assert!(matches!(started, Err(burrow::Error::Relay(url)) if url == "not a url"));
 }
 
@@ -105,7 +106,7 @@ async fn a_friend_asks_for_a_picture_and_gets_it() {
 #[tokio::test]
 async fn a_device_without_a_person_is_refused() {
     let haru = person().await;
-    let stranger = Node::start(&Device::generate(), None, Circle::default(), &local()).await.unwrap();
+    let stranger = Node::start(&Device::generate(), Saved::new(None, Circle::default()), &local()).await.unwrap();
     introduce(&[&stranger, &haru.node]);
     assert!(stranger.request(&haru.node.invite().unwrap(), "?".into()).await.is_err());
 }
@@ -114,16 +115,16 @@ async fn a_device_without_a_person_is_refused() {
 async fn a_friend_closes_the_session_of_a_device_that_was_removed() {
     let (sakura, haru) = (person().await, person().await);
     let laptop = Device::generate();
-    let both = sakura.identity.list(vec![entry(&sakura.device, "Phone"), entry(&laptop, "Laptop")]);
-    sakura.node.set_list(both.clone()).await;
+    let both = sakura.node.own_list().unwrap().changed(&sakura.identity, |d| d.push(entry(&laptop, "Laptop")));
+    sakura.node.set_list(both.clone()).await.unwrap();
     befriend(&sakura, &haru).await;
-    let on_laptop = Node::start(&laptop, Some(both.clone()), sakura.node.circle(), &local()).await.unwrap();
+    let on_laptop = Node::start(&laptop, Saved::new(Some(both.clone()), sakura.node.circle()), &local()).await.unwrap();
     introduce(&[&on_laptop, &haru.node, &sakura.node]);
     on_laptop.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.unwrap();
     assert_eq!(next(&haru.node).await.1, Message::Presence(Presence::Online));
 
     let phone_only = both.changed(&sakura.identity, |d| d.retain(|e| e.device.endpoint != laptop.endpoint()));
-    sakura.node.set_list(phone_only.clone()).await;
+    sakura.node.set_list(phone_only.clone()).await.unwrap();
     sakura.node.send(haru.identity.id(), &Message::Presence(Presence::Offline)).await.unwrap();
     assert_eq!(next(&haru.node).await.1, Message::Presence(Presence::Offline));
     assert_eq!(haru.node.circle().friend(&sakura.identity.id()).map(|f| f.list.clone()), Some(phone_only));
@@ -140,13 +141,13 @@ async fn a_friend_closes_the_session_of_a_device_that_was_removed() {
 async fn a_removed_device_stays_refused_after_a_restart() {
     let (sakura, haru) = (person().await, person().await);
     let laptop = Device::generate();
-    let both = sakura.identity.list(vec![entry(&sakura.device, "Phone"), entry(&laptop, "Laptop")]);
-    sakura.node.set_list(both.clone()).await;
+    let both = sakura.node.own_list().unwrap().changed(&sakura.identity, |d| d.push(entry(&laptop, "Laptop")));
+    sakura.node.set_list(both.clone()).await.unwrap();
     befriend(&sakura, &haru).await;
     assert_eq!(haru.node.circle().friend(&sakura.identity.id()).map(|f| f.list.clone()), Some(both.clone()));
 
     let phone_only: DeviceList = both.changed(&sakura.identity, |d| d.retain(|e| e.device.endpoint != laptop.endpoint()));
-    sakura.node.set_list(phone_only.clone()).await;
+    sakura.node.set_list(phone_only.clone()).await.unwrap();
     sakura.node.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.unwrap();
     next(&haru.node).await;
     let saved = haru.node.circle().to_bytes();
@@ -154,8 +155,8 @@ async fn a_removed_device_stays_refused_after_a_restart() {
     haru.node.close().await;
 
     let haru_list = haru.identity.list(vec![entry(&haru.device, "Phone")]);
-    let haru_again = Node::start(&haru.device, Some(haru_list), Circle::from_bytes(&saved).unwrap(), &local()).await.unwrap();
-    let thief = Node::start(&laptop, Some(both), Circle::default(), &local()).await.unwrap();
+    let haru_again = Node::start(&haru.device, Saved::new(Some(haru_list), Circle::from_bytes(&saved).unwrap()), &local()).await.unwrap();
+    let thief = Node::start(&laptop, Saved::new(Some(both), Circle::default()), &local()).await.unwrap();
     introduce(&[&thief, &haru_again]);
     assert!(thief.request(&haru_again.invite().unwrap(), "Sakura".into()).await.is_err(), "the removed laptop");
 }
@@ -179,7 +180,7 @@ async fn friends_follow_a_rollover() {
 async fn restart(who: &Person, circle: Circle) -> Arc<Node> {
     let list = who.node.own_list();
     who.node.close().await;
-    Node::start(&who.device, list, circle, &local()).await.unwrap()
+    Node::start(&who.device, Saved::new(list, circle), &local()).await.unwrap()
 }
 
 #[tokio::test]
@@ -192,14 +193,14 @@ async fn a_friend_who_missed_lists_fetches_the_ones_between() {
     let laptop = Device::generate();
     let first = sakura.node.own_list().unwrap();
     let second = first.changed(&sakura.identity, |d| d.push(entry(&laptop, "Laptop")));
-    sakura.node.set_list(second.clone()).await;
+    sakura.node.set_list(second.clone()).await.unwrap();
     let mut third = second.clone();
     for round in 0..12 {
         third = third.changed(&sakura.identity, |d| d.iter_mut().for_each(|e| e.label = format!("Old {round}")));
-        sakura.node.set_list(third.clone()).await;
+        sakura.node.set_list(third.clone()).await.unwrap();
     }
 
-    let haru_again = Node::start(&haru.device, haru.node.own_list(), saved, &local()).await.unwrap();
+    let haru_again = Node::start(&haru.device, Saved::new(haru.node.own_list(), saved), &local()).await.unwrap();
     introduce(&[&sakura.node, &haru_again]);
     sakura.node.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.unwrap();
     timeout(Duration::from_secs(10), async {
@@ -223,7 +224,7 @@ async fn a_friend_offline_during_a_rollover_follows_it_later() {
     let devices = sakura.node.own_list().unwrap().devices().to_vec();
     sakura.node.roll_over(&sakura.identity, &next_identity, devices).await.unwrap();
 
-    let haru_back = Node::start(&haru.device, haru.node.own_list(), haru_again.circle(), &local()).await.unwrap();
+    let haru_back = Node::start(&haru.device, Saved::new(haru.node.own_list(), haru_again.circle()), &local()).await.unwrap();
     introduce(&[&sakura.node, &haru_back]);
     sakura.node.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.ok();
     let moved = timeout(Duration::from_secs(10), async {
@@ -251,7 +252,7 @@ async fn a_friend_offline_during_two_rollovers_follows_both() {
     sakura.node.roll_over(&sakura.identity, &middle, devices.clone()).await.unwrap();
     sakura.node.roll_over(&middle, &last, devices).await.unwrap();
 
-    let haru_back = Node::start(&haru.device, haru.node.own_list(), haru_again.circle(), &local()).await.unwrap();
+    let haru_back = Node::start(&haru.device, Saved::new(haru.node.own_list(), haru_again.circle()), &local()).await.unwrap();
     introduce(&[&sakura.node, &haru_back]);
     sakura.node.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.ok();
     timeout(Duration::from_secs(10), async {
@@ -275,7 +276,7 @@ async fn a_request_needs_a_live_ticket_and_friendship_is_saved_through_changes()
 
     let changed = tokio::spawn({
         let haru = haru.node.clone();
-        async move { haru.next_circle().await }
+        async move { haru.next_saved().await.circle }
     });
     befriend(&sakura, &haru).await;
     let saved = timeout(Duration::from_secs(5), changed).await.unwrap().unwrap();
@@ -286,10 +287,10 @@ async fn a_request_needs_a_live_ticket_and_friendship_is_saved_through_changes()
 async fn letters_from_two_of_my_devices_both_arrive() {
     let (sakura, haru) = (person().await, person().await);
     let laptop = Device::generate();
-    let both = sakura.identity.list(vec![entry(&sakura.device, "Phone"), entry(&laptop, "Laptop")]);
-    sakura.node.set_list(both.clone()).await;
+    let both = sakura.node.own_list().unwrap().changed(&sakura.identity, |d| d.push(entry(&laptop, "Laptop")));
+    sakura.node.set_list(both.clone()).await.unwrap();
     befriend(&sakura, &haru).await;
-    let on_laptop = Node::start(&laptop, Some(both), Circle::default(), &local()).await.unwrap();
+    let on_laptop = Node::start(&laptop, Saved::new(Some(both), Circle::default()), &local()).await.unwrap();
     introduce(&[&on_laptop, &haru.node, &sakura.node]);
     on_laptop.catch_up().await;
     timeout(Duration::from_secs(10), async {
@@ -327,11 +328,19 @@ async fn a_letter_to_a_friend_who_is_here_arrives_once() {
 }
 
 #[tokio::test]
-async fn every_change_to_the_circle_is_reported() {
+async fn every_change_to_the_saved_state_is_reported() {
     let sakura = person().await;
     sakura.node.invite().unwrap();
-    timeout(Duration::from_secs(2), sakura.node.next_circle()).await.expect("the first change");
+    timeout(Duration::from_secs(2), sakura.node.next_saved()).await.expect("the first change");
     sakura.node.invite().unwrap();
-    timeout(Duration::from_secs(2), sakura.node.next_circle()).await.expect("a change made while the last was saved");
-    assert!(timeout(Duration::from_millis(300), sakura.node.next_circle()).await.is_err(), "nothing else changed");
+    timeout(Duration::from_secs(2), sakura.node.next_saved()).await.expect("a change made while the last was saved");
+    assert!(timeout(Duration::from_millis(300), sakura.node.next_saved()).await.is_err(), "nothing else changed");
+
+    let first = sakura.node.own_list().unwrap();
+    let second = first.changed(&sakura.identity, |d| d[0].label = "Old phone".into());
+    sakura.node.set_list(second.clone()).await.unwrap();
+    let saved = timeout(Duration::from_secs(2), sakura.node.next_saved()).await.expect("a new list is a change too");
+    assert_eq!((saved.list.as_ref(), saved.history.as_slice()), (Some(&second), [first.clone(), second.clone()].as_slice()));
+    assert!(Saved::from_bytes(&saved.to_bytes()).unwrap().to_bytes() == saved.to_bytes());
+    assert!(sakura.node.set_list(first.changed(&sakura.identity, |_| {})).await.is_err(), "a list off the newest is refused");
 }

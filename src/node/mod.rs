@@ -44,6 +44,13 @@ pub enum Relays {
 }
 
 #[derive(Clone, Debug)]
+pub(super) enum Install {
+    Change,
+    Follow,
+    Moved(Vec<DeviceList>),
+    Adopted(Vec<DeviceList>),
+}
+
 pub struct Settings {
     pub relays: Relays,
     pub dht: bool,
@@ -119,7 +126,8 @@ const MAX_ASKING: usize = 64;
 const HEARD: usize = 1024;
 
 impl Node {
-    pub async fn start(device: &Device, list: Option<DeviceList>, circle: Circle, settings: &Settings) -> Result<Arc<Self>, Error> {
+    pub async fn start(device: &Device, saved: crate::Saved, settings: &Settings) -> Result<Arc<Self>, Error> {
+        let crate::Saved { list, history, circle } = saved;
         let known = MemoryLookup::new();
         let builder = Endpoint::builder(presets::Minimal)
             .secret_key(device.endpoint_secret().clone())
@@ -142,7 +150,7 @@ impl Node {
             handshakes: tokio::sync::Semaphore::new(HANDSHAKES),
             known_handshakes: tokio::sync::Semaphore::new(KNOWN_HANDSHAKES),
             recent: std::sync::Mutex::default(),
-            history: RwLock::new(list.iter().cloned().collect()),
+            history: RwLock::new(if history.is_empty() { list.iter().cloned().collect() } else { history }),
             changes: tokio::sync::watch::Sender::new(0),
             shared_revision: std::sync::atomic::AtomicU64::new(0),
             heard: std::sync::Mutex::default(),
@@ -195,28 +203,39 @@ impl Node {
         self.shared.circle.read().expect("circle").clone()
     }
 
-    pub async fn set_list(self: &Arc<Self>, list: DeviceList) {
-        self.install_list(list, true).await;
+    pub async fn set_list(self: &Arc<Self>, list: DeviceList) -> Result<(), Error> {
+        self.install_list(list, Install::Change).await
     }
 
-    pub(super) async fn install_list(self: &Arc<Self>, list: DeviceList, authored: bool) {
-        let dropped = self
-            .own_list()
-            .is_some_and(|old| old.person() == list.person() && old.devices().iter().any(|e| list.find(&e.device.endpoint).is_none()));
-        {
+    pub(super) async fn install_list(self: &Arc<Self>, list: DeviceList, how: Install) -> Result<(), Error> {
+        let dropped = {
+            let mut local = self.shared.local.write().expect("local");
             let mut history = self.shared.history.write().expect("history");
-            if history.last().is_some_and(|last| list.follows(last, now())) {
-                history.push(list.clone());
-                let extra = history.len().saturating_sub(HISTORY);
-                history.drain(..extra);
-            } else if history.last() != Some(&list) {
-                *history = vec![list.clone()];
+            let current = local.list.clone();
+            match (&how, &current) {
+                (Install::Change | Install::Follow, Some(current)) if current.person() == list.person() => {
+                    let between: Vec<DeviceList> =
+                        history.iter().filter(|l| l.version() > current.version() && l.version() < list.version()).cloned().collect();
+                    if !list.follows_through(current, &between, now()) {
+                        return Err(Error::Handshake("a list that does not follow this device's newest".into()));
+                    }
+                    history.retain(|l| l.version() < list.version());
+                    history.push(list.clone());
+                    let extra = history.len().saturating_sub(HISTORY);
+                    history.drain(..extra);
+                }
+                (Install::Moved(lists) | Install::Adopted(lists), _) if lists.last() == Some(&list) => *history = lists.clone(),
+                _ => return Err(Error::Handshake("not a list this device may take".into())),
             }
-        }
-        self.shared.local.write().expect("local").list = Some(list);
-        if dropped && authored {
+            let dropped = current
+                .is_some_and(|old| old.person() == list.person() && old.devices().iter().any(|e| list.find(&e.device.endpoint).is_none()));
+            local.list = Some(list);
+            dropped
+        };
+        if dropped && matches!(how, Install::Change) {
             self.shared.change(Circle::rekey);
         }
+        self.shared.changes.send_modify(|count| *count += 1);
         self.shared.close_revoked();
         self.links.lock().await.clear();
         self.shared.sessions.lock().expect("sessions").clear();
@@ -228,6 +247,7 @@ impl Node {
             });
         }
         self.reach_own();
+        Ok(())
     }
 
     pub async fn roll_over(self: &Arc<Self>, from: &Identity, to: &Identity, devices: Vec<DeviceEntry>) -> Result<DeviceList, Error> {
@@ -247,23 +267,29 @@ impl Node {
             return Err(Error::Handshake("a list of another person".into()));
         }
         self.shared.change(|circle| circle.start_rollover(statement, list.clone()));
-        self.set_list(list).await;
-        Ok(())
+        self.install_list(list.clone(), Install::Moved(vec![list])).await
     }
 
     pub fn history(&self) -> Vec<DeviceList> {
         self.shared.history.read().expect("history").clone()
     }
 
-    pub fn set_history(&self, lists: Vec<DeviceList>) {
-        *self.shared.history.write().expect("history") = lists;
+    pub(crate) async fn adopt_lists(self: &Arc<Self>, list: DeviceList, lists: Vec<DeviceList>) -> Result<(), Error> {
+        self.install_list(list, Install::Adopted(lists)).await
     }
 
-    pub async fn next_circle(&self) -> Circle {
+    pub fn saved(&self) -> crate::Saved {
+        let local = self.shared.local.read().expect("local");
+        let history = self.shared.history.read().expect("history");
+        let circle = self.shared.circle.read().expect("circle");
+        crate::Saved { list: local.list.clone(), history: history.clone(), circle: circle.clone() }
+    }
+
+    pub async fn next_saved(&self) -> crate::Saved {
         let mut changes = self.changes.lock().await;
         let _ = changes.changed().await;
         changes.mark_unchanged();
-        self.circle()
+        self.saved()
     }
 
     pub async fn publish_room(&self, room: &RecordKey) -> Result<(), Error> {

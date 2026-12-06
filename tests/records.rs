@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, RecordKey, Records, Relays, Settings};
+use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, RecordKey, Records, Relays, Saved, Settings};
 use n0_mainline::Testnet;
 use tokio::time::timeout;
 
@@ -8,7 +8,7 @@ async fn person(bootstrap: &[String]) -> (Identity, Device, Arc<Node>) {
     let (identity, device) = (Identity::generate(), Device::generate());
     let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
     let settings = Settings { relays: Relays::None, dht: true, bootstrap: bootstrap.to_vec(), data: None, storage: None };
-    let node = Node::start(&device, Some(list), Circle::new(), &settings).await.unwrap();
+    let node = Node::start(&device, Saved::new(Some(list), Circle::new()), &settings).await.unwrap();
     (identity, device, node)
 }
 
@@ -65,7 +65,7 @@ async fn friends_find_each_other_and_leave_letters_through_the_dht() {
     sakura.post(haru_id.id(), b"bring the cards").await.unwrap();
 
     let settings = Settings { relays: Relays::None, dht: true, bootstrap: testnet.bootstrap.clone(), data: None, storage: None };
-    let haru = Node::start(&haru_device, list, saved, &settings).await.unwrap();
+    let haru = Node::start(&haru_device, Saved::new(list, saved), &settings).await.unwrap();
     let letters = haru.collect().await;
     let bodies: Vec<&[u8]> = letters.iter().map(|(_, l)| l.body.as_slice()).collect();
     assert_eq!(bodies, vec![b"see you at eight".as_slice(), b"bring the cards".as_slice()], "both letters of the day");

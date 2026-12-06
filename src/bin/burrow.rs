@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use burrow::{Circle, Device, DeviceList, Message, Node, PersonId, Relays, Settings};
+use burrow::{Circle, Device, Message, Node, PersonId, Relays, Saved, Settings};
 
 const USAGE: &str = "Burrow, an always-on device for one person.
 
@@ -65,24 +65,12 @@ impl Folder {
         Ok(device)
     }
 
-    fn list(&self) -> Result<Option<DeviceList>, String> {
-        self.load("list", |b| postcard::from_bytes(b).ok())
+    fn saved(&self) -> Result<Option<Saved>, String> {
+        self.load("state", |b| Saved::from_bytes(b).ok())
     }
 
-    fn history(&self) -> Result<Vec<DeviceList>, String> {
-        Ok(self.load("history", |b| postcard::from_bytes(b).ok())?.unwrap_or_default())
-    }
-
-    fn circle(&self) -> Result<Circle, String> {
-        Ok(self.load("circle", |b| Circle::from_bytes(b).ok())?.unwrap_or_default())
-    }
-
-    fn save(&self, node: &Node) -> io::Result<()> {
-        self.write("circle", &node.circle().to_bytes())?;
-        if let Some(list) = node.own_list() {
-            self.write("list", &postcard::to_stdvec(&list).expect("a list encodes"))?;
-        }
-        self.write("history", &postcard::to_stdvec(&node.history()).expect("lists encode"))
+    fn save(&self, saved: &Saved) -> io::Result<()> {
+        self.write("state", &saved.to_bytes())
     }
 }
 
@@ -142,11 +130,11 @@ async fn ask(question: &str) -> String {
 
 async fn link(options: Options) -> Result<(), String> {
     let folder = &options.folder;
-    if folder.list()?.is_some() {
+    if folder.saved()?.is_some_and(|saved| saved.list.is_some()) {
         return Err("this folder already belongs to a person".into());
     }
     let device = folder.device().map_err(|e| e.to_string())?;
-    let node = Node::start(&device, None, Circle::default(), &settings(&options)).await.map_err(|e| e.to_string())?;
+    let node = Node::start(&device, Saved::new(None, Circle::default()), &settings(&options)).await.map_err(|e| e.to_string())?;
     let (offer, joining) = node.offer_link().await.map_err(|e| e.to_string())?;
     println!("On the person's keeper, add a device and type {}", offer.display_code());
     println!("(or open {})", offer.link("burrow"));
@@ -161,8 +149,8 @@ async fn link(options: Options) -> Result<(), String> {
         node.close().await;
         return Err("a headless device does not take the keeper role; link it as a plain device".into());
     }
-    node.adopt(&joined).await;
-    folder.save(&node).map_err(|e| e.to_string())?;
+    node.adopt(&joined).await.map_err(|e| e.to_string())?;
+    folder.save(&node.saved()).map_err(|e| e.to_string())?;
     println!("Linked as a device of {}. Name it on the keeper, for example \"home server\".", joined.list.person().to_text());
     node.close().await;
     Ok(())
@@ -176,12 +164,10 @@ fn about(direct: &Message, me: PersonId) -> Option<(PersonId, Vec<burrow::Attach
 
 async fn run(options: Options) -> Result<(), String> {
     let folder = &options.folder;
-    let list = folder.list()?.ok_or("link this folder to a person first")?;
-    let (circle, history) = (folder.circle()?, folder.history()?);
+    let saved = folder.saved()?.filter(|saved| saved.list.is_some()).ok_or("link this folder to a person first")?;
+    let me = saved.list.as_ref().map(|list| list.person()).ok_or("link this folder to a person first")?;
     let device = folder.device().map_err(|e| e.to_string())?;
-    let me = list.person();
-    let node = Node::start(&device, Some(list), circle, &settings(&options)).await.map_err(|e| e.to_string())?;
-    node.set_history(history);
+    let node = Node::start(&device, saved, &settings(&options)).await.map_err(|e| e.to_string())?;
     println!("Running as {} ({})", me.to_text(), node.id());
     let address = data_encoding::BASE32_NOPAD.encode(&postcard::to_stdvec(&node.addr()).expect("an address encodes")).to_lowercase();
     println!("Address {address}");
@@ -191,8 +177,8 @@ async fn run(options: Options) -> Result<(), String> {
         let folder = Folder(folder.0.clone());
         tokio::spawn(async move {
             loop {
-                node.next_circle().await;
-                if let Err(error) = folder.save(&node) {
+                let saved = node.next_saved().await;
+                if let Err(error) = folder.save(&saved) {
                     eprintln!("could not save: {error}");
                 }
             }
@@ -228,7 +214,7 @@ async fn run(options: Options) -> Result<(), String> {
         task.abort();
         let _ = task.await;
     }
-    folder.save(&node).map_err(|e| e.to_string())?;
+    folder.save(&node.saved()).map_err(|e| e.to_string())?;
     node.close().await;
     println!("Stopped");
     Ok(())
@@ -251,12 +237,13 @@ async fn stopped() {
 
 fn status(folder: &Path) -> Result<(), String> {
     let folder = Folder(folder.to_path_buf());
-    let list = folder.list()?.ok_or("this folder is not linked to a person")?;
+    let saved = folder.saved()?.ok_or("this folder is not linked to a person")?;
+    let list = saved.list.clone().ok_or("this folder is not linked to a person")?;
     println!("Person {}", list.person().to_text());
     for entry in list.devices() {
         println!("  device {} {}", entry.device.endpoint, entry.label);
     }
-    let circle = folder.circle()?;
+    let circle = saved.circle;
     println!("{} friends", circle.friends().count());
     for (_, friend) in circle.friends() {
         println!("  {}", friend.name);

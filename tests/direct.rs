@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, Relays, Settings};
+use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, Relays, Saved, Settings};
 use tokio::time::timeout;
 
 fn local() -> Settings {
@@ -46,11 +46,11 @@ async fn a_direct_message_reaches_the_friend_and_my_other_device_once() {
     let list = sakura.list(vec![entry(&phone, "Phone"), entry(&laptop, "Laptop")]);
     let (haru, tablet) = (Identity::generate(), Device::generate());
     let haru_list = haru.list(vec![entry(&tablet, "Tablet")]);
-    let on_phone = Node::start(&phone, Some(list.clone()), Circle::default(), &local()).await.unwrap();
-    let on_tablet = Node::start(&tablet, Some(haru_list), Circle::default(), &local()).await.unwrap();
+    let on_phone = Node::start(&phone, Saved::new(Some(list.clone()), Circle::default()), &local()).await.unwrap();
+    let on_tablet = Node::start(&tablet, Saved::new(Some(haru_list), Circle::default()), &local()).await.unwrap();
     introduce(&[&on_phone, &on_tablet]);
     befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
-    let on_laptop = Node::start(&laptop, Some(list), on_phone.circle(), &local()).await.unwrap();
+    let on_laptop = Node::start(&laptop, Saved::new(Some(list), on_phone.circle()), &local()).await.unwrap();
     introduce(&[&on_phone, &on_tablet, &on_laptop]);
 
     let id = on_phone.send_direct(haru.id(), "hello", None, Vec::new()).await.unwrap();
@@ -77,8 +77,9 @@ async fn a_direct_message_waits_for_a_friend_who_is_away() {
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
     let haru_list = haru.list(vec![entry(&tablet, "Tablet")]);
-    let on_phone = Node::start(&phone, Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default(), &local()).await.unwrap();
-    let on_tablet = Node::start(&tablet, Some(haru_list.clone()), Circle::default(), &local()).await.unwrap();
+    let on_phone =
+        Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default()), &local()).await.unwrap();
+    let on_tablet = Node::start(&tablet, Saved::new(Some(haru_list.clone()), Circle::default()), &local()).await.unwrap();
     introduce(&[&on_phone, &on_tablet]);
     befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
     let saved = on_tablet.circle();
@@ -86,7 +87,7 @@ async fn a_direct_message_waits_for_a_friend_who_is_away() {
 
     on_phone.send_direct(haru.id(), "are you there", None, Vec::new()).await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let back = Node::start(&tablet, Some(haru_list), saved, &local()).await.unwrap();
+    let back = Node::start(&tablet, Saved::new(Some(haru_list), saved), &local()).await.unwrap();
     introduce(&[&on_phone, &back]);
     back.send(sakura.id(), &Message::Presence(burrow::Presence::Online)).await.unwrap();
     let (_, _, text, _, _) = direct(&back).await;
@@ -98,8 +99,9 @@ async fn friends_learn_where_to_wake_a_device_and_catching_up_pulls_what_waited(
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
     let haru_list = haru.list(vec![entry(&tablet, "Tablet")]);
-    let on_phone = Node::start(&phone, Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default(), &local()).await.unwrap();
-    let on_tablet = Node::start(&tablet, Some(haru_list.clone()), Circle::default(), &local()).await.unwrap();
+    let on_phone =
+        Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default()), &local()).await.unwrap();
+    let on_tablet = Node::start(&tablet, Saved::new(Some(haru_list.clone()), Circle::default()), &local()).await.unwrap();
     introduce(&[&on_phone, &on_tablet]);
     befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
 
@@ -118,7 +120,7 @@ async fn friends_learn_where_to_wake_a_device_and_catching_up_pulls_what_waited(
     on_tablet.close().await;
     on_phone.send_direct(haru.id(), "wake up", None, Vec::new()).await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let back = Node::start(&tablet, Some(haru_list), saved, &local()).await.unwrap();
+    let back = Node::start(&tablet, Saved::new(Some(haru_list), saved), &local()).await.unwrap();
     introduce(&[&on_phone, &back]);
     back.catch_up().await;
     let (_, _, text, _, _) = direct(&back).await;
@@ -129,8 +131,8 @@ async fn friends_learn_where_to_wake_a_device_and_catching_up_pulls_what_waited(
 async fn my_own_devices_learn_where_to_wake_each_other() {
     let (sakura, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
     let list = sakura.list(vec![entry(&phone, "Phone"), entry(&laptop, "Laptop")]);
-    let on_phone = Node::start(&phone, Some(list.clone()), Circle::default(), &local()).await.unwrap();
-    let on_laptop = Node::start(&laptop, Some(list), on_phone.circle(), &local()).await.unwrap();
+    let on_phone = Node::start(&phone, Saved::new(Some(list.clone()), Circle::default()), &local()).await.unwrap();
+    let on_laptop = Node::start(&laptop, Saved::new(Some(list), on_phone.circle()), &local()).await.unwrap();
     introduce(&[&on_phone, &on_laptop]);
     let target = burrow::PushTarget::UnifiedPush { url: "https://up.example.org/laptop-topic".into() };
     on_laptop.set_push(vec![target.clone()]).await.unwrap();
@@ -158,11 +160,11 @@ async fn my_other_device_delivers_what_my_phone_could_not() {
     let list = sakura.list(vec![entry(&phone, "Phone"), entry(&laptop, "Laptop")]);
     let (haru, tablet) = (Identity::generate(), Device::generate());
     let haru_list = haru.list(vec![entry(&tablet, "Tablet")]);
-    let on_phone = Node::start(&phone, Some(list.clone()), Circle::default(), &local()).await.unwrap();
-    let on_tablet = Node::start(&tablet, Some(haru_list.clone()), Circle::default(), &local()).await.unwrap();
+    let on_phone = Node::start(&phone, Saved::new(Some(list.clone()), Circle::default()), &local()).await.unwrap();
+    let on_tablet = Node::start(&tablet, Saved::new(Some(haru_list.clone()), Circle::default()), &local()).await.unwrap();
     introduce(&[&on_phone, &on_tablet]);
     befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
-    let on_laptop = Node::start(&laptop, Some(list), on_phone.circle(), &local()).await.unwrap();
+    let on_laptop = Node::start(&laptop, Saved::new(Some(list), on_phone.circle()), &local()).await.unwrap();
     introduce(&[&on_phone, &on_laptop]);
     let saved = on_tablet.circle();
     on_tablet.close().await;
@@ -174,7 +176,7 @@ async fn my_other_device_delivers_what_my_phone_could_not() {
     on_laptop.fetch_attachment(sakura.id(), &note).await.unwrap();
     on_phone.close().await;
 
-    let back = Node::start(&tablet, Some(haru_list), saved, &local()).await.unwrap();
+    let back = Node::start(&tablet, Saved::new(Some(haru_list), saved), &local()).await.unwrap();
     introduce(&[&on_laptop, &back]);
     back.catch_up().await;
     let (with, _, text, _, _) = direct(&back).await;
@@ -187,13 +189,14 @@ async fn an_item_stays_queued_until_the_friend_says_it_took_it() {
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
     let haru_list = haru.list(vec![entry(&tablet, "Tablet")]);
-    let on_phone = Node::start(&phone, Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default(), &local()).await.unwrap();
-    let on_tablet = Node::start(&tablet, Some(haru_list.clone()), Circle::default(), &local()).await.unwrap();
+    let on_phone =
+        Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default()), &local()).await.unwrap();
+    let on_tablet = Node::start(&tablet, Saved::new(Some(haru_list.clone()), Circle::default()), &local()).await.unwrap();
     introduce(&[&on_phone, &on_tablet]);
     befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
     let saved = on_tablet.circle();
     on_tablet.close().await;
-    let empty = Node::start(&tablet, Some(haru_list.clone()), Circle::default(), &local()).await.unwrap();
+    let empty = Node::start(&tablet, Saved::new(Some(haru_list.clone()), Circle::default()), &local()).await.unwrap();
     introduce(&[&on_phone, &empty]);
     let before = on_phone.circle().to_bytes().len();
     on_phone.send_direct(haru.id(), "did you get it", None, Vec::new()).await.unwrap();
@@ -201,7 +204,7 @@ async fn an_item_stays_queued_until_the_friend_says_it_took_it() {
     assert!(on_phone.circle().to_bytes().len() > before + 2_000, "not taken, so still queued");
     empty.close().await;
 
-    let back = Node::start(&tablet, Some(haru_list), saved, &local()).await.unwrap();
+    let back = Node::start(&tablet, Saved::new(Some(haru_list), saved), &local()).await.unwrap();
     introduce(&[&on_phone, &back]);
     back.catch_up().await;
     let (_, _, text, _, _) = direct(&back).await;

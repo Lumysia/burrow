@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, Relays, Settings};
+use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, Relays, Saved, Settings};
 use iroh::EndpointAddr;
 use tokio::time::timeout;
 
@@ -63,8 +63,9 @@ async fn an_always_on_device_delivers_what_the_phone_could_not() {
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
     let haru_list = haru.list(vec![entry(&tablet, "Tablet")]);
-    let on_phone = Node::start(&phone, Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default(), &local()).await.unwrap();
-    let on_tablet = Node::start(&tablet, Some(haru_list.clone()), Circle::default(), &local()).await.unwrap();
+    let on_phone =
+        Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default()), &local()).await.unwrap();
+    let on_tablet = Node::start(&tablet, Saved::new(Some(haru_list.clone()), Circle::default()), &local()).await.unwrap();
     on_phone.learn(on_tablet.addr());
     on_tablet.learn(on_phone.addr());
     on_phone.request(&on_tablet.invite().unwrap(), "Sakura".into()).await.unwrap();
@@ -95,7 +96,7 @@ async fn an_always_on_device_delivers_what_the_phone_could_not() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     on_phone.close().await;
 
-    let back = Node::start(&tablet, Some(haru_list), saved, &local()).await.unwrap();
+    let back = Node::start(&tablet, Saved::new(Some(haru_list), saved), &local()).await.unwrap();
     back.learn(daemon);
     back.catch_up().await;
     let text = timeout(Duration::from_secs(20), async {
@@ -119,7 +120,7 @@ async fn an_always_on_device_delivers_what_the_phone_could_not() {
         assert_eq!(std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777, 0o700);
     }
 
-    let circle = folder.join("circle");
+    let circle = folder.join("state");
     let mut broken = std::fs::read(&circle).unwrap();
     broken.truncate(broken.len() / 2);
     std::fs::write(&circle, &broken).unwrap();
