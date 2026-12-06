@@ -8,6 +8,7 @@ mod messages;
 mod node;
 mod records;
 mod relay;
+pub mod session;
 pub mod suite;
 
 pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, PersonId, Rollover, invite, read_invite};
@@ -27,6 +28,8 @@ pub enum Error {
     Seal,
     #[error("could not publish a record: {0}")]
     Publish(String),
+    #[error("the handshake failed: {0}")]
+    Handshake(String),
     #[error("a message did not go through: {0}")]
     Stream(String),
     #[error(transparent)]

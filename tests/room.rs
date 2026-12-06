@@ -29,7 +29,7 @@ fn read(bytes: &[u8]) -> (u8, Ipv4Addr, u16) {
 }
 
 async fn node() -> Arc<Node> {
-    Node::start(&Device::generate(), &Settings { relays: Relays::None, dht: false }).await.unwrap()
+    Node::start(&Device::generate(), None, &Settings { relays: Relays::None, dht: false }).await.unwrap()
 }
 
 async fn room(players: usize) -> (Arc<Room>, Vec<Arc<Room>>) {

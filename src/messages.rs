@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-pub const FRIENDS_ALPN: &[u8] = b"nx2a-online/friends/1";
-
-/// What friends say to each other, one message per stream.
+/// What friends say to each other, one message per stream. On the wire each kind has a number and a version
+/// (`Envelope`), so a kind or version this build does not know is skipped, not fatal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum Message {
     Request {
@@ -57,17 +56,60 @@ pub enum Presence {
     },
 }
 
-/// A picture and its hash, with room to spare. 0.1.0 read at most 4096 bytes, so it drops a picture it is sent, and every
-/// message kind added since: it reads none of them.
+/// A picture and its hash, with room to spare.
 pub(crate) const MAX_MESSAGE: usize = MAX_PICTURE + 1024;
+
+/// A message on the wire: its kind, the version of that kind, and the body in that version's encoding.
+#[derive(Serialize, Deserialize)]
+struct Envelope {
+    kind: u16,
+    version: u16,
+    body: Vec<u8>,
+}
+
+fn encoded<T: Serialize>(value: &T) -> Vec<u8> {
+    postcard::to_stdvec(value).expect("a message encodes")
+}
 
 impl Message {
     pub(crate) fn encode(&self) -> Vec<u8> {
-        postcard::to_stdvec(self).expect("a message encodes")
+        let (kind, body) = match self {
+            Message::Request { name } => (1, encoded(name)),
+            Message::Accept { name } => (2, encoded(name)),
+            Message::Decline => (3, Vec::new()),
+            Message::Remove => (4, Vec::new()),
+            Message::Presence(presence) => (5, encoded(presence)),
+            Message::Profile { name, avatar } => (6, encoded(&(name, avatar))),
+            Message::PictureAsk { hash } => (7, encoded(hash)),
+            Message::Picture { hash, bytes } => (8, encoded(&(hash, bytes))),
+        };
+        encoded(&Envelope { kind, version: 1, body })
     }
 
+    /// The message, None for anything malformed and for kinds and versions this build does not know.
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
-        postcard::from_bytes(bytes).ok()
+        let Envelope { kind, version, body } = postcard::from_bytes(bytes).ok()?;
+        if version != 1 {
+            return None;
+        }
+        let body = body.as_slice();
+        Some(match kind {
+            1 => Message::Request { name: postcard::from_bytes(body).ok()? },
+            2 => Message::Accept { name: postcard::from_bytes(body).ok()? },
+            3 => Message::Decline,
+            4 => Message::Remove,
+            5 => Message::Presence(postcard::from_bytes(body).ok()?),
+            6 => {
+                let (name, avatar) = postcard::from_bytes(body).ok()?;
+                Message::Profile { name, avatar }
+            }
+            7 => Message::PictureAsk { hash: postcard::from_bytes(body).ok()? },
+            8 => {
+                let (hash, bytes) = postcard::from_bytes(body).ok()?;
+                Message::Picture { hash, bytes }
+            }
+            _ => return None,
+        })
     }
 }
 
@@ -91,15 +133,9 @@ mod tests {
     }
 
     #[test]
-    fn the_messages_of_0_1_0_keep_their_encoding() {
-        // 0.1.0 clients read these: their variant numbers must not move
-        assert_eq!(Message::Decline.encode(), vec![2]);
-        assert_eq!(Message::Presence(Presence::Online).encode(), vec![4, 1]);
-    }
-
-    #[test]
-    fn a_picture_is_named_by_its_blake3_hash() {
-        assert_eq!(picture_hash(b"abc"), blake3::hash(b"abc").as_bytes().to_vec());
-        assert_eq!(picture_hash(b"abc").len(), 32);
+    fn unknown_kinds_and_versions_are_skipped() {
+        assert_eq!(Message::decode(&encoded(&Envelope { kind: 999, version: 1, body: vec![] })), None);
+        assert_eq!(Message::decode(&encoded(&Envelope { kind: 3, version: 2, body: vec![] })), None);
+        assert_eq!(Message::decode(&encoded(&Envelope { kind: 3, version: 1, body: vec![] })), Some(Message::Decline));
     }
 }

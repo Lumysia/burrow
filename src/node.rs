@@ -1,4 +1,8 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, RwLock},
+    time::Duration,
+};
 
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl,
@@ -8,8 +12,9 @@ use iroh_mainline_address_lookup::DhtAddressLookup;
 use tokio::sync::{Mutex, mpsc};
 
 use crate::{
-    Device, Error,
-    messages::{FRIENDS_ALPN, MAX_MESSAGE, Message},
+    Device, DeviceList, Error, PersonId,
+    messages::{MAX_MESSAGE, Message},
+    session::{ALPN, Local, Peer, Purpose, Session},
 };
 
 /// Where connections go when hole punching fails.
@@ -25,7 +30,7 @@ pub enum Relays {
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub relays: Relays,
-    /// Publish this player's addresses on the Mainline DHT and find others there.
+    /// Publish this device's addresses on the Mainline DHT and find others there.
     pub dht: bool,
 }
 
@@ -35,33 +40,64 @@ impl Default for Settings {
     }
 }
 
-/// This player on the network: reachable by their key, talking to other players' nodes.
+/// This device on the network: reachable by its key, talking to other people's devices after a handshake.
 pub struct Node {
     endpoint: Endpoint,
-    links: Mutex<HashMap<EndpointId, Connection>>,
-    messages: Mutex<mpsc::Receiver<(EndpointId, Message)>>,
-    rooms: Rooms,
+    shared: Arc<Shared>,
+    links: Mutex<HashMap<EndpointId, Arc<Session>>>,
+    messages: Mutex<mpsc::Receiver<(Peer, Message)>>,
 }
 
-type Rooms = Arc<std::sync::Mutex<Option<mpsc::Sender<Connection>>>>;
+struct Shared {
+    local: RwLock<Local>,
+    /// The newest device list seen of each person. A device left out of it is refused.
+    lists: RwLock<HashMap<PersonId, DeviceList>>,
+    rooms: std::sync::Mutex<Option<mpsc::Sender<Connection>>>,
+}
 
-/// The protocol of a room's traffic: the virtual LAN a game plays local wireless on (relay.rs).
-pub const ROOM_ALPN: &[u8] = b"nx2a-online/room/1";
+impl Shared {
+    fn local(&self) -> Local {
+        self.local.read().expect("local").clone()
+    }
+
+    /// Whether a peer's device is still on its person's newest list, keeping the list when it is newer.
+    fn current(&self, peer: &Peer) -> bool {
+        let Some(list) = &peer.list else {
+            return true;
+        };
+        let mut lists = self.lists.write().expect("lists");
+        match lists.get(&list.person()) {
+            Some(known) if known.version() >= list.version() => known.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device),
+            _ => {
+                lists.insert(list.person(), list.clone());
+                true
+            }
+        }
+    }
+}
+
+/// The protocol of a room's traffic until rooms run on sessions too (relay.rs).
+pub const ROOM_ALPN: &[u8] = b"burrow/room/0";
 
 impl Node {
-    pub async fn start(device: &Device, settings: &Settings) -> Result<Arc<Self>, Error> {
+    /// `list`: this device's person's device list, None for a device that is not part of a person yet.
+    pub async fn start(device: &Device, list: Option<DeviceList>, settings: &Settings) -> Result<Arc<Self>, Error> {
         let mut builder = Endpoint::builder(presets::Minimal)
             .secret_key(device.endpoint_secret().clone())
-            .alpns(vec![FRIENDS_ALPN.to_vec(), ROOM_ALPN.to_vec()])
+            .alpns(vec![ALPN.to_vec(), ROOM_ALPN.to_vec()])
             .relay_mode(relay_mode(&settings.relays)?);
         if settings.dht {
             builder = builder.address_lookup(DhtAddressLookup::builder());
         }
         let endpoint = builder.bind().await?;
         let (sender, messages) = mpsc::channel(64);
-        let rooms = Arc::new(std::sync::Mutex::new(None));
-        tokio::spawn(accept(endpoint.clone(), sender, rooms.clone()));
-        Ok(Arc::new(Self { endpoint, links: Mutex::default(), messages: Mutex::new(messages), rooms }))
+        let shared = Arc::new(Shared {
+            local: RwLock::new(Local { device: device.clone(), list }),
+            lists: RwLock::default(),
+            rooms: std::sync::Mutex::new(None),
+        });
+        tokio::spawn(accept(endpoint.clone(), sender, shared.clone()));
+        Ok(Arc::new(Self { endpoint, shared, links: Mutex::default(), messages: Mutex::new(messages) }))
     }
 
     pub fn id(&self) -> EndpointId {
@@ -72,26 +108,36 @@ impl Node {
         self.endpoint.addr()
     }
 
-    /// A message to a player, by key alone (found on the DHT) or with addresses already known. The connection stays
-    /// open for the next one.
-    pub async fn send(&self, to: impl Into<EndpointAddr>, message: &Message) -> Result<(), Error> {
+    /// A newer device list for this device's person, shown in every handshake from now on.
+    pub fn set_list(&self, list: DeviceList) {
+        self.shared.local.write().expect("local").list = Some(list);
+    }
+
+    /// The newest device list seen of a person.
+    pub fn list(&self, person: &PersonId) -> Option<DeviceList> {
+        self.shared.lists.read().expect("lists").get(person).cloned()
+    }
+
+    /// A message to a device, by key alone (found on the DHT) or with addresses already known. The connection stays
+    /// open for the next one. Gives back who it reached, as the handshake proved it.
+    pub async fn send(&self, to: impl Into<EndpointAddr>, message: &Message) -> Result<Peer, Error> {
         let to = to.into();
-        let connection = self.link(to.clone()).await?;
-        if let Err(error) = write(&connection, message).await {
+        let session = self.link(to.clone()).await?;
+        if let Err(error) = write(&session, message).await {
             self.links.lock().await.remove(&to.id);
             return Err(error);
         }
-        Ok(())
+        Ok(session.peer().clone())
     }
 
-    /// The next message from another player, None once the node is closed.
-    pub async fn next_message(&self) -> Option<(EndpointId, Message)> {
+    /// The next message from another person's device, None once the node is closed.
+    pub async fn next_message(&self) -> Option<(Peer, Message)> {
         self.messages.lock().await.recv().await
     }
 
-    /// Room connections from other players go to `rooms` from now on (one room at a time).
+    /// Room connections from other devices go to `rooms` from now on (one room at a time).
     pub(crate) fn take_rooms(&self, rooms: Option<mpsc::Sender<Connection>>) {
-        *self.rooms.lock().expect("rooms") = rooms;
+        *self.shared.rooms.lock().expect("rooms") = rooms;
     }
 
     /// A connection for a room: a keep-alive every second and 15 quiet seconds before it counts as gone (relay.rs).
@@ -108,28 +154,33 @@ impl Node {
         self.endpoint.close().await;
     }
 
-    async fn link(&self, to: EndpointAddr) -> Result<Connection, Error> {
+    async fn link(&self, to: EndpointAddr) -> Result<Arc<Session>, Error> {
         let mut links = self.links.lock().await;
-        if let Some(connection) = links.get(&to.id).filter(|c| c.close_reason().is_none()) {
-            return Ok(connection.clone());
+        if let Some(session) = links.get(&to.id).filter(|s| s.connection().close_reason().is_none()) {
+            return Ok(session.clone());
         }
-        let connection = self.endpoint.connect(to.clone(), FRIENDS_ALPN).await?;
-        links.insert(to.id, connection.clone());
-        Ok(connection)
+        let connection = self.endpoint.connect(to.clone(), ALPN).await?;
+        let session = Session::dial(connection, &self.shared.local(), Purpose::Friends).await?;
+        if session.peer().list.is_none() || !self.shared.current(session.peer()) {
+            session.close(0, b"not a current device of a person");
+            return Err(Error::Handshake("not a current device of a person".into()));
+        }
+        let session = Arc::new(session);
+        links.insert(to.id, session.clone());
+        Ok(session)
     }
 }
 
-async fn write(connection: &Connection, message: &Message) -> Result<(), Error> {
-    let mut stream = connection.open_uni().await?;
-    stream.write_all(&message.encode()).await.map_err(|e| Error::Stream(e.to_string()))?;
-    stream.finish().map_err(|e| Error::Stream(e.to_string()))?;
-    Ok(())
+async fn write(session: &Session, message: &Message) -> Result<(), Error> {
+    let mut stream = session.open_uni().await?;
+    stream.send(&message.encode()).await?;
+    stream.finish().await
 }
 
-async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(EndpointId, Message)>, rooms: Rooms) {
+async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Message)>, shared: Arc<Shared>) {
     while let Some(incoming) = endpoint.accept().await {
         let sender = sender.clone();
-        let rooms = rooms.clone();
+        let shared = shared.clone();
         tokio::spawn(async move {
             let Ok(accepting) = incoming.accept() else {
                 return;
@@ -137,28 +188,30 @@ async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(EndpointId, Message)>,
             let Ok(connection) = accepting.await else {
                 return;
             };
-            if connection.alpn() == FRIENDS_ALPN {
-                read(connection, sender).await;
-            } else if connection.alpn() == ROOM_ALPN {
-                let room = rooms.lock().expect("rooms").clone();
+            if connection.alpn() == ROOM_ALPN {
+                let room = shared.rooms.lock().expect("rooms").clone();
                 if let Some(room) = room {
                     let _ = room.send(connection).await;
                 }
+                return;
+            }
+            let admit = |peer: &Peer| peer.purpose == Purpose::Friends && peer.list.is_some() && shared.current(peer);
+            if let Ok(session) = Session::accept(connection, &shared.local(), admit).await {
+                read(session, sender).await;
             }
         });
     }
 }
 
-async fn read(connection: Connection, sender: mpsc::Sender<(EndpointId, Message)>) {
-    let from = connection.remote_id();
-    while let Ok(mut stream) = connection.accept_uni().await {
-        let Ok(bytes) = stream.read_to_end(MAX_MESSAGE).await else {
+async fn read(session: Session, sender: mpsc::Sender<(Peer, Message)>) {
+    while let Ok(mut stream) = session.accept_uni().await {
+        let Ok(bytes) = stream.read_all(MAX_MESSAGE).await else {
             continue;
         };
-        if let Some(message) = Message::decode(&bytes) {
-            if sender.send((from, message)).await.is_err() {
-                return;
-            }
+        if let Some(message) = Message::decode(&bytes)
+            && sender.send((session.peer().clone(), message)).await.is_err()
+        {
+            return;
         }
     }
 }

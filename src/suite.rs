@@ -94,7 +94,7 @@ fn signed_message(suite: u16, context: &str, message: &[u8]) -> Vec<u8> {
 pub struct SigningKey {
     suite: u16,
     seed: [u8; 32],
-    ml: ml_dsa::ExpandedSigningKey<MlDsa65>,
+    ml: Box<ml_dsa::ExpandedSigningKey<MlDsa65>>,
     ed: ed25519_dalek::SigningKey,
 }
 
@@ -105,7 +105,7 @@ impl SigningKey {
 
     pub fn from_seed(suite: u16, seed: &[u8; 32]) -> Result<Self, CryptoError> {
         accepted(suite)?;
-        let ml = ml_dsa::ExpandedSigningKey::from_seed(&derive(suite, "ml-dsa-65 seed", &[seed]).into());
+        let ml = Box::new(ml_dsa::ExpandedSigningKey::from_seed(&derive(suite, "ml-dsa-65 seed", &[seed]).into()));
         let ed = ed25519_dalek::SigningKey::from_bytes(&derive(suite, "ed25519 seed", &[seed]));
         Ok(Self { suite, seed: *seed, ml, ed })
     }
@@ -119,7 +119,7 @@ impl SigningKey {
     }
 
     pub fn public(&self) -> VerifyingKey {
-        VerifyingKey { suite: self.suite, ml: self.ml.verifying_key(), ed: self.ed.verifying_key() }
+        VerifyingKey { suite: self.suite, ml: Box::new(self.ml.verifying_key()), ed: self.ed.verifying_key() }
     }
 
     /// Both halves sign the same message, prefixed with the suite and `context`, the purpose of the signature.
@@ -134,7 +134,7 @@ impl SigningKey {
 #[derive(Clone, Debug, PartialEq)]
 pub struct VerifyingKey {
     suite: u16,
-    ml: ml_dsa::VerifyingKey<MlDsa65>,
+    ml: Box<ml_dsa::VerifyingKey<MlDsa65>>,
     ed: ed25519_dalek::VerifyingKey,
 }
 
@@ -155,7 +155,7 @@ impl VerifyingKey {
         let ml = EncodedVerifyingKey::<MlDsa65>::try_from(ml).map_err(|_| CryptoError::Malformed)?;
         let ed: &[u8; ED25519_KEY] = ed.try_into().map_err(|_| CryptoError::Malformed)?;
         let ed = ed25519_dalek::VerifyingKey::from_bytes(ed).map_err(|_| CryptoError::Malformed)?;
-        Ok(Self { suite: key.suite, ml: ml_dsa::VerifyingKey::decode(&ml), ed })
+        Ok(Self { suite: key.suite, ml: Box::new(ml_dsa::VerifyingKey::decode(&ml)), ed })
     }
 
     pub fn digest(&self) -> Digest {
@@ -194,7 +194,7 @@ impl<'de> Deserialize<'de> for VerifyingKey {
 #[derive(Clone)]
 pub struct KemSecret {
     suite: u16,
-    key: x_wing::DecapsulationKey,
+    key: Box<x_wing::DecapsulationKey>,
 }
 
 impl KemSecret {
@@ -204,7 +204,7 @@ impl KemSecret {
 
     pub fn from_seed(suite: u16, seed: &[u8; 32]) -> Result<Self, CryptoError> {
         accepted(suite)?;
-        Ok(Self { suite, key: x_wing::DecapsulationKey::from(*seed) })
+        Ok(Self { suite, key: Box::new(x_wing::DecapsulationKey::from(*seed)) })
     }
 
     pub fn seed(&self) -> &[u8; 32] {
@@ -212,7 +212,7 @@ impl KemSecret {
     }
 
     pub fn public(&self) -> KemPublic {
-        KemPublic { suite: self.suite, key: self.key.encapsulation_key().clone() }
+        KemPublic { suite: self.suite, key: Box::new(self.key.encapsulation_key().clone()) }
     }
 
     pub fn decapsulate(&self, ciphertext: &Tagged) -> Result<[u8; 32], CryptoError> {
@@ -233,7 +233,7 @@ impl KemSecret {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KemPublic {
     suite: u16,
-    key: x_wing::EncapsulationKey,
+    key: Box<x_wing::EncapsulationKey>,
 }
 
 /// Something sealed to one KEM key: the encapsulation and the encrypted body.
@@ -254,7 +254,10 @@ impl KemPublic {
 
     pub fn from_tagged(key: &Tagged) -> Result<Self, CryptoError> {
         accepted(key.suite)?;
-        Ok(Self { suite: key.suite, key: x_wing::EncapsulationKey::try_from(key.bytes.as_slice()).map_err(|_| CryptoError::Malformed)? })
+        Ok(Self {
+            suite: key.suite,
+            key: Box::new(x_wing::EncapsulationKey::try_from(key.bytes.as_slice()).map_err(|_| CryptoError::Malformed)?),
+        })
     }
 
     pub fn digest(&self) -> Digest {

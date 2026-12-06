@@ -171,6 +171,10 @@ impl Device {
     pub(crate) fn endpoint_secret(&self) -> &iroh::SecretKey {
         &self.endpoint
     }
+
+    pub(crate) fn sign(&self, context: &str, message: &[u8]) -> Tagged {
+        self.signing.sign(context, message)
+    }
 }
 
 /// What others know of a device.

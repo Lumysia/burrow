@@ -716,7 +716,7 @@ mod tests {
     use crate::{Device, Relays, Settings};
 
     async fn node() -> Arc<Node> {
-        Node::start(&Device::generate(), &Settings { relays: Relays::None, dht: false }).await.unwrap()
+        Node::start(&Device::generate(), None, &Settings { relays: Relays::None, dht: false }).await.unwrap()
     }
 
     async fn until(what: &str, mut done: impl FnMut() -> bool) {
