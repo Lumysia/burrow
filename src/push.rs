@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    net::IpAddr,
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -37,14 +37,44 @@ impl PushTarget {
 fn public(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(ip) => {
+            let [a, b, ..] = ip.octets();
             !(ip.is_private()
                 || ip.is_loopback()
                 || ip.is_link_local()
-                || ip.is_unspecified()
-                || ip.is_broadcast()
-                || (ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64))
+                || ip.is_multicast()
+                || a == 0
+                || a >= 240
+                || (a == 100 && b & 0xc0 == 64)
+                || (a == 198 && b & 0xfe == 18)
+                || (a == 192 && b == 0 && ip.octets()[2] == 0))
         }
-        IpAddr::V6(ip) => !(ip.is_loopback() || ip.is_unspecified() || ip.is_unique_local() || ip.is_unicast_link_local()),
+        IpAddr::V6(ip) => {
+            let [a, b, ..] = ip.segments();
+            !(ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+                || ip.is_multicast()
+                || a & 0xffc0 == 0xfec0
+                || a == 0x2002
+                || (a == 0x2001 && b == 0)
+                || (a == 0x64 && b == 0xff9b))
+        }
+    }
+}
+
+struct PublicOnly;
+
+impl reqwest::dns::Resolve for PublicOnly {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let found: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.filter(|addr| public(addr.ip())).collect();
+            if found.is_empty() {
+                return Err(format!("{host} has no public address").into());
+            }
+            Ok(Box::new(found.into_iter()) as reqwest::dns::Addrs)
+        })
     }
 }
 
@@ -77,6 +107,8 @@ impl Pusher {
                 .tls_backend_preconfigured(tls)
                 .timeout(TIMEOUT)
                 .redirect(reqwest::redirect::Policy::none())
+                .no_proxy()
+                .dns_resolver(PublicOnly)
                 .build()
                 .ok()
         });
@@ -142,5 +174,41 @@ mod tests {
         ] {
             assert!(!PushTarget::Webhook { url: bad.into() }.valid(), "{bad}");
         }
+    }
+
+    #[test]
+    fn reserved_ranges_are_not_public() {
+        for bad in [
+            "0.1.2.3",
+            "198.18.0.1",
+            "198.19.255.1",
+            "240.0.0.1",
+            "255.255.255.255",
+            "224.0.0.1",
+            "192.0.0.8",
+            "100.64.0.1",
+            "64:ff9b::a00:1",
+            "2002:a00:1::",
+            "2001:0:a00:1::",
+            "fec0::1",
+            "ff02::1",
+            "::ffff:10.0.0.1",
+        ] {
+            assert!(!public(bad.parse().unwrap()), "{bad}");
+        }
+        for good in ["1.1.1.1", "198.20.0.1", "2606:4700::1111"] {
+            assert!(public(good.parse().unwrap()), "{good}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_name_with_only_private_addresses_is_refused() {
+        use reqwest::dns::Resolve;
+        let name: reqwest::dns::Name = "localhost".parse().unwrap();
+        assert!(PublicOnly.resolve(name).await.is_err());
+        let pusher = Pusher::new();
+        let client = pusher.client.as_ref().unwrap();
+        let error = client.get("https://localhost:9/").send().await.unwrap_err();
+        assert!(format!("{error:?}").contains("no public address"), "{error:?}");
     }
 }

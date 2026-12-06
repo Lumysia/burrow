@@ -126,6 +126,33 @@ async fn friends_learn_where_to_wake_a_device_and_catching_up_pulls_what_waited(
 }
 
 #[tokio::test]
+async fn my_own_devices_learn_where_to_wake_each_other() {
+    let (sakura, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
+    let list = sakura.list(vec![entry(&phone, "Phone"), entry(&laptop, "Laptop")]);
+    let on_phone = Node::start(&phone, Some(list.clone()), Circle::default(), &local()).await.unwrap();
+    let on_laptop = Node::start(&laptop, Some(list), on_phone.circle(), &local()).await.unwrap();
+    introduce(&[&on_phone, &on_laptop]);
+    let target = burrow::PushTarget::UnifiedPush { url: "https://up.example.org/laptop-topic".into() };
+    on_laptop.set_push(vec![target.clone()]).await.unwrap();
+    on_phone.catch_up().await;
+    timeout(Duration::from_secs(5), async {
+        while on_phone.circle().own_push.get(&laptop.endpoint()) != Some(&vec![target.clone()]) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("my phone knows where to wake my laptop");
+    on_laptop.set_push(Vec::new()).await.unwrap();
+    timeout(Duration::from_secs(5), async {
+        while on_phone.circle().own_push.contains_key(&laptop.endpoint()) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("and forgets it when the laptop stops asking");
+}
+
+#[tokio::test]
 async fn my_other_device_delivers_what_my_phone_could_not() {
     let (sakura, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
     let list = sakura.list(vec![entry(&phone, "Phone"), entry(&laptop, "Laptop")]);

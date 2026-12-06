@@ -91,7 +91,7 @@ One message per unidirectional stream, as one frame: `Envelope { id: u64, kind: 
 | 19 | Seeded | items held under those tags, in messages of at most 48 KiB |
 | 20 | Drop | (tag, item id) pairs the holder may let go of, from the friend who handed them |
 | 22 | Took | ids of items the sending device has taken (now or before); only this counts as delivered |
-| 21 | Push | where to wake the sending device: up to four push targets (ntfy, Gotify, UnifiedPush, webhook), each a public https address. Sent on meeting and when it changes; an empty list clears it |
+| 21 | Push | where to wake the sending device: up to four push targets (ntfy, Gotify, UnifiedPush, webhook), each a public https address. Sent to friends and to the person's own devices on meeting and when it changes; an empty list clears it |
 | 16 | Followed | the person id the sender now follows the other side as, sent after taking a rollover (or on getting one already taken) |
 | 11 | Lists | device lists of the sender's person, oldest first |
 | 12 | ListsWanted | the version the asker knows; the answer is `Lists` with every later list |
