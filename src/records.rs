@@ -10,7 +10,7 @@ use iroh::{EndpointAddr, EndpointId};
 use n0_mainline::{Dht, MutableItem, SigningKey};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, now};
+use crate::{Error, PersonId, RecoveryKey, RecoverySecret, now};
 
 const ROOM_AGE: u64 = 24 * 60 * 60;
 pub const PERIOD: u64 = 24 * 60 * 60;
@@ -21,12 +21,6 @@ const FORMAT: u8 = 1;
 const HEADER: usize = 3;
 const MAX_ADDRESS: usize = PADDED - HEADER;
 const LETTER_AGE: u64 = 30 * 24 * 60 * 60;
-
-fn recovery_record(key: &[u8; 32], day: u64) -> RecordKey {
-    let mut material = key.to_vec();
-    material.extend_from_slice(&day.to_be_bytes());
-    RecordKey::derive("recovery", &material)
-}
 
 pub struct Records {
     dht: Dht,
@@ -71,33 +65,40 @@ impl RecordKey {
     }
 
     fn seal(&self, value: &[u8]) -> Result<Vec<u8>, Error> {
-        if value.len() > PADDED - HEADER {
-            return Err(Error::Publish("a record is too large".into()));
-        }
-        let mut padded = vec![0u8; PADDED];
-        padded[0] = FORMAT;
-        padded[1..HEADER].copy_from_slice(&(value.len() as u16).to_be_bytes());
-        padded[HEADER..HEADER + value.len()].copy_from_slice(value);
-        let value = padded.as_slice();
-        let mut nonce = [0u8; 24];
-        getrandom::fill(&mut nonce).map_err(|_| Error::Seal)?;
-        let sealed = cipher(&self.seal)
-            .encrypt(&XNonce::from(nonce), Payload { msg: value, aad: self.signer.verifying_key().as_bytes() })
-            .map_err(|_| Error::Seal)?;
-        Ok([&nonce[..], &sealed].concat())
+        seal_value(&self.seal, self.signer.verifying_key().as_bytes(), value)
     }
 
     fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
-        let (nonce, body) = sealed.split_at_checked(24)?;
-        let padded = cipher(&self.seal)
-            .decrypt(&XNonce::try_from(nonce).ok()?, Payload { msg: body, aad: self.signer.verifying_key().as_bytes() })
-            .ok()?;
-        let ([format, high, low], rest) = padded.split_first_chunk::<HEADER>()?;
-        if *format != FORMAT {
-            return None;
-        }
-        rest.get(..usize::from(u16::from_be_bytes([*high, *low]))).map(<[u8]>::to_vec)
+        open_value(&self.seal, self.signer.verifying_key().as_bytes(), sealed)
     }
+}
+
+fn seal_value(seal: &[u8; 32], signer: &[u8; 32], value: &[u8]) -> Result<Vec<u8>, Error> {
+    if value.len() > PADDED - HEADER {
+        return Err(Error::Publish("a record is too large".into()));
+    }
+    let mut padded = vec![0u8; PADDED];
+    padded[0] = FORMAT;
+    padded[1..HEADER].copy_from_slice(&(value.len() as u16).to_be_bytes());
+    padded[HEADER..HEADER + value.len()].copy_from_slice(value);
+    let mut nonce = [0u8; 24];
+    getrandom::fill(&mut nonce).map_err(|_| Error::Seal)?;
+    let sealed = cipher(seal).encrypt(&XNonce::from(nonce), Payload { msg: &padded, aad: signer }).map_err(|_| Error::Seal)?;
+    Ok([&nonce[..], &sealed].concat())
+}
+
+fn open_value(seal: &[u8; 32], signer: &[u8; 32], sealed: &[u8]) -> Option<Vec<u8>> {
+    let (nonce, body) = sealed.split_at_checked(24)?;
+    let padded = cipher(seal).decrypt(&XNonce::try_from(nonce).ok()?, Payload { msg: body, aad: signer }).ok()?;
+    let ([format, high, low], rest) = padded.split_first_chunk::<HEADER>()?;
+    if *format != FORMAT {
+        return None;
+    }
+    rest.get(..usize::from(u16::from_be_bytes([*high, *low]))).map(<[u8]>::to_vec)
+}
+
+pub(crate) fn recovery_signer(seed: &[u8; 32]) -> [u8; 32] {
+    SigningKey::from_bytes(seed).verifying_key().to_bytes()
 }
 
 fn cipher(key: &[u8; 32]) -> XChaCha20Poly1305 {
@@ -113,18 +114,27 @@ impl Records {
         Ok(Self { dht: Dht::builder().bootstrap(bootstrap).build()?, last: Default::default() })
     }
 
-    pub async fn publish(&self, key: &RecordKey, value: &[u8]) -> Result<(), Error> {
+    fn next_seq(&self) -> i64 {
         let seconds = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs() as i64);
         let wanted = seconds * 1_000_000 + (u32::from_le_bytes(crate::suite::random()) % 1_000_000) as i64;
         let seq = self.last.fetch_max(wanted, std::sync::atomic::Ordering::Relaxed).max(wanted - 1) + 1;
         self.last.fetch_max(seq, std::sync::atomic::Ordering::Relaxed);
-        let item = MutableItem::new(&key.signer, &key.seal(value)?, seq, None);
+        seq
+    }
+
+    pub async fn publish(&self, key: &RecordKey, value: &[u8]) -> Result<(), Error> {
+        let item = MutableItem::new(&key.signer, &key.seal(value)?, self.next_seq(), None);
         self.dht.put_mutable(item, None).await.map_err(|e| Error::Publish(e.to_string()))?;
         Ok(())
     }
 
     pub async fn read(&self, key: &RecordKey) -> Option<Vec<u8>> {
-        let mut items = self.dht.get_mutable(key.signer.verifying_key().as_bytes(), None, None).await.ok()?;
+        let newest = self.newest(key.signer.verifying_key().as_bytes(), None).await?;
+        key.open(newest.value())
+    }
+
+    async fn newest(&self, signer: &[u8; 32], salt: Option<&[u8]>) -> Option<MutableItem> {
+        let mut items = self.dht.get_mutable(signer, salt, None).await.ok()?;
         let mut newest: Option<MutableItem> = None;
         let latest = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_micros() as i64) + 86_400_000_000;
         while let Some(item) = items.next().await {
@@ -135,18 +145,30 @@ impl Records {
                 newest = Some(item);
             }
         }
-        key.open(newest?.value())
+        newest
     }
 
-    pub async fn announce_recovery(&self, key: &[u8; 32], day: u64, to: &crate::PersonId, at: &EndpointAddr) -> Result<(), Error> {
-        let value = postcard::to_stdvec(&(FORMAT, to, at)).map_err(|_| Error::Seal)?;
-        self.publish(&recovery_record(key, day), &value).await
+    pub async fn announce_recovery(
+        &self,
+        secret: &RecoverySecret,
+        day: u64,
+        to: &PersonId,
+        rollover: &[u8; 32],
+        at: &EndpointAddr,
+    ) -> Result<(), Error> {
+        let signer = SigningKey::from_bytes(&secret.signer);
+        let value = postcard::to_stdvec(&(FORMAT, to, rollover, at)).map_err(|_| Error::Seal)?;
+        let sealed = seal_value(&secret.seal, signer.verifying_key().as_bytes(), &value)?;
+        let item = MutableItem::new(&signer, &sealed, self.next_seq(), Some(&day.to_be_bytes()));
+        self.dht.put_mutable(item, None).await.map_err(|e| Error::Publish(e.to_string()))?;
+        Ok(())
     }
 
-    pub async fn find_recovery(&self, key: &[u8; 32], day: u64) -> Option<(crate::PersonId, EndpointAddr)> {
-        let value = self.read(&recovery_record(key, day)).await?;
-        let (format, to, at): (u8, crate::PersonId, EndpointAddr) = crate::strict(&value)?;
-        (format == FORMAT).then_some((to, at))
+    pub async fn find_recovery(&self, key: &RecoveryKey, day: u64) -> Option<(PersonId, [u8; 32], EndpointAddr)> {
+        let newest = self.newest(&key.signer, Some(&day.to_be_bytes())).await?;
+        let value = open_value(&key.seal, &key.signer, newest.value())?;
+        let (format, to, rollover, at): (u8, PersonId, [u8; 32], EndpointAddr) = crate::strict(&value)?;
+        (format == FORMAT).then_some((to, rollover, at))
     }
 
     pub async fn publish_address(&self, finding: &[u8; 32], addr: &EndpointAddr) -> Result<(), Error> {

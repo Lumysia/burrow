@@ -5,7 +5,7 @@ const MAX_ANNOUNCING: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Recovering {
-    pub(crate) key: [u8; 32],
+    pub(crate) secret: crate::RecoverySecret,
     pub(crate) until: u64,
     pub(crate) statement: crate::Rollover,
     pub(crate) list: DeviceList,
@@ -13,17 +13,18 @@ pub(crate) struct Recovering {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Announce {
-    pub(crate) key: [u8; 32],
+    pub(crate) secret: crate::RecoverySecret,
     pub(crate) to: PersonId,
+    pub(crate) rollover: [u8; 32],
     pub(crate) until: u64,
 }
 
 impl Circle {
-    pub(crate) fn recovery_key(&self) -> Option<[u8; 32]> {
+    pub(crate) fn recovery_key(&self) -> Option<crate::RecoveryKey> {
         self.recovery.filter(|(person, _)| Some(*person) == self.me).map(|(_, key)| key)
     }
 
-    pub(crate) fn hold_recovery_key(&mut self, person: PersonId, key: [u8; 32]) -> bool {
+    pub(crate) fn hold_recovery_key(&mut self, person: PersonId, key: crate::RecoveryKey) -> bool {
         if self.recovery == Some((person, key)) {
             return false;
         }
@@ -32,11 +33,11 @@ impl Circle {
         true
     }
 
-    pub(crate) fn offered_recovery(&self) -> Option<(PersonId, [u8; 32])> {
+    pub(crate) fn offered_recovery(&self) -> Option<(PersonId, crate::RecoveryKey)> {
         self.recovery
     }
 
-    pub(crate) fn take_recovery(&mut self, offered: Option<(PersonId, [u8; 32])>) -> bool {
+    pub(crate) fn take_recovery(&mut self, offered: Option<(PersonId, crate::RecoveryKey)>) -> bool {
         match offered {
             Some((person, key)) if Some(person) == self.me && self.recovery != Some((person, key)) => {
                 self.recovery = Some((person, key));
@@ -46,7 +47,7 @@ impl Circle {
         }
     }
 
-    pub(crate) fn friend_recovery(&mut self, person: &PersonId, key: Option<[u8; 32]>) -> bool {
+    pub(crate) fn friend_recovery(&mut self, person: &PersonId, key: Option<crate::RecoveryKey>) -> bool {
         let Some(friend) = self.friends.get_mut(person) else { return false };
         match key {
             Some(key) if friend.recovery != Some(key) => {
@@ -58,16 +59,22 @@ impl Circle {
         }
     }
 
-    pub(crate) fn recovering_key(&self, now: u64) -> Option<[u8; 32]> {
-        self.recovering.as_ref().filter(|r| r.until > now).map(|r| r.key)
+    pub(crate) fn shown_as(&mut self, person: &PersonId, name: String) {
+        if let Some(friend) = self.friends.get_mut(person) {
+            friend.shown_as = name;
+        }
     }
 
-    pub(crate) fn announce(&mut self, key: [u8; 32], to: PersonId, now: u64) {
-        self.announcing.retain(|a| a.until > now && a.key != key);
+    pub(crate) fn recovering_now(&self, now: u64) -> bool {
+        self.recovering.as_ref().is_some_and(|r| r.until > now)
+    }
+
+    pub(crate) fn announce(&mut self, secret: crate::RecoverySecret, to: PersonId, rollover: [u8; 32], now: u64) {
+        self.announcing.retain(|a| a.until > now && a.secret != secret);
         if self.announcing.len() >= MAX_ANNOUNCING {
             self.announcing.remove(0);
         }
-        self.announcing.push(Announce { key, to, until: now + ANNOUNCE_FOR });
+        self.announcing.push(Announce { secret, to, rollover, until: now + ANNOUNCE_FOR });
         self.revision += 1;
     }
 
@@ -75,7 +82,7 @@ impl Circle {
         let mut changed = false;
         for announce in offered.into_iter().filter(|a| a.until > now && a.until <= now + ANNOUNCE_FOR + crate::identity::SKEW) {
             let room = self.announcing.len() < MAX_ANNOUNCING;
-            match self.announcing.iter_mut().find(|known| known.key == announce.key) {
+            match self.announcing.iter_mut().find(|known| known.secret == announce.secret) {
                 Some(known) if known.until >= announce.until => {}
                 Some(known) => {
                     *known = announce;

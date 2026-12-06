@@ -310,7 +310,7 @@ async fn an_interrupted_handover_leaves_one_keeper() {
     let (linking, meeting) = tokio::join!(keeper.link_device(&target), joining.meet());
     let (linking, meeting) = (linking.unwrap(), meeting.unwrap());
     let me = laptop.public();
-    let (confirmed, root) = tokio::join!(linking.confirm(&keeper, &sakura, "Laptop".into(), true), async {
+    let (confirmed, _) = tokio::join!(linking.confirm(&keeper, &sakura, "Laptop".into(), true), async {
         let joined = meeting.joined(&me).await.unwrap();
         fresh.adopt(&joined).await.unwrap();
         meeting.live().await.unwrap();
@@ -319,8 +319,11 @@ async fn an_interrupted_handover_leaves_one_keeper() {
         handover.identity
     });
     assert!(confirmed.is_err(), "the old keeper never heard the role was taken");
-    assert!(keeper.is_keeper() && !fresh.is_keeper(), "one keeper: the list still names the old one");
-    let fork = fresh.own_list().unwrap().changed(&root, |d| d[0].label = "fork".into());
-    assert!(fresh.set_list(fork).await.is_err(), "the new device holds the root but does not sign");
+    assert!(!keeper.is_keeper(), "once the root went out, the list names the new device");
+    let fork = keeper.own_list().unwrap().changed(&sakura, |d| d[0].label = "fork".into());
+    assert!(keeper.set_list(fork).await.is_err(), "the old device signs no second version");
+    assert!(keeper.link_device("burrow-test://link/nothing").await.is_err_and(|e| e.to_string().contains("not the keeper")));
+    let named = keeper.own_list().unwrap();
+    assert_eq!(named.keeper(), Some(laptop.endpoint()));
     assert!(keeper.own_list().unwrap().find(&laptop.endpoint()).is_some(), "it stays linked, as a plain device");
 }

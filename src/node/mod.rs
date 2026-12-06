@@ -99,7 +99,7 @@ pub struct Node {
 pub(super) struct Live {
     session: std::sync::Weak<Session>,
     member: bool,
-    told: Option<(Keyed, Keyed, Option<[u8; 32]>)>,
+    told: Option<(Keyed, Keyed, Option<crate::RecoveryKey>)>,
 }
 
 struct Shared {
@@ -303,9 +303,11 @@ impl Node {
             return Err(Error::Handshake("not this person's identity".into()));
         }
         let list = to.list_kept_by(self.id(), devices);
-        self.move_to(from.roll_over(to), list.clone(), old).await?;
+        let statement = from.roll_over(to);
+        let digest = recovery::rollover_digest(&statement, &list);
+        self.move_to(statement, list.clone(), old).await?;
         self.shared.change(|circle| {
-            circle.announce(from.recovery_key(), to.id(), now());
+            circle.announce(from.recovery_secret(), to.id(), digest, now());
             circle.hold_recovery_key(to.id(), to.recovery_key());
         });
         self.announce_recoveries().await;
@@ -578,3 +580,6 @@ fn relay_mode(relays: &Relays) -> Result<RelayMode, Error> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod recovery_tests;

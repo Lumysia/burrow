@@ -17,7 +17,7 @@ pub mod suite;
 
 pub use attachments::{Attachment, MAX_ATTACHMENTS};
 pub use circle::{Circle, Friend};
-pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, Invite, PersonId, Rollover};
+pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, Invite, PersonId, RecoveryKey, RecoverySecret, Rollover};
 pub use items::{Draft, Item, Opened};
 pub use link::{Handover, Joined, Joining, Linking, Meeting, Offer};
 pub use messages::{Avatar, MAX_PICTURE, Message, Presence, picture_hash};
