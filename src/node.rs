@@ -66,6 +66,7 @@ struct Shared {
     asked: std::sync::Mutex<HashMap<PersonId, [u8; 32]>>,
     asking: std::sync::Mutex<HashMap<PersonId, Asking>>,
     rooms: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
+    linking: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
 }
 
 struct Asking {
@@ -163,6 +164,7 @@ impl Node {
             asked: std::sync::Mutex::default(),
             asking: std::sync::Mutex::default(),
             rooms: std::sync::Mutex::new(None),
+            linking: std::sync::Mutex::new(None),
         });
         tokio::spawn(accept(endpoint.clone(), sender, shared.clone()));
         if let Some(records) = &records {
@@ -314,6 +316,27 @@ impl Node {
         self.messages.lock().await.recv().await
     }
 
+    pub(crate) fn take_links(&self, links: Option<mpsc::Sender<Session>>) {
+        *self.shared.linking.lock().expect("linking") = links;
+    }
+
+    pub(crate) fn has_dht(&self) -> bool {
+        self.records.is_some()
+    }
+
+    pub fn own_list(&self) -> Option<DeviceList> {
+        self.shared.local.read().expect("local").list.clone()
+    }
+
+    pub fn set_circle(&self, circle: Circle) {
+        *self.shared.circle.write().expect("circle") = circle;
+    }
+
+    pub(crate) async fn dial(&self, to: EndpointAddr, purpose: Purpose) -> Result<Session, Error> {
+        let connection = self.endpoint.connect(to, ALPN).await?;
+        Session::dial(connection, &self.shared.local(), purpose).await
+    }
+
     pub(crate) fn take_rooms(&self, rooms: Option<mpsc::Sender<Session>>) {
         *self.shared.rooms.lock().expect("rooms") = rooms;
     }
@@ -451,11 +474,12 @@ async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Message)>, share
                 return;
             };
             let room = shared.rooms.lock().expect("rooms").clone();
+            let linking = shared.linking.lock().expect("linking").clone();
             let admit = |peer: &Peer| {
                 let wanted = match peer.purpose {
                     Purpose::Friends => true,
                     Purpose::Room => room.is_some(),
-                    Purpose::Link => false,
+                    Purpose::Link => linking.is_some(),
                 };
                 wanted && shared.current(peer)
             };
@@ -464,9 +488,12 @@ async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Message)>, share
             let Ok(session) = session else {
                 return;
             };
-            match (session.peer().purpose, room) {
-                (Purpose::Room, Some(room)) => {
+            match (session.peer().purpose, room, linking) {
+                (Purpose::Room, Some(room), _) => {
                     let _ = room.send(session).await;
+                }
+                (Purpose::Link, _, Some(linking)) => {
+                    let _ = linking.send(session).await;
                 }
                 _ => read(session, sender, shared).await,
             }

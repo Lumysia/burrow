@@ -49,7 +49,7 @@ impl BurrowNode {
     #[uniffi::constructor]
     pub async fn start(
         device: Arc<BurrowDevice>,
-        list: Arc<BurrowDeviceList>,
+        list: Option<Arc<BurrowDeviceList>>,
         circle: Option<Vec<u8>>,
         relays: Option<Vec<String>>,
     ) -> Result<Arc<Self>, BurrowError> {
@@ -63,7 +63,8 @@ impl BurrowNode {
             None => Circle::default(),
         };
         let node =
-            Node::start(&device.device, Some(list.list.clone()), circle, &Settings { relays, dht: true, bootstrap: Vec::new() }).await?;
+            Node::start(&device.device, list.map(|l| l.list.clone()), circle, &Settings { relays, dht: true, bootstrap: Vec::new() })
+                .await?;
         Ok(Arc::new(Self { node }))
     }
 
@@ -81,6 +82,11 @@ impl BurrowNode {
                 devices: friend.list.devices().iter().map(|d| d.device.endpoint.to_z32()).collect(),
             })
             .collect()
+    }
+
+    pub fn set_circle(&self, circle: Vec<u8>) -> Result<(), BurrowError> {
+        self.node.set_circle(Circle::from_bytes(&circle).map_err(|e| BurrowError::Key(e.to_string()))?);
+        Ok(())
     }
 
     pub async fn set_list(&self, list: Arc<BurrowDeviceList>) {

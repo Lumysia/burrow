@@ -47,6 +47,12 @@ let list = identity.firstList(device: device, label: "iPhone")
 
 Free functions: `readInvite(link:) -> BurrowInvite?` (`person`, `device`, to show who a link is for), `personFriendCode(id:)`.
 
+### Adding a device
+
+On the new device, start a node with no list (`list: nil`), then `node.offerLink(device:scheme:)` gives an offer (`code` to type, `link` for a QR code) and a `BurrowJoining`. `joining.meet()` waits for the keeper and gives a `BurrowMeeting` whose `words()` the screen shows; `meeting.joined()` then gives `list`, `circle` and, when the keeper role moved here, `identity`. Keep them, then `node.setList(list:)` and `node.setCircle(circle:)` (or start the node again with them).
+
+On the keeper, `node.linkDevice(codeOrLink:)` finds the new device and gives a `BurrowLinking` whose `words()` must match the other screen; `confirm(node:identity:label:makeKeeper:)` signs the new list, hands it over and tells friends. With `makeKeeper` the root moves along and this device should forget it. `node.stopLinking()` stops waiting on the new device.
+
 ## BurrowNode
 
 This device online. Its addresses go on the Mainline DHT sealed and under a key that changes daily, which only people who have its person's invite or are their friends can find. Every connection starts with a post-quantum handshake in which both sides prove their device and their person's device list; everything after it is encrypted.

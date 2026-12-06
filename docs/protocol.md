@@ -48,6 +48,17 @@ After the handshake: `dialler to listener = derive(suite, "dialler to listener",
 - **Streams.** Frames: `flag (u8) ‖ sealed`, where the stream key is `derive(suite, "stream", [direction key, QUIC stream id (u64, big-endian)])`, the counter counts frames from 0 and the flag is the associated data. Flag 0 is data, flag 1 the end. A stream that stops without an end frame was cut.
 - **Datagrams.** `counter (u64, big-endian) ‖ sealed` under `derive(suite, "datagram", [direction key])`. Datagrams that do not open are dropped, and so are counters already seen or more than 128 behind the newest.
 
+## Adding a device
+
+The new device makes a ten-character code from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` and waits for its person's keeper. Its QR code is `<scheme>://link/<code>/<its EndpointAddr, postcard, lower-case base32>`; a typed code is found through a DHT record of kind `room` under Argon2id of the code with the topic `burrow device link`, holding the new device's address. The keeper dials it with the purpose `Link`; the new device lets in only a device that shows a device list while it is waiting.
+
+Over that session, each message on its own unidirectional stream, postcard-encoded `LinkMessage`:
+
+1. Keeper: `Token(derive(suite, "link keeper", [code secret, binding]))`, where the code secret is `derive_key("burrow link code", code)` and `binding` is the session's.
+2. New device: checks it, answers `Token(derive(suite, "link device", ...))`. A wrong token ends the session on either side.
+3. Both show four BIP 39 words from `derive(suite, "link words", [binding])`, 11 bits each. The person compares them.
+4. Keeper, once confirmed: `Grant { list, circle, root }`: the next device list with the new device in it, the circle, and the identity's root only when the keeper role moves to the new device. The new device checks the list names it with its own keys and is signed by the person it is talking to.
+
 ## Messages between friends
 
 One message per unidirectional stream, as one frame: `Envelope { kind: u16, version: u16, body }`. A kind or version a build does not know is skipped. Messages are at most 65 KiB.

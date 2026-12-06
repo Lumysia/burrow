@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use iroh::EndpointId;
 
+mod link;
 mod node;
 mod room;
 
