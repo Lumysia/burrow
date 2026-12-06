@@ -96,6 +96,10 @@ impl BurrowNode {
         Ok(())
     }
 
+    pub async fn confirm(&self, ids: Vec<Vec<u8>>) {
+        self.node.confirm(&ids).await;
+    }
+
     pub fn own_list(&self) -> Option<Arc<BurrowDeviceList>> {
         self.node.own_list().map(|list| Arc::new(BurrowDeviceList { list }))
     }

@@ -101,7 +101,7 @@ One message per unidirectional stream, as one frame: `Envelope { id: u64, kind: 
 | 18 | SeedWanted | lookup tags, at most 1024 per message |
 | 19 | Seeded | items held under those tags, in messages of at most 48 KiB |
 | 20 | Drop | (tag, item id) pairs the holder may let go of, from the friend who handed them |
-| 22 | Took | ids of items the sending device has taken (now or before); only this counts as delivered |
+| 22 | Took | ids of items the sending device's app has kept (now or before); only this counts as delivered. An item the app has not confirmed yet is taken again, and given to the app again, each time it is handed over. Holders are used only for devices the item could not be handed to |
 | 23 | Bonds | the person-wide part of the circle with friendship summaries (see A person's own devices). Only between one person's devices |
 | 24 | BondsWanted | person ids whose full entries the sender wants. Only between one person's devices |
 | 25 | Bonded | `(summary, device list)` entries answering `BondsWanted`, in messages under a size budget. Only between one person's devices |

@@ -85,7 +85,7 @@ impl Node {
             }
             return;
         };
-        hand_over(&session, waiting).await;
+        hand_over(&session, &self.shared, waiting).await;
     }
 
     pub async fn set_push(self: &Arc<Self>, targets: Vec<crate::PushTarget>) -> Result<(), Error> {
@@ -99,6 +99,17 @@ impl Node {
             let _ = write(&session, &Wire::Push(targets.clone())).await;
         }
         Ok(())
+    }
+
+    pub async fn confirm(&self, ids: &[Vec<u8>]) {
+        let ids: Vec<[u8; 16]> = ids.iter().filter_map(|id| id.as_slice().try_into().ok()).collect();
+        let senders = self.shared.change(|circle| circle.items.confirm(&ids));
+        for endpoint in senders {
+            let live = self.shared.sessions.lock().expect("sessions").get(&endpoint).and_then(|live| live.session.upgrade());
+            if let Some(session) = live {
+                send_receipts(&session, &self.shared).await;
+            }
+        }
     }
 
     pub async fn catch_up(self: &Arc<Self>) {
@@ -123,11 +134,13 @@ impl Node {
     }
 }
 
-pub(super) async fn hand_over(session: &Session, waiting: Vec<Item>) {
+pub(super) async fn hand_over(session: &Session, shared: &Shared, waiting: Vec<Item>) {
     for item in waiting {
+        let id = item.id;
         if write(session, &Wire::Item(Box::new(item))).await.is_err() {
             return;
         }
+        shared.circle.write().expect("circle").items.reached(session.remote(), id);
     }
 }
 
@@ -158,8 +171,12 @@ impl Shared {
         self.circle.read().expect("circle").friend(person)?.list.find(endpoint).map(|e| e.device.clone())
     }
 
-    pub(super) fn receive_item(&self, item: &Item) -> Option<Message> {
-        if self.circle.read().expect("circle").items.heard(&item.id) {
+    pub(super) fn receive_item(&self, item: &Item, from: Option<EndpointId>) -> Option<Message> {
+        let (heard, confirmed) = {
+            let circle = self.circle.read().expect("circle");
+            (circle.items.heard(&item.id), circle.items.confirmed(&item.id))
+        };
+        if confirmed {
             return None;
         }
         let local = self.local();
@@ -178,10 +195,11 @@ impl Shared {
         if !crate::items::in_window(opened.sent, now()) {
             return None;
         }
-        if !self.change(|circle| circle.items.first_time(opened.id, opened.sent, now())) {
+        if !heard && !self.change(|circle| circle.items.first_time(opened.id, opened.sent, now())) {
             return None;
         }
-        if mine {
+        self.change(|circle| circle.items.await_confirmation(opened.id, from));
+        if mine && !heard {
             self.change(|circle| {
                 for (blob, _) in attachments_of(&opened.content) {
                     circle.access.allow(blob, with);
@@ -220,5 +238,13 @@ impl Shared {
                 }
             });
         }
+    }
+}
+
+pub(super) async fn send_receipts(session: &Session, shared: &Shared) {
+    let endpoint = session.remote();
+    let ids = shared.circle.read().expect("circle").items.receipts_for(&endpoint);
+    if !ids.is_empty() && write(session, &Wire::Took(ids.clone())).await.is_ok() {
+        shared.change(|circle| circle.items.receipts_sent(&endpoint, &ids));
     }
 }

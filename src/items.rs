@@ -158,6 +158,7 @@ impl Item {
 pub const QUEUE_PER_DEVICE: usize = 256;
 pub const QUEUE_LIFE: u64 = 30 * 24 * 60 * 60;
 const HEARD_ITEMS: usize = 16384;
+const UNCONFIRMED: usize = 4096;
 pub const ITEM_SKEW: u64 = 24 * 60 * 60;
 pub const ITEM_WINDOW: u64 = QUEUE_LIFE + crate::seeds::MAX_LIFE + ITEM_SKEW;
 
@@ -169,6 +170,10 @@ pub(crate) fn in_window(sent: u64, now: u64) -> bool {
 pub(crate) struct ItemQueue {
     waiting: std::collections::BTreeMap<EndpointId, Vec<(u64, Item)>>,
     heard: std::collections::BTreeMap<[u8; 16], u64>,
+    unconfirmed: std::collections::BTreeMap<[u8; 16], std::collections::BTreeSet<EndpointId>>,
+    receipts: std::collections::BTreeMap<EndpointId, std::collections::BTreeSet<[u8; 16]>>,
+    #[serde(skip)]
+    reached: std::collections::BTreeSet<(EndpointId, [u8; 16])>,
 }
 
 impl ItemQueue {
@@ -189,6 +194,14 @@ impl ItemQueue {
         self.waiting.get(endpoint).is_some_and(|queue| queue.iter().any(|(_, item)| &item.id == id))
     }
 
+    pub(crate) fn reached(&mut self, endpoint: EndpointId, id: [u8; 16]) {
+        self.reached.insert((endpoint, id));
+    }
+
+    pub(crate) fn unreached(&self, endpoint: &EndpointId, id: &[u8; 16]) -> bool {
+        self.holds(endpoint, id) && !self.reached.contains(&(*endpoint, *id))
+    }
+
     pub(crate) fn anywhere(&self, id: &[u8; 16]) -> bool {
         self.waiting.values().any(|queue| queue.iter().any(|(_, item)| &item.id == id))
     }
@@ -198,6 +211,7 @@ impl ItemQueue {
     }
 
     pub(crate) fn delivered(&mut self, endpoint: &EndpointId, id: &[u8; 16]) {
+        self.reached.remove(&(*endpoint, *id));
         if let Some(queue) = self.waiting.get_mut(endpoint) {
             queue.retain(|(_, item)| &item.id != id);
             if queue.is_empty() {
@@ -209,11 +223,50 @@ impl ItemQueue {
     pub(crate) fn forget(&mut self, endpoints: &[EndpointId]) {
         for endpoint in endpoints {
             self.waiting.remove(endpoint);
+            self.receipts.remove(endpoint);
         }
     }
 
     pub(crate) fn heard(&self, id: &[u8; 16]) -> bool {
         self.heard.contains_key(id)
+    }
+
+    pub(crate) fn confirmed(&self, id: &[u8; 16]) -> bool {
+        self.heard(id) && !self.unconfirmed.contains_key(id)
+    }
+
+    pub(crate) fn await_confirmation(&mut self, id: [u8; 16], from: Option<EndpointId>) {
+        if !self.unconfirmed.contains_key(&id) && self.unconfirmed.len() >= UNCONFIRMED {
+            self.unconfirmed.pop_first();
+        }
+        self.unconfirmed.entry(id).or_default().extend(from);
+    }
+
+    pub(crate) fn confirm(&mut self, ids: &[[u8; 16]]) -> Vec<EndpointId> {
+        let mut senders = std::collections::BTreeSet::new();
+        for id in ids {
+            for endpoint in self.unconfirmed.remove(id).unwrap_or_default() {
+                let receipts = self.receipts.entry(endpoint).or_default();
+                if receipts.len() < QUEUE_PER_DEVICE {
+                    receipts.insert(*id);
+                }
+                senders.insert(endpoint);
+            }
+        }
+        senders.into_iter().collect()
+    }
+
+    pub(crate) fn receipts_for(&self, endpoint: &EndpointId) -> Vec<[u8; 16]> {
+        self.receipts.get(endpoint).map(|ids| ids.iter().copied().collect()).unwrap_or_default()
+    }
+
+    pub(crate) fn receipts_sent(&mut self, endpoint: &EndpointId, ids: &[[u8; 16]]) {
+        if let Some(receipts) = self.receipts.get_mut(endpoint) {
+            receipts.retain(|id| !ids.contains(id));
+            if receipts.is_empty() {
+                self.receipts.remove(endpoint);
+            }
+        }
     }
 
     pub(crate) fn first_time(&mut self, id: [u8; 16], sent: u64, now: u64) -> bool {

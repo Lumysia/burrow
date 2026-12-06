@@ -231,7 +231,8 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             }
         }
         let waiting = shared.circle.read().expect("circle").items.waiting_for(&session.remote(), now());
-        super::direct::hand_over(&session, waiting).await;
+        super::direct::hand_over(&session, &shared, waiting).await;
+        super::direct::send_receipts(&session, &shared).await;
         if shared.own_device(&peer) {
             let push = shared.circle.read().expect("circle").push.clone();
             let _ = write(&session, &Wire::Push(push)).await;
@@ -280,13 +281,11 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                     continue;
                 }
                 let id = item.id;
-                let before = shared.circle.read().expect("circle").items.heard(&id);
-                let message = shared.receive_item(&item);
-                if before || message.is_some() {
+                if shared.circle.read().expect("circle").items.confirmed(&id) {
                     let session = session.clone();
                     tokio::spawn(async move { write(&session, &Wire::Took(vec![id])).await });
                 }
-                message
+                shared.receive_item(&item, Some(session.remote()))
             }
             Wire::Took(ids) => {
                 let endpoint = session.remote();
@@ -303,7 +302,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             Wire::Seeded(items) => {
                 if peer.person().is_some_and(|p| shared.circle.read().expect("circle").knows(&p, &peer.device)) {
                     for item in items {
-                        if let Some(message) = shared.receive_item(&item)
+                        if let Some(message) = shared.receive_item(&item, None)
                             && sender.send((peer.clone(), message)).await.is_err()
                         {
                             return;

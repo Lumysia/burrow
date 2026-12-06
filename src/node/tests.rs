@@ -79,3 +79,38 @@ async fn a_friendship_made_on_one_device_reaches_the_others_and_so_does_its_end(
     until("the laptop let haru go", || on_laptop.circle().friend(&haru.id()).is_none()).await;
     until("and took the new finding secret", || on_laptop.circle().finding() == on_phone.circle().finding()).await;
 }
+
+#[tokio::test]
+async fn a_direct_message_counts_as_delivered_only_once_the_app_confirms_it() {
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let haru_list = haru.list(vec![entry(&tablet, "Tablet")]);
+    let on_phone =
+        Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default()), &local()).await.unwrap();
+    let on_tablet = Node::start(&tablet, Saved::new(Some(haru_list.clone()), Circle::default()), &local()).await.unwrap();
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+    let direct = |node: Arc<Node>| async move {
+        loop {
+            if let Some((_, Message::Direct { id, .. })) = node.next_message().await {
+                return id;
+            }
+        }
+    };
+    let waiting = |node: &Node| node.circle().items.waiting_for(&tablet.endpoint(), now()).len();
+
+    on_phone.send_direct(haru.id(), "keep this", None, Vec::new()).await.unwrap();
+    let id = tokio::time::timeout(Duration::from_secs(10), direct(on_tablet.clone())).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(waiting(&on_phone), 1, "taken in, not yet kept by the app");
+
+    let saved = on_tablet.saved();
+    on_tablet.close().await;
+    let back = Node::start(&tablet, saved, &local()).await.unwrap();
+    on_phone.learn(back.addr());
+    back.learn(on_phone.addr());
+    back.catch_up().await;
+    let again = tokio::time::timeout(Duration::from_secs(10), direct(back.clone())).await.expect("given to the app again");
+    assert_eq!(again, id);
+    back.confirm(&[id]).await;
+    until("the phone heard it was kept", || waiting(&on_phone) == 0).await;
+}
