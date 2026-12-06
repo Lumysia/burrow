@@ -6,6 +6,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - Nostr records can no longer be buried by strangers: an event's author is derived from the record's sealing key, so only those who can read a record know it, and readers ask relays for that author alone. Before, anyone who saw a record's `d` tag could post 16 newer junk events under it and hide it, which behind a proxy left a device unfindable.
 
+- Delivery state. `InboxEntry.delivered` (Swift `delivered`) is false for an own direct message until a device of the friend has taken it, and the new event `.delivered(person:ids:)` says when that happens (node: `Message.delivered(ids:)`). **Breaking**: inbox pages written by 0.3 do not read; clear the app's storage.
+- The app layer's store no longer loses changes when a flush is cut off (closing, a cancelled call): a change leaves the pending set only once it is written, and a value set back while another write of that key is in flight is written too. `close` flushes before it stops the background tasks. `send` and `post` save the node state with the inbox entry, so a message the app shows as sent is on disk to be sent. Forgetting a conversation or pruning one keeps attachments another conversation, group message or moment still names.
 - A friend closes every session with a device that left its person's list, also a second session opened while the first was in use (since answers are owed and sent in the background, two sessions with one device happen more often).
 - A burst of direct messages is handed over once per message, not once per send: each send used to resend every message still on its way, so a hundred quick sends could take longer than twenty seconds to arrive.
 

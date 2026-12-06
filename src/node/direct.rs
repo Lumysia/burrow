@@ -134,6 +134,11 @@ impl Node {
         Ok(())
     }
 
+    pub fn taken_by(&self, person: &PersonId, id: &[u8; 16]) -> bool {
+        let circle = self.shared.circle.read().expect("circle");
+        circle.friend(person).is_some_and(|f| f.list.devices().iter().any(|e| !circle.items.holds(&e.device.endpoint, id)))
+    }
+
     pub async fn confirm(&self, ids: &[Vec<u8>]) {
         let ids: Vec<[u8; 16]> = ids.iter().filter_map(|id| id.as_slice().try_into().ok()).collect();
         let pending = ids.iter().any(|id| self.shared.circle.read().expect("circle").items.pending(id));

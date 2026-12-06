@@ -47,6 +47,9 @@ pub enum Message {
         mine: bool,
         notes: Vec<crate::node::MomentNote>,
     },
+    Delivered {
+        ids: Vec<Vec<u8>>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -265,7 +268,8 @@ impl Message {
             | Message::Moved { .. }
             | Message::Letter { .. }
             | Message::Direct { .. }
-            | Message::Moment { .. } => {
+            | Message::Moment { .. }
+            | Message::Delivered { .. } => {
                 return None;
             }
             Message::Decline => (3, Vec::new()),

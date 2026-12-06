@@ -30,6 +30,7 @@ Calls that need a person exist only on `Burrow`, so nothing can be sent before s
 | `BurrowEvent` | When |
 | --- | --- |
 | `.message(person:entry:muted:)` | A direct message, letter or group message was stored in the inbox (also one this person sent from another device, `entry.mine`). For a group, `person` is the group's conversation, `group-<id>`; `muted` when the app should not notify |
+| `.delivered(person:ids:)` | Own direct messages a device of that friend has taken; their inbox entries now have `delivered` set |
 | `.request(person:name:)`, `.accepted`, `.declined`, `.removed`, `.moved(from:to:)` | Friendship changes; open requests are also in `requests()` |
 | `.profile(person:profile:)` | A friend's name or avatar changed, or their picture arrived (`picture(hash:)`); with this person's own id, the profile was set on another of their devices |
 | `.presence(person:device:presence:)` | A friend's device is online, offline or playing |
@@ -52,12 +53,12 @@ Calls that need a person exist only on `Burrow`, so nothing can be sent before s
 | `request(invite:name:) -> String`, `accept(person:name:)`, `decline(person:)`, `remove(person:)` | Friendship. `accept` also sends this person's profile |
 | `newInvite(uses:days:) -> InviteInfo`, `invites() -> [InviteInfo]`, `revokeInvite(id:)` | An invite for at most `uses` people (nil: any number) that lasts `days` (at most 7); the open ones (`id`, `link`, `uses`, `used`, `expires`); closing one. A used-up or revoked invite stops working on all of this person's devices. Requests through one invite are limited to ten per ten minutes |
 | `block(person:)`, `unblock(person:)`, `mute(person:muted:)`, `blocked() -> [MarkInfo]` | Blocking ends a friendship with them and refuses everything from them; muting keeps their messages but `.message` events come with `muted: true` and `FriendInfo.muted`, `Conversation.muted` say so. Synced across this person's devices |
-| `send(person:text:attachments:replyTo:) -> InboxEntry` | A direct message, stored in the inbox as `mine` and returned. Attachments come from `attachFile(path:name:mime:progress:)` or `attach(bytes:name:mime:)` |
+| `send(person:text:attachments:replyTo:) -> InboxEntry` | A direct message, stored in the inbox as `mine` and returned, with `delivered` false until a device of the friend takes it (then `.delivered`). Entries others sent have `delivered` true. Attachments come from `attachFile(path:name:mime:progress:)` or `attach(bytes:name:mime:)` |
 | `post(person:text:) -> InboxEntry` | A letter (up to 240 bytes) left for a friend who is away |
 | `fetch(person:attachment:path:progress:)` | An attachment of a message or moment, into a file. `person` is who wrote it (`entry.author`, a moment's `owner`) |
 | `conversations() -> [Conversation]` | One per friend, newest first: `person`, `count`, `unread`, `last`, `muted` |
 | `messages(person:before:limit:) -> [InboxEntry]` | Newest first; pass the last `seq` as `before` for the next page |
-| `markRead(person:upTo:)`, `forgetConversation(person:)` | Everything up to that `seq` is read; drop a conversation and the attachments only it named |
+| `markRead(person:upTo:)`, `forgetConversation(person:)` | Everything up to that `seq` is read; drop a conversation and the attachments nothing else names (no other conversation, group message or moment) |
 | `setProfile(name:avatar:) -> Profile` | `NewAvatar.animal(name:)` or `.picture(bytes:)` (at most `maxPicture()` bytes). The person's other devices take it over, picture included, and friends get it now and whenever they are next reached; pictures are asked for and answered inside |
 | `picture(hash:) -> Data?` | A picture a profile names, once it arrived |
 | `devices() -> [DeviceInfo]` | `device`, `label`, `added`, `this`, `keeper` |
@@ -177,7 +178,7 @@ This device online. Its addresses go on the Mainline DHT sealed and under a key 
 
 A device that is not on its person's newest list is refused, so a removed device stops reaching anyone who has seen the newer list.
 
-`Message`: `.request(name:)`, `.accept(name:)`, `.decline`, `.remove`, `.moved(from:to:)`, `.letter(sent:body:)`, `.direct(id:with:mine:sent:text:replyTo:attachments:)`, `.presence(Presence)`, `.profile(name:avatar:)`, `.pictureAsk(hash:)`, `.picture(hash:bytes:)`. `Presence`: `.offline`, `.online`, `.playing(titleId:game:room:)`. `Avatar`: `.animal(name:)` or `.picture(hash:)`.
+`Message`: `.request(name:)`, `.accept(name:)`, `.decline`, `.remove`, `.moved(from:to:)`, `.delivered(ids:)`, `.letter(sent:body:)`, `.direct(id:with:mine:sent:text:replyTo:attachments:)`, `.presence(Presence)`, `.profile(name:avatar:)`, `.pictureAsk(hash:)`, `.picture(hash:bytes:)`. `Presence`: `.offline`, `.online`, `.playing(titleId:game:room:)`. `Avatar`: `.animal(name:)` or `.picture(hash:)`.
 
 Pictures: send a profile when two people become friends and whenever the name or avatar changes. A friend who does not have the picture its hash names asks with `.pictureAsk`, and the owner answers with `.picture`. Keep a picture only when `hashPicture(bytes:)` equals the hash, and only up to `maxPicture()` bytes. Cache pictures by hash.
 

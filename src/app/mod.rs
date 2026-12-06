@@ -276,7 +276,13 @@ impl App {
     }
 
     pub(crate) async fn forget_attachments(&self, attachments: Vec<crate::Attachment>) {
-        for attachment in attachments {
+        if attachments.is_empty() {
+            return;
+        }
+        let hashes: std::collections::HashSet<Vec<u8>> = attachments.iter().map(|a| a.hash.clone()).collect();
+        let Ok(mut named) = self.inbox.named(&hashes).await else { return };
+        named.extend(self.moments.lock().await.named(&hashes));
+        for attachment in attachments.into_iter().filter(|a| !named.contains(&a.hash)) {
             let _ = self.node.forget_attachment(&attachment).await;
         }
     }
@@ -310,6 +316,7 @@ impl App {
     }
 
     pub async fn close(&self) -> Result<(), Error> {
+        let _ = self.flush().await;
         let mut tasks = std::mem::take(&mut *self.tasks.lock().expect("tasks"));
         tasks.abort_all();
         while tasks.join_next().await.is_some() {}

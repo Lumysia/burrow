@@ -18,6 +18,7 @@ pub enum BurrowEvent {
     Declined { person: String },
     Removed { person: String },
     Moved { from: String, to: String },
+    Delivered { person: String, ids: Vec<Vec<u8>> },
     Profile { person: String, profile: Profile },
     Presence { person: String, device: String, presence: Presence },
     Devices,
@@ -87,7 +88,7 @@ pub(crate) async fn pump(me: Weak<App>, node: Arc<Node>) {
 }
 
 pub(crate) fn entry(id: Vec<u8>, kind: InboxEntryKind, author: String, mine: bool, sent: u64, text: String) -> InboxEntry {
-    InboxEntry { seq: 0, id, kind, author, mine, sent, received: 0, text, reply_to: None, attachments: Vec::new() }
+    InboxEntry { seq: 0, id, kind, author, mine, sent, received: 0, text, reply_to: None, attachments: Vec::new(), delivered: !mine }
 }
 
 impl App {
@@ -137,6 +138,14 @@ impl App {
                     Some(BurrowEvent::Removed { person: from })
                 }
                 Message::Moved { from, to } => Some(BurrowEvent::Moved { from, to }),
+                Message::Delivered { ids } => match self.inbox.delivered(&from, &ids).await {
+                    Ok(marked) if !marked.is_empty() => Some(BurrowEvent::Delivered { person: from, ids: marked }),
+                    Ok(_) => None,
+                    Err(error) => {
+                        self.trouble(error);
+                        None
+                    }
+                },
                 Message::Presence(presence) => {
                     Some(BurrowEvent::Presence { person: from, device: peer.device.endpoint.to_z32(), presence })
                 }
@@ -231,7 +240,7 @@ impl App {
 
     pub(crate) async fn keep_own(&self, person: &str, entry: InboxEntry) -> Result<InboxEntry, crate::Error> {
         let (stored, dropped) = self.inbox.add(vec![Incoming { person: person.to_string(), entry }], crate::now()).await?;
-        self.ground.store.flush().await?;
+        self.flush().await?;
         self.forget_attachments(dropped).await;
         stored.into_iter().next().map(|i| i.entry).ok_or_else(|| crate::Error::Storage("the message was kept already".into()))
     }

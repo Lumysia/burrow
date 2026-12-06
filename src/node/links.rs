@@ -357,7 +357,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                         }
                     }
                 });
-                None
+                (!shared.own_device(&peer)).then(|| Message::Delivered { ids: ids.iter().map(|id| id.to_vec()).collect() })
             }
             Wire::Seeded(items) => {
                 if peer.person().is_some_and(|p| shared.circle.read().expect("circle").knows(&p, &peer.device)) {
