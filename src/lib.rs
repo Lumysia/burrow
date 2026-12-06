@@ -12,7 +12,7 @@ pub mod suite;
 
 pub use identity::{Identity, friend_code, invite, read_invite};
 pub use mailbox::{Letter, SLOTS};
-pub use messages::{Message, Presence};
+pub use messages::{Avatar, MAX_PICTURE, Message, Presence, picture_hash};
 pub use node::{Node, Relays, Settings};
 pub use records::{RecordKey, Records};
 pub use relay::{KEEP_PLACE, Member, Room, lan_address};
