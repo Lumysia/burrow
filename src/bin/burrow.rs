@@ -14,6 +14,7 @@ usage:
       Become a device of a person. Prints a code to type on their keeper,
       then the four words to compare.
   burrow run <folder> [--storage <bytes>] [--relay <url>]...
+      (--storage: attachments kept at most, 2 GiB by default, 0 for no limit)
       Stay online: deliver what the person's other devices could not,
       keep items for friends, and fetch attachments sent to the person.
   burrow status <folder>

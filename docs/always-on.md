@@ -23,7 +23,7 @@ It prints a short code (and a link). On the person's keeper, add a device and ty
 burrow run /var/lib/burrow [--storage <bytes>] [--relay <url>]... [--no-dht]
 ```
 
-The folder holds the device's own keys (`device`, readable only by its owner), the person's device list and history, the circle, and the attachments (`blobs/`). Back it up as a whole, or not at all: a copy of `device` is a copy of the device. `--storage` caps the attachments kept. `status` shows whose device it is, the devices and the friends.
+The folder holds the device's own keys (`device`, readable only by its owner), the person's device list and history, the circle, and the attachments (`blobs/`). Back it up as a whole, or not at all: a copy of `device` is a copy of the device. `--storage` caps the attachments kept: 2 GiB unless set, 0 for no limit. Set it to what the disk can spare. `status` shows whose device it is, the devices and the friends.
 
 ### systemd
 
