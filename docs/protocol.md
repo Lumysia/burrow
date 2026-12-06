@@ -28,7 +28,7 @@ Everything decoded from the network is decoded strictly: trailing bytes make it 
 - A device has its own signing key, KEM key and iroh key. The iroh key is its address on the network and nothing more.
 - A device list names a person's devices (signing key, KEM key, endpoint id, label, when added), carries a version (1 for the first, one more each change), the hash of the list it replaces (`derive(suite, "device list", [list])`), the time it was issued, and is signed by the identity key under the context `"device list"`. A list replaces a known one when its version is higher, it was issued no more than a day ahead of the reader's clock and not more than a day before the known one, and, when its version is exactly one higher, it names the known list's hash. Readers keep the newest list per person and refuse devices left out of it.
 - A rollover moves a person to new identity keys: old key, new key and the time, signed by both under `"rollover"`. A friend follows it when the old key is the one on the list it keeps, the keys differ, and the time is within a day of now and not more than a day before that list. The first one followed wins; the old person's lists are refused after it.
-- Invite links: `<scheme>://friend/<person id>/<endpoint id in z-base-32>`.
+- Invite links: `<scheme>://friend/<person id>/<endpoint id in z-base-32>/<finding secret, lower-case base32>`. The finding secret is the person's, shared by all their devices and given to friends; it is what lets someone find their devices' addresses.
 
 ## Connections
 
@@ -54,8 +54,8 @@ One message per unidirectional stream, as one frame: `Envelope { kind: u16, vers
 
 | Kind | Message | Body (version 1) |
 | --- | --- | --- |
-| 1 | Request | name |
-| 2 | Accept | name |
+| 1 | Request | name, the sender's finding secret, a fresh 32-byte pair secret |
+| 2 | Accept | name, the sender's finding secret |
 | 3 | Decline | empty |
 | 4 | Remove | empty |
 | 5 | Presence | `Offline`, `Online` or `Playing { title_id, game, room }` |
@@ -71,8 +71,20 @@ Request, Accept and Decline come from anyone; Accept and Decline count only afte
 A guest dials the host with the purpose `Room`; the node lets it in only while it hosts a room. Over that session:
 
 - The guest's first unidirectional stream carries `0 ‖ Hello { name, token }`, where `token = derive(suite, "room token", [room secret, binding])` and `binding = derive(suite, "binding", [handshake, transcript])` from the session. The host closes the connection with code 1 on a wrong token, and with code 0 when the room closes; a guest does not dial again after either.
-- The host answers, and repeats whenever the room changes, with `0 ‖ Roster { members, you }` on a unidirectional stream. Slots are the host's 0, guests from 1; a guest who comes back gets its slot back.
+- The host answers, and repeats whenever the room changes, with `0 ‖ Roster { members, you, token }` on a unidirectional stream, where `token = derive(suite, "room host token", [room secret, binding])`; a guest leaves a room whose host's token is wrong. Slots are the host's 0, guests from 1; a guest who comes back gets its slot back.
 - Datagrams are `slot (u16, big-endian) ‖ data`: to the host, the slot it is for (65535 is everyone); from the host, the slot it came from. One too big for the path goes on a unidirectional stream as `1 ‖ slot ‖ data`.
 - A stream to a member is a bidirectional stream whose first frame is `Open { to }` from a guest or `Opened { from }` from the host. The host passes a guest's stream on to its target frame by frame.
 
 A passphrase room's secret is `derive_key("burrow room secret", stretched)`, where `stretched` is Argon2id (64 MiB, 3 passes, one lane) of the passphrase, whitespace collapsed and lower-cased, salted with `derive_key("burrow room salt", topic)`.
+
+## Records on the Mainline DHT
+
+Every record is a BEP 44 mutable item. Its Ed25519 signing key, and a 32-byte sealing key, come from `derive_key("burrow <kind> signer" / "burrow <kind> seal", material)`, so only someone who knows the material can find, read or write it. The value is `nonce (24 bytes) ‖ XChaCha20-Poly1305(sealing key, value, the item's public key as associated data)`; `seq` is the writer's clock in microseconds, and readers ignore items more than a day ahead. Values are at most 1000 bytes. Records are read as a DHT client and republished about every 50 minutes, since DHT nodes drop them after about two hours.
+
+| Kind | Material | Value |
+| --- | --- | --- |
+| `address` | finding secret ‖ day (u64, days since 1970) ‖ endpoint id | the device's `EndpointAddr` (relay URL and direct addresses, dropping addresses until it fits) |
+| `letter` | pair secret ‖ day ‖ sender's person id | `Letter { sent, body }`, body at most 800 bytes |
+| `room` | Argon2id of the passphrase (see Rooms) | `RoomRecord { host: EndpointAddr, opened }`, ignored after a day |
+
+Readers look under today's key and yesterday's. A device publishes its address under its person's finding secret whenever its addresses change. Letters are read only from friends; a reader keeps the newest from each.

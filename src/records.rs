@@ -6,13 +6,17 @@ use chacha20poly1305::{
     aead::{Aead, Payload},
 };
 use futures_lite::StreamExt;
-use iroh::EndpointId;
+use iroh::{EndpointAddr, EndpointId};
 use n0_mainline::{Dht, MutableItem, SigningKey};
+use serde::{Deserialize, Serialize};
 
-use crate::{Device, Error};
+use crate::{Error, PersonId, now};
 
-const ROOM_HOST: &[u8] = b"burrow room host";
 const ROOM_AGE: u64 = 24 * 60 * 60;
+pub const PERIOD: u64 = 24 * 60 * 60;
+pub const MAX_LETTER: usize = 800;
+const MAX_ADDRESS: usize = 900;
+const LETTER_AGE: u64 = 30 * 24 * 60 * 60;
 
 pub struct Records {
     dht: Dht,
@@ -41,6 +45,14 @@ impl RecordKey {
             .hash_password_into(normalized.as_bytes(), &salt, &mut stretched)
             .expect("a 32-byte output");
         Self::derive("room", &stretched)
+    }
+
+    pub(crate) fn address(finding: &[u8; 32], period: u64, endpoint: &EndpointId) -> Self {
+        Self::derive("address", &[finding.as_slice(), &period.to_be_bytes(), endpoint.as_bytes()].concat())
+    }
+
+    pub(crate) fn letter(pair: &[u8; 32], period: u64, from: &PersonId) -> Self {
+        Self::derive("letter", &[pair.as_slice(), &period.to_be_bytes(), &from.to_bytes()].concat())
     }
 
     pub fn secret(&self) -> [u8; 32] {
@@ -97,26 +109,70 @@ impl Records {
         key.open(newest?.value())
     }
 
-    pub async fn open_room(&self, room: &RecordKey, host: &Device) -> Result<(), Error> {
-        let opened = crate::mailbox::now();
-        let signature = host.endpoint_secret().sign(&room_signed(room, opened, &host.endpoint()));
-        let value = [host.endpoint().as_bytes().as_slice(), &opened.to_be_bytes(), &signature.to_bytes()].concat();
+    pub async fn publish_address(&self, finding: &[u8; 32], addr: &EndpointAddr) -> Result<(), Error> {
+        let mut addr = addr.clone();
+        let mut value = postcard::to_stdvec(&addr).expect("encodes");
+        while value.len() > MAX_ADDRESS && addr.addrs.pop_last().is_some() {
+            value = postcard::to_stdvec(&addr).expect("encodes");
+        }
+        self.publish(&RecordKey::address(finding, now() / PERIOD, &addr.id), &value).await
+    }
+
+    pub async fn find_address(&self, finding: &[u8; 32], endpoint: &EndpointId) -> Option<EndpointAddr> {
+        let period = now() / PERIOD;
+        for period in [period, period.saturating_sub(1)] {
+            if let Some(value) = self.read(&RecordKey::address(finding, period, endpoint)).await
+                && let Some(addr) = crate::strict::<EndpointAddr>(&value)
+                && addr.id == *endpoint
+            {
+                return Some(addr);
+            }
+        }
+        None
+    }
+
+    pub async fn open_room(&self, room: &RecordKey, host: &EndpointAddr) -> Result<(), Error> {
+        let value = postcard::to_stdvec(&RoomRecord { host: host.clone(), opened: now() }).expect("encodes");
         self.publish(room, &value).await
     }
 
-    pub async fn find_room(&self, room: &RecordKey) -> Option<EndpointId> {
-        let value = self.read(room).await?;
-        let (host, rest) = value.split_first_chunk::<32>()?;
-        let (opened, signature) = rest.split_first_chunk::<8>()?;
-        let host = EndpointId::from_bytes(host).ok()?;
-        let opened = u64::from_be_bytes(*opened);
-        let signature = iroh::Signature::from_bytes(signature.try_into().ok()?);
-        host.verify(&room_signed(room, opened, &host), &signature).ok()?;
-        let now = crate::mailbox::now();
-        (opened.saturating_add(ROOM_AGE) >= now && opened <= now.saturating_add(ROOM_AGE)).then_some(host)
+    pub async fn find_room(&self, room: &RecordKey) -> Option<EndpointAddr> {
+        let record: RoomRecord = crate::strict(&self.read(room).await?)?;
+        let now = now();
+        (record.opened.saturating_add(ROOM_AGE) >= now && record.opened <= now.saturating_add(ROOM_AGE)).then_some(record.host)
+    }
+
+    pub async fn post(&self, pair: &[u8; 32], from: &PersonId, body: &[u8]) -> Result<(), Error> {
+        if body.len() > MAX_LETTER {
+            return Err(Error::Publish("a letter is too long".into()));
+        }
+        let value = postcard::to_stdvec(&Letter { sent: now(), body: body.to_vec() }).expect("encodes");
+        self.publish(&RecordKey::letter(pair, now() / PERIOD, from), &value).await
+    }
+
+    pub async fn letter(&self, pair: &[u8; 32], from: &PersonId) -> Option<Letter> {
+        let (now, period) = (now(), now() / PERIOD);
+        for period in [period, period.saturating_sub(1)] {
+            if let Some(value) = self.read(&RecordKey::letter(pair, period, from)).await
+                && let Some(letter) = crate::strict::<Letter>(&value)
+                && letter.sent.saturating_add(LETTER_AGE) >= now
+                && letter.sent <= now.saturating_add(crate::identity::SKEW)
+            {
+                return Some(letter);
+            }
+        }
+        None
     }
 }
 
-fn room_signed(room: &RecordKey, opened: u64, host: &EndpointId) -> Vec<u8> {
-    [ROOM_HOST, room.signer.verifying_key().as_bytes().as_slice(), &opened.to_be_bytes(), host.as_bytes()].concat()
+#[derive(Serialize, Deserialize)]
+struct RoomRecord {
+    host: EndpointAddr,
+    opened: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Letter {
+    pub sent: u64,
+    pub body: Vec<u8>,
 }

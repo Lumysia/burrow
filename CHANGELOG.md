@@ -14,13 +14,15 @@ Landed for 0.2:
 - Messages travel in a versioned envelope (kind and version), so a kind or version a build does not know is skipped.
 - The handshake shows a device's person only to a dialler that has proven itself and been let in, binds each transcript part separately, keys streams by their QUIC stream id, drops replayed datagrams, decodes strictly, and limits how many handshakes a source may start. Connections use the ALPN `h3`. ML-DSA comes from `aws-lc-rs`.
 - **Breaking** Rooms are a plain API between members: `BurrowRoom.host(node:name:secret:)` and `join(node:host:name:secret:)`, slots (`slot()`, the host is 0, `roomEveryone()`), `sendDatagram(to:data:)`, `nextDatagram()`, `openStream(to:)`, `nextStream()` with `BurrowStream` (`send`, `receive`, `finish`), and `nextEvent()` for joins, drops, paths and the end. `BurrowMember` has `slot`, `person` and `device` instead of `id`. They run on the handshake, and guests prove they know the room's secret: `roomSecret(topic:passphrase:)` or `newRoomSecret()`. The virtual-LAN bridge (`address()`, `engineEnv()`) is gone: build it in the app on top of datagrams and streams, mapping LAN addresses to slots.
-- **Breaking** `openRoom` and `findRoom` take a `topic` string instead of a `titleId`, and record contexts say `burrow`.
+- **Breaking** DHT records are sealed pointers under keys that change daily: a device's addresses can only be found with its person's finding secret (in their invite link, and given to friends), so nobody walking the DHT can list who uses Burrow or read their addresses. iroh's own Mainline publishing is gone. `BurrowRecords` is gone too: `node.publishRoom(topic:passphrase:)` and `findRoom(topic:passphrase:)` replace `openRoom` and `findRoom`, and room records hold the host's address sealed.
+- **Breaking** The mailbox is between friends: `node.post(person:body:)` and `node.collect()`, keyed by a secret the two share since they became friends. The old four-slot mailbox (X25519 sealing, Ed25519 signatures) is gone.
+- **Breaking** Invites come from the node, `node.invite(scheme:)`, and carry the finding secret; `request(invite:name:)` takes the link. `identity.invite` is gone.
+- Room hosts prove they know the room's secret too.
 - **Breaking** Invite links name the person and one of their devices, under the app's own scheme: `identity.invite(scheme:device:)`, read back with `readInvite(link:)`. `invitePlayer` and `playerFriendCode` become `readInvite` and `personFriendCode(id:)`.
 
 Still planned for 0.2, all **Breaking**:
 
-- Adding a device by QR code or short code with words to compare, removing one, and new identity keys by a statement both keys sign (in the crate, not yet in the Swift API).
-- DHT records as pointers under blinded, rotating keys, and a mailbox between friends.
+- Adding a device by QR code or short code with words to compare.
 
 ## 0.1.1
 

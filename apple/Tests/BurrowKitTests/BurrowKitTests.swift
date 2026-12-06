@@ -10,13 +10,16 @@ final class BurrowKitTests: XCTestCase {
         XCTAssertEqual(try personFriendCode(id: person.id()), person.friendCode())
     }
 
-    func testAnInviteNamesThePersonAndTheirDevice() throws {
+    func testAnInviteNamesThePersonAndTheirDevice() async throws {
         let person = BurrowIdentity.generate()
         let device = BurrowDevice.generate()
         XCTAssertEqual(try BurrowDevice.fromSecret(secret: device.secret()).endpoint(), device.endpoint())
-        let invite = readInvite(link: person.invite(scheme: "burrow-test", device: device))
+        let node = try await BurrowNode.start(device: device, list: person.firstList(device: device, label: "Phone"), circle: nil, relays: [])
+        let invite = readInvite(link: try XCTUnwrap(node.invite(scheme: "burrow-test")))
         XCTAssertEqual(invite?.person, person.id())
         XCTAssertEqual(invite?.device, device.endpoint())
+        XCTAssertNil(readInvite(link: "burrow-test://friend/nope"))
+        await node.close()
     }
 
     func testTheKeeperChangesTheDeviceList() throws {

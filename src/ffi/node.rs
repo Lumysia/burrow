@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use super::{BurrowDevice, BurrowDeviceList, BurrowError, BurrowIdentity, endpoint};
-use crate::{Circle, Message, Node, PersonId, Relays, Settings, session::Peer};
+use super::{BurrowDevice, BurrowDeviceList, BurrowError, BurrowIdentity};
+use crate::{Circle, Invite, Message, Node, PersonId, RecordKey, Relays, Settings, session::Peer};
 
 #[derive(uniffi::Object)]
 pub struct BurrowNode {
@@ -24,6 +24,13 @@ impl From<&Peer> for BurrowPeer {
 pub struct BurrowMessage {
     pub from: BurrowPeer,
     pub message: Message,
+}
+
+#[derive(uniffi::Record)]
+pub struct BurrowLetter {
+    pub from: String,
+    pub sent: u64,
+    pub body: Vec<u8>,
 }
 
 #[derive(uniffi::Record)]
@@ -55,7 +62,8 @@ impl BurrowNode {
             Some(bytes) => Circle::from_bytes(&bytes).map_err(|e| BurrowError::Key(e.to_string()))?,
             None => Circle::default(),
         };
-        let node = Node::start(&device.device, Some(list.list.clone()), circle, &Settings { relays, dht: true }).await?;
+        let node =
+            Node::start(&device.device, Some(list.list.clone()), circle, &Settings { relays, dht: true, bootstrap: Vec::new() }).await?;
         Ok(Arc::new(Self { node }))
     }
 
@@ -84,8 +92,32 @@ impl BurrowNode {
         Ok(Arc::new(BurrowDeviceList { list }))
     }
 
-    pub async fn request(&self, person: String, device: String, name: String) -> Result<(), BurrowError> {
-        Ok(self.node.request(endpoint(&device)?, self::person(&person)?, name).await?)
+    pub fn invite(&self, scheme: String) -> Option<String> {
+        self.node.invite().map(|invite| invite.link(&scheme))
+    }
+
+    pub async fn request(&self, invite: String, name: String) -> Result<(), BurrowError> {
+        let invite = Invite::read(&invite).ok_or_else(|| BurrowError::Key("not an invite".into()))?;
+        Ok(self.node.request(&invite, name).await?)
+    }
+
+    pub async fn post(&self, person: String, body: Vec<u8>) -> Result<(), BurrowError> {
+        Ok(self.node.post(self::person(&person)?, &body).await?)
+    }
+
+    pub async fn collect(&self) -> Vec<BurrowLetter> {
+        let letters = self.node.collect().await;
+        letters.into_iter().map(|(from, l)| BurrowLetter { from: from.to_text(), sent: l.sent, body: l.body }).collect()
+    }
+
+    pub async fn publish_room(&self, topic: String, passphrase: String) -> Result<(), BurrowError> {
+        let key = tokio::task::spawn_blocking(move || RecordKey::room(&topic, &passphrase)).await.expect("derives");
+        Ok(self.node.publish_room(&key).await?)
+    }
+
+    pub async fn find_room(&self, topic: String, passphrase: String) -> Option<String> {
+        let key = tokio::task::spawn_blocking(move || RecordKey::room(&topic, &passphrase)).await.expect("derives");
+        self.node.find_room(&key).await.map(|id| id.to_z32())
     }
 
     pub async fn accept(&self, person: String, name: String) -> Result<(), BurrowError> {

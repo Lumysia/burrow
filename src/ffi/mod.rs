@@ -7,7 +7,7 @@ mod room;
 
 pub use node::BurrowNode;
 
-use crate::{Device, DeviceEntry, DeviceList, Identity, PersonId, RecordKey, Records};
+use crate::{Device, DeviceEntry, DeviceList, Identity, PersonId};
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 #[uniffi(flat_error)]
@@ -59,7 +59,7 @@ impl BurrowIdentity {
     }
 
     pub fn first_list(&self, device: Arc<BurrowDevice>, label: String) -> Arc<BurrowDeviceList> {
-        let entry = DeviceEntry { device: device.device.public(), label, added: crate::mailbox::now() };
+        let entry = DeviceEntry { device: device.device.public(), label, added: crate::now() };
         Arc::new(BurrowDeviceList { list: self.identity.list(vec![entry]) })
     }
 
@@ -76,10 +76,6 @@ impl BurrowIdentity {
     ) -> Result<Arc<BurrowDeviceList>, BurrowError> {
         let endpoint = self::endpoint(&endpoint)?;
         self.change(&list, |devices| devices.iter_mut().filter(|d| d.device.endpoint == endpoint).for_each(|d| d.label = label.clone()))
-    }
-
-    pub fn invite(&self, scheme: String, device: Arc<BurrowDevice>) -> String {
-        crate::invite(&scheme, &self.identity.id(), &device.device.endpoint())
     }
 }
 
@@ -169,7 +165,7 @@ pub struct BurrowInvite {
 
 #[uniffi::export]
 pub fn read_invite(link: String) -> Option<BurrowInvite> {
-    crate::read_invite(&link).map(|(person, device)| BurrowInvite { person: person.to_text(), device: device.to_z32() })
+    crate::Invite::read(&link).map(|invite| BurrowInvite { person: invite.person.to_text(), device: invite.device.to_z32() })
 }
 
 #[uniffi::export]
@@ -185,45 +181,6 @@ pub fn hash_picture(bytes: Vec<u8>) -> Vec<u8> {
 #[uniffi::export]
 pub fn max_picture() -> u64 {
     crate::MAX_PICTURE as u64
-}
-
-#[derive(uniffi::Record)]
-pub struct BurrowLetter {
-    pub from: String,
-    pub sent: u64,
-    pub body: Vec<u8>,
-}
-
-#[derive(uniffi::Object)]
-pub struct BurrowRecords {
-    records: Records,
-}
-
-#[uniffi::export(async_runtime = "tokio")]
-impl BurrowRecords {
-    #[uniffi::constructor]
-    pub async fn start() -> Result<Arc<Self>, BurrowError> {
-        Ok(Arc::new(Self { records: Records::start()? }))
-    }
-
-    pub async fn open_room(&self, topic: String, passphrase: String, host: Arc<BurrowDevice>) -> Result<(), BurrowError> {
-        let key = tokio::task::spawn_blocking(move || RecordKey::room(&topic, &passphrase)).await.expect("derives");
-        Ok(self.records.open_room(&key, &host.device).await?)
-    }
-
-    pub async fn find_room(&self, topic: String, passphrase: String) -> Option<String> {
-        let key = tokio::task::spawn_blocking(move || RecordKey::room(&topic, &passphrase)).await.expect("derives");
-        self.records.find_room(&key).await.map(|id| id.to_z32())
-    }
-
-    pub async fn post(&self, from: Arc<BurrowDevice>, to: String, body: Vec<u8>) -> Result<(), BurrowError> {
-        Ok(self.records.post(&from.device, endpoint(&to)?, &body).await?)
-    }
-
-    pub async fn collect(&self, me: Arc<BurrowDevice>) -> Vec<BurrowLetter> {
-        let letters = self.records.collect(&me.device).await;
-        letters.into_iter().map(|l| BurrowLetter { from: l.from.to_z32(), sent: l.sent, body: l.body }).collect()
-    }
 }
 
 pub(crate) fn endpoint(id: &str) -> Result<EndpointId, BurrowError> {

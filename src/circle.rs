@@ -8,10 +8,13 @@ use crate::{DeviceList, DevicePublic, PersonId, Rollover, suite::CryptoError};
 pub struct Friend {
     pub name: String,
     pub list: DeviceList,
+    pub(crate) finding: [u8; 32],
+    pub(crate) pair: [u8; 32],
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Circle {
+    finding: [u8; 32],
     friends: BTreeMap<PersonId, Friend>,
     moved: BTreeMap<PersonId, PersonId>,
 }
@@ -25,6 +28,14 @@ pub enum Seen {
 }
 
 impl Circle {
+    pub fn new() -> Self {
+        Self { finding: crate::suite::random(), friends: BTreeMap::new(), moved: BTreeMap::new() }
+    }
+
+    pub(crate) fn finding(&self) -> &[u8; 32] {
+        &self.finding
+    }
+
     pub fn to_bytes(&self) -> Vec<u8> {
         postcard::to_stdvec(self).expect("encodes")
     }
@@ -52,8 +63,8 @@ impl Circle {
         self.moved.get(person).copied()
     }
 
-    pub(crate) fn add(&mut self, name: String, list: DeviceList) {
-        self.friends.insert(list.person(), Friend { name, list });
+    pub(crate) fn add(&mut self, name: String, list: DeviceList, finding: [u8; 32], pair: [u8; 32]) {
+        self.friends.insert(list.person(), Friend { name, list, finding, pair });
     }
 
     pub(crate) fn remove(&mut self, person: &PersonId) -> bool {
@@ -89,11 +100,17 @@ impl Circle {
         if list.person() != rollover.to() || list.key() != rollover.new_key() {
             return Err(CryptoError::Signature);
         }
-        let name = friend.name.clone();
+        let friend = Friend { list: list.clone(), ..friend.clone() };
         self.friends.remove(&old);
         self.moved.insert(old, rollover.to());
-        self.add(name, list.clone());
+        self.friends.insert(rollover.to(), friend);
         Ok(rollover.to())
+    }
+}
+
+impl Default for Circle {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -110,9 +127,9 @@ mod tests {
     fn a_newer_list_replaces_the_one_kept_and_an_older_one_does_not() {
         let (identity, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
         let both = identity.list(vec![entry(&phone), entry(&laptop)]);
-        let mut circle = Circle::default();
-        circle.add("Haru".into(), both.clone());
-        let now = crate::mailbox::now();
+        let mut circle = Circle::new();
+        circle.add("Haru".into(), both.clone(), [1; 32], [2; 32]);
+        let now = crate::now();
         assert_eq!(circle.see(&both, &laptop.public(), now), Seen::Current);
 
         let phone_only = both.changed(&identity, |d| d.retain(|e| e.device.endpoint == phone.endpoint()));
@@ -128,7 +145,7 @@ mod tests {
         let (identity, phone) = (Identity::generate(), Device::generate());
         let first = identity.list(vec![entry(&phone)]);
         let second = first.changed(&identity, |_| {});
-        let now = crate::mailbox::now();
+        let now = crate::now();
         assert!(second.supersedes(&first, now));
         assert!(!second.supersedes(&first, now - 2 * crate::identity::SKEW), "issued in the future");
         let stray = identity.list(vec![entry(&phone)]).changed(&identity, |_| {});
@@ -139,9 +156,9 @@ mod tests {
     fn friends_follow_a_rollover_once() {
         let (old, new, phone) = (Identity::generate(), Identity::generate(), Device::generate());
         let list = old.list(vec![entry(&phone)]);
-        let mut circle = Circle::default();
-        circle.add("Haru".into(), list.clone());
-        let now = crate::mailbox::now();
+        let mut circle = Circle::new();
+        circle.add("Haru".into(), list.clone(), [1; 32], [2; 32]);
+        let now = crate::now();
         let new_list = new.list(vec![entry(&phone)]);
         let rollover = old.roll_over(&new);
         assert_eq!(circle.roll_over(&rollover, &new_list, now), Ok(new.id()));
