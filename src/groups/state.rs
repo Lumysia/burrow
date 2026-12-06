@@ -60,6 +60,7 @@ pub struct Group {
     next_number: u64,
     left: bool,
     name: Option<(u64, DataId, String)>,
+    blobs: BTreeMap<[u8; 32], u64>,
 }
 
 impl Group {
@@ -103,6 +104,7 @@ impl Group {
             next_number: 1,
             left: false,
             name: None,
+            blobs: BTreeMap::new(),
         }
     }
 
@@ -438,7 +440,18 @@ impl Group {
         }
     }
 
+    pub fn blobs(&self) -> impl Iterator<Item = &[u8; 32]> {
+        self.blobs.keys()
+    }
+
     fn take_payload(&mut self, id: DataId, sent: u64, payload: &Payload) {
+        if let Payload::Message { attachments, .. } | Payload::Post { attachments, .. } = payload {
+            for attachment in attachments {
+                if let Ok(hash) = <[u8; 32]>::try_from(attachment.hash.as_slice()) {
+                    self.blobs.insert(hash, sent);
+                }
+            }
+        }
         if let Payload::Info { name } = payload
             && self.name.as_ref().is_none_or(|(at, known, _)| (*at, *known) < (sent, id))
         {
@@ -463,6 +476,7 @@ impl Group {
             self.opened.remove(&id);
             self.data_feeds.entry(id.device).or_default().expire(id.number);
         }
+        self.blobs.retain(|_, sent| *sent + KEEP >= now);
         let keep = self.sending_secret(now);
         let stale: Vec<GroupSecretId> = self
             .core

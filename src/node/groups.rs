@@ -35,6 +35,14 @@ impl Hub {
         self.door.read().expect("door").members.contains_key(device)
     }
 
+    pub(super) fn serves(&self, device: &EndpointId, blob: &[u8; 32]) -> bool {
+        self.door.read().expect("door").serves(device, blob)
+    }
+
+    pub(super) fn holders(&self, blob: &[u8; 32]) -> Vec<(EndpointId, PersonId)> {
+        self.door.read().expect("door").holders(blob)
+    }
+
     pub(super) fn addresses(&self) -> Vec<[u8; 32]> {
         self.door.read().expect("door").addresses.values().filter_map(|secrets| secrets.first().copied()).collect()
     }

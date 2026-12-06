@@ -27,6 +27,8 @@ pub enum BurrowEvent {
     GroupJoined { group: String },
     GroupChanged { group: String },
     GroupLeft { group: String },
+    Moment { moment: super::MomentInfo },
+    MomentDeleted { moment: Vec<u8> },
     NotKept { person: String, id: Vec<u8>, attachment: String, reason: String },
     Trouble { reason: String },
 }
@@ -110,6 +112,10 @@ impl App {
                     incoming.push(Incoming { person: with, entry });
                     None
                 }
+                Message::Moment { id, notes, .. } => {
+                    super::moments::take_message(self, id, notes).await;
+                    None
+                }
                 Message::Letter { sent, body } => {
                     let text = String::from_utf8_lossy(&body).into_owned();
                     incoming.push(Incoming {
@@ -170,9 +176,9 @@ impl App {
         }
     }
 
-    fn prefetch(self: &Arc<Self>, person: &str, entry: &InboxEntry) {
+    pub(crate) fn prefetch(self: &Arc<Self>, person: &str, entry: &InboxEntry) {
         let limit = self.ground.config.prefetch;
-        let from = if entry.mine { self.node.person() } else { crate::PersonId::from_text(person) };
+        let from = crate::PersonId::from_text(&entry.author);
         let Some(from) = from else { return };
         for attachment in entry.attachments.iter().filter(|a| a.size <= limit).cloned() {
             let (me, person, id) = (Arc::downgrade(self), person.to_string(), entry.id.clone());

@@ -26,7 +26,7 @@ pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, Invi
 pub use items::{Draft, Item, Opened};
 pub use link::{Handover, Joined, Joining, Linking, Meeting, Offer};
 pub use messages::{Avatar, MAX_PICTURE, Message, Presence, picture_hash};
-pub use node::{MAX_TEXT, Node, Progress, Relays, Settings, recovered};
+pub use node::{MAX_TEXT, MomentNote, Node, NoteWhat, Progress, Relays, Settings, recovered};
 pub use proxy::Proxy;
 pub use push::{MAX_TARGETS, PushTarget};
 pub use records::{LETTERS, Letter, MAX_LETTER, PERIOD, RecordKey, Records};

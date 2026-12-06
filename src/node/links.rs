@@ -169,7 +169,10 @@ pub(super) async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Messa
                 Purpose::Friends => shared.current(peer) && (peer.invited || shared.related(peer)),
                 Purpose::Room => room.as_ref().is_some_and(|r| !r.is_closed()) && shared.whole(peer),
                 Purpose::Link => linking.as_ref().is_some_and(|l| !l.is_closed()) && shared.current(peer),
-                Purpose::Blobs => shared.current(peer) && peer.person().is_some_and(|p| shared.owner(&peer.device.endpoint) == Some(p)),
+                Purpose::Blobs => {
+                    (shared.current(peer) && peer.person().is_some_and(|p| shared.owner(&peer.device.endpoint) == Some(p)))
+                        || super::groups::admits(&shared, peer)
+                }
                 Purpose::Recover => super::recovery::answers_recovery(&shared, peer),
                 Purpose::Group => super::groups::admits(&shared, peer),
             };

@@ -7,6 +7,7 @@ mod devices;
 mod events;
 mod groups;
 mod inbox;
+mod moments;
 mod profiles;
 mod rooms;
 mod spam;
@@ -18,6 +19,7 @@ pub use devices::BurrowLinkUi;
 pub use events::{BurrowEvent, BurrowEvents};
 pub use groups::{GroupInfo, GroupMemberInfo};
 pub use inbox::{Conversation, InboxEntry, InboxEntryKind, Retention};
+pub use moments::{MomentAudience, MomentComment, MomentInfo};
 pub use profiles::{NewAvatar, Profile};
 pub use spam::{InviteInfo, MarkInfo};
 pub use storage::{BurrowStorage, FolderStorage, MemoryStorage, StorageError, StorageKind};
@@ -63,6 +65,7 @@ pub struct App {
     profiles: Mutex<profiles::Profiles>,
     room: tokio::sync::Mutex<Option<Arc<crate::Room>>>,
     groups: tokio::sync::Mutex<groups::Groups>,
+    moments: tokio::sync::Mutex<moments::Moments>,
     tasks: Mutex<JoinSet<()>>,
 }
 
@@ -179,6 +182,7 @@ impl App {
         let inbox = inbox::Inbox::open(ground.store.clone(), ground.config.retention).await?;
         let profiles = profiles::Profiles::load(&ground.store).await?;
         let groups = groups::Groups::load(&ground.store, &ground.device).await?;
+        let moments = moments::Moments::load(&ground.store).await?;
         let burrow = Arc::new(Self {
             ground,
             node,
@@ -187,6 +191,7 @@ impl App {
             profiles: Mutex::new(profiles),
             room: tokio::sync::Mutex::new(None),
             groups: tokio::sync::Mutex::new(groups),
+            moments: tokio::sync::Mutex::new(moments),
             tasks: Mutex::new(JoinSet::new()),
         });
         if let Some(identity) = identity {
@@ -254,6 +259,7 @@ impl App {
             burrow.collect_letters().await;
             burrow.tell_profiles().await;
             burrow.keep_groups().await;
+            burrow.prune_moments(crate::now()).await;
             match burrow.inbox.prune_all(crate::now()).await {
                 Ok(dropped) => burrow.forget_attachments(dropped).await,
                 Err(error) => burrow.trouble(error),

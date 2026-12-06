@@ -20,6 +20,7 @@ mod friends;
 mod groups;
 mod keeper;
 mod links;
+mod moments;
 mod own;
 mod recovery;
 mod seed;
@@ -29,6 +30,7 @@ mod spam;
 pub use blobs::Progress;
 pub use direct::MAX_TEXT;
 pub use groups::GroupIn;
+pub use moments::{MomentNote, NoteWhat};
 pub use recovery::recovered;
 
 use links::{accept, write};
@@ -431,7 +433,8 @@ impl Node {
             | Message::Remove
             | Message::Moved { .. }
             | Message::Letter { .. }
-            | Message::Direct { .. } => Err(Error::Stream("friendship has its own calls".into())),
+            | Message::Direct { .. }
+            | Message::Moment { .. } => Err(Error::Stream("friendship has its own calls".into())),
             _ => self.deliver(&person, &Wire::Message(message.clone())).await,
         }
     }

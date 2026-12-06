@@ -40,6 +40,12 @@ pub enum Message {
         reply_to: Option<Vec<u8>>,
         attachments: Vec<crate::Attachment>,
     },
+    Moment {
+        id: Vec<u8>,
+        with: String,
+        mine: bool,
+        notes: Vec<crate::node::MomentNote>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -241,7 +247,12 @@ impl Wire {
 impl Message {
     pub(crate) fn encode(&self) -> Option<Vec<u8>> {
         let (kind, body) = match self {
-            Message::Request { .. } | Message::Accept { .. } | Message::Moved { .. } | Message::Letter { .. } | Message::Direct { .. } => {
+            Message::Request { .. }
+            | Message::Accept { .. }
+            | Message::Moved { .. }
+            | Message::Letter { .. }
+            | Message::Direct { .. }
+            | Message::Moment { .. } => {
                 return None;
             }
             Message::Decline => (3, Vec::new()),
