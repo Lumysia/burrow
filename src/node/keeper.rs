@@ -34,14 +34,4 @@ impl Node {
         }
         self.install_list(list, Install::Follow(Vec::new())).await
     }
-
-    pub(crate) async fn unlist(self: &Arc<Self>, identity: &Identity, device: &DevicePublic) {
-        for _ in 0..3 {
-            let Some(head) = self.own_list().filter(|l| l.find(&device.endpoint).is_some_and(|e| e.device == *device)) else { return };
-            let without = head.changed(identity, |d| d.retain(|e| e.device != *device));
-            if self.set_list(without).await.is_ok() {
-                return;
-            }
-        }
-    }
 }

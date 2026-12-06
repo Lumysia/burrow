@@ -63,7 +63,7 @@ The rest need the keeper: the folder with `v1/root` whose device the device list
 burrow device <folder> link <code or link> [--label <name>] [--keeper]
 ```
 
-Finds a device waiting in `burrow link` (one at a time) and hands it the next device list once the person has typed `yes` on the new device after comparing the four words (they are in this command's answer and on the new device's screen; running this command is the keeper's side of the confirmation). Answers `{"words":[...],"version":N,"keeper_moved":false}` once the new device has saved the person's state and says it is ready; if it never says so, the command fails and the device is taken off the list again. With `--keeper` this device then signs a list naming the new device as keeper and sends it with the root; the answer comes once the new device has saved the root and taken that list, and then this folder's `v1/root` is deleted. If the new device does not confirm, the command fails and this folder keeps its root and stays the keeper, unless the list naming the new device reaches it later; `status` tells which.
+Finds a device waiting in `burrow link` (one at a time) and hands it the next device list once the person has typed `yes` on the new device after comparing the four words (running this command is the keeper's side of the confirmation). It first prints `{"words":[...],"confirm":"on the new device"}` as soon as both sides know the words, before anyone types `yes`, then answers `{"words":[...],"version":N,"keeper_moved":false}` once the new device has saved the person's state and says it is ready; if it never says so, the command fails and the device is taken off the list again. With `--keeper` this device then signs a list naming the new device as keeper and sends it with the root; the answer comes once the new device has saved the root and taken that list, and then this folder's `v1/root` is deleted. If the new device does not confirm, the command fails and this folder keeps its root and stays the keeper, unless the list naming the new device reaches it later; `status` tells which.
 
 ```
 burrow device <folder> remove <device>
@@ -125,7 +125,7 @@ burrow friends <folder>
 burrow send <folder> <person> [<text...>] [--reply <message id>] [--attach <file>]...
 ```
 
-A direct message to a friend's devices (and this person's other devices), up to 16 KiB of text and 16 attachments of any size; with `--attach` the text may be left out. Words after `--` are text even if they start with `--`. `{"id":"<message id>","seq":N}`; the message is in the inbox as `mine`. If the friend is away it waits, and within a few seconds is handed to mutual friends who are connected, to hold; keep `run` running for those seconds after sending.
+A direct message to a friend's devices (and this person's other devices), up to 16 KiB of text and 16 attachments of any size; with `--attach` the text may be left out. Words after `--` are text even if they start with `--`. `{"id":"<message id>","seq":N}`; the message is in the inbox as `mine`. If the friend is away it waits, and is handed at once to mutual friends who are connected, to hold (when one of the friend's devices is connected, after up to three seconds if that device has not taken it); keep `run` running for a moment after sending.
 
 ```
 burrow conversations <folder>
@@ -244,7 +244,7 @@ burrow storage <folder> [--cap <bytes>]
 burrow stop <folder>
 ```
 
-`storage` answers `{"used":N,"cap":N}` in bytes; `--cap` sets the cap first (0 for no limit) and drops what is over it at once. The cap covers attachments fetched from friends and items held for them; attachments this device sent stay until forgotten, so `used` can be above the cap. With `--prefetch`, an attachment that does not fit shows as a `not_kept` event. `stop` ends `run`.
+`storage` answers `{"used":N,"cap":N}` in bytes; `--cap` sets the cap first (0 for no limit) and drops what is over it at once: `used` counts only what is kept, and the dropped bytes leave the disk within a minute. The cap covers attachments fetched from friends and items held for them; attachments this device sent stay until forgotten, so `used` can be above the cap. With `--prefetch`, an attachment that does not fit shows as a `not_kept` event. `stop` ends `run`.
 
 Device ids are the 52-character form `status`, `devices` and `friends` show; the 64-character hex form is accepted too.
 

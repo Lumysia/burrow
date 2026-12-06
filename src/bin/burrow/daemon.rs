@@ -43,7 +43,9 @@ async fn follow(stream: &mut UnixStream, kept: Vec<serde_json::Value>, mut live:
     }
 }
 
-async fn answer(daemon: Arc<Daemon>, mut stream: UnixStream, stop: Arc<tokio::sync::Notify>) {
+type Stopping = Arc<std::sync::Mutex<Vec<UnixStream>>>;
+
+async fn answer(daemon: Arc<Daemon>, mut stream: UnixStream, stop: Arc<tokio::sync::Notify>, stopping: Stopping) {
     let mut line = String::new();
     if BufReader::new(&mut stream).read_line(&mut line).await.is_err() {
         return;
@@ -64,8 +66,26 @@ async fn answer(daemon: Arc<Daemon>, mut stream: UnixStream, stop: Arc<tokio::sy
             let kept = daemon.room_events.all();
             follow(&mut stream, kept, live.then(|| daemon.room_events.follow())).await;
         }
+        Request::DeviceLink { target, label, keeper } => {
+            let (to, mut shown) = tokio::sync::mpsc::unbounded_channel();
+            let linking = daemon.device_link(target, label, keeper, to);
+            tokio::pin!(linking);
+            let reply = loop {
+                tokio::select! {
+                    Some(words) = shown.recv() => {
+                        send(&mut stream, &Reply::Line { text: serde_json::json!({ "words": words, "confirm": "on the new device" }).to_string() }).await;
+                    }
+                    result = &mut linking => break result,
+                }
+            };
+            let reply = match reply {
+                Ok(value) => Reply::Value { value },
+                Err(error) => Reply::Error { error },
+            };
+            send(&mut stream, &reply).await;
+        }
         Request::Stop => {
-            send(&mut stream, &Reply::Done).await;
+            stopping.lock().expect("stopping").push(stream);
             stop.notify_one();
         }
         request => {
@@ -99,6 +119,7 @@ pub async fn run(folder: Folder, app: Arc<App>, mut wired: Wired) -> Result<(), 
     std::fs::set_permissions(&socket, std::os::unix::fs::PermissionsExt::from_mode(0o600)).map_err(|e| e.to_string())?;
     let daemon = Arc::new(Daemon { app: app.clone(), inbox: wired.inbox, room_events: wired.room_events, listening: Mutex::new(None) });
     let stop = Arc::new(tokio::sync::Notify::new());
+    let stopping = Stopping::default();
     let mut tasks = tokio::task::JoinSet::new();
     {
         let daemon = daemon.clone();
@@ -111,10 +132,10 @@ pub async fn run(folder: Folder, app: Arc<App>, mut wired: Wired) -> Result<(), 
         });
     }
     {
-        let (daemon, stop) = (daemon.clone(), stop.clone());
+        let (daemon, stop, stopping) = (daemon.clone(), stop.clone(), stopping.clone());
         tasks.spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(answer(daemon.clone(), stream, stop.clone()));
+                tokio::spawn(answer(daemon.clone(), stream, stop.clone(), stopping.clone()));
             }
         });
     }
@@ -125,5 +146,10 @@ pub async fn run(folder: Folder, app: Arc<App>, mut wired: Wired) -> Result<(), 
     tasks.abort_all();
     while tasks.join_next().await.is_some() {}
     let _ = std::fs::remove_file(&socket);
-    app.close().await.map_err(|e| e.to_string())
+    let closed = app.close().await.map_err(|e| e.to_string());
+    let waiting: Vec<UnixStream> = std::mem::take(&mut *stopping.lock().expect("stopping"));
+    for mut stream in waiting {
+        send(&mut stream, &Reply::Done).await;
+    }
+    closed
 }

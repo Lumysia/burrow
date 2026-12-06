@@ -4,7 +4,7 @@ use super::*;
 use crate::circle::recovery::{ANNOUNCE_FOR, Recovering};
 use crate::{RecoveryKey, Rollover};
 
-const LOOK_EVERY: Duration = Duration::from_secs(60 * 60);
+const LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
 const ANSWER_TIME: Duration = Duration::from_secs(20);
 const MAX_CHAIN: usize = 4;
 
