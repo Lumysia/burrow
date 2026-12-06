@@ -179,6 +179,11 @@ impl Shared {
             return None;
         }
         if mine {
+            self.change(|circle| {
+                for (blob, _) in attachments_of(&opened.content) {
+                    circle.access.allow(blob, with);
+                }
+            });
             self.cover(with, item);
         }
         Some(Message::Direct {
