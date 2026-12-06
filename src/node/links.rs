@@ -196,6 +196,13 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
         super::own::tell_removed(session, shared).await;
         return;
     }
+    if let Some(person) = peer.person().filter(|p| shared.circle.read().expect("circle").owes_farewell(p)) {
+        if write(&session, &Wire::Message(Message::Remove)).await.is_ok() {
+            shared.change(|circle| circle.said_farewell(&person));
+        }
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(10), session.connection().closed()).await;
+        return;
+    }
     {
         let member = shared.member(&peer);
         let mut sessions = shared.sessions.lock().expect("sessions");

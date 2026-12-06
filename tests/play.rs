@@ -1,0 +1,79 @@
+use std::{sync::Arc, time::Duration};
+
+use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, Relays, Saved, Settings};
+use tokio::time::timeout;
+
+fn local() -> Settings {
+    Settings { relays: Relays::None, dht: false, bootstrap: Vec::new(), data: None, storage: None }
+}
+
+struct Person {
+    identity: Identity,
+    device: Device,
+    node: Arc<Node>,
+}
+
+async fn person() -> Person {
+    let (identity, device) = (Identity::generate(), Device::generate());
+    let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
+    let node = Node::start(&device, Saved::new(Some(list), Circle::new()), &local()).await.unwrap();
+    Person { identity, device, node }
+}
+
+async fn befriend(a: &Person, b: &Person) {
+    a.node.learn(b.node.addr());
+    b.node.learn(a.node.addr());
+    a.node.request(&b.node.invite().unwrap(), "A".into()).await.unwrap();
+    b.node.next_message().await.unwrap();
+    b.node.accept(a.identity.id(), "B".into()).await.unwrap();
+    a.node.next_message().await.unwrap();
+}
+
+async fn next_direct(node: &Node, within: Duration) -> Option<Vec<u8>> {
+    loop {
+        match timeout(within, node.next_message()).await {
+            Ok(Some((_, Message::Direct { id, .. }))) => return Some(id),
+            Ok(Some(_)) => {}
+            _ => return None,
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_unconfirmed_message_reaches_the_app_once_per_run() {
+    let (sakura, haru) = (person().await, person().await);
+    befriend(&sakura, &haru).await;
+    let first = haru.node.send_direct(sakura.identity.id(), "one", None, Vec::new()).await.unwrap();
+    assert_eq!(next_direct(&sakura.node, Duration::from_secs(10)).await, Some(first.to_vec()));
+    let second = haru.node.send_direct(sakura.identity.id(), "two", None, Vec::new()).await.unwrap();
+    haru.node.catch_up().await;
+    assert_eq!(next_direct(&sakura.node, Duration::from_secs(10)).await, Some(second.to_vec()), "not the first again");
+    haru.node.catch_up().await;
+    assert_eq!(next_direct(&sakura.node, Duration::from_secs(2)).await, None, "neither comes twice, though both are unconfirmed");
+}
+
+#[tokio::test]
+async fn removing_a_friend_who_is_away_succeeds_and_tells_them_when_they_are_back() {
+    let (sakura, haru) = (person().await, person().await);
+    befriend(&sakura, &haru).await;
+    let saved = haru.node.saved();
+    haru.node.close().await;
+    timeout(Duration::from_secs(60), sakura.node.remove(haru.identity.id())).await.unwrap().expect("removing succeeds while they are away");
+    assert!(sakura.node.circle().friend(&haru.identity.id()).is_none());
+
+    let back = Node::start(&haru.device, saved, &local()).await.unwrap();
+    back.learn(sakura.node.addr());
+    sakura.node.learn(back.addr());
+    let mut told = false;
+    for _ in 0..30 {
+        back.catch_up().await;
+        if back.circle().friend(&sakura.identity.id()).is_none() {
+            told = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(told, "haru learned the friendship ended");
+    let error = back.send_direct(sakura.identity.id(), "still friends?", None, Vec::new()).await;
+    assert!(error.is_err(), "and does not send into the void");
+}

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Circle, DeviceList, suite::CryptoError};
 
-const FORMAT: u16 = 1;
+const FORMAT: u16 = 2;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Saved {

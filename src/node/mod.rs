@@ -119,6 +119,7 @@ struct Shared {
     asked: std::sync::Mutex<HashMap<PersonId, Keyed>>,
     serving: std::sync::Mutex<Vec<(std::sync::Weak<Session>, Peer)>>,
     own_rollovers: std::sync::Mutex<Vec<(crate::Rollover, DeviceList)>>,
+    surfaced: std::sync::Mutex<std::collections::HashSet<[u8; 16]>>,
     linking_slot: Arc<tokio::sync::Semaphore>,
     asking: std::sync::Mutex<HashMap<PersonId, Asking>>,
     invitations: std::sync::Mutex<HashMap<EndpointId, [u8; 32]>>,
@@ -173,6 +174,7 @@ impl Node {
             asked: std::sync::Mutex::default(),
             serving: std::sync::Mutex::default(),
             own_rollovers: std::sync::Mutex::default(),
+            surfaced: std::sync::Mutex::default(),
             linking_slot: Arc::new(tokio::sync::Semaphore::new(1)),
             asking: std::sync::Mutex::default(),
             invitations: std::sync::Mutex::default(),
@@ -541,6 +543,7 @@ async fn upkeep(node: std::sync::Weak<Node>) {
             let _ = node.reach(&person).await;
         }
         node.flush_all().await;
+        node.say_farewells().await;
         node.prune_seeds().await;
         let outboxes = node.shared.circle.read().expect("circle").outboxes();
         if let Some(records) = &node.records {

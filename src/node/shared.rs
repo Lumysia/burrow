@@ -141,6 +141,7 @@ impl Shared {
         self.friendly(peer)
             || self.sibling_ahead(peer)
             || peer.person().is_some_and(|person| self.asked.lock().expect("asked").contains_key(&person))
+            || peer.person().is_some_and(|person| self.circle.read().expect("circle").owes_farewell(&person))
     }
 
     pub(super) fn friendly(&self, peer: &Peer) -> bool {
@@ -272,6 +273,7 @@ impl Shared {
                     let removed = circle.remove(&person);
                     if removed {
                         circle.rotate_finding();
+                        circle.said_farewell(&person);
                     }
                     removed
                 });

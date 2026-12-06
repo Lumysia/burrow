@@ -100,6 +100,7 @@ pub struct Circle {
     pub(crate) push: Vec<crate::PushTarget>,
     pub own_push: BTreeMap<iroh::EndpointId, Vec<crate::PushTarget>>,
     pub(crate) access: crate::access::Access,
+    farewells: BTreeMap<PersonId, DeviceList>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,7 +109,8 @@ struct Ticket {
     expires: u64,
 }
 
-const FORMAT: u16 = 1;
+const FORMAT: u16 = 2;
+const MAX_FAREWELLS: usize = 256;
 
 pub const TICKET_LIFE: u64 = 7 * 24 * 60 * 60;
 
@@ -149,6 +151,7 @@ impl Circle {
             push: Vec::new(),
             own_push: BTreeMap::new(),
             access: crate::access::Access::default(),
+            farewells: BTreeMap::new(),
         }
     }
 
@@ -377,9 +380,25 @@ impl Circle {
         let Some(friend) = self.forget(person) else {
             return false;
         };
+        if self.farewells.len() >= MAX_FAREWELLS {
+            self.farewells.pop_first();
+        }
+        self.farewells.insert(*person, friend.list.clone());
         let stamp = Stamp::after(crate::now(), Some(friend.stamp.max(self.removed.get(person).copied().unwrap_or(friend.stamp))));
         self.removed.insert(*person, stamp);
         true
+    }
+
+    pub(crate) fn farewells(&self) -> Vec<DeviceList> {
+        self.farewells.values().cloned().collect()
+    }
+
+    pub(crate) fn owes_farewell(&self, person: &PersonId) -> bool {
+        self.farewells.contains_key(person)
+    }
+
+    pub(crate) fn said_farewell(&mut self, person: &PersonId) -> bool {
+        self.farewells.remove(person).is_some()
     }
 
     pub(crate) fn see(&mut self, list: &DeviceList, device: &DevicePublic, now: u64) -> Seen {

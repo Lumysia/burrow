@@ -127,6 +127,7 @@ impl Node {
         while reaching.join_next().await.is_some() {}
         self.reach_own();
         self.flush_all().await;
+        self.say_farewells().await;
     }
 
     pub(super) async fn flush_all(&self) {
@@ -198,6 +199,9 @@ impl Shared {
         }
         let taken = self.change(|circle| circle.items.take(opened.id, opened.sent, from, now()));
         if matches!(taken, crate::items::Taken::Kept | crate::items::Taken::Full) {
+            return None;
+        }
+        if !self.surfaced.lock().expect("surfaced").insert(opened.id) {
             return None;
         }
         if mine {

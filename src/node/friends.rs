@@ -92,16 +92,25 @@ impl Node {
 
     pub async fn remove(&self, person: PersonId) -> Result<(), Error> {
         let friend = self.shared.circle.read().expect("circle").friend(&person).cloned();
-        let friend = friend.ok_or_else(|| Error::Stream("not a friend".into()))?;
-        let sent = self.deliver_to(&friend.list, &Wire::Message(Message::Remove)).await;
+        friend.ok_or_else(|| Error::Refused("not a friend".into()))?;
         self.shared.change(|circle| {
             circle.remove(&person);
             circle.rotate_finding();
         });
+        self.say_farewells().await;
         let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
         for person in friends {
             let _ = self.reach(&person).await;
         }
-        sent
+        Ok(())
+    }
+
+    pub(super) async fn say_farewells(&self) {
+        let farewells = self.shared.circle.read().expect("circle").farewells();
+        for list in farewells {
+            if self.deliver_to(&list, &Wire::Message(Message::Remove)).await.is_ok() {
+                self.shared.change(|circle| circle.said_farewell(&list.person()));
+            }
+        }
     }
 }
