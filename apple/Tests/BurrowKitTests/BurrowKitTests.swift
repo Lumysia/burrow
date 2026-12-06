@@ -37,9 +37,10 @@ final class BurrowKitTests: XCTestCase {
 
     func testRoomSecrets() async throws {
         XCTAssertEqual(newRoomSecret().count, 32)
-        let secret = await roomSecret(topic: "kart", passphrase: "Blue Shell")
-        let again = await roomSecret(topic: "kart", passphrase: "  blue   shell ")
+        let secret = try await roomSecret(topic: "kart", passphrase: "Blue Shell")
+        let again = try await roomSecret(topic: "kart", passphrase: "  blue   shell ")
         XCTAssertEqual(secret, again)
-        XCTAssertNotEqual(secret, await roomSecret(topic: "golf", passphrase: "blue shell"))
+        let other = try await roomSecret(topic: "golf", passphrase: "blue shell")
+        XCTAssertNotEqual(secret, other)
     }
 }
