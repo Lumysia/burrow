@@ -1,7 +1,7 @@
 use futures_lite::StreamExt;
 use n0_mainline::{MutableItem, SigningKey};
 
-use super::{Board, Found, Pending};
+use super::{Board, Found, Pending, Slot};
 use crate::Error;
 
 pub(crate) struct Dht {
@@ -17,17 +17,17 @@ impl Dht {
 }
 
 impl Board for Dht {
-    fn put<'a>(&'a self, signer: &'a SigningKey, salt: Option<&'a [u8]>, seq: i64, value: &'a [u8]) -> Pending<'a, Result<(), Error>> {
+    fn put<'a>(&'a self, slot: &'a Slot<'a>, key: &'a SigningKey, seq: i64, value: &'a [u8]) -> Pending<'a, Result<(), Error>> {
         Box::pin(async move {
-            let item = MutableItem::new(signer, value, seq, salt);
+            let item = MutableItem::new(key, value, seq, slot.salt);
             self.dht.put_mutable(item, None).await.map_err(|e| Error::Publish(e.to_string()))?;
             Ok(())
         })
     }
 
-    fn get<'a>(&'a self, signer: &'a [u8; 32], salt: Option<&'a [u8]>) -> Pending<'a, Vec<Found>> {
+    fn get<'a>(&'a self, slot: &'a Slot<'a>) -> Pending<'a, Vec<Found>> {
         Box::pin(async move {
-            let Ok(mut items) = self.dht.get_mutable(signer, salt, None).await else { return Vec::new() };
+            let Ok(mut items) = self.dht.get_mutable(&slot.signer, slot.salt, None).await else { return Vec::new() };
             let mut found = Vec::new();
             while let Some(item) = items.next().await {
                 found.push(Found { seq: item.seq(), value: item.value().to_vec() });

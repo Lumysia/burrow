@@ -13,7 +13,7 @@ use nostr::prelude::{
 use tokio_websockets::{ClientBuilder, Message, WebSocketStream};
 use url::Url;
 
-use super::{Board, Found, Pending, Signed};
+use super::{Board, Found, Pending, Signed, Slot};
 use crate::{Error, Proxy, proxy::Stream};
 
 pub const NOSTR_RELAYS: [&str; 4] = ["wss://nos.lol", "wss://relay.primal.net", "wss://nostr.mom", "wss://offchain.pub"];
@@ -135,46 +135,58 @@ impl Nostr {
     }
 }
 
-fn tag(signer: &[u8; 32], salt: Option<&[u8]>) -> String {
-    let mut hasher = blake3::Hasher::new_derive_key("burrow nostr tag");
-    hasher.update(signer);
-    if let Some(salt) = salt {
+fn derived(context: &str, slot: &Slot, secret: bool) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key(context);
+    if secret {
+        hasher.update(slot.seal);
+    }
+    hasher.update(&slot.signer);
+    if let Some(salt) = slot.salt {
         hasher.update(&(salt.len() as u64).to_be_bytes());
         hasher.update(salt);
     }
-    HEXLOWER.encode(hasher.finalize().as_bytes())
+    *hasher.finalize().as_bytes()
 }
 
-fn read(event: &Event, signer: &[u8; 32], salt: Option<&[u8]>) -> Option<Found> {
+fn tag(slot: &Slot) -> String {
+    HEXLOWER.encode(&derived("burrow nostr tag", slot, false))
+}
+
+fn author(slot: &Slot) -> Result<Keys, Error> {
+    let secret = SecretKey::from_slice(&derived("burrow nostr author", slot, true)).map_err(|e| Error::Publish(e.to_string()))?;
+    Ok(Keys::new(secret))
+}
+
+fn read(event: &Event, slot: &Slot) -> Option<Found> {
     if event.content.len() > MAX_CONTENT || event.kind != Kind::Custom(KIND) {
         return None;
     }
     let signed: Signed = crate::strict(&BASE64.decode(event.content.as_bytes()).ok()?)?;
-    signed.verify(signer, salt).then_some(Found { seq: signed.seq, value: signed.value })
+    signed.verify(&slot.signer, slot.salt).then_some(Found { seq: signed.seq, value: signed.value })
 }
 
 impl Board for Nostr {
-    fn put<'a>(&'a self, signer: &'a SigningKey, salt: Option<&'a [u8]>, seq: i64, value: &'a [u8]) -> Pending<'a, Result<(), Error>> {
+    fn put<'a>(&'a self, slot: &'a Slot<'a>, key: &'a SigningKey, seq: i64, value: &'a [u8]) -> Pending<'a, Result<(), Error>> {
         Box::pin(async move {
-            let author = SecretKey::from_slice(&blake3::derive_key("burrow nostr author", signer.as_bytes()))
-                .map_err(|e| Error::Publish(e.to_string()))?;
-            let content = BASE64.encode(&postcard::to_stdvec(&Signed::new(signer, salt, seq, value)).expect("encodes"));
-            let tag = tag(signer.verifying_key().as_bytes(), salt);
+            let author = author(slot)?;
+            let content = BASE64.encode(&postcard::to_stdvec(&Signed::new(key, slot.salt, seq, value)).expect("encodes"));
+            let tag = tag(slot);
             let event = EventBuilder::new(Kind::Custom(KIND), content)
                 .custom_created_at(Timestamp::from(self.stamp(&tag).await))
                 .tag(Tag::identifier(tag))
-                .finalize(&Keys::new(author))
+                .finalize(&author)
                 .map_err(|e| Error::Publish(e.to_string()))?;
             let accepted = join_all(self.relays.iter().map(|url| self.publish_to(url, &event))).await;
             if accepted.contains(&true) { Ok(()) } else { Err(Error::Publish("no Nostr relay took the record".into())) }
         })
     }
 
-    fn get<'a>(&'a self, signer: &'a [u8; 32], salt: Option<&'a [u8]>) -> Pending<'a, Vec<Found>> {
+    fn get<'a>(&'a self, slot: &'a Slot<'a>) -> Pending<'a, Vec<Found>> {
         Box::pin(async move {
-            let filter = Filter::new().kind(Kind::Custom(KIND)).identifier(tag(signer, salt)).limit(MAX_EVENTS);
+            let Ok(author) = author(slot) else { return Vec::new() };
+            let filter = Filter::new().kind(Kind::Custom(KIND)).author(author.public_key()).identifier(tag(slot)).limit(MAX_EVENTS);
             let answers = join_all(self.relays.iter().map(|url| self.query(url, &filter))).await;
-            answers.iter().flatten().filter_map(|event| read(event, signer, salt)).collect()
+            answers.iter().flatten().filter(|event| event.pubkey == author.public_key()).filter_map(|event| read(event, slot)).collect()
         })
     }
 }
