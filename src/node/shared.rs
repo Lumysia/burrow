@@ -151,6 +151,7 @@ impl Shared {
                 });
                 removed.then_some(Message::Remove)
             }
+            Wire::Item(item) => self.receive_item(&item),
             Wire::Followed(to) => {
                 self.change(|circle| circle.rollover_followed(&person, &to));
                 None
@@ -160,7 +161,9 @@ impl Shared {
             | Wire::ListsWanted { .. }
             | Wire::Letters(_)
             | Wire::LettersRead { .. }
-            | Wire::Message(Message::Moved { .. } | Message::Request { .. } | Message::Accept { .. } | Message::Letter { .. }) => None,
+            | Wire::Message(
+                Message::Moved { .. } | Message::Request { .. } | Message::Accept { .. } | Message::Letter { .. } | Message::Direct { .. },
+            ) => None,
             Wire::Message(message) => self.circle.read().expect("circle").knows(&person, &peer.device).then_some(message),
             Wire::Rollover(rollover) => {
                 let (statement, list) = *rollover;

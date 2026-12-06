@@ -13,8 +13,11 @@ use iroh::{
 use n0_watcher::Watcher;
 use tokio::sync::{Mutex, mpsc};
 
+mod direct;
 mod links;
 mod shared;
+
+pub use direct::MAX_TEXT;
 
 use links::{accept, write};
 use shared::Source;
@@ -343,7 +346,8 @@ impl Node {
             | Message::Decline
             | Message::Remove
             | Message::Moved { .. }
-            | Message::Letter { .. } => Err(Error::Stream("friendship has its own calls".into())),
+            | Message::Letter { .. }
+            | Message::Direct { .. } => Err(Error::Stream("friendship has its own calls".into())),
             _ => self.deliver(&person, &Wire::Message(message.clone())).await,
         }
     }
@@ -438,6 +442,7 @@ async fn upkeep(node: std::sync::Weak<Node>) {
         for person in waiting {
             let _ = node.reach(&person).await;
         }
+        node.flush_all().await;
         let outboxes = node.shared.circle.read().expect("circle").outboxes();
         if let (Some(records), Some(me)) = (&node.records, node.person()) {
             for (_, pair, letters) in outboxes {

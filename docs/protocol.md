@@ -81,11 +81,24 @@ One message per unidirectional stream, as one frame: `Envelope { id: u64, kind: 
 | 7 | PictureAsk | BLAKE3 hash |
 | 8 | Picture | hash, bytes (at most 64 KiB) |
 | 9 | Rollover | the rollover statement and the new device list. Sent to every friend, and again whenever a friend who has not had it is met, until each has. A friend who missed several gets them oldest first. A rollover counts as delivered to a friend only when they answer `Followed` |
+| 10 | Item | a sealed item (see Items), from a friend's device or one of the person's own |
 | 16 | Followed | the person id the sender now follows the other side as, sent after taking a rollover (or on getting one already taken) |
 | 11 | Lists | device lists of the sender's person, oldest first |
 | 12 | ListsWanted | the version the asker knows; the answer is `Lists` with every later list |
 
 Request, Accept and Decline come from anyone; Accept and Decline count only after a request this side sent, and Request from someone whose device list checks out. Everything else is read only from friends, and only from devices on their list.
+
+## Items
+
+An item is something one person sends that only named devices can read: a direct message now, later attachments and posts. `Item { version: 1, suite, id, wraps, body }`, postcard-encoded:
+
+- `id` is 16 random bytes.
+- A fresh 32-byte content key is wrapped for every recipient device: `Wrap { ciphertext, key }`, where `ciphertext` is an X-Wing encapsulation to the device's KEM key and `key` is the content key sealed under `derive(suite, "item key", [shared, id])`, counter 0, `id` as associated data. Wraps do not name their device; a device tries each. At most 64.
+- `body` is `Signed { from, device, to, sent, kind, content, signature }` sealed under `derive(suite, "item body", [content key])`, counter 0, with `derive(suite, "item wraps", [id, wraps])` as associated data. The signature is the sending device's, under `"burrow item"`, over `(id, wraps digest, from, device, to, sent, kind, content)`, so the audience cannot be changed after signing, and only a recipient learns or can check who sent it.
+
+A recipient checks the signature against the sender's device on the sender's list (a friend's, or its own person's), and takes an item only when it is to its person from a friend, or from its own person to a friend. Ids already taken (the last 4096) are dropped.
+
+Kind 1 is a direct message: `content` is `Direct { text, reply_to: Option<id> }`, text at most 16 KiB. It is sealed for the friend's devices and the sender's other devices, and handed to each over its session. A device that cannot be reached gets it when it is next met; items wait at most 30 days and 256 per device, and those for a removed friend are dropped.
 
 ## Rooms
 

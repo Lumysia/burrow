@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DeviceList, DevicePublic, Letter, PersonId, Rollover, records::LETTERS, suite::CryptoError};
+use crate::{DeviceList, DevicePublic, Letter, PersonId, Rollover, items::ItemQueue, records::LETTERS, suite::CryptoError};
 
 const SEEN: usize = 64;
 
@@ -27,6 +27,7 @@ pub struct Circle {
     friends: BTreeMap<PersonId, Friend>,
     moved: BTreeMap<PersonId, PersonId>,
     rollovers: Vec<PendingRollover>,
+    pub(crate) items: ItemQueue,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +63,7 @@ impl Circle {
             friends: BTreeMap::new(),
             moved: BTreeMap::new(),
             rollovers: Vec::new(),
+            items: ItemQueue::default(),
         }
     }
 
@@ -205,7 +207,12 @@ impl Circle {
             pending.waiting.remove(person);
         }
         self.rollovers.retain(|p| !p.waiting.is_empty());
-        self.friends.remove(person).is_some()
+        let Some(friend) = self.friends.remove(person) else {
+            return false;
+        };
+        let endpoints: Vec<_> = friend.list.devices().iter().map(|e| e.device.endpoint).collect();
+        self.items.forget(&endpoints);
+        true
     }
 
     pub(crate) fn see(&mut self, list: &DeviceList, device: &DevicePublic, now: u64) -> Seen {

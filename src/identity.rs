@@ -158,6 +158,10 @@ impl Device {
         self.endpoint.public()
     }
 
+    pub(crate) fn decapsulate(&self, ciphertext: &Tagged) -> Result<[u8; 32], CryptoError> {
+        self.kem.decapsulate(ciphertext)
+    }
+
     pub(crate) fn endpoint_secret(&self) -> &iroh::SecretKey {
         &self.endpoint
     }

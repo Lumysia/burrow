@@ -116,6 +116,14 @@ impl BurrowNode {
         Ok(self.node.post(self::person(&person)?, &body).await?)
     }
 
+    pub async fn send_direct(&self, person: String, text: String, reply_to: Option<Vec<u8>>) -> Result<Vec<u8>, BurrowError> {
+        let reply_to = match reply_to {
+            Some(id) => Some(<[u8; 16]>::try_from(id.as_slice()).map_err(|_| BurrowError::Key("not a message id".into()))?),
+            None => None,
+        };
+        Ok(self.node.send_direct(self::person(&person)?, &text, reply_to).await?.to_vec())
+    }
+
     pub async fn collect(&self) -> Vec<BurrowLetter> {
         let letters = self.node.collect().await;
         letters.into_iter().map(|(from, l)| BurrowLetter { from: from.to_text(), sent: l.sent, body: l.body }).collect()

@@ -14,6 +14,7 @@ pub enum Message {
     Picture { hash: Vec<u8>, bytes: Vec<u8> },
     Moved { person: String },
     Letter { sent: u64, body: Vec<u8> },
+    Direct { id: Vec<u8>, with: String, mine: bool, sent: u64, text: String, reply_to: Option<Vec<u8>> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -59,6 +60,7 @@ pub(crate) enum Wire {
     Accept { name: String, finding: [u8; 32] },
     Rollover(Box<(Rollover, DeviceList)>),
     Followed(crate::PersonId),
+    Item(Box<crate::Item>),
     Lists(Vec<DeviceList>),
     ListsWanted { after: u64 },
 }
@@ -68,6 +70,7 @@ impl Wire {
         let (kind, body) = match self {
             Wire::Rollover(rollover) => (9, encoded(rollover.as_ref())),
             Wire::Followed(person) => (16, encoded(person)),
+            Wire::Item(item) => (10, encoded(item.as_ref())),
             Wire::Request { name, ticket, pair } => (1, encoded(&(name, ticket, pair))),
             Wire::Finding(finding) => (13, encoded(finding)),
             Wire::Letters(letters) => (14, encoded(letters)),
@@ -94,6 +97,9 @@ impl Wire {
         if version == 1 && kind == 2 {
             let (name, finding) = crate::strict(&body)?;
             return Some(Wire::Accept { name, finding });
+        }
+        if version == 1 && kind == 10 {
+            return Some(Wire::Item(Box::new(crate::strict(&body)?)));
         }
         if version == 1 && kind == 16 {
             return Some(Wire::Followed(crate::strict(&body)?));
@@ -123,7 +129,9 @@ impl Wire {
 impl Message {
     pub(crate) fn encode(&self) -> Option<Vec<u8>> {
         let (kind, body) = match self {
-            Message::Request { .. } | Message::Accept { .. } | Message::Moved { .. } | Message::Letter { .. } => return None,
+            Message::Request { .. } | Message::Accept { .. } | Message::Moved { .. } | Message::Letter { .. } | Message::Direct { .. } => {
+                return None;
+            }
             Message::Decline => (3, Vec::new()),
             Message::Remove => (4, Vec::new()),
             Message::Presence(presence) => (5, encoded(presence)),
