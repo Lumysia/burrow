@@ -92,8 +92,14 @@ async fn friends_behind_a_socks5_proxy_talk_through_a_relay_and_nothing_else() {
     let (_relay, url) = relay().await;
     let (proxy, tunnels) = socks().await;
     let proxy = Some(Proxy::parse(&proxy).unwrap());
-    let stranger = Settings { relays: Relays::Own(vec![format!("{url}/?token=guess")]), proxy: proxy.clone(), ..Settings::default() };
-    let settings = Settings { relays: Relays::Own(vec![format!("{url}/?token={TOKEN}")]), proxy, dht: true, ..Settings::default() };
+    let stranger = Settings {
+        relays: Relays::Own(vec![format!("{url}/?token=guess")]),
+        proxy: proxy.clone(),
+        nostr: Vec::new(),
+        ..Settings::default()
+    };
+    let settings =
+        Settings { relays: Relays::Own(vec![format!("{url}/?token={TOKEN}")]), proxy, dht: true, nostr: Vec::new(), ..Settings::default() };
     let outsider = person(&stranger).await;
     let (sakura, haru) = (person(&settings).await, person(&settings).await);
     let (sakura_addr, haru_addr) = (relayed(&sakura.node).await, relayed(&haru.node).await);
@@ -117,7 +123,60 @@ async fn friends_behind_a_socks5_proxy_talk_through_a_relay_and_nothing_else() {
 
 #[tokio::test]
 async fn a_proxy_without_relays_is_refused() {
-    let settings = Settings { relays: Relays::None, proxy: Some(Proxy::parse("socks5h://127.0.0.1:9").unwrap()), ..Settings::default() };
+    let settings = Settings {
+        relays: Relays::None,
+        proxy: Some(Proxy::parse("socks5h://127.0.0.1:9").unwrap()),
+        nostr: Vec::new(),
+        ..Settings::default()
+    };
     let started = Node::start(&Device::generate(), Saved::new(None, Circle::default()), &settings).await;
     assert!(matches!(started, Err(burrow::Error::Refused(_))));
+}
+
+async fn eventually<T>(mut attempt: impl AsyncFnMut() -> Option<T>) -> T {
+    for _ in 0..60 {
+        if let Some(value) = attempt().await {
+            return value;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    panic!("never happened");
+}
+
+#[tokio::test]
+async fn friends_find_each_other_through_a_nostr_relay_with_the_dht_off() {
+    let relay = nostr_sdk::local_relay::LocalRelay::new();
+    relay.run().await.unwrap();
+    let settings = Settings { relays: Relays::None, dht: false, nostr: vec![relay.url().await.to_string()], ..Settings::default() };
+    let (identity, device) = (Identity::generate(), Device::generate());
+    let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Tablet".into(), added: 0 }]);
+    let haru = Person { identity, node: Node::start(&device, Saved::new(Some(list), Circle::default()), &settings).await.unwrap() };
+    let sakura = person(&settings).await;
+
+    let invite = haru.node.invite().unwrap();
+    eventually(async || sakura.node.request(&invite, "Sakura".into()).await.ok()).await;
+    assert_eq!(next(&haru.node).await, (Some(sakura.identity.id()), Message::Request { name: "Sakura".into() }));
+    haru.node.accept(sakura.identity.id(), "Haru".into()).await.unwrap();
+    assert_eq!(next(&sakura.node).await, (Some(haru.identity.id()), Message::Accept { name: "Haru".into() }));
+
+    let saved = haru.node.saved();
+    let before = haru.node.addr();
+    haru.node.close().await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let haru = Person { identity: haru.identity, node: Node::start(&device, saved, &settings).await.unwrap() };
+    assert_ne!(haru.node.addr().ip_addrs().collect::<Vec<_>>(), before.ip_addrs().collect::<Vec<_>>(), "a new address after the restart");
+    eventually(async || sakura.node.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.ok()).await;
+    assert_eq!(next(&haru.node).await.1, Message::Presence(Presence::Online));
+}
+
+#[tokio::test]
+async fn an_address_on_a_nostr_relay_is_found_only_with_the_secret() {
+    let relay = nostr_sdk::local_relay::LocalRelay::new();
+    relay.run().await.unwrap();
+    let records = burrow::Records::on_nostr(&[relay.url().await.to_string()], None).unwrap();
+    let device = Device::generate();
+    let addr = iroh::EndpointAddr::new(device.endpoint()).with_ip_addr("192.0.2.7:4433".parse().unwrap());
+    records.publish_address(&[1; 32], &addr).await.unwrap();
+    assert_eq!(records.find_address(&[1; 32], &device.endpoint()).await, Some(addr));
+    assert_eq!(records.find_address(&[2; 32], &device.endpoint()).await, None);
 }

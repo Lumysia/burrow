@@ -10,6 +10,7 @@ fn settings(bootstrap: Option<&[String]>) -> Settings {
         proxy: None,
         dht: bootstrap.is_some(),
         bootstrap: bootstrap.unwrap_or_default().to_vec(),
+        nostr: Vec::new(),
         data: None,
         storage: None,
     }

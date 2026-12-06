@@ -64,13 +64,22 @@ pub struct Settings {
     pub proxy: Option<crate::Proxy>,
     pub dht: bool,
     pub bootstrap: Vec<String>,
+    pub nostr: Vec<String>,
     pub data: Option<std::path::PathBuf>,
     pub storage: Option<u64>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { relays: Relays::Public, proxy: None, dht: true, bootstrap: Vec::new(), data: None, storage: None }
+        Self {
+            relays: Relays::Public,
+            proxy: None,
+            dht: true,
+            bootstrap: Vec::new(),
+            nostr: crate::NOSTR_RELAYS.iter().map(|url| url.to_string()).collect(),
+            data: None,
+            storage: None,
+        }
     }
 }
 
@@ -162,11 +171,14 @@ impl Node {
         if let Some(bridge) = &bridge {
             builder = builder.clear_ip_transports().portmapper_config(PortmapperConfig::Disabled).proxy_url(bridge.url().clone());
         }
-        let records = match (settings.dht && bridge.is_none(), settings.bootstrap.is_empty()) {
-            (false, _) => None,
-            (true, true) => Some(Arc::new(Records::start()?)),
-            (true, false) => Some(Arc::new(Records::with_bootstrap(&settings.bootstrap)?)),
-        };
+        let mut boards: Vec<Box<dyn crate::board::Board>> = Vec::new();
+        if settings.dht && bridge.is_none() {
+            boards.push(Box::new(crate::board::Dht::start(&settings.bootstrap)?));
+        }
+        if !settings.nostr.is_empty() {
+            boards.push(Box::new(crate::board::Nostr::new(&settings.nostr, settings.proxy.clone())?));
+        }
+        let records = (!boards.is_empty()).then(|| Arc::new(Records::on(boards)));
         let endpoint = builder.bind().await?;
         let (sender, messages) = mpsc::channel(64);
         let blobs = blobs::Blobs::open(settings.data.as_deref(), settings.storage).await?;

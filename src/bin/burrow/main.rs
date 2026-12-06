@@ -86,11 +86,17 @@ impl Options {
         };
         let storage = self.value("--storage").map(|s| s.parse().map_err(|_| "--storage takes a number of bytes")).transpose()?;
         let proxy = self.value("--proxy").map(|text| burrow::Proxy::choose(&text).map_err(|e| e.to_string())).transpose()?.flatten();
+        let nostr = match self.values("--nostr").as_slice() {
+            [] => burrow::NOSTR_RELAYS.iter().map(|url| url.to_string()).collect(),
+            [none] if none == "none" => Vec::new(),
+            urls => urls.to_vec(),
+        };
         Ok(Settings {
             relays,
             proxy,
             dht: !self.has("--no-dht"),
             bootstrap: Vec::new(),
+            nostr,
             data: Some(self.folder.path().to_path_buf()),
             storage,
         })
@@ -129,7 +135,7 @@ impl BurrowEvents for Quiet {
 }
 
 fn offline() -> Config {
-    Config { settings: Settings { relays: Relays::None, dht: false, ..Settings::default() }, ..Config::default() }
+    Config { settings: Settings { relays: Relays::None, dht: false, nostr: Vec::new(), ..Settings::default() }, ..Config::default() }
 }
 
 async fn open(folder: &Folder, config: Config, events: Arc<dyn BurrowEvents>) -> Result<Opening, String> {
