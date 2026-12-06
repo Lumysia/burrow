@@ -1,13 +1,12 @@
+use aws_lc_rs::signature::{KeyPair, ML_DSA_65, ML_DSA_65_SIGNING, PqdsaKeyPair, UnparsedPublicKey};
 use chacha20poly1305::{
     ChaCha20Poly1305, KeyInit, Nonce,
     aead::{Aead, Payload},
 };
-use ml_dsa::{
-    EncodedSignature, EncodedVerifyingKey, MlDsa65,
-    common::getrandom::{SysRng, rand_core::UnwrapErr},
-};
 use serde::{Deserialize, Serialize};
+use x_wing::kem::common::getrandom::{SysRng, rand_core::UnwrapErr};
 use x_wing::{Decapsulate, Decapsulator, Encapsulate, KeyExport};
+use zeroize::Zeroizing;
 
 pub const SUITE_1: u16 = 1;
 pub const SUITES: &[u16] = &[SUITE_1];
@@ -78,12 +77,17 @@ fn signed_message(suite: u16, context: &str, message: &[u8]) -> Vec<u8> {
         .concat()
 }
 
-#[derive(Clone)]
 pub struct SigningKey {
     suite: u16,
-    seed: [u8; 32],
-    ml: Box<ml_dsa::ExpandedSigningKey<MlDsa65>>,
+    seed: Zeroizing<[u8; 32]>,
+    ml: PqdsaKeyPair,
     ed: ed25519_dalek::SigningKey,
+}
+
+impl Clone for SigningKey {
+    fn clone(&self) -> Self {
+        Self::from_seed(self.suite, &self.seed).expect("made from this seed before")
+    }
 }
 
 impl SigningKey {
@@ -93,9 +97,10 @@ impl SigningKey {
 
     pub fn from_seed(suite: u16, seed: &[u8; 32]) -> Result<Self, CryptoError> {
         accepted(suite)?;
-        let ml = Box::new(ml_dsa::ExpandedSigningKey::from_seed(&derive(suite, "ml-dsa-65 seed", &[seed]).into()));
+        let ml_seed = Zeroizing::new(derive(suite, "ml-dsa-65 seed", &[seed]));
+        let ml = PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, ml_seed.as_slice()).map_err(|_| CryptoError::Malformed)?;
         let ed = ed25519_dalek::SigningKey::from_bytes(&derive(suite, "ed25519 seed", &[seed]));
-        Ok(Self { suite, seed: *seed, ml, ed })
+        Ok(Self { suite, seed: Zeroizing::new(*seed), ml, ed })
     }
 
     pub fn suite(&self) -> u16 {
@@ -107,25 +112,24 @@ impl SigningKey {
     }
 
     pub fn public(&self) -> VerifyingKey {
-        VerifyingKey { suite: self.suite, ml: Box::new(self.ml.verifying_key()), ed: self.ed.verifying_key() }
+        VerifyingKey { suite: self.suite, ml: self.ml.public_key().as_ref().to_vec(), ed: self.ed.verifying_key() }
     }
 
     pub fn sign(&self, context: &str, message: &[u8]) -> Tagged {
         let message = signed_message(self.suite, context, message);
-        let ml = self.ml.sign_randomized(&message, b"burrow", &mut SysRng).expect("ML-DSA signs");
+        let mut ml = vec![0u8; ML_DSA_SIGNATURE];
+        self.ml.sign(&message, &mut ml).expect("ML-DSA signs");
         let ed = ed25519_dalek::Signer::sign(&self.ed, &message);
-        Tagged { suite: self.suite, bytes: [ml.encode().as_slice(), &ed.to_bytes()].concat() }
+        Tagged { suite: self.suite, bytes: [ml.as_slice(), &ed.to_bytes()].concat() }
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifyingKey {
     suite: u16,
-    ml: Box<ml_dsa::VerifyingKey<MlDsa65>>,
+    ml: Vec<u8>,
     ed: ed25519_dalek::VerifyingKey,
 }
-
-impl Eq for VerifyingKey {}
 
 impl VerifyingKey {
     pub fn suite(&self) -> u16 {
@@ -133,16 +137,18 @@ impl VerifyingKey {
     }
 
     pub fn to_tagged(&self) -> Tagged {
-        Tagged { suite: self.suite, bytes: [self.ml.encode().as_slice(), self.ed.as_bytes()].concat() }
+        Tagged { suite: self.suite, bytes: [self.ml.as_slice(), self.ed.as_bytes()].concat() }
     }
 
     pub fn from_tagged(key: &Tagged) -> Result<Self, CryptoError> {
         accepted(key.suite)?;
-        let (ml, ed) = key.bytes.split_at_checked(ML_DSA_KEY).ok_or(CryptoError::Malformed)?;
-        let ml = EncodedVerifyingKey::<MlDsa65>::try_from(ml).map_err(|_| CryptoError::Malformed)?;
+        if key.bytes.len() != ML_DSA_KEY + ED25519_KEY {
+            return Err(CryptoError::Malformed);
+        }
+        let (ml, ed) = key.bytes.split_at(ML_DSA_KEY);
         let ed: &[u8; ED25519_KEY] = ed.try_into().map_err(|_| CryptoError::Malformed)?;
         let ed = ed25519_dalek::VerifyingKey::from_bytes(ed).map_err(|_| CryptoError::Malformed)?;
-        Ok(Self { suite: key.suite, ml: Box::new(ml_dsa::VerifyingKey::decode(&ml)), ed })
+        Ok(Self { suite: key.suite, ml: ml.to_vec(), ed })
     }
 
     pub fn digest(&self) -> Digest {
@@ -150,15 +156,13 @@ impl VerifyingKey {
     }
 
     pub fn verify(&self, context: &str, message: &[u8], signature: &Tagged) -> Result<(), CryptoError> {
-        if signature.suite != self.suite {
+        if signature.suite != self.suite || signature.bytes.len() != ML_DSA_SIGNATURE + ED25519_SIGNATURE {
             return Err(CryptoError::Signature);
         }
-        let (ml, ed) = signature.bytes.split_at_checked(ML_DSA_SIGNATURE).ok_or(CryptoError::Malformed)?;
-        let ml = EncodedSignature::<MlDsa65>::try_from(ml).map_err(|_| CryptoError::Malformed)?;
-        let ml = ml_dsa::Signature::decode(&ml).ok_or(CryptoError::Malformed)?;
+        let (ml, ed) = signature.bytes.split_at(ML_DSA_SIGNATURE);
         let ed: &[u8; ED25519_SIGNATURE] = ed.try_into().map_err(|_| CryptoError::Malformed)?;
         let message = signed_message(self.suite, context, message);
-        let ml_ok = self.ml.verify_with_context(&message, b"burrow", &ml);
+        let ml_ok = UnparsedPublicKey::new(&ML_DSA_65, &self.ml).verify(&message, ml).is_ok();
         let ed_ok = self.ed.verify_strict(&message, &ed25519_dalek::Signature::from_bytes(ed)).is_ok();
         if ml_ok && ed_ok { Ok(()) } else { Err(CryptoError::Signature) }
     }
@@ -345,11 +349,27 @@ mod tests {
     }
 
     #[test]
-    fn ml_dsa_matches_its_example_key() {
+    fn ml_dsa_matches_its_example_keys() {
         let vector: serde_json::Value = serde_json::from_str(include_str!("../tests/vectors/ml-dsa-65.json")).unwrap();
-        let seed: [u8; 32] = bytes(&vector["seed"]).try_into().unwrap();
-        let key = ml_dsa::ExpandedSigningKey::<MlDsa65>::from_seed(&seed.into());
-        assert_eq!(key.verifying_key().encode().to_vec(), bytes(&vector["public"]));
+        let wycheproof: serde_json::Value = serde_json::from_str(include_str!("../tests/vectors/ml-dsa-65-wycheproof.json")).unwrap();
+        let mut pairs = vec![(bytes(&vector["seed"]), bytes(&vector["public"]))];
+        pairs.extend(wycheproof["keys"].as_array().unwrap().iter().map(|k| (bytes(&k["seed"]), bytes(&k["publicKey"]))));
+        for (seed, public) in pairs {
+            let key = PqdsaKeyPair::from_seed(&ML_DSA_65_SIGNING, &seed).unwrap();
+            assert_eq!(key.public_key().as_ref(), public.as_slice());
+        }
+    }
+
+    #[test]
+    fn ml_dsa_verifies_as_wycheproof_says() {
+        let vectors: serde_json::Value = serde_json::from_str(include_str!("../tests/vectors/ml-dsa-65-wycheproof.json")).unwrap();
+        for group in vectors["verify"].as_array().unwrap() {
+            let public = bytes(&group["publicKey"]);
+            for test in group["tests"].as_array().unwrap() {
+                let verified = UnparsedPublicKey::new(&ML_DSA_65, &public).verify(&bytes(&test["msg"]), &bytes(&test["sig"])).is_ok();
+                assert_eq!(verified, test["result"] == "valid", "test {}", test["tcId"]);
+            }
+        }
     }
 
     #[test]

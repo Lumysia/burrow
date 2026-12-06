@@ -113,7 +113,7 @@ impl Records {
         let signature = iroh::Signature::from_bytes(signature.try_into().ok()?);
         host.verify(&room_signed(room, opened, &host), &signature).ok()?;
         let now = crate::mailbox::now();
-        (opened + ROOM_AGE >= now && opened <= now + ROOM_AGE).then_some(host)
+        (opened.saturating_add(ROOM_AGE) >= now && opened <= now.saturating_add(ROOM_AGE)).then_some(host)
     }
 }
 

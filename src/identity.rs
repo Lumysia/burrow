@@ -48,7 +48,7 @@ impl fmt::Debug for PersonId {
 
 #[derive(Clone)]
 pub struct Identity {
-    root: [u8; 32],
+    root: zeroize::Zeroizing<[u8; 32]>,
     key: SigningKey,
 }
 
@@ -58,7 +58,7 @@ impl Identity {
     }
 
     pub fn from_root(root: &[u8; 32]) -> Self {
-        Self { root: *root, key: SigningKey::from_seed(SUITE_1, root).expect("suite 1 is spoken") }
+        Self { root: zeroize::Zeroizing::new(*root), key: SigningKey::from_seed(SUITE_1, root).expect("suite 1 is spoken") }
     }
 
     pub fn root(&self) -> &[u8; 32] {
@@ -66,7 +66,7 @@ impl Identity {
     }
 
     pub fn recovery_phrase(&self) -> String {
-        bip39::Mnemonic::from_entropy(&self.root).expect("32 bytes are valid entropy").to_string()
+        bip39::Mnemonic::from_entropy(self.root.as_slice()).expect("32 bytes are valid entropy").to_string()
     }
 
     pub fn from_recovery_phrase(phrase: &str) -> Option<Self> {
@@ -135,7 +135,7 @@ impl Device {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
-        let secret: DeviceSecret = postcard::from_bytes(bytes).map_err(|_| CryptoError::Malformed)?;
+        let secret: DeviceSecret = crate::strict(bytes).ok_or(CryptoError::Malformed)?;
         Ok(Self {
             signing: SigningKey::from_seed(secret.suite, &secret.signing)?,
             kem: KemSecret::from_seed(secret.suite, &secret.kem)?,

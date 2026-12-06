@@ -16,12 +16,11 @@ use crate::{
     suite::{self, KemPublic, KemSecret, SUITES, Tagged, aead_open, aead_seal, derive, random},
 };
 
-pub const ALPN: &[u8] = b"burrow/1";
+pub const ALPN: &[u8] = b"h3";
 const PROTOCOL: u16 = 1;
 const MAX_HANDSHAKE: usize = 256 * 1024;
 pub const MAX_FRAME: usize = 1024 * 1024;
 const HANDSHAKE_TIME: Duration = Duration::from_secs(15);
-const SALT: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Purpose {
@@ -100,7 +99,7 @@ fn encode<T: Serialize>(value: &T) -> Vec<u8> {
 }
 
 fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
-    postcard::from_bytes(bytes).map_err(|_| fail("malformed"))
+    crate::strict(bytes).ok_or_else(|| fail("malformed"))
 }
 
 async fn write_frame(stream: &mut SendStream, bytes: &[u8]) -> Result<(), Error> {
@@ -136,13 +135,14 @@ struct Transcript {
 }
 
 impl Transcript {
-    fn add(&mut self, label: &str, part: &[u8]) {
-        self.hash = derive(self.suite, &format!("transcript {label}"), &[&self.hash, part]);
+    fn add(&mut self, label: &str, parts: &[&[u8]]) {
+        let all: Vec<&[u8]> = std::iter::once(self.hash.as_slice()).chain(parts.iter().copied()).collect();
+        self.hash = derive(self.suite, &format!("transcript {label}"), &all);
     }
 }
 
-fn prove(local: &Local, purpose: Purpose, transcript: &Transcript, role: &str) -> Vec<u8> {
-    let body = encode(&ProofBody { device: local.device.public(), list: local.list.clone(), capabilities: capabilities(), purpose });
+fn prove(local: &Local, list: Option<DeviceList>, purpose: Purpose, transcript: &Transcript, role: &str) -> Vec<u8> {
+    let body = encode(&ProofBody { device: local.device.public(), list, capabilities: capabilities(), purpose });
     let signature = local.device.sign(&format!("handshake {role}"), &[transcript.hash.as_slice(), &body].concat());
     encode(&Proof { body, signature })
 }
@@ -153,20 +153,28 @@ fn check(proof: &[u8], transcript: &Transcript, role: &str, remote: EndpointId, 
     if body.device.endpoint != remote {
         return Err(fail("the device is not the one connected"));
     }
-    if body.device.signing.suite() != suite {
-        return Err(fail("the device key is not of the chosen suite"));
+    if body.device.signing.suite() != suite || body.device.kem.suite() != suite {
+        return Err(fail("a device key is not of the chosen suite"));
     }
     body.device
         .signing
         .verify(&format!("handshake {role}"), &[transcript.hash.as_slice(), &proof.body].concat(), &proof.signature)
         .map_err(|_| fail("the transcript signature does not hold"))?;
     if let Some(list) = &body.list {
-        list.verify().map_err(|_| fail("the device list is not signed by its person"))?;
-        if list.find(&remote).map(|entry| &entry.device) != Some(&body.device) {
-            return Err(fail("the device is not on its person's list"));
-        }
+        check_list(list, &body.device)?;
     }
     Ok(Peer { device: body.device, list: body.list, capabilities: body.capabilities, purpose: body.purpose, suite })
+}
+
+fn check_list(list: &DeviceList, device: &DevicePublic) -> Result<(), Error> {
+    if list.key().suite() != device.signing.suite() {
+        return Err(fail("the device list is not of the chosen suite"));
+    }
+    list.verify().map_err(|_| fail("the device list is not signed by its person"))?;
+    if list.find(&device.endpoint).map(|entry| &entry.device) != Some(device) {
+        return Err(fail("the device is not on its person's list"));
+    }
+    Ok(())
 }
 
 struct Keys {
@@ -189,6 +197,39 @@ pub struct Session {
     peer: Peer,
     keys: Keys,
     datagrams: AtomicU64,
+    seen: std::sync::Mutex<Window>,
+}
+
+const WINDOW: u64 = 128;
+
+#[derive(Default)]
+struct Window {
+    top: Option<u64>,
+    bits: u128,
+}
+
+impl Window {
+    fn fresh(&mut self, counter: u64) -> bool {
+        match self.top {
+            Some(top) if counter <= top => {
+                let age = top - counter;
+                if age >= WINDOW || self.bits & (1 << age) != 0 {
+                    return false;
+                }
+                self.bits |= 1 << age;
+            }
+            Some(top) => {
+                let shift = counter - top;
+                self.bits = if shift >= WINDOW { 1 } else { (self.bits << shift) | 1 };
+                self.top = Some(counter);
+            }
+            None => {
+                self.bits = 1;
+                self.top = Some(counter);
+            }
+        }
+        true
+    }
 }
 
 impl Session {
@@ -216,21 +257,27 @@ impl Session {
 
         let mut transcript = Transcript { suite: choice.suite, hash: [0; 32] };
         let (me, them) = (local.device.endpoint(), connection.remote_id());
-        transcript.add("hello", &[hello.as_slice(), &reply.choice, &exported(&connection)?, me.as_bytes(), them.as_bytes()].concat());
+        transcript.add("hello", &[&hello, &reply.choice, &exported(&connection)?, me.as_bytes(), them.as_bytes()]);
         let handshake = derive(choice.suite, "handshake", &[&secret, &transcript.hash]);
         let proof = aead_open(&derive(choice.suite, "listener proof", &[&handshake]), 0, &transcript.hash, &reply.proof)
             .map_err(|_| fail("the proof does not open"))?;
         let peer = check(&proof, &transcript, "listener", them, choice.suite)?;
-        transcript.add("listener", &proof);
+        transcript.add("listener", &[&proof]);
 
-        let mine = prove(local, purpose, &transcript, "dialler");
+        let mine = prove(local, local.list.clone(), purpose, &transcript, "dialler");
         write_frame(&mut send, &aead_seal(&derive(choice.suite, "dialler proof", &[&handshake]), 0, &transcript.hash, &mine)).await?;
         send.finish().map_err(|e| Error::Stream(e.to_string()))?;
-        transcript.add("dialler", &mine);
+        transcript.add("dialler", &[&mine]);
         let admitted = read_frame(&mut receive, MAX_HANDSHAKE).await.ok().flatten().ok_or_else(|| fail("refused"))?;
-        aead_open(&derive(choice.suite, "admitted", &[&handshake]), 0, &transcript.hash, &admitted).map_err(|_| fail("refused"))?;
-        let peer = Peer { purpose, ..peer };
-        Ok(Self { connection, peer, keys: keys(&handshake, &transcript, true), datagrams: AtomicU64::new(0) })
+        let admitted =
+            aead_open(&derive(choice.suite, "admitted", &[&handshake]), 0, &transcript.hash, &admitted).map_err(|_| fail("refused"))?;
+        let list: Option<DeviceList> = decode(&admitted)?;
+        if let Some(list) = &list {
+            check_list(list, &peer.device)?;
+        }
+        transcript.add("admitted", &[&admitted]);
+        let peer = Peer { purpose, list, ..peer };
+        Ok(Self { connection, peer, keys: keys(&handshake, &transcript, true), datagrams: AtomicU64::new(0), seen: Default::default() })
     }
 
     pub async fn accept(connection: Connection, local: &Local, admit: impl FnOnce(&Peer) -> bool) -> Result<Self, Error> {
@@ -255,25 +302,27 @@ impl Session {
 
         let mut transcript = Transcript { suite, hash: [0; 32] };
         let (me, them) = (local.device.endpoint(), connection.remote_id());
-        transcript.add("hello", &[hello_bytes.as_slice(), &choice, &exported(&connection)?, them.as_bytes(), me.as_bytes()].concat());
+        transcript.add("hello", &[&hello_bytes, &choice, &exported(&connection)?, them.as_bytes(), me.as_bytes()]);
         let handshake = derive(suite, "handshake", &[&secret, &transcript.hash]);
-        let mine = prove(local, Purpose::Friends, &transcript, "listener");
+        let mine = prove(local, None, Purpose::Friends, &transcript, "listener");
         let sealed = aead_seal(&derive(suite, "listener proof", &[&handshake]), 0, &transcript.hash, &mine);
         write_frame(&mut send, &encode(&Reply { choice, proof: sealed })).await?;
-        transcript.add("listener", &mine);
+        transcript.add("listener", &[&mine]);
 
         let sealed = read_frame(&mut receive, MAX_HANDSHAKE).await?.ok_or_else(|| fail("no proof"))?;
         let proof = aead_open(&derive(suite, "dialler proof", &[&handshake]), 0, &transcript.hash, &sealed)
             .map_err(|_| fail("the proof does not open"))?;
         let peer = check(&proof, &transcript, "dialler", them, suite)?;
-        transcript.add("dialler", &proof);
+        transcript.add("dialler", &[&proof]);
         if !admit(&peer) {
             connection.close(0u32.into(), b"refused");
             return Err(fail("refused"));
         }
-        write_frame(&mut send, &aead_seal(&derive(suite, "admitted", &[&handshake]), 0, &transcript.hash, &[])).await?;
+        let admitted = encode(&local.list);
+        write_frame(&mut send, &aead_seal(&derive(suite, "admitted", &[&handshake]), 0, &transcript.hash, &admitted)).await?;
         send.finish().map_err(|e| Error::Stream(e.to_string()))?;
-        Ok(Self { connection, peer, keys: keys(&handshake, &transcript, false), datagrams: AtomicU64::new(0) })
+        transcript.add("admitted", &[&admitted]);
+        Ok(Self { connection, peer, keys: keys(&handshake, &transcript, false), datagrams: AtomicU64::new(0), seen: Default::default() })
     }
 
     pub fn peer(&self) -> &Peer {
@@ -292,13 +341,18 @@ impl Session {
         self.connection.remote_id()
     }
 
+    fn stream_key(&self, base: &[u8; 32], id: u64) -> [u8; 32] {
+        derive(self.keys.suite, "stream", &[base, &id.to_be_bytes()])
+    }
+
     fn sender(&self, stream: SendStream) -> Sender {
-        let salt: [u8; SALT] = random();
-        Sender { stream, key: derive(self.keys.suite, "stream", &[&self.keys.send, &salt]), salt: Some(salt), counter: 0 }
+        let key = self.stream_key(&self.keys.send, stream.id().into());
+        Sender { stream, key, counter: 0 }
     }
 
     fn receiver(&self, stream: RecvStream) -> Receiver {
-        Receiver { stream, suite: self.keys.suite, base: self.keys.receive, key: None, counter: 0, ended: false }
+        let key = self.stream_key(&self.keys.receive, stream.id().into());
+        Receiver { stream, key, counter: 0, ended: false }
     }
 
     pub async fn open_uni(&self) -> Result<Sender, Error> {
@@ -341,7 +395,10 @@ impl Session {
             let Some((counter, sealed)) = packet.split_first_chunk::<8>() else {
                 continue;
             };
-            if let Ok(data) = aead_open(&key, u64::from_be_bytes(*counter), &[], sealed) {
+            let counter = u64::from_be_bytes(*counter);
+            if let Ok(data) = aead_open(&key, counter, &[], sealed)
+                && self.seen.lock().expect("window").fresh(counter)
+            {
                 return Ok(data);
             }
         }
@@ -355,7 +412,6 @@ impl Session {
 pub struct Sender {
     stream: SendStream,
     key: [u8; 32],
-    salt: Option<[u8; SALT]>,
     counter: u64,
 }
 
@@ -366,9 +422,6 @@ impl Sender {
     async fn frame(&mut self, flag: u8, data: &[u8]) -> Result<(), Error> {
         if data.len() > MAX_FRAME {
             return Err(Error::Stream("a frame is too large".into()));
-        }
-        if let Some(salt) = self.salt.take() {
-            self.stream.write_all(&salt).await.map_err(|e| Error::Stream(e.to_string()))?;
         }
         let sealed = aead_seal(&self.key, self.counter, &[flag], data);
         self.counter += 1;
@@ -387,9 +440,7 @@ impl Sender {
 
 pub struct Receiver {
     stream: RecvStream,
-    suite: u16,
-    base: [u8; 32],
-    key: Option<[u8; 32]>,
+    key: [u8; 32],
     counter: u64,
     ended: bool,
 }
@@ -399,14 +450,7 @@ impl Receiver {
         if self.ended {
             return Ok(None);
         }
-        let key = match self.key {
-            Some(key) => key,
-            None => {
-                let mut salt = [0u8; SALT];
-                self.stream.read_exact(&mut salt).await.map_err(|e| Error::Stream(e.to_string()))?;
-                *self.key.insert(derive(self.suite, "stream", &[&self.base, &salt]))
-            }
-        };
+        let key = self.key;
         let frame = read_frame(&mut self.stream, MAX_FRAME + 64).await?.ok_or_else(|| Error::Stream("the stream was cut".into()))?;
         let (flag, sealed) = frame.split_first().ok_or_else(|| Error::Stream("an empty frame".into()))?;
         let data = aead_open(&key, self.counter, &[*flag], sealed).map_err(|_| Error::Stream("a frame does not open".into()))?;
@@ -512,6 +556,35 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    #[test]
+    fn a_datagram_counter_opens_once() {
+        let mut window = Window::default();
+        assert!(window.fresh(5));
+        assert!(!window.fresh(5), "a replay");
+        assert!(window.fresh(3), "late but new");
+        assert!(!window.fresh(3));
+        assert!(window.fresh(5 + WINDOW));
+        assert!(!window.fresh(5), "fell out of the window");
+        assert!(window.fresh(4 + WINDOW));
+    }
+
+    #[test]
+    fn a_replayed_datagram_is_dropped() {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let Pair { dialled, accepted, _endpoints, .. } = pair(true).await;
+            let (dialled, accepted) = (dialled.unwrap(), accepted.unwrap());
+            let counter = 0u64;
+            let sealed = aead_seal(&dialled.datagram_key(&dialled.keys.send), counter, &[], b"once");
+            let packet = Bytes::from([counter.to_be_bytes().as_slice(), &sealed].concat());
+            dialled.connection.send_datagram(packet.clone()).unwrap();
+            assert_eq!(accepted.read_datagram().await.unwrap(), b"once");
+            dialled.connection.send_datagram(packet).unwrap();
+            dialled.datagrams.store(1, Ordering::Relaxed);
+            dialled.send_datagram(b"twice?").unwrap();
+            assert_eq!(accepted.read_datagram().await.unwrap(), b"twice?", "the replay was skipped");
+        });
     }
 
     #[tokio::test]

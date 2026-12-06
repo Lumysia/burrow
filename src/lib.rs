@@ -17,6 +17,11 @@ pub use room::{EVERYONE, HOST, KEEP_PLACE, MAX_DATAGRAM, Member, Room, RoomEvent
 
 uniffi::setup_scaffolding!();
 
+pub(crate) fn strict<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<T> {
+    let (value, rest) = postcard::take_from_bytes(bytes).ok()?;
+    rest.is_empty().then_some(value)
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("not a relay address: {0}")]

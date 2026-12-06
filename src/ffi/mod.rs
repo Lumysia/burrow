@@ -83,7 +83,7 @@ pub struct BurrowDeviceInfo {
 impl BurrowDeviceList {
     #[uniffi::constructor]
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Arc<Self>, BurrowError> {
-        let list: DeviceList = postcard::from_bytes(&bytes).map_err(|_| BurrowError::Key("not a device list".into()))?;
+        let list: DeviceList = crate::strict(&bytes).ok_or_else(|| BurrowError::Key("not a device list".into()))?;
         list.verify().map_err(|e| BurrowError::Key(e.to_string()))?;
         Ok(Arc::new(Self { list }))
     }
