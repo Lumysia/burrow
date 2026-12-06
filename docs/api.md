@@ -59,7 +59,7 @@ This device online. Its addresses go on the Mainline DHT sealed and under a key 
 
 | Call | What |
 | --- | --- |
-| `start(device:list:circle:relays:)` | Starts the node. `circle`: the bytes `circle()` gave last time, nil the first time. `relays`: nil for n0's public relays, a list of relay URLs, or an empty list for direct connections only |
+| `start(device:list:circle:relays:data:)` | Starts the node. `circle`: the bytes `circle()` gave last time, nil the first time. `relays`: nil for n0's public relays, a list of relay URLs, or an empty list for direct connections only. `data`: a folder the node keeps attachments in (Application Support, not synced), or nil to keep them in memory only |
 | `circle() -> Data` | The friends, their newest device lists and the secrets shared with them. Keep it like the device secret (the Keychain, or a file only the app can read, not synced) and pass it to `start` |
 | `nextCircle() -> Data` | Waits for the next change to the circle and gives it; save each one right away, together with the device list, since a device that restarts from an older save may be one its friends have moved past. A change made while the last one was being saved is not lost. Changes come from friendship calls and messages, and from friends' devices showing newer lists |
 | `friends() -> [BurrowFriend]` | `person`, `name`, `devices` |
@@ -71,7 +71,9 @@ This device online. Its addresses go on the Mainline DHT sealed and under a key 
 | `setList(list:)` | A newer list of this person's devices; friends who are reachable learn it at once |
 | `rollOver(from:to:) -> BurrowDeviceList` | Moves this person to new identity keys (keeper only): friends follow, and get `.moved(person:)` |
 | `nextMessage() -> BurrowMessage?` | The next message (`from: BurrowPeer`, `message`), nil once the node is closed. Only friends' messages and friendship messages come through |
-| `sendDirect(person:text:replyTo:) -> Data` | A direct message to a friend, up to 16 KiB of text, optionally answering an earlier one by its id; gives the new message's id. It goes to all of the friend's devices and to this person's other devices, end to end encrypted and signed; devices that are away get it when they are next met. Arrives as `.direct(id:with:mine:sent:text:replyTo:)`, where `with` is the friend and `mine` says it came from this person's own device |
+| `attach(bytes:name:mime:) -> BurrowAttachment` | Encrypts a file (up to 64 MiB) under a fresh key and keeps it, to send with `sendDirect`. Only the attachment record, which travels inside the encrypted message, can open it |
+| `fetchAttachment(from:attachment:) -> Data` | Gets an attachment a friend (or this person's other device) sent, from their devices, checks and decrypts it. Once fetched it stays in `data` |
+| `sendDirect(person:text:replyTo:attachments:) -> Data` | A direct message to a friend, up to 16 KiB of text and 16 attachments, optionally answering an earlier one by its id; gives the new message's id. It goes to all of the friend's devices and to this person's other devices, end to end encrypted and signed; devices that are away get it when they are next met. Arrives as `.direct(id:with:mine:sent:text:replyTo:attachments:)`, where `with` is the friend and `mine` says it came from this person's own device |
 | `post(person:body:)` | A short letter (up to 240 bytes) for a friend: handed over at once when they are connected, otherwise left on the DHT and kept there until they have read it, also when they come back later |
 | `collect() -> [BurrowLetter]` | Letters friends left on the DHT that have not been shown before (`from`, `sent`, `body`). Letters handed over directly arrive as `.letter(sent:body:)` messages instead |
 | `publishRoom(topic:passphrase:)`, `findRoom(topic:passphrase:) -> String?` | Publishes this device as the host of the room a topic and a passphrase name, and finds a room's host (its endpoint id, ready for `BurrowRoom.join`) |
@@ -79,7 +81,7 @@ This device online. Its addresses go on the Mainline DHT sealed and under a key 
 
 A device that is not on its person's newest list is refused, so a removed device stops reaching anyone who has seen the newer list.
 
-`Message`: `.request(name:)`, `.accept(name:)`, `.decline`, `.remove`, `.moved(person:)`, `.letter(sent:body:)`, `.presence(Presence)`, `.profile(name:avatar:)`, `.pictureAsk(hash:)`, `.picture(hash:bytes:)`. `Presence`: `.offline`, `.online`, `.playing(titleId:game:room:)`. `Avatar`: `.animal(name:)` or `.picture(hash:)`.
+`Message`: `.request(name:)`, `.accept(name:)`, `.decline`, `.remove`, `.moved(person:)`, `.letter(sent:body:)`, `.direct(id:with:mine:sent:text:replyTo:attachments:)`, `.presence(Presence)`, `.profile(name:avatar:)`, `.pictureAsk(hash:)`, `.picture(hash:bytes:)`. `Presence`: `.offline`, `.online`, `.playing(titleId:game:room:)`. `Avatar`: `.animal(name:)` or `.picture(hash:)`.
 
 Pictures: send a profile when two people become friends and whenever the name or avatar changes. A friend who does not have the picture its hash names asks with `.pictureAsk`, and the owner answers with `.picture`. Keep a picture only when `hashPicture(bytes:)` equals the hash, and only up to `maxPicture()` bytes. Cache pictures by hash.
 

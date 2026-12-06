@@ -29,6 +29,7 @@ ed25519-dalek = "3"
 futures-lite = "2"
 getrandom = "0.4"
 iroh = "1.6"
+iroh-blobs = { version = "0.105", default-features = false, features = ["fs-store"] }
 n0-mainline = "0.8"
 n0-watcher = "1"
 postcard = { version = "1", features = ["use-std"] }

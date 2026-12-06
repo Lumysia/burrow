@@ -28,12 +28,13 @@ pub enum Purpose {
     Friends,
     Room,
     Link,
+    Blobs,
 }
 
 pub type Capabilities = BTreeMap<String, u16>;
 
 pub fn capabilities() -> Capabilities {
-    [("friends", 1), ("profiles", 1), ("rooms", 1), ("link", 1)].into_iter().map(|(k, v)| (k.to_string(), v)).collect()
+    [("friends", 1), ("profiles", 1), ("rooms", 1), ("link", 1), ("blobs", 1)].into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

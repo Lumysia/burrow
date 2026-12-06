@@ -1,3 +1,4 @@
+mod attachments;
 mod circle;
 mod ffi;
 mod identity;
@@ -10,6 +11,7 @@ mod room;
 pub mod session;
 pub mod suite;
 
+pub use attachments::{Attachment, MAX_ATTACHMENT, MAX_ATTACHMENTS};
 pub use circle::{Circle, Friend};
 pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, Invite, PersonId, Rollover};
 pub use items::{Draft, Item, Opened};

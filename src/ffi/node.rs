@@ -52,6 +52,7 @@ impl BurrowNode {
         list: Option<Arc<BurrowDeviceList>>,
         circle: Option<Vec<u8>>,
         relays: Option<Vec<String>>,
+        data: Option<String>,
     ) -> Result<Arc<Self>, BurrowError> {
         let relays = match relays {
             None => Relays::Public,
@@ -62,9 +63,13 @@ impl BurrowNode {
             Some(bytes) => Circle::from_bytes(&bytes).map_err(|e| BurrowError::Key(e.to_string()))?,
             None => Circle::default(),
         };
-        let node =
-            Node::start(&device.device, list.map(|l| l.list.clone()), circle, &Settings { relays, dht: true, bootstrap: Vec::new() })
-                .await?;
+        let node = Node::start(
+            &device.device,
+            list.map(|l| l.list.clone()),
+            circle,
+            &Settings { relays, dht: true, bootstrap: Vec::new(), data: data.map(Into::into) },
+        )
+        .await?;
         Ok(Arc::new(Self { node }))
     }
 
@@ -116,12 +121,26 @@ impl BurrowNode {
         Ok(self.node.post(self::person(&person)?, &body).await?)
     }
 
-    pub async fn send_direct(&self, person: String, text: String, reply_to: Option<Vec<u8>>) -> Result<Vec<u8>, BurrowError> {
+    pub async fn send_direct(
+        &self,
+        person: String,
+        text: String,
+        reply_to: Option<Vec<u8>>,
+        attachments: Vec<crate::Attachment>,
+    ) -> Result<Vec<u8>, BurrowError> {
         let reply_to = match reply_to {
             Some(id) => Some(<[u8; 16]>::try_from(id.as_slice()).map_err(|_| BurrowError::Key("not a message id".into()))?),
             None => None,
         };
-        Ok(self.node.send_direct(self::person(&person)?, &text, reply_to).await?.to_vec())
+        Ok(self.node.send_direct(self::person(&person)?, &text, reply_to, attachments).await?.to_vec())
+    }
+
+    pub async fn attach(&self, bytes: Vec<u8>, name: String, mime: String) -> Result<crate::Attachment, BurrowError> {
+        Ok(self.node.attach(&bytes, name, mime).await?)
+    }
+
+    pub async fn fetch_attachment(&self, from: String, attachment: crate::Attachment) -> Result<Vec<u8>, BurrowError> {
+        Ok(self.node.fetch_attachment(self::person(&from)?, &attachment).await?)
     }
 
     pub async fn collect(&self) -> Vec<BurrowLetter> {
