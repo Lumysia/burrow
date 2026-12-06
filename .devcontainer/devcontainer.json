@@ -1,0 +1,8 @@
+{
+  "name": "burrow",
+  "image": "mcr.microsoft.com/devcontainers/rust:2-1-trixie",
+  "features": { "ghcr.io/devcontainers/features/github-cli:1": {} },
+  "containerEnv": { "CARGO_BUILD_JOBS": "2" },
+  "postCreateCommand": "cargo fetch --locked",
+  "customizations": { "vscode": { "extensions": ["rust-lang.rust-analyzer", "tamasfe.even-better-toml"] } }
+}
