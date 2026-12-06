@@ -27,9 +27,23 @@ pub(crate) struct Summary {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Page {
+    Bonds(Bonds),
+    Bonded(Vec<(Summary, DeviceList)>),
+}
+
+pub(crate) fn digest(pages: &[Page]) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    for page in pages {
+        let bytes = postcard::to_stdvec(page).expect("a page encodes");
+        hasher.update(&(bytes.len() as u64).to_be_bytes());
+        hasher.update(&bytes);
+    }
+    *hasher.finalize().as_bytes()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Bonds {
-    round: u64,
-    total: usize,
     finding: Keyed,
     tickets: Vec<Ticket>,
     rollovers: Vec<(Rollover, DeviceList, Vec<PersonId>)>,
@@ -60,16 +74,8 @@ impl Circle {
             return Vec::new();
         }
         let budget = crate::messages::MAX_MESSAGE / 4;
-        let part = |tickets, rollovers, moved, removed, friends| Bonds {
-            round: self.revision,
-            total: self.friends.len(),
-            finding: self.finding,
-            tickets,
-            rollovers,
-            moved,
-            removed,
-            friends,
-        };
+        let part =
+            |tickets, rollovers, moved, removed, friends| Bonds { finding: self.finding, tickets, rollovers, moved, removed, friends };
         let newest_first = self.rollovers.iter().rev().map(|p| (p.statement.clone(), p.list.clone(), p.followed.iter().copied().collect()));
         let mut parts: Vec<Bonds> = newest_first.map(|r| part(Vec::new(), vec![r], Vec::new(), Vec::new(), Vec::new())).collect();
         let summaries = self.friends.iter().map(|(person, friend)| summary(person, friend)).collect();
@@ -102,11 +108,6 @@ impl Circle {
         let mut changed = false;
         self.synced = now;
         let ahead = |stamp: &Stamp| stamp.at > now.saturating_add(crate::identity::SKEW);
-        if let Some(joining) = &mut self.joining
-            && joining.round != Some(bonds.round)
-        {
-            *joining = Joining { round: Some(bonds.round), total: bonds.total, ..Joining::default() };
-        }
         if bonds.finding.version <= self.own && bonds.finding > self.finding {
             self.finding = bonds.finding;
             changed = true;
@@ -135,9 +136,6 @@ impl Circle {
         let mut wanted = Vec::new();
         let own = self.own;
         for summary in bonds.friends {
-            if let Some(joining) = &mut self.joining {
-                joining.summaries.insert(summary.person);
-            }
             if self.buried(&summary) || ahead(&summary.stamp) {
                 continue;
             }
@@ -151,11 +149,7 @@ impl Circle {
                 None => wanted.push(summary.person),
             }
         }
-        if let Some(joining) = &mut self.joining {
-            joining.awaiting.extend(wanted.iter().copied());
-        }
         changed |= self.settle_moves();
-        changed |= self.settle_joining();
 
         if changed {
             self.revision += 1;
@@ -167,9 +161,6 @@ impl Circle {
         let mut changed = false;
         let own = self.own;
         for (summary, list) in entries {
-            if let Some(joining) = &mut self.joining {
-                joining.awaiting.remove(&summary.person);
-            }
             if list.person() != summary.person
                 || list.verify().is_err()
                 || list.issued() > now.saturating_add(crate::identity::SKEW)
@@ -196,19 +187,32 @@ impl Circle {
             }
         }
         changed |= self.settle_moves();
-        changed |= self.settle_joining();
         if changed {
             self.revision += 1;
         }
     }
 
-    fn settle_joining(&mut self) -> bool {
-        let done = self.joining.as_ref().is_some_and(|j| j.round.is_some() && j.summaries.len() >= j.total && j.awaiting.is_empty());
-        if done {
-            self.joining = None;
+    pub(crate) fn snapshot(&self) -> Vec<Page> {
+        let mut pages: Vec<Page> = self.bonds_in_parts().into_iter().map(Page::Bonds).collect();
+        let everyone: Vec<PersonId> = self.friends.keys().copied().collect();
+        pages.extend(crate::messages::batches(self.bonded(&everyone)).into_iter().map(Page::Bonded));
+        pages
+    }
+
+    pub(crate) fn take_snapshot(&mut self, pages: Vec<Page>, now: u64) {
+        let joining = self.joining.take();
+        for page in pages {
+            match page {
+                Page::Bonds(bonds) => {
+                    self.merge_bonds(bonds, now);
+                }
+                Page::Bonded(entries) => self.merge_bonded(entries, now),
+            }
+        }
+        if joining.is_some() {
             self.settle_rollovers();
         }
-        done
+        self.revision += 1;
     }
 
     fn buried(&self, summary: &Summary) -> bool {

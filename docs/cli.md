@@ -36,7 +36,7 @@ Asks for the recovery phrase on standard input and makes this folder the person'
 burrow link <folder>
 ```
 
-Makes this folder a device of a person who already exists. It prints a short code and a link; type the code or give the link to the person's keeper (`burrow device <keeper folder> link <code or link>`). Both sides then print four words; type `yes` here if they match. The device then takes the person's friends and keys from their other devices and only finishes once it has all of them. If the keeper hands over the keeper role (`--keeper` on its side), this folder gets the root and says so.
+Makes this folder a device of a person who already exists. It prints a short code and a link; type the code or give the link to the person's keeper (`burrow device <keeper folder> link <code or link>`). Both sides then print four words; type `yes` here if they match. The keeper sends the person's friends, keys and the rest of their shared state with the device list; `link` checks it all arrived intact and saves it before it finishes. If the keeper hands over the keeper role (`--keeper` on its side), this folder gets the root and says so.
 
 ```
 burrow run <folder> [--auto-confirm] [--storage <bytes>] [--relay <url>|none]... [--no-dht]
@@ -60,7 +60,7 @@ The rest need the keeper (the folder with `root`):
 burrow device <folder> link <code or link> [--label <name>] [--keeper]
 ```
 
-Finds a device waiting in `burrow link` and hands it the next device list once the person has typed `yes` on the new device after comparing the four words (they are in this command's answer and on the new device's screen; running this command is the keeper's side of the confirmation). Answers `{"words":[...],"version":N,"keeper_moved":false}` once the new device has the list. With `--keeper` the root goes to the new device too; the answer comes only once the new device has all of the person's friends and keys and says it is ready, and then this folder's `root` is deleted. If the new device never says so, the command fails and this folder keeps its root.
+Finds a device waiting in `burrow link` (one at a time) and hands it the next device list once the person has typed `yes` on the new device after comparing the four words (they are in this command's answer and on the new device's screen; running this command is the keeper's side of the confirmation). Answers `{"words":[...],"version":N,"keeper_moved":false}` once the new device has the list. With `--keeper` the root goes to the new device too; the answer comes only once the new device has saved the person's state and says it is ready, and then this folder's `root` is deleted. If the new device never says so, the command fails and this folder keeps its root.
 
 ```
 burrow device <folder> remove <device>

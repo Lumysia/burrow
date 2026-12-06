@@ -118,6 +118,7 @@ struct Shared {
     asked: std::sync::Mutex<HashMap<PersonId, Keyed>>,
     serving: std::sync::Mutex<Vec<(std::sync::Weak<Session>, Peer)>>,
     own_rollovers: std::sync::Mutex<Vec<(crate::Rollover, DeviceList)>>,
+    linking_slot: Arc<tokio::sync::Semaphore>,
     asking: std::sync::Mutex<HashMap<PersonId, Asking>>,
     invitations: std::sync::Mutex<HashMap<EndpointId, [u8; 32]>>,
     rooms: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
@@ -171,6 +172,7 @@ impl Node {
             asked: std::sync::Mutex::default(),
             serving: std::sync::Mutex::default(),
             own_rollovers: std::sync::Mutex::default(),
+            linking_slot: Arc::new(tokio::sync::Semaphore::new(1)),
             asking: std::sync::Mutex::default(),
             invitations: std::sync::Mutex::default(),
             rooms: std::sync::Mutex::new(None),
@@ -333,16 +335,6 @@ impl Node {
         crate::Saved { list: local.list.clone(), history: history.clone(), circle: circle.clone() }
     }
 
-    pub async fn joined(&self) -> crate::Saved {
-        let mut changes = self.shared.changes.subscribe();
-        while self.shared.circle.read().expect("circle").is_joining() {
-            if changes.changed().await.is_err() {
-                break;
-            }
-        }
-        self.saved()
-    }
-
     pub async fn next_saved(&self) -> crate::Saved {
         let mut changes = self.changes.lock().await;
         let _ = changes.changed().await;
@@ -447,6 +439,10 @@ impl Node {
         self.shared.circle.read().expect("circle").pair(person)
     }
 
+    pub(crate) fn linking_slot(&self) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        self.shared.linking_slot.clone().try_acquire_owned().ok()
+    }
+
     pub(crate) fn guard(&self, session: &Arc<Session>, list: Option<DeviceList>) -> bool {
         let peer = Peer { list: list.or_else(|| session.peer().list.clone()), ..session.peer().clone() };
         self.shared.serve(session, peer.clone());
@@ -491,13 +487,8 @@ impl Node {
 
 async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>) {
     let siblings = shared.local().list.is_some_and(|list| list.devices().len() > 1);
-    let (away, joining) = {
-        let circle = shared.circle.read().expect("circle");
-        (circle.away_long(now()), circle.is_joining())
-    };
-    if joining {
-        let _ = shared.settled.subscribe().wait_for(|done| *done).await;
-    } else if siblings && away {
+    let away = shared.circle.read().expect("circle").away_long(now());
+    if siblings && away {
         let mut settled = shared.settled.subscribe();
         let _ = tokio::time::timeout(SETTLE_TIME, settled.wait_for(|done| *done)).await;
     }
@@ -516,7 +507,8 @@ async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>)
             std::iter::once(circle.finding().secret).chain(circle.tickets(now())).collect()
         };
         let current = (addr.clone(), secrets.clone());
-        if !addr.addrs.is_empty() && last.as_ref() != Some(&current) {
+        let joining = shared.circle.read().expect("circle").is_joining();
+        if !joining && !addr.addrs.is_empty() && last.as_ref() != Some(&current) {
             let mut published = true;
             for secret in &secrets {
                 published &= records.publish_address(secret, &addr).await.is_ok();

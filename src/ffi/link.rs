@@ -24,6 +24,7 @@ pub struct BurrowMeeting {
 #[derive(uniffi::Record)]
 pub struct BurrowJoined {
     pub list: Arc<BurrowDeviceList>,
+    pub saved: Vec<u8>,
     pub identity: Option<Arc<BurrowIdentity>>,
 }
 
@@ -75,12 +76,9 @@ impl BurrowMeeting {
         node.node.adopt(&joined).await?;
         Ok(BurrowJoined {
             list: Arc::new(BurrowDeviceList { list: joined.list }),
+            saved: node.node.saved().to_bytes(),
             identity: joined.root.map(|identity| Arc::new(BurrowIdentity { identity })),
         })
-    }
-
-    pub async fn ready(&self, node: Arc<BurrowNode>) -> Vec<u8> {
-        node.node.joined().await.to_bytes()
     }
 
     pub async fn done(&self) -> Result<(), BurrowError> {

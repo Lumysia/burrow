@@ -7,7 +7,7 @@ use crate::{DeviceList, DevicePublic, Letter, PersonId, Rollover, items::ItemQue
 mod bonds;
 
 use bonds::Stamp;
-pub(crate) use bonds::{Bonds, Summary};
+pub(crate) use bonds::{Bonds, Page, Summary, digest};
 
 const SEEN: usize = 64;
 const AWAY: u64 = 7 * 24 * 60 * 60;
@@ -94,8 +94,7 @@ pub struct Circle {
     me: Option<PersonId>,
     synced: u64,
     rollovers: Vec<PendingRollover>,
-    #[serde(default)]
-    joining: Option<Joining>,
+    joining: Option<()>,
     pub(crate) items: ItemQueue,
     pub(crate) seeds: Seeds,
     pub(crate) push: Vec<crate::PushTarget>,
@@ -112,14 +111,6 @@ struct Ticket {
 const FORMAT: u16 = 1;
 
 pub const TICKET_LIFE: u64 = 7 * 24 * 60 * 60;
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Joining {
-    round: Option<u64>,
-    total: usize,
-    summaries: BTreeSet<PersonId>,
-    awaiting: BTreeSet<PersonId>,
-}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct PendingRollover {
@@ -168,7 +159,7 @@ impl Circle {
     pub(crate) fn joining(finding: Keyed) -> Circle {
         let mut circle = Circle::new();
         circle.finding = finding;
-        circle.joining = Some(Joining::default());
+        circle.joining = Some(());
         circle
     }
 
@@ -209,6 +200,11 @@ impl Circle {
 
     pub fn friend(&self, person: &PersonId) -> Option<&Friend> {
         self.friends.get(person)
+    }
+
+    #[doc(hidden)]
+    pub fn removed_count(&self) -> usize {
+        self.removed.len()
     }
 
     pub fn moved_to(&self, person: &PersonId) -> Option<PersonId> {
@@ -480,7 +476,7 @@ impl Circle {
     }
 
     fn settle_rollovers(&mut self) {
-        if self.joining.is_some() {
+        if self.joining.is_some() || self.friends.is_empty() {
             return;
         }
         let friends: BTreeSet<PersonId> = self.friends.keys().copied().collect();
@@ -490,6 +486,7 @@ impl Circle {
 
     pub(crate) fn take_rollovers(&mut self, offered: Vec<(Rollover, DeviceList, BTreeSet<PersonId>)>) -> bool {
         let Some(me) = self.me else { return false };
+        let before = self.rollovers.clone();
         let mut known: Vec<PendingRollover> = std::mem::take(&mut self.rollovers);
         for (statement, list, followed) in offered {
             if statement.verify().is_err() || list.verify().is_err() || list.person() != statement.to() || list.key() != statement.new_key()
@@ -512,10 +509,9 @@ impl Circle {
             }
         }
         chain.reverse();
-        let changed = chain != self.rollovers;
         self.rollovers = chain;
         self.settle_rollovers();
-        changed
+        self.rollovers != before
     }
 
     pub(crate) fn waiting_for_rollover(&self) -> Vec<PersonId> {

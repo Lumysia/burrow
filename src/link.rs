@@ -21,11 +21,13 @@ const TOKEN_TIME: Duration = Duration::from_secs(10);
 const CONFIRM_TIME: Duration = Duration::from_secs(300);
 const HANDOVER_TIME: Duration = Duration::from_secs(600);
 const OFFER_TIME: Duration = Duration::from_secs(600);
+const MAX_PAGES: u32 = 4096;
 
 #[derive(Serialize, Deserialize)]
 enum LinkMessage {
     Token([u8; 32]),
-    Grant { lists: Vec<DeviceList>, finding: crate::circle::Keyed, root: Option<[u8; 32]> },
+    Grant { list: Box<DeviceList>, finding: crate::circle::Keyed, root: Option<[u8; 32]>, transfer: [u8; 16], pages: u32, digest: [u8; 32] },
+    Page { number: u32, page: Box<crate::circle::Page> },
     Confirmed,
     Live,
 }
@@ -113,7 +115,6 @@ pub struct Meeting {
 
 pub struct Joined {
     pub list: DeviceList,
-    pub lists: Vec<DeviceList>,
     pub circle: Circle,
     pub root: Option<Identity>,
 }
@@ -146,13 +147,10 @@ impl Joining {
 impl Meeting {
     pub async fn joined(&self, me: &DevicePublic) -> Result<Joined, Error> {
         say(&self.session, &LinkMessage::Confirmed).await?;
-        let LinkMessage::Grant { lists, finding, root } = hear(&self.session, CONFIRM_TIME).await? else {
+        let LinkMessage::Grant { list, finding, root, pages, digest, .. } = hear(&self.session, CONFIRM_TIME).await? else {
             return Err(Error::Handshake("not a grant".into()));
         };
-        let list = lists.last().cloned().ok_or_else(|| Error::Handshake("an empty grant".into()))?;
-        if lists.windows(2).any(|pair| !pair[1].follows(&pair[0], crate::now())) {
-            return Err(Error::Handshake("lists that do not form a chain".into()));
-        }
+        let list = *list;
         list.verify().map_err(|_| Error::Handshake("a list its person did not sign".into()))?;
         let names = list.find(&me.endpoint).map(|e| &e.device) == Some(me);
         if Some(list.person()) != self.session.peer().person() || !names {
@@ -162,7 +160,23 @@ impl Meeting {
         if root.as_ref().is_some_and(|root| root.id() != list.person()) {
             return Err(Error::Handshake("a root of another person".into()));
         }
-        Ok(Joined { list, lists, circle: Circle::joining(finding), root })
+        if pages > MAX_PAGES {
+            return Err(Error::Handshake("a snapshot too large to take".into()));
+        }
+        let mut received = Vec::with_capacity(pages as usize);
+        for expected in 0..pages {
+            match hear(&self.session, ANSWER_TIME).await? {
+                LinkMessage::Page { number, page } if number == expected => received.push(*page),
+                _ => return Err(Error::Handshake("the snapshot pages did not come in order".into())),
+            }
+        }
+        if crate::circle::digest(&received) != digest {
+            return Err(Error::Handshake("the snapshot does not match its digest".into()));
+        }
+        let mut circle = Circle::joining(finding);
+        circle.set_own(Some(&list));
+        circle.take_snapshot(received, crate::now());
+        Ok(Joined { list, circle, root })
     }
 
     pub async fn live(&self) -> Result<(), Error> {
@@ -174,6 +188,7 @@ pub struct Linking {
     session: Session,
     pub words: Vec<String>,
     pub device: DevicePublic,
+    _slot: tokio::sync::OwnedSemaphorePermit,
 }
 
 impl Linking {
@@ -198,10 +213,20 @@ impl Linking {
                 Err(_) => tries += 1,
             }
         };
-        let lists: Vec<DeviceList> = node.history().into_iter().filter(|l| l.version() <= list.version()).collect();
-        let finding = *node.circle().finding();
+        let circle = node.circle();
+        let pages = circle.snapshot();
+        let (finding, digest, transfer) = (*circle.finding(), crate::circle::digest(&pages), random::<16>());
         let root = keeper.then(|| *identity.root());
-        if let Err(error) = say(&self.session, &LinkMessage::Grant { lists, finding, root }).await {
+        let count = u32::try_from(pages.len()).unwrap_or(u32::MAX);
+        let mut sent =
+            say(&self.session, &LinkMessage::Grant { list: Box::new(list.clone()), finding, root, transfer, pages: count, digest }).await;
+        for (number, page) in (0..).zip(pages) {
+            if sent.is_err() {
+                break;
+            }
+            sent = say(&self.session, &LinkMessage::Page { number, page: Box::new(page) }).await;
+        }
+        if let Err(error) = sent {
             node.unlist(identity, &self.device).await;
             return Err(error);
         }
@@ -223,7 +248,7 @@ impl Node {
             return Err(Error::Handshake("this device already has a list".into()));
         }
         self.set_circle(joined.circle.clone());
-        self.adopt_lists(joined.list.clone(), joined.lists.clone()).await
+        self.adopt_lists(joined.list.clone(), vec![joined.list.clone()]).await
     }
 
     pub async fn offer_link(&self) -> Result<(Offer, Joining), Error> {
@@ -243,6 +268,7 @@ impl Node {
     }
 
     pub async fn link_device(&self, target: &str) -> Result<Linking, Error> {
+        let slot = self.linking_slot().ok_or_else(|| Error::Handshake("another device is being linked; finish that first".into()))?;
         let (code, addr) = read_target(target);
         let to: EndpointId = match addr {
             Some(addr) => {
@@ -266,6 +292,6 @@ impl Node {
         }
         let words = words(&session);
         let device = session.peer().device.clone();
-        Ok(Linking { session, words, device })
+        Ok(Linking { session, words, device, _slot: slot })
     }
 }
