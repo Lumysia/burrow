@@ -111,6 +111,7 @@ struct Shared {
     strangers: RwLock<HashMap<PersonId, DeviceList>>,
     asked: std::sync::Mutex<HashMap<PersonId, [u8; 32]>>,
     asking: std::sync::Mutex<HashMap<PersonId, Asking>>,
+    invitations: std::sync::Mutex<HashMap<EndpointId, [u8; 32]>>,
     rooms: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
     linking: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
 }
@@ -146,7 +147,7 @@ impl Node {
             blobs,
             pusher: crate::push::Pusher::new(),
             node: std::sync::OnceLock::new(),
-            local: RwLock::new(Local { device: device.clone(), list: list.clone() }),
+            local: RwLock::new(Local { device: device.clone(), list: list.clone(), ticket: None, tickets: Vec::new() }),
             handshakes: tokio::sync::Semaphore::new(HANDSHAKES),
             known_handshakes: tokio::sync::Semaphore::new(KNOWN_HANDSHAKES),
             recent: std::sync::Mutex::default(),
@@ -159,6 +160,7 @@ impl Node {
             strangers: RwLock::default(),
             asked: std::sync::Mutex::default(),
             asking: std::sync::Mutex::default(),
+            invitations: std::sync::Mutex::default(),
             rooms: std::sync::Mutex::new(None),
             linking: std::sync::Mutex::new(None),
         });
@@ -349,7 +351,11 @@ impl Node {
         let connection = tokio::time::timeout(CONNECT_TIME, self.endpoint.connect(to, ALPN))
             .await
             .map_err(|_| Error::Handshake("no answer".into()))??;
-        Session::dial(connection, &self.shared.local(), purpose).await
+        let local = Local {
+            ticket: self.shared.invitations.lock().expect("invitations").get(&connection.remote_id()).copied(),
+            ..self.shared.local()
+        };
+        Session::dial(connection, &local, purpose).await
     }
 
     pub(crate) fn take_rooms(&self, rooms: Option<mpsc::Sender<Session>>) {

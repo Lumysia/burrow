@@ -10,6 +10,7 @@ use iroh::{
     endpoint::{Connection, RecvStream, SendStream},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use subtle::ConstantTimeEq;
 
 use crate::{
     Device, DeviceList, DevicePublic, Error, PersonId,
@@ -17,7 +18,7 @@ use crate::{
 };
 
 pub const ALPN: &[u8] = b"h3";
-const PROTOCOL: u16 = 1;
+const PROTOCOL: u16 = 2;
 const MAX_HANDSHAKE: usize = 256 * 1024;
 pub const MAX_FRAME: usize = 1024 * 1024;
 const HANDSHAKE_TIME: Duration = Duration::from_secs(15);
@@ -44,6 +45,7 @@ pub struct Peer {
     pub capabilities: Capabilities,
     pub purpose: Purpose,
     pub suite: u16,
+    pub invited: bool,
 }
 
 impl Peer {
@@ -56,6 +58,8 @@ impl Peer {
 pub struct Local {
     pub device: Device,
     pub list: Option<DeviceList>,
+    pub ticket: Option<[u8; 32]>,
+    pub tickets: Vec<[u8; 32]>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -84,6 +88,7 @@ struct ProofBody {
     list: Option<DeviceList>,
     capabilities: Capabilities,
     purpose: Purpose,
+    invited: Option<[u8; 32]>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -143,13 +148,18 @@ impl Transcript {
     }
 }
 
+fn invitation(ticket: &[u8; 32], transcript: &Transcript) -> [u8; 32] {
+    derive(transcript.suite, "invited", &[ticket, &transcript.hash])
+}
+
 fn prove(local: &Local, list: Option<DeviceList>, purpose: Purpose, transcript: &Transcript, role: &str) -> Vec<u8> {
-    let body = encode(&ProofBody { device: local.device.public(), list, capabilities: capabilities(), purpose });
+    let invited = local.ticket.as_ref().map(|ticket| invitation(ticket, transcript));
+    let body = encode(&ProofBody { device: local.device.public(), list, capabilities: capabilities(), purpose, invited });
     let signature = local.device.sign(&format!("handshake {role}"), &[transcript.hash.as_slice(), &body].concat());
     encode(&Proof { body, signature })
 }
 
-fn check(proof: &[u8], transcript: &Transcript, role: &str, remote: EndpointId, suite: u16) -> Result<Peer, Error> {
+fn check(proof: &[u8], transcript: &Transcript, role: &str, remote: EndpointId, suite: u16, tickets: &[[u8; 32]]) -> Result<Peer, Error> {
     let proof: Proof = decode(proof)?;
     let body: ProofBody = decode(&proof.body)?;
     if body.device.endpoint != remote {
@@ -165,7 +175,11 @@ fn check(proof: &[u8], transcript: &Transcript, role: &str, remote: EndpointId, 
     if let Some(list) = &body.list {
         check_list(list, &body.device)?;
     }
-    Ok(Peer { device: body.device, list: body.list, capabilities: body.capabilities, purpose: body.purpose, suite })
+    let invited = body.invited.is_some_and(|shown| {
+        let shown: &[u8] = &shown;
+        tickets.iter().any(|ticket| bool::from(shown.ct_eq(&invitation(ticket, transcript)[..])))
+    });
+    Ok(Peer { device: body.device, list: body.list, capabilities: body.capabilities, purpose: body.purpose, suite, invited })
 }
 
 fn check_list(list: &DeviceList, device: &DevicePublic) -> Result<(), Error> {
@@ -263,7 +277,7 @@ impl Session {
         let handshake = derive(choice.suite, "handshake", &[&secret, &transcript.hash]);
         let proof = aead_open(&derive(choice.suite, "listener proof", &[&handshake]), 0, &transcript.hash, &reply.proof)
             .map_err(|_| fail("the proof does not open"))?;
-        let peer = check(&proof, &transcript, "listener", them, choice.suite)?;
+        let peer = check(&proof, &transcript, "listener", them, choice.suite, &[])?;
         transcript.add("listener", &[&proof]);
 
         let mine = prove(local, local.list.clone(), purpose, &transcript, "dialler");
@@ -314,7 +328,7 @@ impl Session {
         let sealed = read_frame(&mut receive, MAX_HANDSHAKE).await?.ok_or_else(|| fail("no proof"))?;
         let proof = aead_open(&derive(suite, "dialler proof", &[&handshake]), 0, &transcript.hash, &sealed)
             .map_err(|_| fail("the proof does not open"))?;
-        let peer = check(&proof, &transcript, "dialler", them, suite)?;
+        let peer = check(&proof, &transcript, "dialler", them, suite, &local.tickets)?;
         transcript.add("dialler", &[&proof]);
         if !admit(&peer) {
             connection.close(0u32.into(), b"refused");
@@ -503,7 +517,7 @@ mod tests {
     fn person() -> Local {
         let (identity, device) = (Identity::generate(), Device::generate());
         let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
-        Local { device, list: Some(list) }
+        Local { device, list: Some(list), ticket: None, tickets: Vec::new() }
     }
 
     struct Pair {

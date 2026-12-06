@@ -271,7 +271,7 @@ async fn a_request_needs_a_live_ticket_and_friendship_is_saved_through_changes()
     let real = haru.node.invite().unwrap().link("t");
     let ticket = real.rsplit('/').next().unwrap();
     let forged = Invite::read(&real.replace(ticket, &"a".repeat(ticket.len()))).unwrap();
-    sakura.node.request(&forged, "Sakura".into()).await.unwrap();
+    assert!(sakura.node.request(&forged, "Sakura".into()).await.is_err(), "refused in the handshake, before haru's list is shown");
     assert!(timeout(Duration::from_millis(500), haru.node.next_message()).await.is_err(), "no request without the ticket");
 
     let changed = tokio::spawn({
