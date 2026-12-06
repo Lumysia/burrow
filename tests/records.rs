@@ -4,11 +4,12 @@ use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, RecordKey, Re
 use n0_mainline::Testnet;
 use tokio::time::timeout;
 
-async fn person(bootstrap: &[String]) -> (Identity, Arc<Node>) {
+async fn person(bootstrap: &[String]) -> (Identity, Device, Arc<Node>) {
     let (identity, device) = (Identity::generate(), Device::generate());
     let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
     let settings = Settings { relays: Relays::None, dht: true, bootstrap: bootstrap.to_vec() };
-    (identity, Node::start(&device, Some(list), Circle::new(), &settings).await.unwrap())
+    let node = Node::start(&device, Some(list), Circle::new(), &settings).await.unwrap();
+    (identity, device, node)
 }
 
 async fn eventually<T>(mut attempt: impl AsyncFnMut() -> Option<T>) -> T {
@@ -46,8 +47,8 @@ async fn a_room_is_found_by_its_topic_and_passphrase_only() {
 #[tokio::test]
 async fn friends_find_each_other_and_leave_letters_through_the_dht() {
     let testnet = Testnet::new(5).await.unwrap();
-    let (sakura_id, sakura) = person(&testnet.bootstrap).await;
-    let (haru_id, haru) = person(&testnet.bootstrap).await;
+    let (sakura_id, _, sakura) = person(&testnet.bootstrap).await;
+    let (haru_id, haru_device, haru) = person(&testnet.bootstrap).await;
     let invite = haru.invite().unwrap();
 
     eventually(async || sakura.request(&invite, "Sakura".into()).await.ok()).await;
@@ -57,9 +58,18 @@ async fn friends_find_each_other_and_leave_letters_through_the_dht() {
     let (_, accept) = timeout(Duration::from_secs(20), sakura.next_message()).await.unwrap().unwrap();
     assert_eq!(accept, Message::Accept { name: "Haru".into() });
 
+    let saved = haru.circle();
+    let list = haru.own_list();
+    haru.close().await;
     sakura.post(haru_id.id(), b"see you at eight").await.unwrap();
+    sakura.post(haru_id.id(), b"bring the cards").await.unwrap();
+
+    let settings = Settings { relays: Relays::None, dht: true, bootstrap: testnet.bootstrap.clone() };
+    let haru = Node::start(&haru_device, list, saved, &settings).await.unwrap();
     let letters = haru.collect().await;
-    assert_eq!(letters.len(), 1);
-    assert_eq!((letters[0].0, letters[0].1.body.as_slice()), (sakura_id.id(), b"see you at eight".as_slice()));
+    let bodies: Vec<&[u8]> = letters.iter().map(|(_, l)| l.body.as_slice()).collect();
+    assert_eq!(bodies, vec![b"see you at eight".as_slice(), b"bring the cards".as_slice()], "both letters of the day");
+    assert!(letters.iter().all(|(from, _)| *from == sakura_id.id()));
+    assert!(haru.collect().await.is_empty(), "a letter is shown once");
     assert!(sakura.collect().await.is_empty(), "a letter is read by the friend it was left for");
 }

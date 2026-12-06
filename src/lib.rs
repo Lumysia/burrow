@@ -14,7 +14,7 @@ pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, Invi
 pub use link::{Joined, Joining, Linking, Meeting, Offer};
 pub use messages::{Avatar, MAX_PICTURE, Message, Presence, picture_hash};
 pub use node::{Node, Relays, Settings};
-pub use records::{Letter, MAX_LETTER, PERIOD, RecordKey, Records};
+pub use records::{LETTERS, Letter, MAX_LETTER, PERIOD, RecordKey, Records};
 pub use room::{EVERYONE, HOST, KEEP_PLACE, MAX_DATAGRAM, Member, Room, RoomEvent};
 
 uniffi::setup_scaffolding!();

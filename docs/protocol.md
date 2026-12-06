@@ -94,12 +94,12 @@ A passphrase room's secret is `derive_key("burrow room secret", stretched)`, whe
 
 ## Records on the Mainline DHT
 
-Every record is a BEP 44 mutable item. Its Ed25519 signing key, and a 32-byte sealing key, come from `derive_key("burrow <kind> signer" / "burrow <kind> seal", material)`, so only someone who knows the material can find, read or write it. The value is `nonce (24 bytes) ‖ XChaCha20-Poly1305(sealing key, value, the item's public key as associated data)`; `seq` is the writer's clock in microseconds, and readers ignore items more than a day ahead. Values are at most 1000 bytes. Records are read as a DHT client and republished about every 50 minutes, since DHT nodes drop them after about two hours.
+Every record is a BEP 44 mutable item. Its Ed25519 signing key, and a 32-byte sealing key, come from `derive_key("burrow <kind> signer" / "burrow <kind> seal", material)`, so only someone who knows the material can find, read or write it. The value is `nonce (24 bytes) ‖ XChaCha20-Poly1305(sealing key, length (u16) ‖ value ‖ zeros, the item's public key as associated data)`, padded so every record is the same size. `seq` is the writer's clock in whole seconds times a million plus a random offset, always above the writer's previous one, and readers ignore items more than a day ahead. Records are read as a DHT client and republished every 36 to 54 minutes, since DHT nodes drop them after about two hours.
 
 | Kind | Material | Value |
 | --- | --- | --- |
 | `address` | finding secret or a live ticket ‖ day (u64, days since 1970) ‖ endpoint id | the device's `EndpointAddr` (relay URL and direct addresses, dropping addresses until it fits) |
-| `letter` | pair secret ‖ day ‖ sender's person id | `Letter { sent, body }`, body at most 800 bytes |
+| `letter` | pair secret ‖ day ‖ sender's person id | the sender's last three unread letters to that friend, each `Letter { number, sent, body }`, bodies at most 240 bytes |
 | `room` | Argon2id of the passphrase (see Rooms) | `RoomRecord { host: EndpointAddr, opened }`, ignored after a day |
 
-Readers look under today's key and yesterday's. A device publishes its address under its person's finding secret whenever its addresses change. Letters are read only from friends; a reader keeps the newest from each.
+Readers look under today's key and yesterday's. A device publishes its address under its person's finding secret and live tickets whenever its addresses change. Letters go straight to a friend who is connected (`Letters`, kind 14); otherwise the sender publishes them and republishes them with the other records until the friend acknowledges them (`LettersRead`, kind 15, with the highest number read), whether it read them from the DHT or was handed them when the two met. Readers remember the numbers they have seen, so a letter is shown once.

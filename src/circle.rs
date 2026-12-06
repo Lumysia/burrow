@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{DeviceList, DevicePublic, PersonId, Rollover, suite::CryptoError};
+use crate::{DeviceList, DevicePublic, Letter, PersonId, Rollover, records::LETTERS, suite::CryptoError};
+
+const SEEN: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Friend {
@@ -11,6 +13,10 @@ pub struct Friend {
     pub(crate) finding: Option<[u8; 32]>,
     pub(crate) pair: [u8; 32],
     told: Option<u64>,
+    outbox: Vec<Letter>,
+    next_letter: u64,
+    seen: BTreeSet<u64>,
+    ack_due: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,7 +97,61 @@ impl Circle {
     }
 
     pub(crate) fn add(&mut self, name: String, list: DeviceList, finding: Option<[u8; 32]>, pair: [u8; 32]) {
-        self.friends.insert(list.person(), Friend { name, list, finding, pair, told: None });
+        self.friends.insert(
+            list.person(),
+            Friend { name, list, finding, pair, told: None, outbox: Vec::new(), next_letter: 1, seen: BTreeSet::new(), ack_due: None },
+        );
+    }
+
+    pub(crate) fn queue_letter(&mut self, person: &PersonId, body: Vec<u8>, now: u64) -> Option<Vec<Letter>> {
+        let friend = self.friends.get_mut(person)?;
+        friend.outbox.push(Letter { number: friend.next_letter, sent: now, body });
+        friend.next_letter += 1;
+        let extra = friend.outbox.len().saturating_sub(LETTERS);
+        friend.outbox.drain(..extra);
+        Some(friend.outbox.clone())
+    }
+
+    pub(crate) fn outbox(&self, person: &PersonId) -> Vec<Letter> {
+        self.friends.get(person).map(|f| f.outbox.clone()).unwrap_or_default()
+    }
+
+    pub(crate) fn outboxes(&self) -> Vec<(PersonId, [u8; 32], Vec<Letter>)> {
+        self.friends.iter().filter(|(_, f)| !f.outbox.is_empty()).map(|(p, f)| (*p, f.pair, f.outbox.clone())).collect()
+    }
+
+    pub(crate) fn receive_letters(&mut self, person: &PersonId, letters: Vec<Letter>) -> Vec<Letter> {
+        let Some(friend) = self.friends.get_mut(person) else {
+            return Vec::new();
+        };
+        let fresh: Vec<Letter> = letters.into_iter().filter(|l| !friend.seen.contains(&l.number)).collect();
+        for letter in &fresh {
+            friend.seen.insert(letter.number);
+            friend.ack_due = friend.ack_due.max(Some(letter.number));
+        }
+        while friend.seen.len() > SEEN {
+            friend.seen.pop_first();
+        }
+        fresh
+    }
+
+    pub(crate) fn ack_due(&self, person: &PersonId) -> Option<u64> {
+        self.friends.get(person)?.ack_due
+    }
+
+    pub(crate) fn acked_by_me(&mut self, person: &PersonId) {
+        if let Some(friend) = self.friends.get_mut(person) {
+            friend.ack_due = None;
+        }
+    }
+
+    pub(crate) fn acked(&mut self, person: &PersonId, up_to: u64) -> bool {
+        let Some(friend) = self.friends.get_mut(person) else {
+            return false;
+        };
+        let before = friend.outbox.len();
+        friend.outbox.retain(|l| l.number > up_to);
+        friend.outbox.len() != before
     }
 
     pub(crate) fn ticket(&mut self, now: u64) -> [u8; 32] {
@@ -229,6 +289,9 @@ impl Drop for Circle {
         for friend in self.friends.values_mut() {
             friend.pair.zeroize();
             friend.finding.zeroize();
+            for letter in &mut friend.outbox {
+                letter.body.zeroize();
+            }
         }
     }
 }

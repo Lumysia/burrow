@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{DeviceList, Rollover};
+use crate::{DeviceList, Letter, Rollover};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum Message {
@@ -13,6 +13,7 @@ pub enum Message {
     PictureAsk { hash: Vec<u8> },
     Picture { hash: Vec<u8>, bytes: Vec<u8> },
     Moved { person: String },
+    Letter { sent: u64, body: Vec<u8> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -52,6 +53,8 @@ pub(crate) enum Wire {
     Message(Message),
     Request { name: String, ticket: [u8; 32], pair: [u8; 32] },
     Finding([u8; 32]),
+    Letters(Vec<Letter>),
+    LettersRead { up_to: u64 },
     Accept { name: String, finding: [u8; 32] },
     Rollover(Box<(Rollover, DeviceList)>),
     Lists(Vec<DeviceList>),
@@ -64,6 +67,8 @@ impl Wire {
             Wire::Rollover(rollover) => (9, encoded(rollover.as_ref())),
             Wire::Request { name, ticket, pair } => (1, encoded(&(name, ticket, pair))),
             Wire::Finding(finding) => (13, encoded(finding)),
+            Wire::Letters(letters) => (14, encoded(letters)),
+            Wire::LettersRead { up_to } => (15, encoded(up_to)),
             Wire::Accept { name, finding } => (2, encoded(&(name, finding))),
             Wire::Message(message) => return message.encode(),
             Wire::Nothing => return None,
@@ -82,6 +87,12 @@ impl Wire {
         if version == 1 && kind == 2 {
             let (name, finding) = crate::strict(&body)?;
             return Some(Wire::Accept { name, finding });
+        }
+        if version == 1 && kind == 14 {
+            return Some(Wire::Letters(crate::strict(&body)?));
+        }
+        if version == 1 && kind == 15 {
+            return Some(Wire::LettersRead { up_to: crate::strict(&body)? });
         }
         if version == 1 && kind == 13 {
             return Some(Wire::Finding(crate::strict(&body)?));
@@ -102,7 +113,7 @@ impl Wire {
 impl Message {
     pub(crate) fn encode(&self) -> Option<Vec<u8>> {
         let (kind, body) = match self {
-            Message::Request { .. } | Message::Accept { .. } | Message::Moved { .. } => return None,
+            Message::Request { .. } | Message::Accept { .. } | Message::Moved { .. } | Message::Letter { .. } => return None,
             Message::Decline => (3, Vec::new()),
             Message::Remove => (4, Vec::new()),
             Message::Presence(presence) => (5, encoded(presence)),

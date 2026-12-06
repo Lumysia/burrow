@@ -227,3 +227,16 @@ async fn a_request_needs_a_live_ticket_and_friendship_is_saved_through_changes()
     let saved = timeout(Duration::from_secs(5), changed).await.unwrap().unwrap();
     assert!(saved.friend(&sakura.identity.id()).is_some() || haru.node.circle().friend(&sakura.identity.id()).is_some());
 }
+
+#[tokio::test]
+async fn a_letter_to_a_friend_who_is_here_arrives_once() {
+    let (sakura, haru) = (person().await, person().await);
+    befriend(&sakura, &haru).await;
+    for body in [b"first".as_slice(), b"second".as_slice()] {
+        sakura.node.post(haru.identity.id(), body).await.unwrap();
+        let (from, message) = next(&haru.node).await;
+        assert_eq!(from, Some(sakura.identity.id()));
+        assert!(matches!(message, Message::Letter { body: got, .. } if got == body), "each letter once, in order");
+    }
+    assert!(timeout(Duration::from_millis(500), haru.node.next_message()).await.is_err(), "nothing repeated");
+}
