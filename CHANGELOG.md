@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+## 0.4.1
+
 - Learning where a friend's or own device is (an address record, a friend's pointer, the LAN, `learn`) dials it at once when there is no session, so what waited for it goes out then instead of at the next catch-up; an address with none of the direct addresses known before replaces a session to the old one.
 
 ## 0.4.0
