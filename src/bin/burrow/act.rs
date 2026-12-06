@@ -170,13 +170,32 @@ impl Daemon {
                     app.marks().into_iter().map(|m| json!({ "person": m.person, "blocked": m.blocked, "muted": m.muted })).collect();
                 Ok(json!({ "people": marks }))
             }
-            Request::Ask { invite, name } => Ok(json!({ "asked": app.request(&invite, name).await.map_err(text)? })),
+            Request::Ask { invite } => Ok(json!({ "asked": app.request(&invite).await.map_err(text)? })),
+            Request::Profile { name } => {
+                if let Some(name) = name {
+                    let avatar = match app.own_profile().map(|p| p.avatar) {
+                        Some(burrow::Avatar::Picture { hash }) => match app.picture(&hash).await.map_err(text)? {
+                            Some(bytes) => burrow::app::NewAvatar::Picture { bytes },
+                            None => burrow::app::NewAvatar::Animal { name: "cat".into() },
+                        },
+                        Some(burrow::Avatar::Animal { name }) => burrow::app::NewAvatar::Animal { name },
+                        None => burrow::app::NewAvatar::Animal { name: "cat".into() },
+                    };
+                    app.set_profile(name, avatar).await.map_err(text)?;
+                }
+                let profile = app.own_profile();
+                Ok(json!({ "name": profile.as_ref().map(|p| p.name.clone()), "avatar": profile.map(|p| format!("{:?}", p.avatar)) }))
+            }
+            Request::Name { person, name } => {
+                app.rename_friend(&person, name.clone()).map_err(text)?;
+                Ok(json!({ "person": person, "name": name }))
+            }
             Request::Requests => {
                 let open: Vec<Value> = app.requests().into_iter().map(|r| json!({ "from": r.person, "name": r.name })).collect();
                 Ok(json!({ "requests": open }))
             }
-            Request::Accept { person, name } => {
-                app.accept(&person, name).await.map_err(text)?;
+            Request::Accept { person } => {
+                app.accept(&person).await.map_err(text)?;
                 Ok(json!({ "accepted": person }))
             }
             Request::Decline { person } => {

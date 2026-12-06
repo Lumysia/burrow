@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::{Circle, Stamp};
+use crate::PersonId;
 use crate::{Attachment, Avatar, MAX_PICTURE};
 
-const MAX_NAME: usize = 256;
+pub(crate) const MAX_NAME: usize = 256;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnProfile {
@@ -46,6 +47,19 @@ impl Circle {
             return false;
         }
         self.profile = Some(offered);
+        true
+    }
+}
+
+impl Circle {
+    pub(crate) fn rename_friend(&mut self, person: &PersonId, name: String, now: u64) -> bool {
+        let Some(friend) = self.friends.get_mut(person) else { return false };
+        if friend.name == name {
+            return false;
+        }
+        friend.name = name;
+        friend.stamp = Stamp::after(now, Some(friend.stamp));
+        self.revision += 1;
         true
     }
 }

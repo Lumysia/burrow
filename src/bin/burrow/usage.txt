@@ -19,9 +19,11 @@ Friends
   burrow revoke <folder> <invite id>
   burrow block|unblock|mute|unmute <folder> <person>
   burrow blocked <folder>
-  burrow request <folder> <invite> --name <name they see>
+  burrow profile <folder> [--name <name>]             the name friends see
+  burrow request <folder> <invite>
   burrow requests <folder>
-  burrow accept <folder> <person> --name <name they see>
+  burrow accept <folder> <person>
+  burrow name <folder> <person> <name>                what this device calls a friend
   burrow decline <folder> <person>
   burrow remove <folder> <person>
   burrow friends <folder>

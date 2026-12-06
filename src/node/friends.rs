@@ -96,6 +96,15 @@ impl Node {
         }
     }
 
+    pub fn rename_friend(&self, person: PersonId, name: String) -> Result<(), Error> {
+        if name.len() > crate::circle::MAX_NAME {
+            return Err(Error::Refused("a name is at most 256 bytes".into()));
+        }
+        self.circle().friend(&person).ok_or_else(|| Error::Refused("not a friend".into()))?;
+        self.shared.change_if(|circle| circle.rename_friend(&person, name, now()));
+        Ok(())
+    }
+
     pub fn own_profile(&self) -> Option<crate::OwnProfile> {
         self.shared.circle.read().expect("circle").own_profile().cloned()
     }

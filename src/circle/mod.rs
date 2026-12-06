@@ -18,6 +18,7 @@ pub(crate) use bonds::{Bonds, Page, Summary, digest};
 use invites::Ticket;
 pub use invites::{InviteState, invite_id};
 pub use marks::Mark;
+pub(crate) use profile::MAX_NAME;
 pub use profile::OwnProfile;
 
 const SEEN: usize = 64;

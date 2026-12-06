@@ -99,14 +99,18 @@ burrow blocked <folder>
 `block` ends a friendship with them if there is one, drops their open request and refuses their devices from then on. `mute` keeps their messages but marks them `"muted":true` in `inbox`, `friends` and `conversations`. Both reach this person's other devices; `blocked` lists who is blocked or muted.
 
 ```
-burrow request <folder> <invite> --name <name they see>
+burrow profile <folder> [--name <name>]
+burrow request <folder> <invite>
+burrow name <folder> <person> <name>
 ```
 
-Asks the person the invite names. `{"asked":"<person>"}`. Fails if the invite is wrong or expired, or if this device has not finished joining its person yet.
+`profile` shows or sets the name friends see for this person (shared with its other devices); `request` and `accept` refuse until there is one. `name` sets what this person calls a friend in `friends`, starting from the name the friend gave themselves; the friend never sees it.
+
+`request` asks the person the invite names. `{"asked":"<person>"}`. Fails if the invite is wrong or expired, or if this device has not finished joining its person yet.
 
 ```
 burrow requests <folder>
-burrow accept <folder> <person> --name <name they see>
+burrow accept <folder> <person>
 burrow decline <folder> <person>
 burrow remove <folder> <person>
 ```
@@ -263,9 +267,11 @@ Alice invites Bob; Bob asks; Alice accepts:
 
 ```
 burrow invite ./alice                           # {"invite":"burrow://friend/..."}
-burrow request ./bob 'burrow://friend/...' --name Bob
+burrow profile ./alice --name Alice
+burrow profile ./bob --name Bob
+burrow request ./bob 'burrow://friend/...'
 burrow requests ./alice                         # Bob's request, with his person id
-burrow accept ./alice <bob's person> --name Alice
+burrow accept ./alice <bob's person>
 burrow friends ./bob                            # Alice, with "keys_ready":true
 ```
 

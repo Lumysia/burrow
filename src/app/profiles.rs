@@ -211,21 +211,24 @@ impl App {
 
     async fn tell_profile(&self, person: &str) {
         let Some(id) = PersonId::from_text(person) else { return };
-        let Some(own) = self.own_profile() else { return };
-        if self.node.circle().friend(&id).is_none() {
-            return;
-        }
-        {
-            let mut profiles = self.profiles.lock().expect("profiles");
-            if !profiles.due(&own, person) {
+        loop {
+            let Some(own) = self.own_profile() else { return };
+            if self.node.circle().friend(&id).is_none() {
                 return;
             }
-            profiles.telling.insert(person.to_string());
-        }
-        let told = self.node.send(id, &Message::Profile { name: own.name.clone(), avatar: own.avatar.clone() }).await.is_ok();
-        let mut profiles = self.profiles.lock().expect("profiles");
-        profiles.telling.remove(person);
-        if told {
+            {
+                let mut profiles = self.profiles.lock().expect("profiles");
+                if !profiles.due(&own, person) {
+                    return;
+                }
+                profiles.telling.insert(person.to_string());
+            }
+            let told = self.node.send(id, &Message::Profile { name: own.name.clone(), avatar: own.avatar.clone() }).await.is_ok();
+            let mut profiles = self.profiles.lock().expect("profiles");
+            profiles.telling.remove(person);
+            if !told {
+                return;
+            }
             profiles.told.insert(person.to_string(), digest(&own));
             drop(profiles);
             self.save_profiles();
