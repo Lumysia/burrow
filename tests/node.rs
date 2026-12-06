@@ -187,7 +187,7 @@ async fn friends_follow_a_rollover() {
     let devices = sakura.node.own_list().unwrap().devices().to_vec();
     let list = sakura.node.roll_over(&sakura.identity, &next_identity, devices).await.unwrap();
     assert_eq!(list.person(), next_identity.id());
-    assert_eq!(next(&haru.node).await.1, Message::Moved { person: next_identity.id().to_text() });
+    assert_eq!(next(&haru.node).await.1, Message::Moved { from: sakura.identity.id().to_text(), to: next_identity.id().to_text() });
     let circle = haru.node.circle();
     assert!(circle.friend(&sakura.identity.id()).is_none());
     assert_eq!(circle.friend(&next_identity.id()).map(|f| f.name.clone()), Some("Sakura".into()));
@@ -247,8 +247,8 @@ async fn a_friend_offline_during_a_rollover_follows_it_later() {
     sakura.node.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.ok();
     let moved = timeout(Duration::from_secs(10), async {
         loop {
-            if let Some((_, Message::Moved { person })) = haru_back.next_message().await {
-                return person;
+            if let Some((_, Message::Moved { to, .. })) = haru_back.next_message().await {
+                return to;
             }
         }
     })

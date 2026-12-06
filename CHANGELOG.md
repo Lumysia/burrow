@@ -4,6 +4,9 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- Friend requests reach the whole person and an answer no longer gets lost. A request now reaches every device of the person at once (it used to wait for some other change to be shared). `accept` and `decline` return at once on any device, even while the requester is away, and the answer goes out when one of their devices is reachable, retried every minute; before, accepting while they were away, or on a device that had not met them, left a friendship only one side knew. An invite works while any device of the person is up, not only the one that made it: each device publishes a `door` record under its live tickets naming the person's devices. Request is wire version 5 and Rejoin version 2, both with a reply secret the asker publishes its address under while the request is open. `remove` returns at once too. Swift: `Message.moved(from:to:)` (was `moved(person:)`, which named the new identity only); the `moved` event's `from` is now the old identity. **Breaking** for apps matching `Message.moved(person:)`: read `from` and `to`.
+- Friendships passed between one's own devices keep the name this person shows to that friend, so a rejoin after recovery asks under that name instead of an empty one.
+
 - Friends pass each other where their friends are. Each device hands its signed, sealed address record to friends and its own devices it has a session with, and a device that cannot reach someone asks its connected friends for that device's record (wire kinds 28 `Pointers` and 29 `PointersWanted`), alongside the DHT, Nostr and the LAN, so a circle finds itself with no public network at all. Records on Nostr are signed over `"burrow record"` now (was `"burrow nostr record"`).
 
 - Groups: a member device that did not answer is not dialled again for two minutes; it still gets what it missed through sync once either side reaches the other.

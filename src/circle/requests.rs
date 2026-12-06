@@ -4,9 +4,18 @@ const MAX_ASKS: usize = 64;
 const CLOSED_FOR: u64 = 30 * 24 * 60 * 60;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Asked {
+    pub(crate) name: String,
+    pub(crate) list: DeviceList,
+    pub(crate) half: Keyed,
+    pub(crate) recovery: Option<crate::RecoveryKey>,
+    pub(crate) reply: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Pending {
-    Incoming { name: String, list: Box<DeviceList>, half: Keyed, recovery: Option<crate::RecoveryKey> },
-    Outgoing { half: Keyed, name: String, rejoin_of: Option<PersonId> },
+    Incoming(Box<Asked>),
+    Outgoing { half: Keyed, name: String, rejoin_of: Option<PersonId>, reply: [u8; 32] },
     Closed,
 }
 
@@ -17,20 +26,12 @@ pub(crate) struct Ask {
 }
 
 impl Circle {
-    pub(crate) fn asked_by(
-        &mut self,
-        person: PersonId,
-        name: String,
-        list: DeviceList,
-        half: Keyed,
-        recovery: Option<crate::RecoveryKey>,
-        now: u64,
-    ) -> bool {
+    pub(crate) fn asked_by(&mut self, person: PersonId, asked: Asked, now: u64) -> bool {
         if self.friends.contains_key(&person) {
             return false;
         }
         let before = self.asks.get(&person);
-        if before.is_some_and(|ask| matches!(&ask.pending, Pending::Incoming { half: known, .. } if *known == half)) {
+        if before.is_some_and(|ask| matches!(&ask.pending, Pending::Incoming(known) if known.half == asked.half)) {
             return false;
         }
         let before = before.map(|ask| ask.stamp);
@@ -38,16 +39,46 @@ impl Circle {
             return false;
         }
         let stamp = Stamp::after(now, before);
-        self.asks.insert(person, Ask { stamp, pending: Pending::Incoming { name, list: Box::new(list), half, recovery } });
+        self.asks.insert(person, Ask { stamp, pending: Pending::Incoming(Box::new(asked)) });
+        self.revision += 1;
         true
     }
 
-    pub(crate) fn asking(&mut self, person: PersonId, half: Keyed, name: String, rejoin_of: Option<PersonId>, now: u64) {
+    pub(crate) fn asking(&mut self, person: PersonId, half: Keyed, name: String, rejoin_of: Option<PersonId>, now: u64) -> [u8; 32] {
         let before = self.asks.get(&person).map(|ask| ask.stamp);
         if before.is_none() && self.asks.len() >= MAX_ASKS {
             self.prune_asks(now);
         }
-        self.asks.insert(person, Ask { stamp: Stamp::after(now, before), pending: Pending::Outgoing { half, name, rejoin_of } });
+        let reply = crate::suite::random();
+        self.asks.insert(person, Ask { stamp: Stamp::after(now, before), pending: Pending::Outgoing { half, name, rejoin_of, reply } });
+        self.revision += 1;
+        reply
+    }
+
+    pub(crate) fn replies(&self) -> Vec<[u8; 32]> {
+        self.asks
+            .values()
+            .filter_map(|ask| match &ask.pending {
+                Pending::Outgoing { reply, .. } => Some(*reply),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(crate) fn owe_welcome(&mut self, person: PersonId, reply: [u8; 32]) {
+        self.welcomes.insert(person, reply);
+    }
+
+    pub(crate) fn welcomes(&self) -> Vec<PersonId> {
+        self.welcomes.keys().copied().collect()
+    }
+
+    pub(crate) fn welcome_reply(&self, person: &PersonId) -> Option<[u8; 32]> {
+        self.welcomes.get(person).copied()
+    }
+
+    pub(crate) fn welcomed(&mut self, person: &PersonId) -> bool {
+        self.welcomes.remove(person).is_some()
     }
 
     fn close_ask(&mut self, person: &PersonId, now: u64) -> Option<Pending> {
@@ -58,12 +89,12 @@ impl Circle {
         Some(pending)
     }
 
-    pub(crate) fn answer_ask(&mut self, person: &PersonId, now: u64) -> Option<(String, DeviceList, Keyed, Option<crate::RecoveryKey>)> {
-        if !matches!(self.asks.get(person).map(|ask| &ask.pending), Some(Pending::Incoming { .. })) {
+    pub(crate) fn answer_ask(&mut self, person: &PersonId, now: u64) -> Option<Asked> {
+        if !matches!(self.asks.get(person).map(|ask| &ask.pending), Some(Pending::Incoming(_))) {
             return None;
         }
         match self.close_ask(person, now)? {
-            Pending::Incoming { name, list, half, recovery } => Some((name, *list, half, recovery)),
+            Pending::Incoming(asked) => Some(*asked),
             _ => None,
         }
     }
@@ -80,7 +111,7 @@ impl Circle {
             return None;
         }
         match self.close_ask(person, now)? {
-            Pending::Outgoing { half, name, rejoin_of } => Some((half, name, rejoin_of)),
+            Pending::Outgoing { half, name, rejoin_of, .. } => Some((half, name, rejoin_of)),
             _ => None,
         }
     }
@@ -94,7 +125,7 @@ impl Circle {
             .iter()
             .filter(|(person, _)| !self.friends.contains_key(person))
             .filter_map(|(person, ask)| match &ask.pending {
-                Pending::Incoming { name, .. } => Some((*person, name.clone())),
+                Pending::Incoming(asked) => Some((*person, asked.name.clone())),
                 _ => None,
             })
             .collect()
@@ -110,8 +141,8 @@ impl Circle {
             if ask.stamp.at > now.saturating_add(crate::identity::SKEW) {
                 continue;
             }
-            if let Pending::Incoming { list, .. } = &ask.pending
-                && (list.person() != person || list.verify().is_err())
+            if let Pending::Incoming(asked) = &ask.pending
+                && (asked.list.person() != person || asked.list.verify().is_err())
             {
                 continue;
             }

@@ -143,6 +143,13 @@ impl Shared {
         self.share_bonds();
     }
 
+    pub(super) fn welcome(&self, person: &PersonId) -> Option<Wire> {
+        let circle = self.circle.read().expect("circle");
+        circle.welcome_reply(person)?;
+        let friend = circle.friend(person)?;
+        Some(Wire::Accept { name: friend.shown_as.clone(), finding: *circle.finding(), half: friend.mine, recovery: circle.recovery_key() })
+    }
+
     pub(super) fn related(&self, peer: &Peer) -> bool {
         self.friendly(peer)
             || self.sibling_ahead(peer)
@@ -248,11 +255,13 @@ impl Shared {
             return None;
         }
         match wire {
-            Wire::Request { name, ticket, half, recovery } => {
+            Wire::Request { name, ticket, half, recovery, reply } => {
                 if self.circle.read().expect("circle").friend(&person).is_some() || !self.take_ticket(&ticket, person) {
                     return None;
                 }
-                let fresh = self.change(|circle| circle.asked_by(person, name.clone(), list, half, recovery, now()));
+                let fresh = self.change(|circle| {
+                    circle.asked_by(person, crate::circle::Asked { name: name.clone(), list, half, recovery, reply }, now())
+                });
                 fresh.then_some(Message::Request { name })
             }
             Wire::Accept { name, finding, half, recovery } => {
@@ -353,7 +362,7 @@ impl Shared {
             Wire::Rollover(rollover) => {
                 let (statement, list) = *rollover;
                 let moved = self.change(|circle| circle.roll_over(&statement, &list, now())).ok()?;
-                Some(Message::Moved { person: moved.to_text() })
+                Some(Message::Moved { from: statement.from().to_text(), to: moved.to_text() })
             }
         }
     }
