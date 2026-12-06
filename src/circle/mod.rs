@@ -13,17 +13,23 @@ const SEEN: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Keyed {
-    pub(crate) epoch: u64,
+    pub(crate) lists: u64,
+    pub(crate) count: u64,
     pub(crate) secret: [u8; 32],
 }
 
 impl Keyed {
-    pub(crate) fn first(secret: [u8; 32]) -> Self {
-        Self { epoch: 0, secret }
+    pub(crate) fn first(lists: u64, secret: [u8; 32]) -> Self {
+        Self { lists, count: 0, secret }
     }
 
-    fn next(&self) -> Self {
-        Self { epoch: self.epoch + 1, secret: crate::suite::random() }
+    fn next(&self, lists: u64) -> Self {
+        let secret = crate::suite::random();
+        if lists > self.lists {
+            Self::first(lists, secret)
+        } else {
+            Self { lists: self.lists, count: self.count.saturating_add(1), secret }
+        }
     }
 }
 
@@ -69,6 +75,8 @@ pub struct Circle {
     removed: BTreeMap<PersonId, Stamp>,
     #[serde(skip)]
     revision: u64,
+    #[serde(skip)]
+    own: u64,
     rollovers: Vec<PendingRollover>,
     pub(crate) items: ItemQueue,
     pub(crate) seeds: Seeds,
@@ -103,22 +111,24 @@ pub enum Seen {
     Stale,
 }
 
-fn replace_list(friend: &mut Friend, list: DeviceList) {
-    if friend.list.devices().iter().any(|old| list.find(&old.device.endpoint).is_none()) {
-        friend.pair = friend.pair.next();
-    }
+fn replace_list(friend: &mut Friend, list: DeviceList, own: u64) {
+    let dropped = friend.list.devices().iter().any(|old| list.find(&old.device.endpoint).is_none());
     friend.list = list;
+    if dropped {
+        friend.pair = friend.pair.next(own.saturating_add(friend.list.version()));
+    }
 }
 
 impl Circle {
     pub fn new() -> Self {
         Self {
-            finding: Keyed::first(crate::suite::random()),
+            finding: Keyed::first(0, crate::suite::random()),
             tickets: Vec::new(),
             friends: BTreeMap::new(),
             moved: BTreeMap::new(),
             removed: BTreeMap::new(),
             revision: 0,
+            own: 0,
             rollovers: Vec::new(),
             items: ItemQueue::default(),
             seeds: Seeds::default(),
@@ -130,6 +140,10 @@ impl Circle {
 
     pub(crate) fn finding(&self) -> &Keyed {
         &self.finding
+    }
+
+    pub(crate) fn set_own(&mut self, version: u64) {
+        self.own = version;
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -164,7 +178,9 @@ impl Circle {
 
     pub(crate) fn add(&mut self, name: String, list: DeviceList, finding: Option<Keyed>, pair: [u8; 32]) {
         let stamp = Stamp::after(crate::now(), self.removed.get(&list.person()).copied());
-        self.friends.insert(list.person(), Friend::new(name, list, finding, Keyed::first(pair), stamp));
+        let finding = finding.filter(|f| f.lists <= list.version());
+        let pair = Keyed::first(self.own.saturating_add(list.version()), pair);
+        self.friends.insert(list.person(), Friend::new(name, list, finding, pair, stamp));
         self.revision += 1;
     }
 
@@ -251,15 +267,25 @@ impl Circle {
     }
 
     pub(crate) fn rotate_finding(&mut self) {
-        self.finding = self.finding.next();
+        self.finding = self.finding.next(self.own);
         self.revision += 1;
     }
 
     pub(crate) fn rekey(&mut self) {
         self.rotate_finding();
+        let own = self.own;
         for friend in self.friends.values_mut() {
-            friend.pair = friend.pair.next();
+            friend.pair = friend.pair.next(own.saturating_add(friend.list.version()));
         }
+    }
+
+    pub(crate) fn fresh_keys(&mut self) {
+        self.finding = Keyed::first(self.own, crate::suite::random());
+        let own = self.own;
+        for friend in self.friends.values_mut() {
+            friend.pair = Keyed::first(own.saturating_add(friend.list.version()), crate::suite::random());
+        }
+        self.revision += 1;
     }
 
     pub(crate) fn keys_for(&self, person: &PersonId) -> Option<(Keyed, Keyed)> {
@@ -275,11 +301,12 @@ impl Circle {
     }
 
     pub(crate) fn learn_keys(&mut self, person: &PersonId, finding: Keyed, pair: Keyed) {
+        let own = self.own;
         let Some(friend) = self.friends.get_mut(person) else { return };
-        if friend.finding.is_none_or(|known| finding > known) {
+        if finding.lists <= friend.list.version() && friend.finding.is_none_or(|known| finding > known) {
             friend.finding = Some(finding);
         }
-        if pair > friend.pair {
+        if pair.lists <= own.saturating_add(friend.list.version()) && pair > friend.pair {
             friend.pair = pair;
         }
         if pair < friend.pair {
@@ -323,7 +350,7 @@ impl Circle {
             return Seen::Current;
         }
         if list.follows(&friend.list, now) {
-            replace_list(friend, list.clone());
+            replace_list(friend, list.clone(), self.own);
             self.revision += 1;
             return Seen::Updated;
         }
@@ -343,7 +370,7 @@ impl Circle {
         if !presented.follows_through(&friend.list, between, now) {
             return false;
         }
-        replace_list(friend, presented.clone());
+        replace_list(friend, presented.clone(), self.own);
         self.revision += 1;
         true
     }
@@ -399,7 +426,8 @@ impl Circle {
         if list.person() != rollover.to() || list.key() != rollover.new_key() {
             return Err(CryptoError::Signature);
         }
-        let friend = Friend { list: list.clone(), ..friend.clone() };
+        let pair = Keyed::first(self.own.saturating_add(list.version()), crate::suite::random());
+        let friend = Friend { list: list.clone(), finding: None, pair, told: None, ..friend.clone() };
         self.friends.remove(&old);
         self.moved.insert(old, rollover.to());
         self.friends.insert(rollover.to(), friend);

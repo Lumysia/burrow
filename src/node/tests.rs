@@ -53,8 +53,8 @@ async fn removing_a_device_gives_every_friend_new_keys() {
     })
     .await;
     let now = keys(&on_phone, &haru.id()).unwrap().0;
-    assert!(now.epoch > pair.epoch && now.secret != pair.secret);
-    assert!(on_phone.circle().finding().epoch > finding.epoch && on_phone.circle().finding().secret != finding.secret);
+    assert!(now > pair && now.secret != pair.secret);
+    assert!(*on_phone.circle().finding() > finding && on_phone.circle().finding().secret != finding.secret);
 }
 
 #[tokio::test]

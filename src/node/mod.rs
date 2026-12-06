@@ -128,7 +128,8 @@ const HEARD: usize = 1024;
 
 impl Node {
     pub async fn start(device: &Device, saved: crate::Saved, settings: &Settings) -> Result<Arc<Self>, Error> {
-        let crate::Saved { list, history, circle } = saved;
+        let crate::Saved { list, history, mut circle } = saved;
+        circle.set_own(list.as_ref().map_or(0, DeviceList::version));
         let known = MemoryLookup::new();
         let builder = Endpoint::builder(presets::Minimal)
             .secret_key(device.endpoint_secret().clone())
@@ -234,9 +235,15 @@ impl Node {
             local.list = Some(list);
             dropped
         };
-        if dropped && matches!(how, Install::Change) {
-            self.shared.change(Circle::rekey);
-        }
+        let version = self.own_list().map_or(0, |list| list.version());
+        self.shared.change(|circle| {
+            circle.set_own(version);
+            match how {
+                Install::Change if dropped => circle.rekey(),
+                Install::Moved(_) => circle.fresh_keys(),
+                _ => {}
+            }
+        });
         self.shared.changes.send_modify(|count| *count += 1);
         self.shared.close_revoked();
         self.links.lock().await.clear();
@@ -345,7 +352,8 @@ impl Node {
         self.shared.local.read().expect("local").list.clone()
     }
 
-    pub fn set_circle(&self, circle: Circle) {
+    pub fn set_circle(&self, mut circle: Circle) {
+        circle.set_own(self.own_list().map_or(0, |list| list.version()));
         *self.shared.circle.write().expect("circle") = circle;
     }
 
