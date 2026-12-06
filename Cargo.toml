@@ -23,10 +23,12 @@ blake3 = "1"
 bytes = "1"
 chacha20poly1305 = "0.10"
 crypto_box = { version = "0.9", features = ["seal"] }
+ed25519-dalek = "3"
 futures-lite = "2"
 getrandom = "0.3"
 iroh = "1.6"
 iroh-mainline-address-lookup = "0.6"
+ml-dsa = { version = "0.1", features = ["zeroize"] }
 n0-mainline = "0.7"
 postcard = { version = "1", features = ["use-std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
@@ -34,9 +36,12 @@ serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
 uniffi = { version = "0.33", features = ["tokio"] }
+x-wing = { version = "0.1", features = ["getrandom", "zeroize"] }
 
 [dev-dependencies]
+hex = "0.4"
 n0-mainline = "0.7"
+serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 
 [profile.release]

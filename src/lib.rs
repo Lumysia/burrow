@@ -8,6 +8,7 @@ mod messages;
 mod node;
 mod records;
 mod relay;
+pub mod suite;
 
 pub use identity::{Identity, friend_code, invite, read_invite};
 pub use mailbox::{Letter, SLOTS};
