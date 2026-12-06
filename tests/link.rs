@@ -42,9 +42,11 @@ async fn link(
     assert_eq!(linking.words.len(), 4);
     let me = laptop.public();
     let (list, joined) = tokio::join!(linking.confirm(keeper, identity, "Laptop".into(), hand_over), async {
-        let joined = meeting.joined(&me).await;
-        if joined.as_ref().is_ok_and(|j| j.root.is_some()) {
-            meeting.stored().await.expect("the keeper moved");
+        let mut joined = meeting.joined(&me).await;
+        if let Ok(joined) = joined.as_mut()
+            && joined.root.is_some()
+        {
+            meeting.stored(joined).await.expect("the keeper moved");
         }
         joined
     });
@@ -166,9 +168,10 @@ async fn a_new_device_goes_live_only_once_the_keeper_has_moved() {
     let me = laptop.public();
     let confirming = linking.confirm(keeper, identity, "Laptop".into(), true);
     let (handed, joined) = tokio::join!(confirming, async {
-        let joined = meeting.joined(&me).await.unwrap();
+        let mut joined = meeting.joined(&me).await.unwrap();
         keeper.close().await;
-        (joined, meeting.stored().await)
+        let stored = meeting.stored(&mut joined).await;
+        (joined, stored)
     });
     let (joined, stored) = joined;
     assert!(joined.root.is_some());
@@ -178,4 +181,13 @@ async fn a_new_device_goes_live_only_once_the_keeper_has_moved() {
     assert!(haru.2.circle().friend(&identity.id()).is_some(), "no friend moved");
     let moved = timeout(Duration::from_millis(500), haru.2.next_message()).await;
     assert!(!matches!(moved, Ok(Some((_, Message::Moved { .. })))));
+
+    let restarted = Node::start(&laptop, Some(joined.list.clone()), joined.circle.clone(), &settings(None)).await.unwrap();
+    restarted.learn(haru.2.addr());
+    haru.2.learn(restarted.addr());
+    let _ = restarted.send(haru.0.id(), &Message::Presence(Presence::Online)).await;
+    let moved = timeout(Duration::from_secs(1), haru.2.next_message()).await;
+    assert!(!matches!(moved, Ok(Some((_, Message::Moved { .. })))), "a restart from the saved grant moves nobody");
+    assert!(haru.2.circle().friend(&identity.id()).is_some());
+    assert!(haru.2.circle().friend(&joined.list.person()).is_none());
 }
