@@ -102,7 +102,7 @@ What this does not stop: a state that blocks or throttles UDP, blocks whole IP r
 
 Groups are in scope: friends circles, group messages and group posts.
 
-- **Direct messages**: sealed and signed end to end. Small ones can also wait in the mailbox, bigger ones are seeded (below).
+- **Direct messages**: sealed and signed end to end. Small ones can also wait in the mailbox, bigger ones are seeded (below). A message's key is wrapped to each recipient device's long-lived X-Wing key, so it can wait for a device that is offline; the price is no forward secrecy for stored messages: whoever later takes a device's keys can open every message wrapped to it that they recorded, until the device is removed and its keys are gone. Live sessions use fresh keys each time and do not have this weakness.
 - **Attachments, in direct messages and groups**: any type (photos, video, voice messages, files). Each is encrypted with its own key and sent as a content-addressed blob ([iroh-blobs](https://github.com/n0-computer/iroh-blobs), BLAKE3-verified), with a thumbnail or preview, resumable transfer, and the same seeding caps and expiry as posts.
 - **Posts ("moments")**: a picture or a short clip with a line of text, for friends only, expiring after about 30 days.
 - **Seeding**: items are encrypted for their audience and seeded by the author's devices and by friends. Nobody seeds for strangers. No split by size: a per-friend cap and expiry are the only limits, and both are data the app sets.

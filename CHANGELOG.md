@@ -10,6 +10,10 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - Items: a commitment to the content key, so every recipient opens the same plaintext; wrap keys also bind the encapsulation and the recipient's endpoint; items come only from friends' or one's own devices, are dropped before any work if their id was already taken, and are refused when more than 45 days old or a day ahead. Item format changed.
 
+- **Breaking** Before 1.0, saved state may not carry over between releases: a circle, item or record from an earlier release may not read, and apps start such a device fresh (link it again). A circle that does not read is an error, never an empty circle. Formats that leave a device now say their version: DHT records start with a format byte, a circle with its format, items are version 2, and the `link` capability is 2.
+
+- Keeper handover: the new keeper makes the fresh root itself and the old keeper only countersigns the move, so the root never leaves the device that keeps it. The link messages changed (`Grant` no longer carries a root; new `Handover`; `Stored` carries the first list and the new identity's rollover signature). The app API is the same. api.md no longer says to keep `root()` on every device: it belongs on the keeper only.
+
 - `burrow run` refuses to start when the circle, device list or history does not read, instead of starting empty and overwriting it; it saves and closes on SIGTERM as on SIGINT; its folder is kept readable by its owner only. always-on.md says the device reads its person's messages and keeps its keys unencrypted, and adds systemd hardening and a non-root Docker user.
 
 - Push: names are resolved by the node and only public addresses are connected to, so a target name that resolves to a private address reaches nothing; more reserved ranges are refused (0/8, 198.18/15, 240/4, multicast, NAT64, 6to4, Teredo, site-local), and system proxies are not used. A person's own devices tell each other their push targets and wake each other like friends do.

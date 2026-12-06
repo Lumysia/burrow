@@ -8,7 +8,7 @@ use tokio::sync::{Mutex, mpsc};
 use crate::{
     Circle, DeviceEntry, DeviceList, DevicePublic, Error, Identity, Node, RecordKey, Rollover,
     session::{Purpose, Session},
-    suite::{derive, random},
+    suite::{Tagged, derive, random},
 };
 
 const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -24,9 +24,10 @@ const OFFER_TIME: Duration = Duration::from_secs(600);
 #[derive(Serialize, Deserialize)]
 enum LinkMessage {
     Token([u8; 32]),
-    Grant { lists: Vec<DeviceList>, circle: Vec<u8>, root: Option<[u8; 32]> },
+    Grant { lists: Vec<DeviceList>, circle: Vec<u8> },
+    Handover { devices: Vec<DeviceEntry>, circle: Vec<u8>, at: u64 },
     Confirmed,
-    Stored,
+    Stored { list: Box<DeviceList>, accepted: Box<Tagged> },
     Moved(Box<Rollover>),
 }
 
@@ -116,6 +117,19 @@ pub struct Joined {
     pub lists: Vec<DeviceList>,
     pub circle: Circle,
     pub root: Option<Identity>,
+    accepted: Option<Tagged>,
+}
+
+impl Joined {
+    pub(crate) fn without_root(&self) -> Joined {
+        Joined {
+            list: self.list.clone(),
+            lists: self.lists.clone(),
+            circle: self.circle.clone(),
+            root: None,
+            accepted: self.accepted.clone(),
+        }
+    }
 }
 
 impl Joining {
@@ -146,29 +160,38 @@ impl Joining {
 impl Meeting {
     pub async fn joined(&self, me: &DevicePublic) -> Result<Joined, Error> {
         say(&self.session, &LinkMessage::Confirmed).await?;
-        let LinkMessage::Grant { lists, circle, root } = hear(&self.session, CONFIRM_TIME).await? else {
-            return Err(Error::Handshake("not a grant".into()));
-        };
-        let list = lists.last().cloned().ok_or_else(|| Error::Handshake("an empty grant".into()))?;
-        if lists.windows(2).any(|pair| !pair[1].follows(&pair[0], crate::now())) {
-            return Err(Error::Handshake("lists that do not form a chain".into()));
+        let names = |list: &DeviceList| list.find(&me.endpoint).map(|e| &e.device) == Some(me);
+        match hear(&self.session, CONFIRM_TIME).await? {
+            LinkMessage::Grant { lists, circle } => {
+                let list = lists.last().cloned().ok_or_else(|| Error::Handshake("an empty grant".into()))?;
+                if lists.windows(2).any(|pair| !pair[1].follows(&pair[0], crate::now())) {
+                    return Err(Error::Handshake("lists that do not form a chain".into()));
+                }
+                list.verify().map_err(|_| Error::Handshake("a list its person did not sign".into()))?;
+                if Some(list.person()) != self.session.peer().person() || !names(&list) {
+                    return Err(Error::Handshake("a list that does not name this device".into()));
+                }
+                let circle = Circle::from_bytes(&circle).map_err(|_| Error::Handshake("a malformed circle".into()))?;
+                Ok(Joined { list, lists, circle, root: None, accepted: None })
+            }
+            LinkMessage::Handover { devices, circle, at } => {
+                let old = self.session.peer().list.as_ref().ok_or_else(|| Error::Handshake("the keeper showed no list".into()))?;
+                let next = Identity::generate();
+                let list = next.list(devices);
+                if !names(&list) {
+                    return Err(Error::Handshake("a list that does not name this device".into()));
+                }
+                let circle = Circle::from_bytes(&circle).map_err(|_| Error::Handshake("a malformed circle".into()))?;
+                let accepted = Some(next.accept_rollover(old.key(), at));
+                Ok(Joined { list: list.clone(), lists: vec![list], circle, root: Some(next), accepted })
+            }
+            _ => Err(Error::Handshake("not a grant".into())),
         }
-        list.verify().map_err(|_| Error::Handshake("a list its person did not sign".into()))?;
-        let root = root.map(|root| Identity::from_root(&root));
-        let person = match &root {
-            Some(root) if root.public() == *list.key() => Some(root.id()),
-            Some(_) => return Err(Error::Handshake("a root of another person".into())),
-            None => self.session.peer().person(),
-        };
-        if Some(list.person()) != person || list.find(&me.endpoint).map(|e| &e.device) != Some(me) {
-            return Err(Error::Handshake("a list that does not name this device".into()));
-        }
-        let circle = Circle::from_bytes(&circle).map_err(|_| Error::Handshake("a malformed circle".into()))?;
-        Ok(Joined { list, lists, circle, root })
     }
 
     pub async fn stored(&self, joined: &mut Joined) -> Result<(), Error> {
-        say(&self.session, &LinkMessage::Stored).await?;
+        let accepted = joined.accepted.clone().ok_or_else(|| Error::Handshake("not a handover".into()))?;
+        say(&self.session, &LinkMessage::Stored { list: Box::new(joined.list.clone()), accepted: Box::new(accepted) }).await?;
         let LinkMessage::Moved(statement) = hear(&self.session, ANSWER_TIME).await? else {
             return Err(Error::Handshake("the keeper did not say it moved".into()));
         };
@@ -205,21 +228,24 @@ impl Linking {
             let list = current.changed(identity, |d| *d = devices);
             let mut lists = node.history();
             lists.push(list.clone());
-            say(&self.session, &LinkMessage::Grant { lists, circle: node.circle().to_bytes(), root: None }).await?;
+            say(&self.session, &LinkMessage::Grant { lists, circle: node.circle().to_bytes() }).await?;
             node.set_list(list.clone()).await;
             return Ok(list);
         }
-        let next = Identity::generate();
-        let list = next.list(devices);
-        let statement = identity.roll_over(&next);
-        let grant = LinkMessage::Grant { lists: vec![list.clone()], circle: node.circle().to_bytes(), root: Some(*next.root()) };
-        say(&self.session, &grant).await?;
-        if !matches!(hear(&self.session, CONFIRM_TIME).await?, LinkMessage::Stored) {
+        let at = crate::now();
+        say(&self.session, &LinkMessage::Handover { devices: devices.clone(), circle: node.circle().to_bytes(), at }).await?;
+        let LinkMessage::Stored { list, accepted } = hear(&self.session, CONFIRM_TIME).await? else {
             return Err(Error::Handshake("the device did not keep the new identity".into()));
+        };
+        if list.verify().is_err() || list.devices() != devices.as_slice() || list.version() != 1 {
+            return Err(Error::Handshake("a first list other than the one handed over".into()));
         }
-        node.move_to(statement.clone(), list.clone()).await?;
+        let statement = identity
+            .hand_over(list.key().clone(), at, *accepted)
+            .map_err(|_| Error::Handshake("the device did not sign the move".into()))?;
+        node.move_to(statement.clone(), (*list).clone()).await?;
         let _ = say(&self.session, &LinkMessage::Moved(Box::new(statement))).await;
-        Ok(list)
+        Ok(*list)
     }
 }
 

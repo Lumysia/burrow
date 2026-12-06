@@ -105,9 +105,22 @@ impl Identity {
     }
 
     pub fn roll_over(&self, next: &Identity) -> Rollover {
-        let body = RolloverBody { old: self.public(), new: next.public(), at: crate::now() };
+        let at = crate::now();
+        let accepted = next.accept_rollover(&self.public(), at);
+        self.hand_over(next.public(), at, accepted).expect("a rollover this identity signed itself")
+    }
+
+    pub(crate) fn accept_rollover(&self, old: &VerifyingKey, at: u64) -> Tagged {
+        let body = RolloverBody { old: old.clone(), new: self.public(), at };
+        self.sign(ROLLOVER, &postcard::to_stdvec(&body).expect("encodes"))
+    }
+
+    pub(crate) fn hand_over(&self, new: VerifyingKey, at: u64, accepted: Tagged) -> Result<Rollover, CryptoError> {
+        let body = RolloverBody { old: self.public(), new, at };
         let message = postcard::to_stdvec(&body).expect("encodes");
-        Rollover { old_signature: self.sign(ROLLOVER, &message), new_signature: next.sign(ROLLOVER, &message), body }
+        let rollover = Rollover { old_signature: self.sign(ROLLOVER, &message), new_signature: accepted, body };
+        rollover.verify()?;
+        Ok(rollover)
     }
 }
 
@@ -346,10 +359,14 @@ mod tests {
         let shouted = format!("  {}\n", phrase.to_uppercase().replace(' ', "   "));
         assert_eq!(Identity::from_recovery_phrase(&shouted).unwrap().id(), identity.id());
         let mut words: Vec<_> = phrase.split(' ').collect();
-        words.swap(0, 1);
-        if words[0] != words[1] {
-            assert!(Identity::from_recovery_phrase(&words.join(" ")).is_none(), "the checksum catches a swap");
+        words.swap(0, 23);
+        if words[0] != words[23] {
+            assert!(Identity::from_recovery_phrase(&words.join(" ")).is_none_or(|other| other.id() != identity.id()));
         }
+        let known = Identity::from_root(&[7; 32]).recovery_phrase();
+        let mut words: Vec<_> = known.split(' ').collect();
+        words.swap(0, 1);
+        assert!(Identity::from_recovery_phrase(&words.join(" ")).is_none(), "the checksum catches a swap");
     }
 
     #[test]

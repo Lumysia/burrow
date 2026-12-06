@@ -8,7 +8,7 @@ use crate::{
 
 pub const MAX_WRAPS: usize = 64;
 pub const MAX_CONTENT: usize = 48 * 1024;
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 const SIGNED: &str = "burrow item";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

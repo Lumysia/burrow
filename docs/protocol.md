@@ -23,7 +23,7 @@ Everything decoded from the network is decoded strictly: trailing bytes make it 
 
 ## People and devices
 
-- A person's identity key is made from a 32-byte root held only by the keeper device and in the recovery phrase, the root as 24 BIP 39 English words. Other devices hold their own keys and the signed device list. Moving the keeper role is a rollover to a fresh root that only the new keeper gets.
+- A person's identity key is made from a 32-byte root held only by the keeper device and in the recovery phrase, the root as 24 BIP 39 English words. Other devices hold their own keys and the signed device list. Moving the keeper role is a rollover to a fresh root that the new keeper makes itself; the old keeper never sees it.
 - A person's id is `derive(suite, "person", [identity key])` with its suite, written as lower-case base32 of `suite (u16, big-endian) ‖ hash`.
 - A device has its own signing key, KEM key and iroh key. The iroh key is its address on the network and nothing more.
 - A device list names a person's devices (signing key, KEM key, endpoint id, label, when added), carries a version (1 for the first, one more each change), the hash of the list it replaces (`derive(suite, "device list", [list])`), the time it was issued, and is signed by the identity key under the context `"device list"`. A list follows a known one when its version is exactly one higher, it names the known list's hash, and it was issued no more than a day ahead of the reader's clock and not more than a day before the known one. A list further ahead is taken only with every list between, each following the one before: the reader asks the device that showed it (`ListsWanted`) and checks the chain from what it knows. Devices keep the last 64 lists of their person. Readers keep the newest list per person and refuse devices left out of it.
@@ -44,7 +44,9 @@ A listener limits how many connections a source may start a minute: by IP addres
 
 A `Proof` is `{ body, signature }`, where `body` is `ProofBody { device, list, capabilities, purpose }` and the signature is the device's, under `"handshake listener"` or `"handshake dialler"`, over `transcript ‖ body`. It holds when the device is the endpoint on the other end of the QUIC connection, its signing and KEM keys and its list's key are of the chosen suite, the signature verifies, and the list (when there is one) is signed by its person and names this device with these keys. A device with no list is one that is not part of a person yet; only linking accepts it.
 
-`purpose` is what the dialler wants: `Friends`, `Room`, `Link` or `Blobs`. `capabilities` maps feature names to versions (`friends`, `profiles`, `rooms`, `link`, `blobs`), so newer and older builds can tell what the other side does.
+`purpose` is what the dialler wants: `Friends`, `Room`, `Link` or `Blobs`. `capabilities` maps feature names to versions (`friends`, `profiles`, `rooms`, `link` (now 2), `blobs`), so newer and older builds can tell what the other side does.
+
+Every format that leaves a device says its version: the handshake its suites and capabilities, a message its envelope `version`, an item its `version` (which covers its content and the attachments it names), a DHT record its format byte, a room record its `version`, and a circle handed over while linking starts with its format (u16, now 1). A reader refuses a version it does not know rather than guessing.
 
 After the handshake: `dialler to listener = derive(suite, "dialler to listener", [handshake, transcript])`, and `listener to dialler` the same way. Each side sends with its own direction's key.
 
@@ -65,9 +67,10 @@ Over that session, each message on its own unidirectional stream, postcard-encod
 2. New device: checks it, answers `Token(derive(suite, "link device", ...))`. A wrong token, or none within 10 seconds, ends the session on either side. Once one keeper's token checks out, the new device lets no other keeper in; the offer also ends after ten minutes.
 3. Both show four BIP 39 words from `derive(suite, "link words", [binding])`, 11 bits each. The person compares them.
 4. New device, once the person has confirmed the words on it: `Confirmed`.
-5. Keeper, once confirmed on its side too and after `Confirmed`: `Grant { lists, circle, root }`: the device lists ending with the next one, which has the new device in it, and the circle. When the keeper role moves, the keeper rolls the person over to a fresh identity, the list is that identity's first, and `root` is the fresh root, which only the new keeper ever holds. The new device checks the lists form a chain and that the last names it with its own keys, signed by the person it is talking to or by the root it was given. When the keeper role moves, the new keeper offers the rollover to friends too, once it has it from step 7.
-6. New device, when it was given a root and has stored it: `Stored`. Only then does the keeper roll the person over; until it hears `Stored`, it keeps the old identity.
-7. Keeper, once it has rolled over: `Moved(rollover)`, the statement it sends friends. The new device checks it follows the keeper's list and leads to the identity it was given, adds it to its circle, and only then takes its list and circle and talks to friends. The grant's circle never holds this rollover.
+5. Keeper, once confirmed on its side too and after `Confirmed`, when the new device joins as a plain device: `Grant { lists, circle }`: the device lists ending with the next one, which has the new device in it, and the circle. The new device checks the lists form a chain and that the last names it with its own keys, signed by the person it is talking to.
+   When the keeper role moves instead: `Handover { devices, circle, at }`: the entries of the next list and the circle. The new device makes a fresh root, signs that identity's first list of `devices` with it, checks the list names it, and signs its half of the rollover body `{ old: the keeper's identity key from its list, new, at }` with the fresh identity.
+6. New device, after a handover, once the person's app has stored the fresh root: `Stored { list, accepted }`: the first list and its rollover signature. The keeper checks the list is signed, is a first list and holds exactly the entries it handed over, adds its own signature to make the rollover, and checks both. Only then does it roll the person over; until it hears `Stored`, it keeps the old identity.
+7. Keeper, once it has rolled over: `Moved(rollover)`, the statement it sends friends. The new device checks it follows the keeper's list and leads to the identity it made, adds it to its circle, and only then takes its list and circle and talks to friends, offering the rollover to them too. The circle in the handover never holds this rollover.
 
 ## Messages between friends
 
@@ -100,7 +103,7 @@ Request, Accept and Decline come from anyone; Accept and Decline count only afte
 
 ## Items
 
-An item is something one person sends that only named devices can read: a direct message now, later attachments and posts. `Item { version: 1, suite, id, commit, wraps, body }`, postcard-encoded:
+An item is something one person sends that only named devices can read: a direct message now, later attachments and posts. `Item { version: 2, suite, id, commit, wraps, body }`, postcard-encoded:
 
 - `id` is 16 random bytes.
 - A fresh 32-byte content key is wrapped for every recipient device: `Wrap { ciphertext, key }`, where `ciphertext` is an X-Wing encapsulation to the device's KEM key and `key` is the content key sealed under `derive(suite, "item key", [shared, id, BLAKE3(ciphertext), recipient endpoint])`, counter 0, `id` as associated data. Wraps do not name their device; a device tries each. At most 64.
@@ -133,7 +136,7 @@ A passphrase room's secret is `derive_key("burrow room secret", stretched)`, whe
 
 ## Records on the Mainline DHT
 
-Every record is a BEP 44 mutable item. Its Ed25519 signing key, and a 32-byte sealing key, come from `derive_key("burrow <kind> signer" / "burrow <kind> seal", material)`, so only someone who knows the material can find, read or write it. The value is `nonce (24 bytes) ‖ XChaCha20-Poly1305(sealing key, length (u16) ‖ value ‖ zeros, the item's public key as associated data)`, padded so every record is the same size. `seq` is the writer's clock in whole seconds times a million plus a random offset, always above the writer's previous one, and readers ignore items more than a day ahead. Records are read as a DHT client and republished every 36 to 54 minutes, since DHT nodes drop them after about two hours.
+Every record is a BEP 44 mutable item. Its Ed25519 signing key, and a 32-byte sealing key, come from `derive_key("burrow <kind> signer" / "burrow <kind> seal", material)`, so only someone who knows the material can find, read or write it. The value is `nonce (24 bytes) ‖ XChaCha20-Poly1305(sealing key, format (u8, now 1) ‖ length (u16) ‖ value ‖ zeros, the item's public key as associated data)`, padded so every record is the same size. `seq` is the writer's clock in whole seconds times a million plus a random offset, always above the writer's previous one, and readers ignore items more than a day ahead. Records are read as a DHT client and republished every 36 to 54 minutes, since DHT nodes drop them after about two hours.
 
 | Kind | Material | Value |
 | --- | --- | --- |
