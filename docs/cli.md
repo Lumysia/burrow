@@ -2,7 +2,7 @@
 
 `burrow` is a Burrow device on the command line, for desktops and servers and for trying Burrow by hand. One folder is one device of one person. A long-running `burrow run <folder>` keeps the device online; every other command is a short request to it, made through a socket in the folder (`socket`, readable by the folder's owner only). Answers are one JSON object per line on standard output; errors go to standard error with exit code 1.
 
-By default a device uses what the apps use: the public Mainline DHT to find people and n0's public relays when a direct connection is not possible. `--relay <url>` (repeatable) uses other relays, `--relay none` direct connections only, and `--no-dht` keeps off the DHT (friends then need the address `run` prints).
+By default a device uses what the apps use: the public Mainline DHT to find people and n0's public relays when a direct connection is not possible. `--relay <url>` (repeatable) uses other relays, `--relay none` direct connections only, and `--no-dht` keeps off the DHT. Without the DHT, devices only find each other when they already know an address, so `--no-dht` is for tests and closed setups; no command takes an address.
 
 Build it with `cargo build --release --bin burrow`; the binary is `target/release/burrow`.
 
@@ -42,7 +42,7 @@ Makes this folder a device of a person who already exists. It prints a short cod
 burrow run <folder> [--auto-confirm] [--storage <bytes>] [--relay <url>|none]... [--no-dht]
 ```
 
-Keeps the device online until Ctrl-C, SIGTERM or `burrow stop <folder>`. It prints `Running as <person> (<device>)` and `Address <address>`. It keeps catching up with friends and the person's other devices, delivers what they could not, and holds items for friends. `--storage` caps the attachments kept (2 GiB by default, 0 for no limit). `--auto-confirm` confirms every direct message as soon as it is saved and fetches its attachments; use it on a server that only relays. Without it, direct messages stay pending until `burrow confirm`, and their senders keep them until then (see Messages).
+Keeps the device online until Ctrl-C, SIGTERM or `burrow stop <folder>`. It prints `Running as <person> (this device <device id>)`, with the device id in the same form every other command uses; `status` shows its current address. A second `run` on the same folder refuses: `burrow is already running on <folder>`. It keeps catching up with friends and the person's other devices, delivers what they could not, and holds items for friends. `--storage` caps the attachments kept (2 GiB by default, 0 for no limit). `--auto-confirm` confirms every direct message as soon as it is saved and fetches its attachments; use it on a server that only relays. Without it, direct messages stay pending until `burrow confirm`, and their senders keep them until then (see Messages).
 
 Only one `run` per folder: a second one refuses to start.
 
@@ -101,43 +101,43 @@ burrow friends <folder>
 ## Messages
 
 ```
-burrow send <folder> <person> <text...> [--reply <message id>] [--attach <file>]...
+burrow send <folder> <person> [<text...>] [--reply <message id>] [--attach <file>]...
 ```
 
-A direct message to a friend's devices (and this person's other devices), up to 16 KiB of text and 16 attachments of any size. `{"id":"<message id>"}`. If the friend is away it waits, and within a few seconds is handed to mutual friends who are connected, to hold; keep `run` running for those seconds after sending.
+A direct message to a friend's devices (and this person's other devices), up to 16 KiB of text and 16 attachments of any size; with `--attach` the text may be left out. Words after `--` are text even if they start with `--`. `{"id":"<message id>"}`. If the friend is away it waits, and within a few seconds is handed to mutual friends who are connected, to hold; keep `run` running for those seconds after sending.
 
 ```
 burrow inbox <folder> [--follow]
 ```
 
-Everything this `run` has received, one event per line (the last thousand), then exits; with `--follow` it then keeps printing new events until interrupted. Events:
+Everything this `run` has received, one event per line (the last thousand), then exits. It lives in memory: after a restart only what is still pending (unconfirmed direct messages, letters not yet read) comes again, while open requests stay in `requests`. Each direct message shows once per run; with `--follow` it then keeps printing new events until interrupted. Events:
 
 | `event` | Fields |
 | --- | --- |
 | `request` | `from`, `device`, `name` |
 | `accepted`, `declined`, `removed` | `from` (and `name` for accepted) |
 | `direct` | `id`, `with` (the friend), `mine` (sent from another device of this person), `sent`, `text`, `reply_to`, `attachments` (`id`, `name`, `mime`, `size`) |
-| `letter` | `from`, `sent`, `text` |
+| `letter` | `from`, `sent`, `text`: letters friends posted, whether they arrived live or were left on the DHT |
+| `not_kept` | `id`, `attachment`, `reason`: with `--auto-confirm`, an attachment of that message could not be kept (too large for the storage cap, or nobody had it) |
 | `presence`, `profile`, `moved`, `picture` | `from` and what changed |
 
 ```
 burrow confirm <folder> <message id>...
 ```
 
-Says these direct messages are kept. Only then does the sender count them as delivered. A direct message that is not confirmed is handed over again whenever the devices meet, so after a restart it shows up in `inbox` again; that is how an app makes sure nothing is lost between arrival and storage.
+Says these direct messages are kept. Only then does the sender count them as delivered. A direct message that is not confirmed is handed over again whenever the devices meet, so after a restart it shows up in `inbox` again; that is how an app makes sure nothing is lost between arrival and storage. Each device confirms for itself: confirming on one device does not stop the message from coming to the person's other devices.
 
 ```
 burrow fetch <folder> <person> <attachment id> <file>
 ```
 
-Fetches an attachment from the message's sender (or whoever holds it) and writes it to the file. `<person>` is the message's `with`.
+Fetches an attachment and writes it to the file, replacing a file already there. It asks connected devices first (the sender's, this person's, friends who hold it), then dials the sender's devices; a copy already on this device is used without fetching again. `<person>` is the message's `with`. Decrypting is local work: a debug build manages a few MB/s, a release build much more.
 
 ```
 burrow post <folder> <person> <text...>
-burrow letters <folder>
 ```
 
-A letter is up to 240 bytes, left on the DHT when the friend is away and kept there until they have read it. `post` succeeds once the letter is kept; running it again sends a second letter. `letters` reads the letters friends left on the DHT for this person.
+A letter is up to 240 bytes, left on the DHT when the friend is away and kept there until they have read it. `post` succeeds once the letter is kept; running it again sends a second letter. `run` picks up the letters friends left and shows them in `inbox` as `letter` events.
 
 ## Rooms
 
@@ -155,7 +155,7 @@ burrow room <folder> events [--follow]
 burrow room <folder> leave
 ```
 
-`say` sends to everyone, or one slot. `events` prints what was said (`{"event":"said","from":slot,"text":...}`) and who came, left or reconnected. One room at a time per device.
+`say` sends to everyone, or one slot. `events` prints what was said (`{"event":"said","from":slot,"text":...}`) and who came, left or reconnected, as JSON fields: `joined`, `back`, `away`, `left` (`slot`, `name`), `path` (`slot`, `relayed`), `reconnecting` (`reason`), `reconnected` (`after_ms`), `ended` (`reason`). One room at a time per device.
 
 ## Other
 
@@ -175,6 +175,10 @@ Where to wake this device when a message waits for it: `ntfy:<url>`, `webhook:<u
 burrow storage <folder> [--cap <bytes>]
 burrow stop <folder>
 ```
+
+`storage` answers `{"used":N,"cap":N}` in bytes; `--cap` sets the cap first (0 for no limit) and drops what is over it at once. The cap covers attachments fetched from friends and items held for them; attachments this device sent stay until forgotten, so `used` can be above the cap. With `--auto-confirm`, an attachment that does not fit shows as a `not_kept` event. `stop` ends `run`.
+
+Device ids are the 52-character form `status`, `devices` and `friends` show; the 64-character hex form is accepted too.
 
 ## Walkthrough: two people from nothing
 

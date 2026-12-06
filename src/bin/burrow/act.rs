@@ -1,6 +1,6 @@
 use std::{path::Path, sync::Arc};
 
-use burrow::{Attachment, EVERYONE, Identity, Invite, Node, PersonId, PushTarget, RecordKey, Room};
+use burrow::{Attachment, EVERYONE, Identity, Invite, Node, PersonId, PushTarget, RecordKey, Room, RoomEvent};
 use iroh::EndpointId;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -21,7 +21,8 @@ fn person(text: &str) -> Result<PersonId, String> {
 }
 
 fn endpoint(text: &str) -> Result<EndpointId, String> {
-    EndpointId::from_z32(text.trim()).map_err(|_| format!("not a device id: {text}"))
+    let text = text.trim();
+    EndpointId::from_z32(text).or_else(|_| text.parse::<EndpointId>()).map_err(|_| format!("not a device id: {text}"))
 }
 
 fn id16(text: &str) -> Result<[u8; 16], String> {
@@ -53,6 +54,19 @@ fn keeper(daemon: &Daemon) -> Result<Identity, String> {
     }
     let identity = daemon.identity.lock().expect("identity").as_ref().map(|i| Identity::from_root(i.root()));
     identity.ok_or_else(|| "only the keeper device can change the device list; this folder has no root".to_string())
+}
+
+fn room_event(event: &RoomEvent) -> Value {
+    match event {
+        RoomEvent::Joined { slot, name } => json!({ "event": "joined", "slot": slot, "name": name }),
+        RoomEvent::Back { slot, name } => json!({ "event": "back", "slot": slot, "name": name }),
+        RoomEvent::Away { slot, name } => json!({ "event": "away", "slot": slot, "name": name }),
+        RoomEvent::Left { slot, name } => json!({ "event": "left", "slot": slot, "name": name }),
+        RoomEvent::Path { slot, relayed } => json!({ "event": "path", "slot": slot, "relayed": relayed }),
+        RoomEvent::Reconnecting { reason } => json!({ "event": "reconnecting", "reason": reason }),
+        RoomEvent::Reconnected { after } => json!({ "event": "reconnected", "after_ms": after.as_millis() }),
+        RoomEvent::Ended { reason } => json!({ "event": "ended", "reason": reason }),
+    }
 }
 
 fn room_secret(secret: &str) -> [u8; 32] {
@@ -161,8 +175,17 @@ impl Daemon {
             }
             Request::Send { person: who, text, reply, attach } => {
                 let mut attachments = Vec::new();
+                if text.is_empty() && attach.is_empty() {
+                    return Err("which text? (or --attach a file)".into());
+                }
                 for path in attach {
                     let path = Path::new(&path);
+                    if path.is_dir() {
+                        return Err(format!("{} is a directory; attach files", path.display()));
+                    }
+                    if !path.is_file() {
+                        return Err(format!("{}: no such file", path.display()));
+                    }
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     attachments
                         .push(node.attach_file(path, name, "application/octet-stream".into(), None).await.map_err(|e| e.to_string())?);
@@ -185,15 +208,6 @@ impl Daemon {
             Request::Post { person: who, text } => {
                 node.post(person(&who)?, text.as_bytes()).await.map_err(|e| e.to_string())?;
                 Ok(json!({ "posted": who }))
-            }
-            Request::Letters => {
-                let letters: Vec<Value> = node
-                    .collect()
-                    .await
-                    .into_iter()
-                    .map(|(from, l)| json!({ "from": from.to_text(), "sent": l.sent, "text": String::from_utf8_lossy(&l.body) }))
-                    .collect();
-                Ok(json!({ "letters": letters }))
             }
             Request::RoomHost { name, secret } => {
                 let room = Room::host(node.clone(), name, room_secret(&secret)).await.map_err(|e| e.to_string())?;
@@ -233,10 +247,11 @@ impl Daemon {
                 Ok(json!({ "push": urls }))
             }
             Request::Storage { cap } => {
-                if cap.is_some() {
-                    node.set_storage_cap(cap).await.map_err(|e| e.to_string())?;
+                if let Some(cap) = cap {
+                    node.set_storage_cap(Some(cap)).await.map_err(|e| e.to_string())?;
                 }
-                Ok(json!({ "used": node.storage_used().await.map_err(|e| e.to_string())? }))
+                let used = node.storage_used().await.map_err(|e| e.to_string())?;
+                Ok(json!({ "used": used, "cap": node.storage_cap() }))
             }
         }
     }
@@ -252,7 +267,7 @@ impl Daemon {
         let events = self.room_events.clone();
         tokio::spawn(async move {
             while let Some(event) = room.next_event().await {
-                events.push(json!({ "event": format!("{event:?}") })).await;
+                events.push(room_event(&event)).await;
             }
         });
     }

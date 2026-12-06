@@ -20,7 +20,6 @@ pub enum Request {
     Confirm { ids: Vec<String> },
     Fetch { person: String, attachment: String, out: String },
     Post { person: String, text: String },
-    Letters,
     RoomHost { name: String, secret: String },
     RoomJoin { host: String, name: String, secret: String },
     RoomSay { to: Option<u16>, text: String },

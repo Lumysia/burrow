@@ -84,12 +84,17 @@ async fn answer(daemon: Arc<Daemon>, mut stream: UnixStream, stop: Arc<tokio::sy
     }
 }
 
+pub async fn not_running(folder: &Folder) -> Result<(), String> {
+    if UnixStream::connect(folder.socket()).await.is_ok() {
+        return Err(format!("burrow is already running on {}", folder.path().display()));
+    }
+    Ok(())
+}
+
 pub async fn run(folder: Folder, node: Arc<Node>, running: Running) -> Result<(), String> {
     let identity = folder.identity()?;
     let socket = folder.socket();
-    if UnixStream::connect(&socket).await.is_ok() {
-        return Err(format!("burrow is already running on {}", folder.path().display()));
-    }
+    not_running(&folder).await?;
     let _ = std::fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket).map_err(|e| format!("{}: {e}", socket.display()))?;
     #[cfg(unix)]
@@ -139,12 +144,20 @@ pub async fn run(folder: Folder, node: Arc<Node>, running: Running) -> Result<()
                     let _ = kept.send(id.clone());
                     let from = if *mine { node.person() } else { burrow::PersonId::from_text(with) };
                     for attachment in attachments.clone() {
-                        let (node, from) = (node.clone(), from);
+                        let (node, from, inbox, id) = (node.clone(), from, inbox.clone(), id.clone());
                         tokio::spawn(async move {
                             if let Some(from) = from
                                 && let Err(error) = node.prefetch_attachment(from, &attachment).await
                             {
                                 eprintln!("could not fetch {}: {error}", attachment.name);
+                                inbox
+                                    .push(serde_json::json!({
+                                        "event": "not_kept",
+                                        "id": data_encoding::HEXLOWER.encode(&id),
+                                        "attachment": attachment.name,
+                                        "reason": error.to_string(),
+                                    }))
+                                    .await;
                             }
                         });
                     }

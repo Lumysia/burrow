@@ -23,14 +23,14 @@ impl Node {
     ) -> Result<[u8; 16], Error> {
         self.usable()?;
         if text.len() > MAX_TEXT {
-            return Err(Error::Stream("a message that long goes as an attachment".into()));
+            return Err(Error::Refused(format!("a text over {} KiB goes as an attachment", MAX_TEXT / 1024)));
         }
         if attachments.len() > crate::MAX_ATTACHMENTS {
-            return Err(Error::Stream("too many attachments".into()));
+            return Err(Error::Refused(format!("too many attachments: at most {}", crate::MAX_ATTACHMENTS)));
         }
-        let me = self.person().ok_or_else(|| Error::Stream("this device has no person yet".into()))?;
-        let own = self.own_list().ok_or_else(|| Error::Stream("this device has no list".into()))?;
-        let friend = self.circle().friend(&person).cloned().ok_or_else(|| Error::Stream("not a friend".into()))?;
+        let me = self.person().ok_or_else(|| Error::Refused("this device has no person yet".into()))?;
+        let own = self.own_list().ok_or_else(|| Error::Refused("this device has no list".into()))?;
+        let friend = self.circle().friend(&person).cloned().ok_or_else(|| Error::Refused("not a friend".into()))?;
         let mine = self.id();
         let recipients: Vec<(PersonId, DevicePublic)> = friend
             .list

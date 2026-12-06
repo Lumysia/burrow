@@ -319,6 +319,10 @@ impl Node {
         Ok(())
     }
 
+    pub fn storage_cap(&self) -> u64 {
+        self.shared.blobs.cap.load(Ordering::Relaxed)
+    }
+
     pub async fn storage_used(&self) -> Result<u64, Error> {
         Ok(self.shared.blobs.held().await?.2)
     }
