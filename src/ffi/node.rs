@@ -48,6 +48,18 @@ pub struct BurrowNetwork {
     pub proxy: Option<String>,
 }
 
+impl BurrowNetwork {
+    pub(crate) fn apply(&self, settings: &mut Settings) -> Result<(), BurrowError> {
+        settings.relays = match &self.relays {
+            None => Relays::Public,
+            Some(urls) if urls.is_empty() => Relays::None,
+            Some(urls) => Relays::Own(urls.clone()),
+        };
+        settings.proxy = self.proxy.as_deref().map(crate::Proxy::choose).transpose()?.flatten();
+        Ok(())
+    }
+}
+
 #[derive(uniffi::Record)]
 pub struct BurrowRequest {
     pub person: String,
@@ -69,23 +81,14 @@ impl BurrowNode {
         data: Option<String>,
         storage: Option<u64>,
     ) -> Result<Arc<Self>, BurrowError> {
-        let relays = match network.relays {
-            None => Relays::Public,
-            Some(urls) if urls.is_empty() => Relays::None,
-            Some(urls) => Relays::Own(urls),
-        };
-        let proxy = network.proxy.map(|text| crate::Proxy::choose(&text)).transpose()?.flatten();
         let saved = match (saved, list) {
             (Some(bytes), None) => crate::Saved::from_bytes(&bytes).map_err(|e| BurrowError::Key(e.to_string()))?,
             (None, list) => crate::Saved::new(list.map(|l| l.list.clone()), Circle::default()),
             (Some(_), Some(_)) => return Err(BurrowError::Key("a list only on the first start, the saved state after".into())),
         };
-        let node = Node::start(
-            &device.device,
-            saved,
-            &Settings { relays, proxy, dht: true, bootstrap: Vec::new(), data: data.map(Into::into), storage },
-        )
-        .await?;
+        let mut settings = Settings { data: data.map(Into::into), storage, ..Settings::default() };
+        network.apply(&mut settings)?;
+        let node = Node::start(&device.device, saved, &settings).await?;
         Ok(Arc::new(Self { node }))
     }
 

@@ -1,4 +1,8 @@
-use std::{io, net::Ipv4Addr, sync::Arc};
+use std::{
+    io,
+    net::{IpAddr, Ipv4Addr},
+    sync::Arc,
+};
 
 use data_encoding::BASE64;
 use subtle::ConstantTimeEq;
@@ -88,6 +92,18 @@ impl Proxy {
     }
 }
 
+async fn reach(proxy: &Proxy, host: &str, port: u16, gate: Option<Gate>) -> io::Result<Box<dyn Stream>> {
+    let Some(gate) = gate else { return proxy.connect(host, port).await };
+    let mut last = io::Error::new(io::ErrorKind::AddrNotAvailable, "no address this device may reach");
+    for addr in tokio::net::lookup_host((host, port)).await?.filter(|addr| gate(addr.ip())) {
+        match proxy.connect(&addr.ip().to_string(), port).await {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
 fn authority(host: &str, port: u16) -> String {
     if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") }
 }
@@ -104,13 +120,15 @@ async fn read_head(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<Vec<u8>>
     Ok(head)
 }
 
+pub(crate) type Gate = fn(IpAddr) -> bool;
+
 pub(crate) struct Bridge {
     url: Url,
     task: tokio::task::JoinHandle<()>,
 }
 
 impl Bridge {
-    pub(crate) async fn start(proxy: Proxy) -> io::Result<Self> {
+    pub(crate) async fn start(proxy: Proxy, gate: Option<Gate>) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let secret = data_encoding::BASE32_NOPAD.encode(&crate::suite::random::<16>()).to_lowercase();
         let port = listener.local_addr()?.port();
@@ -121,7 +139,7 @@ impl Bridge {
             while let Ok((stream, _)) = listener.accept().await {
                 let (proxy, expected) = (proxy.clone(), expected.clone());
                 tokio::spawn(async move {
-                    let _ = tunnel(stream, &proxy, &expected).await;
+                    let _ = tunnel(stream, &proxy, &expected, gate).await;
                 });
             }
         });
@@ -139,7 +157,7 @@ impl Drop for Bridge {
     }
 }
 
-async fn tunnel(mut stream: TcpStream, proxy: &Proxy, expected: &str) -> io::Result<()> {
+async fn tunnel(mut stream: TcpStream, proxy: &Proxy, expected: &str, gate: Option<Gate>) -> io::Result<()> {
     let head = read_head(&mut stream).await?;
     let head = String::from_utf8_lossy(&head);
     let mut lines = head.split("\r\n");
@@ -161,7 +179,7 @@ async fn tunnel(mut stream: TcpStream, proxy: &Proxy, expected: &str) -> io::Res
         stream.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n").await?;
         return Ok(());
     };
-    let mut upstream = match proxy.connect(host.trim_start_matches('[').trim_end_matches(']'), port).await {
+    let mut upstream = match reach(proxy, host.trim_start_matches('[').trim_end_matches(']'), port, gate).await {
         Ok(upstream) => upstream,
         Err(error) => {
             stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await?;
@@ -261,7 +279,11 @@ mod tests {
                 });
             }
         });
-        let bridge = Bridge::start(Proxy::parse(&format!("http://127.0.0.1:{plain_port}")).unwrap()).await.unwrap();
+        let bridge = Bridge::start(Proxy::parse(&format!("http://127.0.0.1:{plain_port}")).unwrap(), None).await.unwrap();
+        let gated =
+            Bridge::start(Proxy::parse(&format!("http://127.0.0.1:{plain_port}")).unwrap(), Some(crate::push::public)).await.unwrap();
+        let through_gate = Proxy::parse(gated.url().as_str()).unwrap();
+        assert!(through_gate.connect("localhost", port).await.is_err(), "a gated bridge checks the address itself");
         let mut stranger = Proxy::parse(bridge.url().as_str()).unwrap();
         stranger.url.set_password(Some("wrong")).unwrap();
         assert!(stranger.connect("127.0.0.1", port).await.is_err(), "a wrong secret is refused");

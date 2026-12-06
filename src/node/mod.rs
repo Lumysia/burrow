@@ -8,7 +8,7 @@ use futures_lite::StreamExt;
 use iroh::address_lookup::MemoryLookup;
 use iroh::endpoint::PortmapperConfig;
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl,
+    Endpoint, EndpointAddr, EndpointId, RelayConfig, RelayMap, RelayMode, RelayUrl,
     endpoint::{ConnectOptions, IdleTimeout, IncomingAddr, QuicTransportConfig, presets},
 };
 use n0_watcher::Watcher;
@@ -140,12 +140,15 @@ impl Node {
         let crate::Saved { list, history, mut circle } = saved;
         circle.set_own(list.as_ref());
         let known = MemoryLookup::new();
-        let bridge = match &settings.proxy {
+        let (bridge, push_bridge) = match &settings.proxy {
             Some(_) if settings.relays == Relays::None => {
                 return Err(Error::Refused("behind a proxy every connection goes through a relay; choose relays".into()));
             }
-            Some(proxy) => Some(crate::proxy::Bridge::start(proxy.clone()).await?),
-            None => None,
+            Some(proxy) => (
+                Some(crate::proxy::Bridge::start(proxy.clone(), None).await?),
+                Some(crate::proxy::Bridge::start(proxy.clone(), Some(crate::push::public)).await?),
+            ),
+            None => (None, None),
         };
         let mut builder = Endpoint::builder(presets::Minimal)
             .crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
@@ -166,7 +169,7 @@ impl Node {
         let blobs = blobs::Blobs::open(settings.data.as_deref(), settings.storage).await?;
         let shared = Arc::new(Shared {
             blobs,
-            pusher: crate::push::Pusher::new(bridge.as_ref().map(crate::proxy::Bridge::url)),
+            pusher: crate::push::Pusher::new(push_bridge),
             node: std::sync::OnceLock::new(),
             local: RwLock::new(Local { device: device.clone(), list: list.clone(), ticket: None, tickets: Vec::new() }),
             handshakes: tokio::sync::Semaphore::new(HANDSHAKES),
@@ -599,9 +602,18 @@ fn relay_mode(relays: &Relays) -> Result<RelayMode, Error> {
     Ok(match relays {
         Relays::Public => RelayMode::Default,
         Relays::None => RelayMode::Disabled,
-        Relays::Own(urls) => RelayMode::Custom(
-            urls.iter().map(|url| url.parse::<RelayUrl>().map_err(|_| Error::Relay(url.clone()))).collect::<Result<RelayMap, _>>()?,
-        ),
+        Relays::Own(urls) => RelayMode::Custom(urls.iter().map(|url| relay(url)).collect::<Result<RelayMap, _>>()?),
+    })
+}
+
+fn relay(text: &str) -> Result<RelayConfig, Error> {
+    let mut url = url::Url::parse(text).map_err(|_| Error::Relay(text.into()))?;
+    let token = url.query_pairs().find(|(name, _)| name == "token").map(|(_, value)| value.into_owned());
+    url.set_query(None);
+    let config = RelayConfig::from(RelayUrl::from(url));
+    Ok(match token {
+        Some(token) => config.with_auth_token(token),
+        None => config,
     })
 }
 
