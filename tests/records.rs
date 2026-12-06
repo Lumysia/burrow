@@ -13,6 +13,7 @@ async fn person(bootstrap: &[String]) -> (Identity, Device, Arc<Node>) {
         dht: true,
         bootstrap: bootstrap.to_vec(),
         nostr: Vec::new(),
+        lan: false,
         data: None,
         storage: None,
     };
@@ -78,6 +79,7 @@ async fn friends_find_each_other_and_leave_letters_through_the_dht() {
         dht: true,
         bootstrap: testnet.bootstrap.clone(),
         nostr: Vec::new(),
+        lan: false,
         data: None,
         storage: None,
     };
@@ -99,6 +101,7 @@ async fn devices_started_cold_find_each_other_and_a_new_invite_is_found_at_once(
         dht: true,
         bootstrap: testnet.bootstrap.clone(),
         nostr: Vec::new(),
+        lan: false,
         data: None,
         storage: None,
     };

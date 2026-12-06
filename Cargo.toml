@@ -58,6 +58,7 @@ url = "2"
 webpki-roots = "1"
 x-wing = { version = "0.1", features = ["getrandom", "zeroize"] }
 zeroize = "1"
+iroh-mdns-address-lookup = "0.6"
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 core-foundation = "0.10"

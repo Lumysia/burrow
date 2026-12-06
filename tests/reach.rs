@@ -96,10 +96,17 @@ async fn friends_behind_a_socks5_proxy_talk_through_a_relay_and_nothing_else() {
         relays: Relays::Own(vec![format!("{url}/?token=guess")]),
         proxy: proxy.clone(),
         nostr: Vec::new(),
+        lan: false,
         ..Settings::default()
     };
-    let settings =
-        Settings { relays: Relays::Own(vec![format!("{url}/?token={TOKEN}")]), proxy, dht: true, nostr: Vec::new(), ..Settings::default() };
+    let settings = Settings {
+        relays: Relays::Own(vec![format!("{url}/?token={TOKEN}")]),
+        proxy,
+        dht: true,
+        nostr: Vec::new(),
+        lan: false,
+        ..Settings::default()
+    };
     let outsider = person(&stranger).await;
     let (sakura, haru) = (person(&settings).await, person(&settings).await);
     let (sakura_addr, haru_addr) = (relayed(&sakura.node).await, relayed(&haru.node).await);
@@ -127,6 +134,7 @@ async fn a_proxy_without_relays_is_refused() {
         relays: Relays::None,
         proxy: Some(Proxy::parse("socks5h://127.0.0.1:9").unwrap()),
         nostr: Vec::new(),
+        lan: false,
         ..Settings::default()
     };
     let started = Node::start(&Device::generate(), Saved::new(None, Circle::default()), &settings).await;
@@ -147,7 +155,8 @@ async fn eventually<T>(mut attempt: impl AsyncFnMut() -> Option<T>) -> T {
 async fn friends_find_each_other_through_a_nostr_relay_with_the_dht_off() {
     let relay = nostr_sdk::local_relay::LocalRelay::new();
     relay.run().await.unwrap();
-    let settings = Settings { relays: Relays::None, dht: false, nostr: vec![relay.url().await.to_string()], ..Settings::default() };
+    let settings =
+        Settings { relays: Relays::None, dht: false, nostr: vec![relay.url().await.to_string()], lan: false, ..Settings::default() };
     let (identity, device) = (Identity::generate(), Device::generate());
     let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Tablet".into(), added: 0 }]);
     let haru = Person { identity, node: Node::start(&device, Saved::new(Some(list), Circle::default()), &settings).await.unwrap() };
@@ -179,4 +188,15 @@ async fn an_address_on_a_nostr_relay_is_found_only_with_the_secret() {
     records.publish_address(&[1; 32], &addr).await.unwrap();
     assert_eq!(records.find_address(&[1; 32], &device.endpoint()).await, Some(addr));
     assert_eq!(records.find_address(&[2; 32], &device.endpoint()).await, None);
+}
+
+#[tokio::test]
+async fn friends_on_one_network_find_each_other_with_nothing_else() {
+    let settings = Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: true, ..Settings::default() };
+    let (sakura, haru) = (person(&settings).await, person(&settings).await);
+    let invite = haru.node.invite().unwrap();
+    eventually(async || sakura.node.request(&invite, "Sakura".into()).await.ok()).await;
+    assert_eq!(next(&haru.node).await, (Some(sakura.identity.id()), Message::Request { name: "Sakura".into() }));
+    haru.node.accept(sakura.identity.id(), "Haru".into()).await.unwrap();
+    assert_eq!(next(&sakura.node).await, (Some(haru.identity.id()), Message::Accept { name: "Haru".into() }));
 }

@@ -4,7 +4,16 @@ use super::*;
 use crate::{Device, DeviceEntry, Identity, Relays, Saved};
 
 fn local() -> Settings {
-    Settings { relays: Relays::None, proxy: None, dht: false, bootstrap: Vec::new(), nostr: Vec::new(), data: None, storage: None }
+    Settings {
+        relays: Relays::None,
+        proxy: None,
+        dht: false,
+        bootstrap: Vec::new(),
+        nostr: Vec::new(),
+        lan: false,
+        data: None,
+        storage: None,
+    }
 }
 
 fn entry(device: &Device, label: &str) -> DeviceEntry {
@@ -161,6 +170,7 @@ async fn a_removed_device_cannot_read_letters_left_under_the_pair_that_followed(
         dht: true,
         bootstrap: testnet.bootstrap.clone(),
         nostr: Vec::new(),
+        lan: false,
         data: None,
         storage: None,
     };
@@ -202,6 +212,7 @@ async fn a_letter_kept_for_later_is_a_success_and_arrives_once() {
         dht: true,
         bootstrap: testnet.bootstrap.clone(),
         nostr: Vec::new(),
+        lan: false,
         data: None,
         storage: None,
     };

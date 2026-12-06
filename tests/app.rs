@@ -33,7 +33,7 @@ impl Heard {
 
 fn config(retention: Retention) -> Config {
     Config {
-        settings: Settings { relays: Relays::None, dht: false, nostr: Vec::new(), ..Settings::default() },
+        settings: Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: false, ..Settings::default() },
         retention,
         ..Config::default()
     }

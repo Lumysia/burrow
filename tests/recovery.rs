@@ -5,7 +5,16 @@ use n0_mainline::Testnet;
 use tokio::time::timeout;
 
 fn settings(bootstrap: &[String]) -> Settings {
-    Settings { relays: Relays::None, proxy: None, dht: true, bootstrap: bootstrap.to_vec(), nostr: Vec::new(), data: None, storage: None }
+    Settings {
+        relays: Relays::None,
+        proxy: None,
+        dht: true,
+        bootstrap: bootstrap.to_vec(),
+        nostr: Vec::new(),
+        lan: false,
+        data: None,
+        storage: None,
+    }
 }
 
 fn entry(device: &Device, label: &str) -> DeviceEntry {

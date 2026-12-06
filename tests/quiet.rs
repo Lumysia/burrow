@@ -10,7 +10,16 @@ use burrow::{Circle, Device, DeviceEntry, Identity, Node, Relays, Saved, Setting
 use tokio::time::{sleep, timeout};
 
 fn settings() -> Settings {
-    Settings { relays: Relays::None, proxy: None, dht: false, bootstrap: Vec::new(), nostr: Vec::new(), data: None, storage: None }
+    Settings {
+        relays: Relays::None,
+        proxy: None,
+        dht: false,
+        bootstrap: Vec::new(),
+        nostr: Vec::new(),
+        lan: false,
+        data: None,
+        storage: None,
+    }
 }
 
 async fn person() -> (Identity, Arc<Node>) {

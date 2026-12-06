@@ -48,6 +48,8 @@ pub struct BurrowNetwork {
     pub proxy: Option<String>,
     #[uniffi(default = None)]
     pub nostr: Option<Vec<String>>,
+    #[uniffi(default = true)]
+    pub lan: bool,
 }
 
 impl BurrowNetwork {
@@ -62,6 +64,7 @@ impl BurrowNetwork {
             None => crate::NOSTR_RELAYS.iter().map(|url| url.to_string()).collect(),
             Some(urls) => urls.clone(),
         };
+        settings.lan = self.lan;
         Ok(())
     }
 }

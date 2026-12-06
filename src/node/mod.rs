@@ -65,6 +65,7 @@ pub struct Settings {
     pub dht: bool,
     pub bootstrap: Vec<String>,
     pub nostr: Vec<String>,
+    pub lan: bool,
     pub data: Option<std::path::PathBuf>,
     pub storage: Option<u64>,
 }
@@ -77,6 +78,7 @@ impl Default for Settings {
             dht: true,
             bootstrap: Vec::new(),
             nostr: crate::NOSTR_RELAYS.iter().map(|url| url.to_string()).collect(),
+            lan: true,
             data: None,
             storage: None,
         }
@@ -168,6 +170,9 @@ impl Node {
             .alpns(vec![ALPN.to_vec()])
             .relay_mode(relay_mode(&settings.relays)?)
             .address_lookup(known.clone());
+        if settings.lan && bridge.is_none() {
+            builder = builder.address_lookup(iroh_mdns_address_lookup::MdnsAddressLookup::builder());
+        }
         if let Some(bridge) = &bridge {
             builder = builder.clear_ip_transports().portmapper_config(PortmapperConfig::Disabled).proxy_url(bridge.url().clone());
         }
