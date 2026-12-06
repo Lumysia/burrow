@@ -4,6 +4,7 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- Attachments: `node.attach(bytes:name:mime:)` encrypts a file and keeps it, `sendDirect` takes up to 16 of them, and `fetchAttachment(from:attachment:)` gets one from the sender's devices over iroh-blobs and decrypts it. **Breaking** `BurrowNode.start` takes `data:`, a folder for attachments (nil keeps them in memory), and `Settings` has `data`. New connection purpose `Blobs`.
 - Direct messages: `node.sendDirect(person:text:replyTo:)` and `.direct(id:with:mine:sent:text:replyTo:)` messages. Each is a sealed item: encrypted for the friend's devices and this person's other ones, signed by the sending device inside the encryption, and kept for devices that are away until they are next met. New message kind 10 (Item).
 
 ## 0.2.0

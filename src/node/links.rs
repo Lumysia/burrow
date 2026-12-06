@@ -163,6 +163,7 @@ pub(super) async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Messa
                 Purpose::Friends => shared.current(peer),
                 Purpose::Room => room.as_ref().is_some_and(|r| !r.is_closed()) && shared.whole(peer),
                 Purpose::Link => linking.as_ref().is_some_and(|l| !l.is_closed()) && shared.current(peer),
+                Purpose::Blobs => shared.current(peer) && peer.person().is_some_and(|p| shared.owner(&peer.device.endpoint) == Some(p)),
             };
             let session = Session::accept(connection, &shared.local(), time, admit).await;
             drop(permit);
@@ -176,6 +177,7 @@ pub(super) async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Messa
                 (Purpose::Link, _, Some(linking)) => {
                     let _ = linking.send(session).await;
                 }
+                (Purpose::Blobs, _, _) => super::blobs::provide(session, shared).await,
                 _ => serve(Arc::new(session), sender, shared).await,
             }
         });

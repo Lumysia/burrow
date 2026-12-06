@@ -10,7 +10,7 @@ const SECRET: [u8; 32] = [3; 32];
 async fn node() -> Arc<Node> {
     let (identity, device) = (Identity::generate(), Device::generate());
     let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
-    Node::start(&device, Some(list), Circle::default(), &Settings { relays: Relays::None, dht: false, bootstrap: Vec::new() })
+    Node::start(&device, Some(list), Circle::default(), &Settings { relays: Relays::None, dht: false, bootstrap: Vec::new(), data: None })
         .await
         .unwrap()
 }

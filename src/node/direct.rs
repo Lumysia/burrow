@@ -10,12 +10,22 @@ const DIRECT: u16 = 1;
 struct Direct {
     text: String,
     reply_to: Option<[u8; 16]>,
+    attachments: Vec<crate::Attachment>,
 }
 
 impl Node {
-    pub async fn send_direct(self: &Arc<Self>, person: PersonId, text: &str, reply_to: Option<[u8; 16]>) -> Result<[u8; 16], Error> {
+    pub async fn send_direct(
+        self: &Arc<Self>,
+        person: PersonId,
+        text: &str,
+        reply_to: Option<[u8; 16]>,
+        attachments: Vec<crate::Attachment>,
+    ) -> Result<[u8; 16], Error> {
         if text.len() > MAX_TEXT {
             return Err(Error::Stream("a message that long goes as an attachment".into()));
+        }
+        if attachments.len() > crate::MAX_ATTACHMENTS {
+            return Err(Error::Stream("too many attachments".into()));
         }
         let me = self.person().ok_or_else(|| Error::Stream("this device has no person yet".into()))?;
         let own = self.own_list().ok_or_else(|| Error::Stream("this device has no list".into()))?;
@@ -28,7 +38,7 @@ impl Node {
             .map(|e| (person, e.device.clone()))
             .chain(own.devices().iter().filter(|e| e.device.endpoint != mine).map(|e| (me, e.device.clone())))
             .collect();
-        let content = postcard::to_stdvec(&Direct { text: text.to_owned(), reply_to }).expect("a message encodes");
+        let content = postcard::to_stdvec(&Direct { text: text.to_owned(), reply_to, attachments }).expect("a message encodes");
         let draft = Draft { from: me, to: person, sent: now(), kind: DIRECT, content: &content };
         let devices: Vec<DevicePublic> = recipients.iter().map(|(_, d)| d.clone()).collect();
         let item =
@@ -121,6 +131,7 @@ impl Shared {
             sent: opened.sent,
             text: direct.text,
             reply_to: direct.reply_to.map(|r| r.to_vec()),
+            attachments: direct.attachments,
         })
     }
 }

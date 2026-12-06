@@ -5,7 +5,7 @@ use n0_mainline::Testnet;
 use tokio::time::timeout;
 
 fn settings(bootstrap: Option<&[String]>) -> Settings {
-    Settings { relays: Relays::None, dht: bootstrap.is_some(), bootstrap: bootstrap.unwrap_or_default().to_vec() }
+    Settings { relays: Relays::None, dht: bootstrap.is_some(), bootstrap: bootstrap.unwrap_or_default().to_vec(), data: None }
 }
 
 async fn befriend(a: &(Identity, Device, Arc<Node>), b: &(Identity, Device, Arc<Node>)) {

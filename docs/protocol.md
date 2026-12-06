@@ -44,7 +44,7 @@ A listener limits how many connections a source may start a minute: by IP addres
 
 A `Proof` is `{ body, signature }`, where `body` is `ProofBody { device, list, capabilities, purpose }` and the signature is the device's, under `"handshake listener"` or `"handshake dialler"`, over `transcript ‖ body`. It holds when the device is the endpoint on the other end of the QUIC connection, its signing and KEM keys and its list's key are of the chosen suite, the signature verifies, and the list (when there is one) is signed by its person and names this device with these keys. A device with no list is one that is not part of a person yet; only linking accepts it.
 
-`purpose` is what the dialler wants: `Friends`, `Room` or `Link`. `capabilities` maps feature names to versions (`friends`, `profiles`, `rooms`, `link`), so newer and older builds can tell what the other side does.
+`purpose` is what the dialler wants: `Friends`, `Room`, `Link` or `Blobs`. `capabilities` maps feature names to versions (`friends`, `profiles`, `rooms`, `link`, `blobs`), so newer and older builds can tell what the other side does.
 
 After the handshake: `dialler to listener = derive(suite, "dialler to listener", [handshake, transcript])`, and `listener to dialler` the same way. Each side sends with its own direction's key.
 
@@ -98,7 +98,13 @@ An item is something one person sends that only named devices can read: a direct
 
 A recipient checks the signature against the sender's device on the sender's list (a friend's, or its own person's), and takes an item only when it is to its person from a friend, or from its own person to a friend. Ids already taken (the last 4096) are dropped.
 
-Kind 1 is a direct message: `content` is `Direct { text, reply_to: Option<id> }`, text at most 16 KiB. It is sealed for the friend's devices and the sender's other devices, and handed to each over its session. A device that cannot be reached gets it when it is next met; items wait at most 30 days and 256 per device, and those for a removed friend are dropped.
+Kind 1 is a direct message: `content` is `Direct { text, reply_to: Option<id>, attachments }`, text at most 16 KiB, at most 16 attachments. It is sealed for the friend's devices and the sender's other devices, and handed to each over its session. A device that cannot be reached gets it when it is next met; items wait at most 30 days and 256 per device, and those for a removed friend are dropped.
+
+## Attachments
+
+A file is sealed under a fresh 32-byte key in 64 KiB chunks: chunk `i` is sealed with ChaCha20-Poly1305 under `derive(suite, "attachment chunk", [key])`, counter `i`, associated data one byte, 1 for the last chunk and 0 otherwise, so a file cut at a chunk boundary does not open. The sealed chunks, one after another, are one iroh-blobs blob. `Attachment { hash, key, size, name, mime }` (the blob's BLAKE3 hash) travels only inside an item.
+
+To fetch, a device dials one of the sender's devices with the purpose `Blobs`. The listener lets in only its own person's devices and friends' current devices, and then hands the connection to the iroh-blobs provider (the blobs protocol on the same QUIC connection, after the handshake). The fetcher checks the blob against its hash as it streams, opens it, and checks the size.
 
 ## Rooms
 

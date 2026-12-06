@@ -4,17 +4,42 @@ use crate::{DeviceList, Letter, Rollover};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum Message {
-    Request { name: String },
-    Accept { name: String },
+    Request {
+        name: String,
+    },
+    Accept {
+        name: String,
+    },
     Decline,
     Remove,
     Presence(Presence),
-    Profile { name: String, avatar: Avatar },
-    PictureAsk { hash: Vec<u8> },
-    Picture { hash: Vec<u8>, bytes: Vec<u8> },
-    Moved { person: String },
-    Letter { sent: u64, body: Vec<u8> },
-    Direct { id: Vec<u8>, with: String, mine: bool, sent: u64, text: String, reply_to: Option<Vec<u8>> },
+    Profile {
+        name: String,
+        avatar: Avatar,
+    },
+    PictureAsk {
+        hash: Vec<u8>,
+    },
+    Picture {
+        hash: Vec<u8>,
+        bytes: Vec<u8>,
+    },
+    Moved {
+        person: String,
+    },
+    Letter {
+        sent: u64,
+        body: Vec<u8>,
+    },
+    Direct {
+        id: Vec<u8>,
+        with: String,
+        mine: bool,
+        sent: u64,
+        text: String,
+        reply_to: Option<Vec<u8>>,
+        attachments: Vec<crate::Attachment>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]

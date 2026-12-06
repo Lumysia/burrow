@@ -13,6 +13,7 @@ use iroh::{
 use n0_watcher::Watcher;
 use tokio::sync::{Mutex, mpsc};
 
+mod blobs;
 mod direct;
 mod links;
 mod shared;
@@ -43,11 +44,12 @@ pub struct Settings {
     pub relays: Relays,
     pub dht: bool,
     pub bootstrap: Vec<String>,
+    pub data: Option<std::path::PathBuf>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { relays: Relays::Public, dht: true, bootstrap: Vec::new() }
+        Self { relays: Relays::Public, dht: true, bootstrap: Vec::new(), data: None }
     }
 }
 
@@ -76,6 +78,7 @@ pub struct Node {
 }
 
 struct Shared {
+    blobs: blobs::Blobs,
     local: RwLock<Local>,
     handshakes: tokio::sync::Semaphore,
     known_handshakes: tokio::sync::Semaphore,
@@ -117,7 +120,9 @@ impl Node {
         };
         let endpoint = builder.bind().await?;
         let (sender, messages) = mpsc::channel(64);
+        let blobs = blobs::Blobs::open(settings.data.as_deref()).await?;
         let shared = Arc::new(Shared {
+            blobs,
             local: RwLock::new(Local { device: device.clone(), list: list.clone() }),
             handshakes: tokio::sync::Semaphore::new(HANDSHAKES),
             known_handshakes: tokio::sync::Semaphore::new(KNOWN_HANDSHAKES),
@@ -399,6 +404,7 @@ impl Node {
 
     pub async fn close(&self) {
         self.endpoint.close().await;
+        let _ = self.shared.blobs.store().shutdown().await;
     }
 }
 
