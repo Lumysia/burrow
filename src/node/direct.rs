@@ -1,0 +1,126 @@
+use serde::{Deserialize, Serialize};
+
+use super::*;
+use crate::{DevicePublic, Draft, Item};
+
+pub const MAX_TEXT: usize = 16 * 1024;
+const DIRECT: u16 = 1;
+
+#[derive(Serialize, Deserialize)]
+struct Direct {
+    text: String,
+    reply_to: Option<[u8; 16]>,
+}
+
+impl Node {
+    pub async fn send_direct(self: &Arc<Self>, person: PersonId, text: &str, reply_to: Option<[u8; 16]>) -> Result<[u8; 16], Error> {
+        if text.len() > MAX_TEXT {
+            return Err(Error::Stream("a message that long goes as an attachment".into()));
+        }
+        let me = self.person().ok_or_else(|| Error::Stream("this device has no person yet".into()))?;
+        let own = self.own_list().ok_or_else(|| Error::Stream("this device has no list".into()))?;
+        let friend = self.circle().friend(&person).cloned().ok_or_else(|| Error::Stream("not a friend".into()))?;
+        let mine = self.id();
+        let recipients: Vec<(PersonId, DevicePublic)> = friend
+            .list
+            .devices()
+            .iter()
+            .map(|e| (person, e.device.clone()))
+            .chain(own.devices().iter().filter(|e| e.device.endpoint != mine).map(|e| (me, e.device.clone())))
+            .collect();
+        let content = postcard::to_stdvec(&Direct { text: text.to_owned(), reply_to }).expect("a message encodes");
+        let draft = Draft { from: me, to: person, sent: now(), kind: DIRECT, content: &content };
+        let devices: Vec<DevicePublic> = recipients.iter().map(|(_, d)| d.clone()).collect();
+        let item =
+            Item::seal(&self.shared.local().device, draft, &devices).map_err(|_| Error::Stream("too many devices or too long".into()))?;
+        let id = item.id;
+        self.shared.change(|circle| {
+            circle.items.first_time(id);
+            for (_, device) in &recipients {
+                circle.items.put(device.endpoint, item.clone(), now());
+            }
+        });
+        for (owner, device) in recipients {
+            let node = self.clone();
+            tokio::spawn(async move { node.flush(device.endpoint, owner).await });
+        }
+        Ok(id)
+    }
+
+    pub(super) async fn flush(&self, endpoint: EndpointId, owner: PersonId) {
+        let waiting = self.shared.circle.read().expect("circle").items.waiting_for(&endpoint, now());
+        if waiting.is_empty() {
+            return;
+        }
+        let Ok(session) = self.link(endpoint.into(), Some(owner)).await else {
+            return;
+        };
+        hand_over(&session, &self.shared, waiting).await;
+    }
+
+    pub(super) async fn flush_all(&self) {
+        let endpoints = self.shared.circle.read().expect("circle").items.endpoints();
+        for endpoint in endpoints {
+            if let Some(owner) = self.shared.owner(&endpoint) {
+                self.flush(endpoint, owner).await;
+            }
+        }
+    }
+}
+
+pub(super) async fn hand_over(session: &Session, shared: &Shared, waiting: Vec<Item>) {
+    let endpoint = session.remote();
+    for item in waiting {
+        let id = item.id;
+        if write(session, &Wire::Item(Box::new(item))).await.is_err() {
+            return;
+        }
+        shared.change(|circle| circle.items.delivered(&endpoint, &id));
+    }
+}
+
+impl Shared {
+    pub(super) fn owner(&self, endpoint: &EndpointId) -> Option<PersonId> {
+        if let Some(list) = &self.local.read().expect("local").list
+            && list.find(endpoint).is_some()
+        {
+            return Some(list.person());
+        }
+        let circle = self.circle.read().expect("circle");
+        circle.friends().find(|(_, f)| f.list.find(endpoint).is_some()).map(|(p, _)| *p)
+    }
+
+    fn sender_device(&self, own: &DeviceList, person: &PersonId, endpoint: &EndpointId) -> Option<DevicePublic> {
+        if own.person() == *person {
+            return own.find(endpoint).map(|e| e.device.clone());
+        }
+        self.circle.read().expect("circle").friend(person)?.list.find(endpoint).map(|e| e.device.clone())
+    }
+
+    pub(super) fn receive_item(&self, item: &Item) -> Option<Message> {
+        let local = self.local();
+        let own = local.list.as_ref()?;
+        let me = own.person();
+        let opened = item.open(&local.device, |p, e| self.sender_device(own, p, e)).ok()?;
+        let mine = opened.from == me;
+        if !mine && opened.to != me {
+            return None;
+        }
+        let with = if mine { opened.to } else { opened.from };
+        if opened.kind != DIRECT || self.circle.read().expect("circle").friend(&with).is_none() {
+            return None;
+        }
+        let direct: Direct = crate::strict(&opened.content)?;
+        if !self.change(|circle| circle.items.first_time(opened.id)) {
+            return None;
+        }
+        Some(Message::Direct {
+            id: opened.id.to_vec(),
+            with: with.to_text(),
+            mine,
+            sent: opened.sent,
+            text: direct.text,
+            reply_to: direct.reply_to.map(|r| r.to_vec()),
+        })
+    }
+}

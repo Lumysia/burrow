@@ -1,0 +1,244 @@
+use iroh::EndpointId;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Device, DevicePublic, PersonId,
+    suite::{CryptoError, SUITE_1, Tagged, aead_open, aead_seal, derive, random},
+};
+
+pub const MAX_WRAPS: usize = 64;
+pub const MAX_CONTENT: usize = 48 * 1024;
+const VERSION: u8 = 1;
+const SIGNED: &str = "burrow item";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Item {
+    version: u8,
+    suite: u16,
+    pub id: [u8; 16],
+    wraps: Vec<Wrap>,
+    body: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Wrap {
+    ciphertext: Tagged,
+    key: Vec<u8>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Signed {
+    from: PersonId,
+    device: EndpointId,
+    to: PersonId,
+    sent: u64,
+    kind: u16,
+    content: Vec<u8>,
+    signature: Tagged,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Opened {
+    pub id: [u8; 16],
+    pub from: PersonId,
+    pub device: EndpointId,
+    pub to: PersonId,
+    pub sent: u64,
+    pub kind: u16,
+    pub content: Vec<u8>,
+}
+
+fn wraps_digest(suite: u16, id: &[u8; 16], wraps: &[Wrap]) -> [u8; 32] {
+    let encoded = postcard::to_stdvec(wraps).expect("wraps encode");
+    derive(suite, "item wraps", &[id, &encoded])
+}
+
+fn statement(id: &[u8; 16], wraps: &[u8; 32], signed: &Signed) -> Vec<u8> {
+    postcard::to_stdvec(&(id, wraps, &signed.from, &signed.device, &signed.to, signed.sent, signed.kind, &signed.content))
+        .expect("a statement encodes")
+}
+
+fn wrap_key(suite: u16, shared: &[u8; 32], id: &[u8; 16]) -> [u8; 32] {
+    derive(suite, "item key", &[shared, id])
+}
+
+pub struct Draft<'a> {
+    pub from: PersonId,
+    pub to: PersonId,
+    pub sent: u64,
+    pub kind: u16,
+    pub content: &'a [u8],
+}
+
+impl Item {
+    pub fn seal(device: &Device, draft: Draft, recipients: &[DevicePublic]) -> Result<Self, CryptoError> {
+        let Draft { from, to, sent, kind, content } = draft;
+        if recipients.is_empty() || recipients.len() > MAX_WRAPS || content.len() > MAX_CONTENT {
+            return Err(CryptoError::Malformed);
+        }
+        let (suite, id, key) = (SUITE_1, random::<16>(), random::<32>());
+        let wraps: Vec<Wrap> = recipients
+            .iter()
+            .map(|recipient| {
+                let (ciphertext, shared) = recipient.kem.encapsulate();
+                Wrap { key: aead_seal(&wrap_key(suite, &shared, &id), 0, &id, &key), ciphertext }
+            })
+            .collect();
+        let digest = wraps_digest(suite, &id, &wraps);
+        let mut signed = Signed {
+            from,
+            device: device.endpoint(),
+            to,
+            sent,
+            kind,
+            content: content.to_vec(),
+            signature: Tagged { suite, bytes: Vec::new() },
+        };
+        signed.signature = device.sign(SIGNED, &statement(&id, &digest, &signed));
+        let plain = postcard::to_stdvec(&signed).expect("an item encodes");
+        let body = aead_seal(&derive(suite, "item body", &[&key]), 0, &digest, &plain);
+        Ok(Self { version: VERSION, suite, id, wraps, body })
+    }
+
+    pub fn open(
+        &self,
+        device: &Device,
+        sender: impl FnOnce(&PersonId, &EndpointId) -> Option<DevicePublic>,
+    ) -> Result<Opened, CryptoError> {
+        if self.version != VERSION || self.suite != SUITE_1 || self.wraps.len() > MAX_WRAPS {
+            return Err(CryptoError::Malformed);
+        }
+        let key = self
+            .wraps
+            .iter()
+            .filter(|wrap| wrap.ciphertext.suite == self.suite)
+            .find_map(|wrap| {
+                let shared = device.decapsulate(&wrap.ciphertext).ok()?;
+                let key = aead_open(&wrap_key(self.suite, &shared, &self.id), 0, &self.id, &wrap.key).ok()?;
+                <[u8; 32]>::try_from(key.as_slice()).ok()
+            })
+            .ok_or(CryptoError::Open)?;
+        let digest = wraps_digest(self.suite, &self.id, &self.wraps);
+        let plain = aead_open(&derive(self.suite, "item body", &[&key]), 0, &digest, &self.body)?;
+        let signed: Signed = crate::strict(&plain).ok_or(CryptoError::Malformed)?;
+        let public = sender(&signed.from, &signed.device).ok_or(CryptoError::Signature)?;
+        if public.endpoint != signed.device {
+            return Err(CryptoError::Signature);
+        }
+        public.signing.verify(SIGNED, &statement(&self.id, &digest, &signed), &signed.signature)?;
+        Ok(Opened {
+            id: self.id,
+            from: signed.from,
+            device: signed.device,
+            to: signed.to,
+            sent: signed.sent,
+            kind: signed.kind,
+            content: signed.content,
+        })
+    }
+}
+
+pub const QUEUE_PER_DEVICE: usize = 256;
+pub const QUEUE_LIFE: u64 = 30 * 24 * 60 * 60;
+const HEARD_ITEMS: usize = 4096;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ItemQueue {
+    waiting: std::collections::BTreeMap<EndpointId, Vec<(u64, Item)>>,
+    heard: std::collections::VecDeque<[u8; 16]>,
+}
+
+impl ItemQueue {
+    pub(crate) fn put(&mut self, endpoint: EndpointId, item: Item, now: u64) {
+        let queue = self.waiting.entry(endpoint).or_default();
+        queue.retain(|(until, _)| *until > now);
+        if queue.len() >= QUEUE_PER_DEVICE {
+            queue.remove(0);
+        }
+        queue.push((now.saturating_add(QUEUE_LIFE), item));
+    }
+
+    pub(crate) fn waiting_for(&self, endpoint: &EndpointId, now: u64) -> Vec<Item> {
+        self.waiting.get(endpoint).into_iter().flatten().filter(|(until, _)| *until > now).map(|(_, item)| item.clone()).collect()
+    }
+
+    pub(crate) fn endpoints(&self) -> Vec<EndpointId> {
+        self.waiting.keys().copied().collect()
+    }
+
+    pub(crate) fn delivered(&mut self, endpoint: &EndpointId, id: &[u8; 16]) {
+        if let Some(queue) = self.waiting.get_mut(endpoint) {
+            queue.retain(|(_, item)| &item.id != id);
+            if queue.is_empty() {
+                self.waiting.remove(endpoint);
+            }
+        }
+    }
+
+    pub(crate) fn forget(&mut self, endpoints: &[EndpointId]) {
+        for endpoint in endpoints {
+            self.waiting.remove(endpoint);
+        }
+    }
+
+    pub(crate) fn first_time(&mut self, id: [u8; 16]) -> bool {
+        if self.heard.contains(&id) {
+            return false;
+        }
+        if self.heard.len() >= HEARD_ITEMS {
+            self.heard.pop_front();
+        }
+        self.heard.push_back(id);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Identity;
+
+    fn person() -> (Identity, Device) {
+        (Identity::generate(), Device::generate())
+    }
+
+    #[test]
+    fn only_the_named_devices_open_an_item_and_the_sender_is_checked() {
+        let ((sakura, phone), (haru, tablet), (_, stranger)) = (person(), person(), person());
+        let item = Item::seal(
+            &phone,
+            Draft { from: sakura.id(), to: haru.id(), sent: 7, kind: 1, content: b"hello" },
+            &[tablet.public(), phone.public()],
+        )
+        .unwrap();
+        let bytes = postcard::to_stdvec(&item).unwrap();
+        let item: Item = crate::strict(&bytes).unwrap();
+
+        let known = |p: &PersonId, e: &EndpointId| (*p == sakura.id() && *e == phone.endpoint()).then(|| phone.public());
+        let opened = item.open(&tablet, known).unwrap();
+        assert_eq!(
+            (opened.from, opened.to, opened.sent, opened.kind, opened.content.as_slice()),
+            (sakura.id(), haru.id(), 7, 1, &b"hello"[..])
+        );
+        assert_eq!(item.open(&phone, known).unwrap().id, item.id, "the sender's own devices read it too");
+        assert_eq!(item.open(&stranger, known), Err(CryptoError::Open));
+        assert_eq!(item.open(&tablet, |_, _| Some(stranger.public())), Err(CryptoError::Signature), "a forged sender fails");
+    }
+
+    #[test]
+    fn a_changed_audience_or_body_does_not_open() {
+        let ((sakura, phone), (haru, tablet), (_, other)) = (person(), person(), person());
+        let known = |_: &PersonId, _: &EndpointId| Some(phone.public());
+        let item =
+            Item::seal(&phone, Draft { from: sakura.id(), to: haru.id(), sent: 1, kind: 1, content: b"x" }, &[tablet.public()]).unwrap();
+        let mut widened = item.clone();
+        let extra =
+            Item::seal(&phone, Draft { from: sakura.id(), to: haru.id(), sent: 1, kind: 1, content: b"x" }, &[other.public()]).unwrap();
+        widened.wraps.extend(extra.wraps);
+        assert!(widened.open(&tablet, known).is_err(), "wraps cannot be added after signing");
+        let mut cut = item.clone();
+        cut.body.pop();
+        assert!(cut.open(&tablet, known).is_err());
+        assert!(Item::seal(&phone, Draft { from: sakura.id(), to: haru.id(), sent: 1, kind: 1, content: b"x" }, &[]).is_err());
+    }
+}

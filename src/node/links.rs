@@ -208,6 +208,8 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 break;
             }
         }
+        let waiting = shared.circle.read().expect("circle").items.waiting_for(&session.remote(), now());
+        super::direct::hand_over(&session, &shared, waiting).await;
     }
     while let Ok(mut stream) = session.accept_uni().await {
         let Ok(bytes) = stream.read_all(MAX_MESSAGE).await else {
