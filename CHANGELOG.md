@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- Own relays: a relay URL may carry `?token=`, sent to that relay as its access token, so a circle can keep a relay to itself. [docs/relays.md](docs/relays.md) says how to run one on 443 behind any domain, path or CDN. Push wake-ups behind a proxy resolve the name on the device and ask the proxy for a checked public address.
+
 - Proxies. `Settings::proxy` (CLI `--proxy <url>|system`) takes an `http://`, `socks5://` or `socks5h://` proxy, or the system's (`Proxy::system`: the proxy environment variables, then the Apple system settings). Nothing goes around it: a proxied node opens no UDP socket, relays every connection over TCP through the proxy, keeps off the DHT, and sends push wake-ups through it too. A proxy with `Relays::None` is refused. **Breaking** Swift: `BurrowNode.start(device:list:saved:network:data:storage:)` takes a `BurrowNetwork(relays:proxy:)` instead of `relays`; `BurrowNetwork()` is n0's relays and no proxy.
 
 - An unconfirmed message is kept once in the saved state, not once per device it still has to reach: the queue keeps each item by id and lists ids per device, and drops the item when the last device took it. A direct message to a friend with one device, from a person with three, took about 33 KB of state until confirmed; it now takes about one item's size. The circle layout changes (still format 2, which this release introduces).

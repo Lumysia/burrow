@@ -8,14 +8,29 @@ use std::{
 
 use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, PersonId, Presence, Proxy, Relays, Saved, Settings};
 use fast_socks5::server::{DnsResolveHelper, Socks5ServerProtocol, run_tcp_proxy};
-use iroh_relay::server::{RelayConfig, RelayUrls, Server, ServerConfig};
+use iroh_relay::server::{Access, AccessControl, ClientRequest, RelayConfig, RelayUrls, Server, ServerConfig};
 use tokio::time::timeout;
+
+const TOKEN: &str = "a-circle-secret";
+
+#[derive(Debug)]
+struct Token;
+
+impl AccessControl for Token {
+    async fn on_connect(&self, request: &ClientRequest) -> Access {
+        match request.auth_token() {
+            Some(token) if token == TOKEN => Access::Allow,
+            _ => Access::Deny { reason: None },
+        }
+    }
+}
 
 async fn relay() -> (Server, String) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let mut relay = RelayConfig::from_http_listener(listener).unwrap();
     relay.relay_urls = Some(RelayUrls::new([url.parse().unwrap()]).unwrap());
+    relay.access = Arc::new(Token);
     let mut config = ServerConfig::default();
     config.relay = Some(relay);
     (Server::spawn(config).await.unwrap(), url)
@@ -76,8 +91,10 @@ async fn next(node: &Node) -> (Option<PersonId>, Message) {
 async fn friends_behind_a_socks5_proxy_talk_through_a_relay_and_nothing_else() {
     let (_relay, url) = relay().await;
     let (proxy, tunnels) = socks().await;
-    let settings =
-        Settings { relays: Relays::Own(vec![url]), proxy: Some(Proxy::parse(&proxy).unwrap()), dht: true, ..Settings::default() };
+    let proxy = Some(Proxy::parse(&proxy).unwrap());
+    let stranger = Settings { relays: Relays::Own(vec![format!("{url}/?token=guess")]), proxy: proxy.clone(), ..Settings::default() };
+    let settings = Settings { relays: Relays::Own(vec![format!("{url}/?token={TOKEN}")]), proxy, dht: true, ..Settings::default() };
+    let outsider = person(&stranger).await;
     let (sakura, haru) = (person(&settings).await, person(&settings).await);
     let (sakura_addr, haru_addr) = (relayed(&sakura.node).await, relayed(&haru.node).await);
     assert_eq!(sakura_addr.ip_addrs().count() + haru_addr.ip_addrs().count(), 0, "no direct addresses behind a proxy");
@@ -91,6 +108,11 @@ async fn friends_behind_a_socks5_proxy_talk_through_a_relay_and_nothing_else() {
     sakura.node.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.unwrap();
     assert_eq!(next(&haru.node).await.1, Message::Presence(Presence::Online));
     assert!(tunnels.load(Ordering::SeqCst) >= 2, "both relay connections went through the proxy");
+    outsider.node.learn(relayed(&haru.node).await);
+    assert!(
+        outsider.node.request(&haru.node.invite().unwrap(), "Outsider".into()).await.is_err(),
+        "a relay with a token refuses a wrong one"
+    );
 }
 
 #[tokio::test]
