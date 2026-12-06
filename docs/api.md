@@ -71,14 +71,14 @@ This device online. Its addresses go on the Mainline DHT sealed and under a key 
 | `setList(list:)` | A newer list of this person's devices; friends who are reachable learn it at once |
 | `rollOver(from:to:) -> BurrowDeviceList` | Moves this person to new identity keys (keeper only): friends follow, and get `.moved(person:)` |
 | `nextMessage() -> BurrowMessage?` | The next message (`from: BurrowPeer`, `message`), nil once the node is closed. Only friends' messages and friendship messages come through |
-| `post(person:body:)` | Leaves a friend a short letter (up to 800 bytes) on the DHT, for when they are offline. Deliver directly first |
-| `collect() -> [BurrowLetter]` | The newest letter from each friend (`from`, `sent`, `body`), under 30 days old. Keep the newest `sent` per friend and drop anything not newer |
+| `post(person:body:)` | A short letter (up to 240 bytes) for a friend: handed over at once when they are connected, otherwise left on the DHT and kept there until they have read it, also when they come back later |
+| `collect() -> [BurrowLetter]` | Letters friends left on the DHT that have not been shown before (`from`, `sent`, `body`). Letters handed over directly arrive as `.letter(sent:body:)` messages instead |
 | `publishRoom(topic:passphrase:)`, `findRoom(topic:passphrase:) -> String?` | Publishes this device as the host of the room a topic and a passphrase name, and finds a room's host (its endpoint id, ready for `BurrowRoom.join`) |
 | `close()` | Closes the node |
 
 A device that is not on its person's newest list is refused, so a removed device stops reaching anyone who has seen the newer list.
 
-`Message`: `.request(name:)`, `.accept(name:)`, `.decline`, `.remove`, `.moved(person:)`, `.presence(Presence)`, `.profile(name:avatar:)`, `.pictureAsk(hash:)`, `.picture(hash:bytes:)`. `Presence`: `.offline`, `.online`, `.playing(titleId:game:room:)`. `Avatar`: `.animal(name:)` or `.picture(hash:)`.
+`Message`: `.request(name:)`, `.accept(name:)`, `.decline`, `.remove`, `.moved(person:)`, `.letter(sent:body:)`, `.presence(Presence)`, `.profile(name:avatar:)`, `.pictureAsk(hash:)`, `.picture(hash:bytes:)`. `Presence`: `.offline`, `.online`, `.playing(titleId:game:room:)`. `Avatar`: `.animal(name:)` or `.picture(hash:)`.
 
 Pictures: send a profile when two people become friends and whenever the name or avatar changes. A friend who does not have the picture its hash names asks with `.pictureAsk`, and the owner answers with `.picture`. Keep a picture only when `hashPicture(bytes:)` equals the hash, and only up to `maxPicture()` bytes. Cache pictures by hash.
 

@@ -14,12 +14,15 @@ use crate::{Error, PersonId, now};
 
 const ROOM_AGE: u64 = 24 * 60 * 60;
 pub const PERIOD: u64 = 24 * 60 * 60;
-pub const MAX_LETTER: usize = 800;
-const MAX_ADDRESS: usize = 900;
+pub const MAX_LETTER: usize = 240;
+pub const LETTERS: usize = 3;
+const PADDED: usize = 930;
+const MAX_ADDRESS: usize = PADDED - 2;
 const LETTER_AGE: u64 = 30 * 24 * 60 * 60;
 
 pub struct Records {
     dht: Dht,
+    last: std::sync::atomic::AtomicI64,
 }
 
 pub struct RecordKey {
@@ -60,6 +63,13 @@ impl RecordKey {
     }
 
     fn seal(&self, value: &[u8]) -> Result<Vec<u8>, Error> {
+        if value.len() > PADDED - 2 {
+            return Err(Error::Publish("a record is too large".into()));
+        }
+        let mut padded = vec![0u8; PADDED];
+        padded[..2].copy_from_slice(&(value.len() as u16).to_be_bytes());
+        padded[2..2 + value.len()].copy_from_slice(value);
+        let value = padded.as_slice();
         let mut nonce = [0u8; 24];
         getrandom::fill(&mut nonce).map_err(|_| Error::Seal)?;
         let sealed = cipher(&self.seal)
@@ -70,7 +80,11 @@ impl RecordKey {
 
     fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
         let (nonce, body) = sealed.split_at_checked(24)?;
-        cipher(&self.seal).decrypt(&XNonce::try_from(nonce).ok()?, Payload { msg: body, aad: self.signer.verifying_key().as_bytes() }).ok()
+        let padded = cipher(&self.seal)
+            .decrypt(&XNonce::try_from(nonce).ok()?, Payload { msg: body, aad: self.signer.verifying_key().as_bytes() })
+            .ok()?;
+        let (length, rest) = padded.split_first_chunk::<2>()?;
+        rest.get(..usize::from(u16::from_be_bytes(*length))).map(<[u8]>::to_vec)
     }
 }
 
@@ -80,15 +94,18 @@ fn cipher(key: &[u8; 32]) -> XChaCha20Poly1305 {
 
 impl Records {
     pub fn start() -> Result<Self, Error> {
-        Ok(Self { dht: Dht::client()? })
+        Ok(Self { dht: Dht::client()?, last: Default::default() })
     }
 
     pub fn with_bootstrap(bootstrap: &[String]) -> Result<Self, Error> {
-        Ok(Self { dht: Dht::builder().bootstrap(bootstrap).build()? })
+        Ok(Self { dht: Dht::builder().bootstrap(bootstrap).build()?, last: Default::default() })
     }
 
     pub async fn publish(&self, key: &RecordKey, value: &[u8]) -> Result<(), Error> {
-        let seq = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_micros() as i64);
+        let seconds = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t| t.as_secs() as i64);
+        let wanted = seconds * 1_000_000 + (u32::from_le_bytes(crate::suite::random()) % 1_000_000) as i64;
+        let seq = self.last.fetch_max(wanted, std::sync::atomic::Ordering::Relaxed).max(wanted - 1) + 1;
+        self.last.fetch_max(seq, std::sync::atomic::Ordering::Relaxed);
         let item = MutableItem::new(&key.signer, &key.seal(value)?, seq, None);
         self.dht.put_mutable(item, None).await.map_err(|e| Error::Publish(e.to_string()))?;
         Ok(())
@@ -142,26 +159,30 @@ impl Records {
         (record.opened.saturating_add(ROOM_AGE) >= now && record.opened <= now.saturating_add(ROOM_AGE)).then_some(record.host)
     }
 
-    pub async fn post(&self, pair: &[u8; 32], from: &PersonId, body: &[u8]) -> Result<(), Error> {
-        if body.len() > MAX_LETTER {
-            return Err(Error::Publish("a letter is too long".into()));
-        }
-        let value = postcard::to_stdvec(&Letter { sent: now(), body: body.to_vec() }).expect("encodes");
+    pub async fn post(&self, pair: &[u8; 32], from: &PersonId, letters: &[Letter]) -> Result<(), Error> {
+        let value = postcard::to_stdvec(letters).expect("encodes");
         self.publish(&RecordKey::letter(pair, now() / PERIOD, from), &value).await
     }
 
-    pub async fn letter(&self, pair: &[u8; 32], from: &PersonId) -> Option<Letter> {
+    pub async fn letters(&self, pair: &[u8; 32], from: &PersonId) -> Vec<Letter> {
         let (now, period) = (now(), now() / PERIOD);
+        let mut found: Vec<Letter> = Vec::new();
         for period in [period, period.saturating_sub(1)] {
             if let Some(value) = self.read(&RecordKey::letter(pair, period, from)).await
-                && let Some(letter) = crate::strict::<Letter>(&value)
-                && letter.sent.saturating_add(LETTER_AGE) >= now
-                && letter.sent <= now.saturating_add(crate::identity::SKEW)
+                && let Some(letters) = crate::strict::<Vec<Letter>>(&value)
             {
-                return Some(letter);
+                for letter in letters {
+                    if letter.sent.saturating_add(LETTER_AGE) >= now
+                        && letter.sent <= now.saturating_add(crate::identity::SKEW)
+                        && !found.iter().any(|l| l.number == letter.number)
+                    {
+                        found.push(letter);
+                    }
+                }
             }
         }
-        None
+        found.sort_by_key(|l| l.number);
+        found
     }
 }
 
@@ -173,6 +194,7 @@ struct RoomRecord {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Letter {
+    pub number: u64,
     pub sent: u64,
     pub body: Vec<u8>,
 }

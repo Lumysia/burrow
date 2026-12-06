@@ -14,7 +14,7 @@ use n0_watcher::Watcher;
 use tokio::sync::{Mutex, mpsc};
 
 use crate::{
-    Circle, Device, DeviceEntry, DeviceList, Error, Identity, Invite, Letter, PersonId, RecordKey, Records,
+    Circle, Device, DeviceEntry, DeviceList, Error, Identity, Invite, Letter, MAX_LETTER, PersonId, RecordKey, Records,
     circle::Seen,
     messages::{MAX_MESSAGE, Message, Wire},
     now,
@@ -190,7 +190,9 @@ impl Shared {
             Wire::Nothing
             | Wire::Lists(_)
             | Wire::ListsWanted { .. }
-            | Wire::Message(Message::Moved { .. } | Message::Request { .. } | Message::Accept { .. }) => None,
+            | Wire::Letters(_)
+            | Wire::LettersRead { .. }
+            | Wire::Message(Message::Moved { .. } | Message::Request { .. } | Message::Accept { .. } | Message::Letter { .. }) => None,
             Wire::Message(message) => self.circle.read().expect("circle").knows(&person, &peer.device).then_some(message),
             Wire::Rollover(rollover) => {
                 let (statement, list) = *rollover;
@@ -341,11 +343,20 @@ impl Node {
     }
 
     pub async fn post(&self, person: PersonId, body: &[u8]) -> Result<(), Error> {
-        let records = self.records.as_ref().ok_or_else(|| Error::Publish("the DHT is off".into()))?;
-        let friend = self.shared.circle.read().expect("circle").friend(&person).cloned();
-        let friend = friend.ok_or_else(|| Error::Stream("not a friend".into()))?;
+        if body.len() > MAX_LETTER {
+            return Err(Error::Publish("a letter is too long".into()));
+        }
+        let outbox = self.shared.change(|circle| circle.queue_letter(&person, body.to_vec(), now()));
+        let outbox = outbox.ok_or_else(|| Error::Stream("not a friend".into()))?;
+        if let Some(session) = self.live(&person)
+            && write(&session, &Wire::Letters(outbox.clone())).await.is_ok()
+        {
+            return Ok(());
+        }
+        let records = self.records.as_ref().ok_or_else(|| Error::Publish("the friend is away and the DHT is off".into()))?;
+        let pair = self.circle().friend(&person).map(|f| f.pair).ok_or_else(|| Error::Stream("not a friend".into()))?;
         let me = self.person().ok_or_else(|| Error::Stream("no person".into()))?;
-        records.post(&friend.pair, &me, body).await
+        records.post(&pair, &me, &outbox).await
     }
 
     pub async fn collect(&self) -> Vec<(PersonId, Letter)> {
@@ -353,13 +364,21 @@ impl Node {
             return Vec::new();
         };
         let friends: Vec<(PersonId, [u8; 32])> = self.circle().friends().map(|(p, f)| (*p, f.pair)).collect();
-        let mut letters = Vec::new();
+        let mut fresh = Vec::new();
         for (person, pair) in friends {
-            if let Some(letter) = records.letter(&pair, &person).await {
-                letters.push((person, letter));
+            let letters = records.letters(&pair, &person).await;
+            if letters.is_empty() {
+                continue;
+            }
+            let new = self.shared.change(|circle| circle.receive_letters(&person, letters));
+            fresh.extend(new.into_iter().map(|letter| (person, letter)));
+            if let Some(up_to) = self.circle().ack_due(&person)
+                && self.deliver(&person, &Wire::LettersRead { up_to }).await.is_ok()
+            {
+                self.shared.change(|circle| circle.acked_by_me(&person));
             }
         }
-        letters
+        fresh
     }
 
     pub async fn publish_room(&self, room: &RecordKey) -> Result<(), Error> {
@@ -399,9 +418,12 @@ impl Node {
 
     pub async fn send(&self, person: PersonId, message: &Message) -> Result<(), Error> {
         match message {
-            Message::Request { .. } | Message::Accept { .. } | Message::Decline | Message::Remove | Message::Moved { .. } => {
-                Err(Error::Stream("friendship has its own calls".into()))
-            }
+            Message::Request { .. }
+            | Message::Accept { .. }
+            | Message::Decline
+            | Message::Remove
+            | Message::Moved { .. }
+            | Message::Letter { .. } => Err(Error::Stream("friendship has its own calls".into())),
             _ => self.deliver(&person, &Wire::Message(message.clone())).await,
         }
     }
@@ -451,6 +473,17 @@ impl Node {
 
     pub async fn close(&self) {
         self.endpoint.close().await;
+    }
+
+    fn live(&self, person: &PersonId) -> Option<Arc<Session>> {
+        let friend = self.circle().friend(person).cloned()?;
+        let sessions = self.shared.sessions.lock().expect("sessions");
+        friend.list.devices().iter().find_map(|entry| {
+            sessions
+                .get(&entry.device.endpoint)
+                .and_then(std::sync::Weak::upgrade)
+                .filter(|s| s.connection().close_reason().is_none() && s.peer().person() == Some(*person))
+        })
     }
 
     async fn reach(&self, person: &PersonId) -> Result<(), Error> {
@@ -624,6 +657,11 @@ async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Message)>, sha
             let _ = write(&session, &Wire::ListsWanted { after: known }).await;
         }
         tell(&session, &shared, &person).await;
+        let outbox = shared.circle.read().expect("circle").outbox(&person);
+        if !outbox.is_empty() {
+            let _ = write(&session, &Wire::Letters(outbox)).await;
+        }
+        acknowledge(&session, &shared, &person).await;
         let pending = shared.circle.read().expect("circle").rollover_for(&person);
         if let Some(rollover) = pending
             && write(&session, &Wire::Rollover(Box::new(rollover))).await.is_ok()
@@ -649,6 +687,25 @@ async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Message)>, sha
                 shared.fill(&peer, lists);
                 None
             }
+            Wire::Letters(letters) => {
+                let Some(person) = peer.person().filter(|p| shared.circle.read().expect("circle").knows(p, &peer.device)) else {
+                    continue;
+                };
+                let fresh = shared.change(|circle| circle.receive_letters(&person, letters));
+                acknowledge(&session, &shared, &person).await;
+                for letter in fresh {
+                    if sender.send((peer.clone(), Message::Letter { sent: letter.sent, body: letter.body })).await.is_err() {
+                        return;
+                    }
+                }
+                None
+            }
+            Wire::LettersRead { up_to } => {
+                if let Some(person) = peer.person().filter(|p| shared.circle.read().expect("circle").knows(p, &peer.device)) {
+                    shared.change(|circle| circle.acked(&person, up_to));
+                }
+                None
+            }
             wire => shared.take(&peer, wire),
         };
         if let Some(person) = peer.person() {
@@ -659,6 +716,15 @@ async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Message)>, sha
         {
             return;
         }
+    }
+}
+
+async fn acknowledge(session: &Session, shared: &Shared, person: &PersonId) {
+    let due = shared.circle.read().expect("circle").ack_due(person);
+    if let Some(up_to) = due
+        && write(session, &Wire::LettersRead { up_to }).await.is_ok()
+    {
+        shared.change(|circle| circle.acked_by_me(person));
     }
 }
 
@@ -679,6 +745,12 @@ async fn upkeep(node: std::sync::Weak<Node>) {
         let waiting = node.shared.circle.read().expect("circle").waiting_for_rollover();
         for person in waiting {
             let _ = node.reach(&person).await;
+        }
+        let outboxes = node.shared.circle.read().expect("circle").outboxes();
+        if let (Some(records), Some(me)) = (&node.records, node.person()) {
+            for (_, pair, letters) in outboxes {
+                let _ = records.post(&pair, &me, &letters).await;
+            }
         }
     }
 }
