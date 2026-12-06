@@ -10,6 +10,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - Items: a commitment to the content key, so every recipient opens the same plaintext; wrap keys also bind the encapsulation and the recipient's endpoint; items come only from friends' or one's own devices, are dropped before any work if their id was already taken, and are refused when more than 45 days old or a day ahead. Item format changed.
 
+- A new invite or finding secret is published at once, not at the next address change or hourly round. Every dial to one's own or a friend's device (catching up, deliveries, attachments) looks the address up on the DHT when it has none, so two devices started from saved state alone find each other.
+
 - **Breaking** A stranger must show a live invite in the handshake (protocol 2, a proof bound to the connection) to be let in for friendship; without one it is refused before the listener's person and devices are shown. `request` with a dead or wrong ticket now throws. Device list history goes only to one's own devices and friends.
 
 - **Breaking** A direct message counts as delivered only once the receiving app has kept it: call `node.confirm(ids:)` after storing `.direct` messages. Until then the sender keeps it queued and hands it over again, and the receiving node gives it to the app again, so nothing is lost to a crash between arrival and storage. The daemon confirms at once. Seeding is used only for devices an item could not be handed to.
