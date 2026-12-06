@@ -7,9 +7,18 @@ mod wire;
 
 use std::io::{self, BufRead, Write};
 
-use burrow::{Circle, DeviceEntry, Identity, Node, Relays, Saved, Settings};
+use std::sync::Arc;
 
-use crate::{folder::Folder, wire::Request};
+use burrow::{
+    Relays, Settings,
+    app::{self, BurrowEvent, BurrowEvents, BurrowLinkUi, Config, Opening},
+};
+
+use crate::{
+    folder::Folder,
+    inbox::{Inbox, Sink},
+    wire::Request,
+};
 
 const USAGE: &str = include_str!("usage.txt");
 
@@ -19,7 +28,7 @@ struct Options {
     flags: Vec<(String, Option<String>)>,
 }
 
-const SWITCHES: &[&str] = &["--no-dht", "--no-root", "--keeper", "--follow", "--auto-confirm", "--all"];
+const SWITCHES: &[&str] = &["--no-dht", "--no-root", "--keeper", "--follow", "--prefetch", "--all"];
 
 impl Options {
     fn parse(args: &[String]) -> Result<Self, String> {
@@ -59,6 +68,11 @@ impl Options {
     fn rest(&self, from: usize, what: &str) -> Result<String, String> {
         let text = self.words.get(from..).map(|w| w.join(" ")).unwrap_or_default();
         if text.is_empty() { Err(format!("which {what}?")) } else { Ok(text) }
+    }
+
+    fn config(&self) -> Result<Config, String> {
+        let prefetch = if self.has("--prefetch") { u64::MAX } else { 0 };
+        Ok(Config { settings: self.settings()?, prefetch, ..Config::default() })
     }
 
     fn settings(&self) -> Result<Settings, String> {
@@ -102,122 +116,125 @@ pub async fn stopped() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
-fn first_list(options: &Options, identity: &Identity) -> Result<(), String> {
-    let folder = &options.folder;
-    if folder.linked()? {
-        return Err("this folder already belongs to a person".into());
+struct Quiet;
+
+impl BurrowEvents for Quiet {
+    fn event(&self, event: BurrowEvent) {
+        if let BurrowEvent::Trouble { reason } = event {
+            eprintln!("{reason}");
+        }
     }
-    let device = folder.new_device()?;
-    let label = options.value("--label").unwrap_or_else(|| "This device".into());
-    let list = identity.list(vec![DeviceEntry { device: device.public(), label, added: burrow_now() }]);
-    folder.save(&Saved::new(Some(list), Circle::default()))
 }
 
-fn burrow_now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default()
+fn offline() -> Config {
+    Config { settings: Settings { relays: Relays::None, dht: false, ..Settings::default() }, ..Config::default() }
 }
 
-fn init(options: Options) -> Result<(), String> {
-    let identity = Identity::generate();
-    first_list(&options, &identity)?;
-    if options.has("--no-root") {
-        println!("Person {}", identity.id().to_text());
-        println!("Recovery phrase (write it down now; it is not kept here and this device cannot change the device list):");
-    } else {
-        options.folder.keep_identity(&identity)?;
-        println!("Person {}", identity.id().to_text());
+async fn open(folder: &Folder, config: Config, events: Arc<dyn BurrowEvents>) -> Result<Opening, String> {
+    app::open(folder.storage(), events, config).await.map_err(|e| e.to_string())
+}
+
+fn label(options: &Options) -> String {
+    options.value("--label").unwrap_or_else(|| "This device".into())
+}
+
+async fn init(options: Options) -> Result<(), String> {
+    let Opening::NeedsSetup(setup) = open(&options.folder, offline(), Arc::new(Quiet)).await? else {
+        return Err("this folder already belongs to a person".into());
+    };
+    let keep_root = !options.has("--no-root");
+    let (app, phrase) = setup.create(label(&options), keep_root).await.map_err(|e| e.to_string())?;
+    println!("Person {}", app.me().map_err(|e| e.to_string())?.person);
+    if keep_root {
         println!("This folder now holds the root: it is the keeper device. Anyone who copies the folder can speak for this person.");
         println!("Recovery phrase:");
+    } else {
+        println!("Recovery phrase (write it down now; it is not kept here and this device cannot change the device list):");
     }
-    println!("{}", identity.recovery_phrase());
-    Ok(())
+    println!("{phrase}");
+    app.close().await.map_err(|e| e.to_string())
 }
 
 async fn recover(options: Options) -> Result<(), String> {
     let phrase = ask("Recovery phrase: ").await;
     println!();
-    let old = Identity::from_recovery_phrase(&phrase).ok_or("those are not the words of a recovery phrase")?;
-    let folder = &options.folder;
-    if let Some(list) = folder.saved()?.and_then(|saved| saved.list) {
-        let named = list.keeper() == Some(folder.device()?.public().endpoint);
-        if list.person() == old.id() && named && folder.identity()?.is_none() {
-            folder.keep_identity(&old)?;
+    match open(&options.folder, offline(), Arc::new(Quiet)).await? {
+        Opening::Ready(app) => {
+            let restored = app.restore_root(&phrase).await;
+            app.close().await.map_err(|e| e.to_string())?;
+            restored.map_err(|e| {
+                format!("{e}. Recovery is for when no device is left: link a new device from one that is, or recover into an empty folder")
+            })?;
             println!("This folder holds the root again; the device list already names it as keeper.");
-            return Ok(());
         }
-        return Err("this folder already belongs to a person. Recovery is for when no device is left: link a new device from one that is, or recover into an empty folder".into());
+        Opening::NeedsSetup(setup) => {
+            let (app, phrase) = setup.recover(&phrase, label(&options)).await.map_err(|e| e.to_string())?;
+            let me = app.me().map_err(|e| e.to_string())?;
+            app.close().await.map_err(|e| e.to_string())?;
+            println!("Person {} (recovered)", me.person);
+            println!("Your new recovery phrase. Write it down; the old one speaks only for the old identity now:");
+            println!("{phrase}");
+            println!(
+                "While `run` runs, friends who cannot reach your old devices find this one for the next 30 days and ask to be friends again: see `burrow requests`."
+            );
+        }
     }
-    let device = folder.new_device()?;
-    let fresh = Identity::generate();
-    let label = options.value("--label").unwrap_or_else(|| "This device".into());
-    folder.save(&burrow::recovered(&old, &fresh, DeviceEntry { device: device.public(), label, added: burrow_now() }))?;
-    folder.keep_identity(&fresh)?;
-    println!("Person {} (recovered from {})", fresh.id().to_text(), old.id().to_text());
-    println!("Your new recovery phrase. Write it down; the old one speaks only for the old identity now:");
-    println!("{}", fresh.recovery_phrase());
-    println!(
-        "While `run` runs, friends who cannot reach your old devices find this one for the next 30 days and ask to be friends again: see `burrow requests`."
-    );
     Ok(())
 }
 
+struct Terminal;
+
+#[async_trait::async_trait]
+impl BurrowLinkUi for Terminal {
+    fn show_code(&self, code: String, link: String) {
+        println!("On the person's keeper, add a device and type {code}");
+        println!("(or open {link})");
+    }
+
+    async fn confirm_words(&self, words: Vec<String>) -> bool {
+        println!("The keeper should show: {}", words.join(" "));
+        let yes = ask("Type yes if the words match: ").await.trim() == "yes";
+        if yes {
+            println!("Taking the person's friends and keys from the keeper...");
+        }
+        yes
+    }
+}
+
 async fn link(options: Options) -> Result<(), String> {
-    let folder = &options.folder;
-    if folder.linked()? {
+    let Opening::NeedsSetup(setup) = open(&options.folder, options.config()?, Arc::new(Quiet)).await? else {
         return Err("this folder already belongs to a person".into());
-    }
-    let device = folder.new_device()?;
-    let node = Node::start(&device, Saved::new(None, Circle::default()), &options.settings()?).await.map_err(|e| e.to_string())?;
-    let (offer, joining) = node.offer_link().await.map_err(|e| e.to_string())?;
-    println!("On the person's keeper, add a device and type {}", offer.display_code());
-    println!("(or open {})", offer.link("burrow"));
-    let meeting = joining.meet().await.map_err(|e| e.to_string())?;
-    println!("The keeper should show: {}", meeting.words.join(" "));
-    if ask("Type yes if the words match: ").await.trim() != "yes" {
-        let _ = meeting.decline().await;
-        node.close().await;
-        return Err("not linked: the words did not match".into());
-    }
-    println!("Taking the person's friends and keys from the keeper...");
-    let joined = meeting.joined(&device.public()).await.map_err(|e| e.to_string())?;
-    node.adopt(&joined).await.map_err(|e| e.to_string())?;
-    folder.save(&node.saved())?;
-    meeting
-        .live()
-        .await
-        .map_err(|e| format!("ready here, but the keeper did not hear it ({e}); it removed this device again, so link anew"))?;
-    if joined.keeper {
-        let handover =
-            meeting.handover(&joined, &device.public()).await.map_err(|e| format!("linked, but the keeper role did not come: {e}"))?;
-        folder.keep_identity(&handover.identity)?;
-        meeting.taken(&node, &handover).await.map_err(|e| {
-            format!("this folder holds the root, but the old keeper did not hear it took the role ({e}); the old keeper stays the keeper")
-        })?;
-        folder.save(&node.saved())?;
+    };
+    let app = setup.link_this_device(Arc::new(Terminal)).await.map_err(|e| e.to_string())?;
+    let me = app.me().map_err(|e| e.to_string())?;
+    if me.keeper && me.holds_root {
         println!("The keeper role moved here: the device list names this device, and this folder holds the root.");
+    } else if me.holds_root {
+        println!("This folder holds the root, but the old keeper did not hear it took the role; the old keeper stays the keeper.");
     }
-    let label = joined.list.find(&device.public().endpoint).map(|e| e.label.clone()).unwrap_or_default();
-    println!("Linked as \"{label}\", a device of {}.", joined.list.person().to_text());
-    node.close().await;
-    Ok(())
+    let label = app.devices().into_iter().find(|d| d.this).map(|d| d.label).unwrap_or_default();
+    println!("Linked as \"{label}\", a device of {}.", me.person);
+    app.close().await.map_err(|e| e.to_string())
 }
 
 async fn run(options: Options) -> Result<(), String> {
     daemon::not_running(&options.folder).await?;
-    let saved = daemon::saved_or_new(&options.folder)?;
-    let me = saved.list.as_ref().map(|list| list.person()).ok_or("this folder has no person yet")?;
-    let device = options.folder.device()?;
-    let node = Node::start(&device, saved, &options.settings()?).await.map_err(|e| e.to_string())?;
-    println!("Running as {} (this device {})", me.to_text(), node.id().to_z32());
-    let running = daemon::Running { auto_confirm: options.has("--auto-confirm") };
-    daemon::run(options.folder, node, running).await?;
+    let (inbox, room_events) = (Arc::new(Inbox::new()), Arc::new(Inbox::new()));
+    let (reopened, opened_again) = tokio::sync::mpsc::unbounded_channel();
+    let sink = Sink { inbox: inbox.clone(), room: room_events.clone(), reopened };
+    let Opening::Ready(app) = open(&options.folder, options.config()?, Arc::new(sink)).await? else {
+        return Err("this folder has no person yet: run `burrow init` or `burrow link` first".into());
+    };
+    println!("Running as {} (this device {})", app.me().map_err(|e| e.to_string())?.person, app.network().id().to_z32());
+    daemon::run(options.folder, app, daemon::Wired { inbox, room_events, reopened: opened_again }).await?;
     println!("Stopped");
     Ok(())
 }
 
 fn offline_status(folder: &Folder) -> Result<(), String> {
-    let saved = folder.saved()?.ok_or("this folder is not linked to a person")?;
-    let list = saved.list.clone().ok_or("this folder is not linked to a person")?;
+    let saved = app::stored_state(folder.storage().as_ref()).map_err(|e| e.to_string())?;
+    let list = saved.as_ref().and_then(|s| s.list.clone()).ok_or("this folder is not linked to a person")?;
+    let saved = saved.expect("a state with a list");
     println!("Person {}", list.person().to_text());
     for entry in list.devices() {
         println!("  device {} {}", entry.device.endpoint.to_z32(), entry.label);
@@ -257,7 +274,16 @@ fn request(command: &str, options: &Options) -> Result<Request, String> {
             attach: o.values("--attach"),
         },
         "inbox" => Request::Inbox { follow: o.has("--follow") },
-        "confirm" => Request::Confirm { ids: o.words.clone() },
+        "conversations" => Request::Conversations,
+        "messages" => Request::Messages {
+            person: o.word(0, "person")?,
+            before: o.value("--before").map(|b| b.parse().map_err(|_| "--before takes a message number")).transpose()?,
+            limit: o.value("--limit").map(|l| l.parse().map_err(|_| "--limit takes a number")).transpose()?.unwrap_or(50),
+        },
+        "read" => Request::Read {
+            person: o.word(0, "person")?,
+            up_to: o.value("--up-to").map(|u| u.parse().map_err(|_| "--up-to takes a message number")).transpose()?,
+        },
         "fetch" => {
             Request::Fetch { person: o.word(0, "person")?, attachment: o.word(1, "attachment id")?, out: o.word(2, "file to write")? }
         }
@@ -304,7 +330,7 @@ async fn dispatch(args: &[String]) -> Result<(), String> {
     }
     let options = Options::parse(&args[1..])?;
     match command {
-        "init" => init(options),
+        "init" => init(options).await,
         "recover" => recover(options).await,
         "link" => link(options).await,
         "run" => run(options).await,

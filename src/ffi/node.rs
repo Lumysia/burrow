@@ -284,6 +284,6 @@ pub trait BurrowProgress: Send + Sync {
     fn progress(&self, done: u64, total: u64);
 }
 
-fn watch(progress: Arc<dyn BurrowProgress>) -> crate::Progress {
+pub(super) fn watch(progress: Arc<dyn BurrowProgress>) -> crate::Progress {
     Arc::new(move |done, total| progress.progress(done, total))
 }

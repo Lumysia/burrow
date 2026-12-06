@@ -43,4 +43,55 @@ final class BurrowKitTests: XCTestCase {
         let other = try await roomSecret(topic: "golf", passphrase: "blue shell")
         XCTAssertNotEqual(secret, other)
     }
+
+    func testAnAppSetsUpOnceAndOpensReadyAfter() async throws {
+        let storage = Memory()
+        let config = BurrowConfig(relays: [])
+        guard case .needsSetup(let setup) = try await openBurrow(storage: storage, events: Quiet(), config: config) else {
+            return XCTFail("a fresh storage needs setup")
+        }
+        let done = try await setup.create(label: "Phone")
+        XCTAssertEqual(done.recoveryPhrase.split(separator: " ").count, 24)
+        let me = try done.burrow.me()
+        XCTAssertTrue(me.keeper && me.holdsRoot)
+        try await done.burrow.close()
+        XCTAssertNotNil(storage.values["v1/root"])
+        guard case .ready(let again) = try await openBurrow(storage: storage, events: Quiet(), config: config) else {
+            return XCTFail("a set-up storage opens ready")
+        }
+        XCTAssertEqual(try again.me().person, me.person)
+        try await again.close()
+    }
+
+    func testStateFilesRoundTripInApplicationSupport() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let storage = try AppleStorage(service: "burrow-test", folder: folder)
+        try storage.put(key: "v1/inbox/someone/0", value: Data([1, 2, 3]), kind: .state)
+        XCTAssertEqual(try storage.get(key: "v1/inbox/someone/0"), Data([1, 2, 3]))
+        try storage.delete(key: "v1/inbox/someone/0")
+        XCTAssertNil(try storage.get(key: "v1/inbox/someone/0"))
+        XCTAssertThrowsError(try storage.get(key: "../outside"))
+        try? FileManager.default.removeItem(at: folder)
+    }
+}
+
+final class Memory: BurrowStorage, @unchecked Sendable {
+    var values: [String: Data] = [:]
+    private let lock = NSLock()
+
+    func get(key: String) throws -> Data? {
+        lock.withLock { values[key] }
+    }
+
+    func put(key: String, value: Data, kind: StorageKind) throws {
+        lock.withLock { values[key] = value }
+    }
+
+    func delete(key: String) throws {
+        _ = lock.withLock { values.removeValue(forKey: key) }
+    }
+}
+
+final class Quiet: BurrowEvents, @unchecked Sendable {
+    func event(event: BurrowEvent) {}
 }

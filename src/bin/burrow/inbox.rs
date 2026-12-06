@@ -1,60 +1,109 @@
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
 
-use burrow::{Message, session::Peer};
+use burrow::{
+    Attachment,
+    app::{BurrowEvent, BurrowEvents, InboxEntry, InboxEntryKind},
+    ffi::BurrowRoomEvent,
+};
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, broadcast};
+use tokio::sync::broadcast;
 
 const KEPT: usize = 1000;
 
 pub struct Inbox {
-    events: Mutex<VecDeque<Value>>,
+    events: std::sync::Mutex<VecDeque<Value>>,
     live: broadcast::Sender<Value>,
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     data_encoding::HEXLOWER.encode(bytes)
 }
 
-pub fn describe(peer: &Peer, message: &Message) -> Value {
-    let from = peer.person().map(|p| p.to_text());
-    let device = peer.device.endpoint.to_z32();
-    match message {
-        Message::Request { name } => json!({ "event": "request", "from": from, "device": device, "name": name }),
-        Message::Accept { name } => json!({ "event": "accepted", "from": from, "name": name }),
-        Message::Decline => json!({ "event": "declined", "from": from }),
-        Message::Remove => json!({ "event": "removed", "from": from }),
-        Message::Presence(presence) => {
-            json!({ "event": "presence", "from": from, "device": device, "presence": format!("{presence:?}").to_lowercase() })
+pub fn attachment_id(attachment: &Attachment) -> String {
+    data_encoding::BASE32_NOPAD.encode(&postcard::to_stdvec(attachment).expect("an attachment encodes")).to_lowercase()
+}
+
+pub fn entry(person: &str, entry: &InboxEntry) -> Value {
+    json!({
+        "event": match entry.kind { InboxEntryKind::Direct => "direct", InboxEntryKind::Letter => "letter" },
+        "with": person,
+        "seq": entry.seq,
+        "id": hex(&entry.id),
+        "mine": entry.mine,
+        "sent": entry.sent,
+        "text": entry.text,
+        "reply_to": entry.reply_to.as_deref().map(hex),
+        "attachments": entry.attachments.iter().map(|a| json!({
+            "id": attachment_id(a),
+            "name": a.name,
+            "mime": a.mime,
+            "size": a.size,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+pub fn room_event(event: &BurrowRoomEvent) -> Value {
+    match event {
+        BurrowRoomEvent::Joined { slot, name } => json!({ "event": "joined", "slot": slot, "name": name }),
+        BurrowRoomEvent::Back { slot, name } => json!({ "event": "back", "slot": slot, "name": name }),
+        BurrowRoomEvent::Away { slot, name } => json!({ "event": "away", "slot": slot, "name": name }),
+        BurrowRoomEvent::Left { slot, name } => json!({ "event": "left", "slot": slot, "name": name }),
+        BurrowRoomEvent::Path { slot, relayed } => json!({ "event": "path", "slot": slot, "relayed": relayed }),
+        BurrowRoomEvent::Reconnecting { reason } => json!({ "event": "reconnecting", "reason": reason }),
+        BurrowRoomEvent::Reconnected { seconds } => json!({ "event": "reconnected", "after_ms": (seconds * 1000.0) as u64 }),
+        BurrowRoomEvent::Ended { reason } => json!({ "event": "ended", "reason": reason }),
+    }
+}
+
+fn describe(event: &BurrowEvent) -> Value {
+    match event {
+        BurrowEvent::Message { person, entry: e } => entry(person, e),
+        BurrowEvent::Request { person, name } => json!({ "event": "request", "from": person, "name": name }),
+        BurrowEvent::Accepted { person, name } => json!({ "event": "accepted", "from": person, "name": name }),
+        BurrowEvent::Declined { person } => json!({ "event": "declined", "from": person }),
+        BurrowEvent::Removed { person } => json!({ "event": "removed", "from": person }),
+        BurrowEvent::Moved { from, to } => json!({ "event": "moved", "from": from, "to": to }),
+        BurrowEvent::Profile { person, profile } => json!({ "event": "profile", "from": person, "name": profile.name }),
+        BurrowEvent::Presence { person, device, presence } => {
+            json!({ "event": "presence", "from": person, "device": device, "presence": format!("{presence:?}").to_lowercase() })
         }
-        Message::Profile { name, .. } => json!({ "event": "profile", "from": from, "name": name }),
-        Message::PictureAsk { .. } | Message::Picture { .. } => json!({ "event": "picture", "from": from }),
-        Message::Moved { person } => json!({ "event": "moved", "from": from, "to": person }),
-        Message::Letter { sent, body } => json!({ "event": "letter", "from": from, "sent": sent, "text": String::from_utf8_lossy(body) }),
-        Message::Direct { id, with, mine, sent, text, reply_to, attachments } => json!({
-            "event": "direct",
-            "id": hex(id),
-            "with": with,
-            "mine": mine,
-            "sent": sent,
-            "text": text,
-            "reply_to": reply_to.as_deref().map(hex),
-            "attachments": attachments.iter().map(|a| json!({
-                "id": data_encoding::BASE32_NOPAD.encode(&postcard::to_stdvec(a).expect("an attachment encodes")).to_lowercase(),
-                "name": a.name,
-                "mime": a.mime,
-                "size": a.size,
-            })).collect::<Vec<_>>(),
-        }),
+        BurrowEvent::Devices => json!({ "event": "devices" }),
+        BurrowEvent::ThisDeviceRemoved => json!({ "event": "this_device_removed" }),
+        BurrowEvent::Room { event } => room_event(event),
+        BurrowEvent::RoomOpenedAgain => json!({ "event": "room_opened_again" }),
+        BurrowEvent::NotKept { person, id, attachment, reason } => {
+            json!({ "event": "not_kept", "with": person, "id": hex(id), "attachment": attachment, "reason": reason })
+        }
+        BurrowEvent::Trouble { reason } => json!({ "event": "trouble", "reason": reason }),
+    }
+}
+
+pub struct Sink {
+    pub inbox: Arc<Inbox>,
+    pub room: Arc<Inbox>,
+    pub reopened: tokio::sync::mpsc::UnboundedSender<()>,
+}
+
+impl BurrowEvents for Sink {
+    fn event(&self, event: BurrowEvent) {
+        if let BurrowEvent::Trouble { reason } = &event {
+            eprintln!("{reason}");
+        }
+        if matches!(event, BurrowEvent::RoomOpenedAgain) {
+            let _ = self.reopened.send(());
+        }
+        let target = if matches!(event, BurrowEvent::Room { .. } | BurrowEvent::RoomOpenedAgain) { &self.room } else { &self.inbox };
+        target.push(describe(&event));
     }
 }
 
 impl Inbox {
     pub fn new() -> Self {
-        Self { events: Mutex::new(VecDeque::new()), live: broadcast::channel(256).0 }
+        Self { events: std::sync::Mutex::new(VecDeque::new()), live: broadcast::channel(256).0 }
     }
 
-    pub async fn push(&self, event: Value) {
-        let mut events = self.events.lock().await;
+    pub fn push(&self, event: Value) {
+        let mut events = self.events.lock().expect("events");
         if events.len() >= KEPT {
             events.pop_front();
         }
@@ -62,8 +111,8 @@ impl Inbox {
         let _ = self.live.send(event);
     }
 
-    pub async fn all(&self) -> Vec<Value> {
-        self.events.lock().await.iter().cloned().collect()
+    pub fn all(&self) -> Vec<Value> {
+        self.events.lock().expect("events").iter().cloned().collect()
     }
 
     pub fn follow(&self) -> broadcast::Receiver<Value> {

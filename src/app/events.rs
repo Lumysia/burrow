@@ -1,0 +1,218 @@
+use std::sync::{Arc, Weak};
+
+use tokio::sync::mpsc;
+
+use super::{
+    App, Profile,
+    inbox::{InboxEntry, InboxEntryKind, Incoming, letter_id},
+};
+use crate::{Message, Node, Presence, ffi::BurrowRoomEvent};
+
+const BATCH: usize = 256;
+
+#[derive(Clone, Debug, uniffi::Enum)]
+pub enum BurrowEvent {
+    Message { person: String, entry: InboxEntry },
+    Request { person: String, name: String },
+    Accepted { person: String, name: String },
+    Declined { person: String },
+    Removed { person: String },
+    Moved { from: String, to: String },
+    Profile { person: String, profile: Profile },
+    Presence { person: String, device: String, presence: Presence },
+    Devices,
+    ThisDeviceRemoved,
+    Room { event: BurrowRoomEvent },
+    RoomOpenedAgain,
+    NotKept { person: String, id: Vec<u8>, attachment: String, reason: String },
+    Trouble { reason: String },
+}
+
+#[uniffi::export(with_foreign)]
+pub trait BurrowEvents: Send + Sync {
+    fn event(&self, event: BurrowEvent);
+}
+
+#[derive(Clone)]
+pub(crate) struct Emitter(mpsc::UnboundedSender<BurrowEvent>);
+
+impl Emitter {
+    pub fn new(sink: Arc<dyn BurrowEvents>) -> Self {
+        let (sender, mut events) = mpsc::unbounded_channel::<BurrowEvent>();
+        tokio::spawn(async move {
+            while let Some(event) = events.recv().await {
+                sink.event(event);
+            }
+        });
+        Self(sender)
+    }
+
+    pub fn event(&self, event: BurrowEvent) {
+        let _ = self.0.send(event);
+    }
+}
+
+struct Reading(tokio::task::JoinHandle<()>);
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+pub(crate) async fn pump(me: Weak<App>, node: Arc<Node>) {
+    let (sender, mut received) = mpsc::unbounded_channel();
+    let _reading = Reading(tokio::spawn(async move {
+        while let Some(message) = node.next_message().await {
+            if sender.send(message).is_err() {
+                return;
+            }
+        }
+    }));
+    while let Some(first) = received.recv().await {
+        let mut batch = vec![first];
+        while batch.len() < BATCH
+            && let Ok(more) = received.try_recv()
+        {
+            batch.push(more);
+        }
+        let Some(burrow) = me.upgrade() else { return };
+        burrow.handle(batch).await;
+    }
+}
+
+fn entry(id: Vec<u8>, kind: InboxEntryKind, mine: bool, sent: u64, text: String) -> InboxEntry {
+    InboxEntry { seq: 0, id, kind, mine, sent, received: 0, text, reply_to: None, attachments: Vec::new() }
+}
+
+impl App {
+    pub(crate) fn emit(&self, event: BurrowEvent) {
+        self.ground.events.event(event);
+    }
+
+    async fn handle(self: &Arc<Self>, batch: Vec<(crate::session::Peer, Message)>) {
+        let mut incoming = Vec::new();
+        let mut confirm = Vec::new();
+        let mut heard = std::collections::BTreeSet::new();
+        for (peer, message) in batch {
+            let from = peer.person().map(|p| p.to_text()).unwrap_or_default();
+            heard.insert(from.clone());
+            let event = match message {
+                Message::Direct { id, with, mine, sent, text, reply_to, attachments } => {
+                    confirm.push(id.clone());
+                    let mut entry = entry(id, InboxEntryKind::Direct, mine, sent, text);
+                    entry.reply_to = reply_to;
+                    entry.attachments = attachments;
+                    incoming.push(Incoming { person: with, entry });
+                    None
+                }
+                Message::Letter { sent, body } => {
+                    let text = String::from_utf8_lossy(&body).into_owned();
+                    incoming.push(Incoming {
+                        person: from.clone(),
+                        entry: entry(letter_id(&from, sent, &body), InboxEntryKind::Letter, false, sent, text),
+                    });
+                    None
+                }
+                Message::Request { name } => Some(BurrowEvent::Request { person: from, name }),
+                Message::Accept { name } => Some(BurrowEvent::Accepted { person: from, name }),
+                Message::Decline => Some(BurrowEvent::Declined { person: from }),
+                Message::Remove => {
+                    self.forget_profile(&from);
+                    Some(BurrowEvent::Removed { person: from })
+                }
+                Message::Moved { person } => Some(BurrowEvent::Moved { from, to: person }),
+                Message::Presence(presence) => {
+                    Some(BurrowEvent::Presence { person: from, device: peer.device.endpoint.to_z32(), presence })
+                }
+                Message::Profile { name, avatar } => self.heard_profile(&from, name, avatar).await,
+                Message::PictureAsk { hash } => {
+                    self.answer_picture(&from, hash);
+                    None
+                }
+                Message::Picture { hash, bytes } => self.heard_picture(&from, hash, bytes).await,
+            };
+            if let Some(event) = event {
+                self.emit(event);
+            }
+        }
+        for person in heard {
+            self.tell_profile_if_due(&person);
+        }
+        if incoming.is_empty() {
+            return;
+        }
+        let (stored, dropped) = match self.inbox.add(incoming, crate::now()).await {
+            Ok(added) => added,
+            Err(error) => return self.trouble(error),
+        };
+        while let Err(error) = self.ground.store.flush().await {
+            self.trouble(error);
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+        if !confirm.is_empty() {
+            self.node.confirm(&confirm).await;
+        }
+        self.forget_attachments(dropped).await;
+        for Incoming { person, entry } in stored {
+            self.prefetch(&person, &entry);
+            self.emit(BurrowEvent::Message { person, entry });
+        }
+    }
+
+    fn prefetch(self: &Arc<Self>, person: &str, entry: &InboxEntry) {
+        let limit = self.ground.config.prefetch;
+        let from = if entry.mine { self.node.person() } else { crate::PersonId::from_text(person) };
+        let Some(from) = from else { return };
+        for attachment in entry.attachments.iter().filter(|a| a.size <= limit).cloned() {
+            let (me, person, id) = (Arc::downgrade(self), person.to_string(), entry.id.clone());
+            tokio::spawn(async move {
+                let Some(burrow) = me.upgrade() else { return };
+                if let Err(error) = burrow.node.prefetch_attachment(from, &attachment).await {
+                    burrow.emit(BurrowEvent::NotKept { person, id, attachment: attachment.name, reason: error.to_string() });
+                }
+            });
+        }
+    }
+
+    pub(crate) async fn collect_letters(&self) {
+        let letters = self.node.collect().await;
+        if letters.is_empty() {
+            return;
+        }
+        let incoming = letters
+            .into_iter()
+            .map(|(from, letter)| {
+                let from = from.to_text();
+                let text = String::from_utf8_lossy(&letter.body).into_owned();
+                Incoming {
+                    entry: entry(letter_id(&from, letter.sent, &letter.body), InboxEntryKind::Letter, false, letter.sent, text),
+                    person: from,
+                }
+            })
+            .collect();
+        match self.inbox.add(incoming, crate::now()).await {
+            Ok((stored, dropped)) => {
+                if let Err(error) = self.ground.store.flush().await {
+                    self.trouble(error);
+                }
+                self.forget_attachments(dropped).await;
+                for Incoming { person, entry } in stored {
+                    self.emit(BurrowEvent::Message { person, entry });
+                }
+            }
+            Err(error) => self.trouble(error),
+        }
+    }
+
+    pub(crate) async fn keep_own(&self, person: &str, entry: InboxEntry) -> Result<InboxEntry, crate::Error> {
+        let (stored, dropped) = self.inbox.add(vec![Incoming { person: person.to_string(), entry }], crate::now()).await?;
+        self.ground.store.flush().await?;
+        self.forget_attachments(dropped).await;
+        stored.into_iter().next().map(|i| i.entry).ok_or_else(|| crate::Error::Storage("the message was kept already".into()))
+    }
+}
+
+pub(crate) fn own_entry(id: Vec<u8>, kind: InboxEntryKind, sent: u64, text: String) -> InboxEntry {
+    entry(id, kind, true, sent, text)
+}

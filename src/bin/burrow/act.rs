@@ -1,33 +1,30 @@
 use std::{path::Path, sync::Arc};
 
-use burrow::{Attachment, EVERYONE, Identity, Invite, Node, PersonId, PushTarget, RecordKey, Room, RoomEvent};
-use iroh::EndpointId;
+use burrow::{
+    Attachment, EVERYONE, PushTarget, RecordKey, Room,
+    app::{App, BurrowLinkUi},
+};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-use crate::{Folder, inbox::Inbox, wire::Request};
+use crate::{
+    inbox::{Inbox, entry, hex},
+    wire::Request,
+};
 
 pub struct Daemon {
-    pub node: Arc<Node>,
-    pub folder: crate::folder::Folder,
-    pub identity: std::sync::Mutex<Option<Identity>>,
+    pub app: Arc<App>,
     pub inbox: Arc<Inbox>,
-    pub room: Mutex<Option<Arc<Room>>>,
     pub room_events: Arc<Inbox>,
+    pub listening: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
-fn person(text: &str) -> Result<PersonId, String> {
-    PersonId::from_text(text.trim()).ok_or_else(|| format!("not a person id: {text}"))
-}
-
-fn endpoint(text: &str) -> Result<EndpointId, String> {
-    let text = text.trim();
-    EndpointId::from_z32(text).or_else(|_| text.parse::<EndpointId>()).map_err(|_| format!("not a device id: {text}"))
-}
-
-fn id16(text: &str) -> Result<[u8; 16], String> {
+fn id16(text: &str) -> Result<Vec<u8>, String> {
     let bytes = data_encoding::HEXLOWER_PERMISSIVE.decode(text.trim().as_bytes()).map_err(|_| format!("not a message id: {text}"))?;
-    bytes.try_into().map_err(|_| format!("not a message id: {text}"))
+    if bytes.len() != 16 {
+        return Err(format!("not a message id: {text}"));
+    }
+    Ok(bytes)
 }
 
 pub fn attachment(text: &str) -> Result<Attachment, String> {
@@ -45,139 +42,112 @@ fn push_target(url: &str) -> Result<PushTarget, String> {
     }
 }
 
-fn keeper(daemon: &Daemon) -> Result<Identity, String> {
-    if daemon.node.removed() {
-        return Err("this device was removed from its person's device list".into());
-    }
-    if !daemon.node.is_keeper() {
-        return Err("only the keeper device can change the device list; the list names another device as keeper".into());
-    }
-    let identity = daemon.identity.lock().expect("identity").as_ref().map(|i| Identity::from_root(i.root()));
-    identity.ok_or_else(|| "only the keeper device can change the device list; this folder has no root".to_string())
-}
-
-fn room_event(event: &RoomEvent) -> Value {
-    match event {
-        RoomEvent::Joined { slot, name } => json!({ "event": "joined", "slot": slot, "name": name }),
-        RoomEvent::Back { slot, name } => json!({ "event": "back", "slot": slot, "name": name }),
-        RoomEvent::Away { slot, name } => json!({ "event": "away", "slot": slot, "name": name }),
-        RoomEvent::Left { slot, name } => json!({ "event": "left", "slot": slot, "name": name }),
-        RoomEvent::Path { slot, relayed } => json!({ "event": "path", "slot": slot, "relayed": relayed }),
-        RoomEvent::Reconnecting { reason } => json!({ "event": "reconnecting", "reason": reason }),
-        RoomEvent::Reconnected { after } => json!({ "event": "reconnected", "after_ms": after.as_millis() }),
-        RoomEvent::Ended { reason } => json!({ "event": "ended", "reason": reason }),
-    }
+fn endpoint(text: &str) -> Result<iroh::EndpointId, String> {
+    let text = text.trim();
+    iroh::EndpointId::from_z32(text).or_else(|_| text.parse::<iroh::EndpointId>()).map_err(|_| format!("not a device id: {text}"))
 }
 
 fn room_secret(secret: &str) -> [u8; 32] {
     RecordKey::room("burrow cli room", secret).secret()
 }
 
+struct Typed(std::sync::Mutex<Vec<String>>);
+
+#[async_trait::async_trait]
+impl BurrowLinkUi for Typed {
+    fn show_code(&self, _code: String, _link: String) {}
+
+    async fn confirm_words(&self, words: Vec<String>) -> bool {
+        *self.0.lock().expect("words") = words;
+        true
+    }
+}
+
+fn text<E: std::fmt::Display>(error: E) -> String {
+    error.to_string()
+}
+
 impl Daemon {
     pub async fn act(&self, request: Request) -> Result<Value, String> {
-        let node = &self.node;
+        let app = &self.app;
+        let node = app.network();
         match request {
             Request::Status => {
-                let list = node.own_list().ok_or("not linked")?;
+                let me = app.me().map_err(text)?;
                 let address = data_encoding::BASE32_NOPAD.encode(&postcard::to_stdvec(&node.addr()).expect("encodes")).to_lowercase();
                 Ok(json!({
-                    "person": list.person().to_text(),
-                    "device": node.id().to_z32(),
-                    "keeper": node.is_keeper(),
-                    "holds_root": self.identity.lock().expect("identity").is_some(),
-                    "removed": node.removed(),
+                    "person": me.person,
+                    "device": me.device,
+                    "keeper": me.keeper,
+                    "holds_root": me.holds_root,
+                    "removed": me.removed,
                     "address": address,
-                    "friends": node.circle().friends().count(),
-                    "storage_used": node.storage_used().await.map_err(|e| e.to_string())?,
+                    "friends": app.friends().len(),
+                    "storage_used": node.storage_used().await.map_err(text)?,
                 }))
             }
             Request::Devices => {
-                let list = node.own_list().ok_or("not linked")?;
-                let devices: Vec<Value> = list
+                let version = node.own_list().map(|l| l.version()).unwrap_or_default();
+                let devices: Vec<Value> = app
                     .devices()
-                    .iter()
-                    .map(|e| json!({ "device": e.device.endpoint.to_z32(), "label": e.label, "this": e.device.endpoint == node.id() }))
+                    .into_iter()
+                    .map(|d| json!({ "device": d.device, "label": d.label, "this": d.this, "keeper": d.keeper }))
                     .collect();
-                Ok(json!({ "version": list.version(), "devices": devices }))
+                Ok(json!({ "version": version, "devices": devices }))
             }
-            Request::DeviceLink { target, label, keeper: hand_over } => {
-                let identity = keeper(self)?;
-                let linking = node.link_device(&target).await.map_err(|e| e.to_string())?;
-                let list = linking.confirm(node, &identity, label, hand_over).await.map_err(|e| e.to_string())?;
-                if hand_over {
-                    self.folder.forget_identity()?;
-                    *self.identity.lock().expect("identity") = None;
-                }
-                Ok(json!({ "words": linking.words, "version": list.version(), "keeper_moved": hand_over }))
+            Request::DeviceLink { target, label, keeper } => {
+                let typed = Arc::new(Typed(std::sync::Mutex::default()));
+                let list = app.add_device(&target, label, keeper, typed.clone()).await.map_err(text)?;
+                let words = typed.0.lock().expect("words").clone();
+                Ok(json!({ "words": words, "version": list.version(), "keeper_moved": keeper }))
             }
-            Request::DeviceRemove { endpoint: text } => {
-                let identity = keeper(self)?;
-                let target = endpoint(&text)?;
-                let list = node.own_list().ok_or("not linked")?;
-                if list.find(&target).is_none() {
-                    return Err(format!("{text} is not one of this person's devices"));
-                }
-                if target == node.id() {
-                    return Err("this is the keeper; hand the keeper role to another device first (device link --keeper)".into());
-                }
-                node.set_list(list.changed(&identity, |d| d.retain(|e| e.device.endpoint != target))).await.map_err(|e| e.to_string())?;
-                Ok(json!({ "removed": text }))
+            Request::DeviceRemove { endpoint } => {
+                app.remove_device(&endpoint).await.map_err(text)?;
+                Ok(json!({ "removed": endpoint }))
             }
-            Request::DeviceRename { endpoint: text, label } => {
-                let identity = keeper(self)?;
-                let target = endpoint(&text)?;
-                let list = node.own_list().ok_or("not linked")?;
-                if list.find(&target).is_none() {
-                    return Err(format!("{text} is not one of this person's devices"));
-                }
-                let renamed =
-                    list.changed(&identity, |d| d.iter_mut().filter(|e| e.device.endpoint == target).for_each(|e| e.label = label.clone()));
-                node.set_list(renamed).await.map_err(|e| e.to_string())?;
-                Ok(json!({ "renamed": text, "label": label }))
+            Request::DeviceRename { endpoint, label } => {
+                app.rename_device(&endpoint, label.clone()).await.map_err(text)?;
+                Ok(json!({ "renamed": endpoint, "label": label }))
             }
-            Request::Invite => Ok(json!({ "invite": node.invite().ok_or("not linked")?.link("burrow") })),
-            Request::Ask { invite, name } => {
-                let invite = Invite::read(&invite).ok_or("not an invite link")?;
-                node.request(&invite, name).await.map_err(|e| e.to_string())?;
-                Ok(json!({ "asked": invite.person.to_text() }))
-            }
+            Request::Invite => Ok(json!({ "invite": app.invite().map_err(text)? })),
+            Request::Ask { invite, name } => Ok(json!({ "asked": app.request(&invite, name).await.map_err(text)? })),
             Request::Requests => {
-                let open: Vec<Value> =
-                    node.circle().requests().into_iter().map(|(person, name)| json!({ "from": person.to_text(), "name": name })).collect();
+                let open: Vec<Value> = app.requests().into_iter().map(|r| json!({ "from": r.person, "name": r.name })).collect();
                 Ok(json!({ "requests": open }))
             }
-            Request::Accept { person: who, name } => {
-                node.accept(person(&who)?, name).await.map_err(|e| e.to_string())?;
-                Ok(json!({ "accepted": who }))
+            Request::Accept { person, name } => {
+                app.accept(&person, name).await.map_err(text)?;
+                Ok(json!({ "accepted": person }))
             }
-            Request::Decline { person: who } => {
-                node.decline(person(&who)?).await.map_err(|e| e.to_string())?;
-                Ok(json!({ "declined": who }))
+            Request::Decline { person } => {
+                app.decline(&person).await.map_err(text)?;
+                Ok(json!({ "declined": person }))
             }
-            Request::Remove { person: who } => {
-                node.remove(person(&who)?).await.map_err(|e| e.to_string())?;
-                Ok(json!({ "removed": who }))
+            Request::Remove { person } => {
+                app.remove(&person).await.map_err(text)?;
+                Ok(json!({ "removed": person }))
             }
             Request::Friends => {
-                let friends: Vec<Value> = node
-                    .circle()
+                let friends: Vec<Value> = app
                     .friends()
-                    .map(|(p, f)| {
+                    .into_iter()
+                    .map(|f| {
                         json!({
-                            "person": p.to_text(),
+                            "person": f.person,
                             "name": f.name,
-                            "devices": f.list.devices().iter().map(|e| e.device.endpoint.to_z32()).collect::<Vec<_>>(),
-                            "keys_ready": node.pair_with(p).is_some(),
+                            "profile": f.profile.map(|p| p.name),
+                            "devices": f.devices,
+                            "keys_ready": f.keys_ready,
                         })
                     })
                     .collect();
                 Ok(json!({ "friends": friends }))
             }
-            Request::Send { person: who, text, reply, attach } => {
-                let mut attachments = Vec::new();
-                if text.is_empty() && attach.is_empty() {
+            Request::Send { person, text: words, reply, attach } => {
+                if words.is_empty() && attach.is_empty() {
                     return Err("which text? (or --attach a file)".into());
                 }
+                let mut attachments = Vec::new();
                 for path in attach {
                     let path = Path::new(&path);
                     if path.is_dir() {
@@ -187,52 +157,70 @@ impl Daemon {
                         return Err(format!("{}: no such file", path.display()));
                     }
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    attachments
-                        .push(node.attach_file(path, name, "application/octet-stream".into(), None).await.map_err(|e| e.to_string())?);
+                    attachments.push(node.attach_file(path, name, "application/octet-stream".into(), None).await.map_err(text)?);
                 }
                 let reply = reply.as_deref().map(id16).transpose()?;
-                let id = node.send_direct(person(&who)?, &text, reply, attachments).await.map_err(|e| e.to_string())?;
-                Ok(json!({ "id": data_encoding::HEXLOWER.encode(&id) }))
+                let sent = app.send(&person, words, reply, attachments).await.map_err(text)?;
+                Ok(json!({ "id": hex(&sent.id), "seq": sent.seq }))
             }
             Request::Inbox { .. } | Request::RoomEvents { .. } | Request::Stop => Err("handled by the connection".into()),
-            Request::Confirm { ids } => {
-                let ids: Vec<Vec<u8>> = ids.iter().map(|id| id16(id).map(|b| b.to_vec())).collect::<Result<_, _>>()?;
-                node.confirm(&ids).await;
-                Ok(json!({ "confirmed": ids.len() }))
+            Request::Conversations => {
+                let conversations: Vec<Value> = app
+                    .conversations()
+                    .await
+                    .map_err(text)?
+                    .into_iter()
+                    .map(|c| {
+                        json!({
+                            "with": c.person,
+                            "count": c.count,
+                            "unread": c.unread,
+                            "last": c.last.as_ref().map(|e| entry(&c.person, e)),
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "conversations": conversations }))
             }
-            Request::Fetch { person: who, attachment: text, out } => {
-                let attachment = attachment(&text)?;
-                node.fetch_attachment_to(person(&who)?, &attachment, Path::new(&out), None).await.map_err(|e| e.to_string())?;
+            Request::Messages { person, before, limit } => {
+                let found = app.messages(&person, before, limit).await.map_err(text)?;
+                Ok(json!({ "messages": found.iter().map(|e| entry(&person, e)).collect::<Vec<_>>() }))
+            }
+            Request::Read { person, up_to } => {
+                let up_to = match up_to {
+                    Some(seq) => seq,
+                    None => app.messages(&person, None, 1).await.map_err(text)?.first().map(|e| e.seq).ok_or("no messages with them")?,
+                };
+                app.mark_read(&person, up_to).await;
+                Ok(json!({ "read": person, "up_to": up_to }))
+            }
+            Request::Fetch { person, attachment: id, out } => {
+                let attachment = attachment(&id)?;
+                let from = burrow::PersonId::from_text(person.trim()).ok_or_else(|| format!("not a person id: {person}"))?;
+                node.fetch_attachment_to(from, &attachment, Path::new(&out), None).await.map_err(text)?;
                 Ok(json!({ "saved": out, "size": attachment.size }))
             }
-            Request::Post { person: who, text } => {
-                node.post(person(&who)?, text.as_bytes()).await.map_err(|e| e.to_string())?;
-                Ok(json!({ "posted": who }))
+            Request::Post { person, text: words } => {
+                app.post(&person, words).await.map_err(text)?;
+                Ok(json!({ "posted": person }))
             }
             Request::RoomHost { name, secret } => {
-                self.leave_room().await;
-                let secret = room_secret(&secret);
-                let room = Room::host(node.clone(), name.clone(), secret).await.map_err(|e| e.to_string())?;
-                self.folder.keep_room(&name, &secret, &room.members());
-                self.watch_room(room.clone(), Some((name, secret)));
-                *self.room.lock().await = Some(room);
+                let room = app.host_room(name, room_secret(&secret)).await.map_err(text)?;
+                self.listen(room).await;
                 Ok(json!({ "hosting": node.id().to_z32() }))
             }
             Request::RoomJoin { host, name, secret } => {
-                self.leave_room().await;
-                let room = Room::join(node.clone(), endpoint(&host)?, name, room_secret(&secret)).await.map_err(|e| e.to_string())?;
-                self.watch_room(room.clone(), None);
+                let room = app.join_room(endpoint(&host)?, name, room_secret(&secret)).await.map_err(text)?;
                 let slot = room.slot();
-                *self.room.lock().await = Some(room);
+                self.listen(room).await;
                 Ok(json!({ "joined": host, "slot": slot }))
             }
-            Request::RoomSay { to, text } => {
-                let room = self.room.lock().await.clone().ok_or("not in a room")?;
-                room.send_datagram(to.unwrap_or(EVERYONE), text.as_bytes()).map_err(|e| e.to_string())?;
-                Ok(json!({ "said": text }))
+            Request::RoomSay { to, text: words } => {
+                let room = app.room().await.ok_or("not in a room")?;
+                room.send_datagram(to.unwrap_or(EVERYONE), words.as_bytes()).map_err(text)?;
+                Ok(json!({ "said": words }))
             }
             Request::RoomMembers => {
-                let room = self.room.lock().await.clone().ok_or("not in a room")?;
+                let room = app.room().await.ok_or("not in a room")?;
                 let members: Vec<Value> = room
                     .members()
                     .into_iter()
@@ -241,60 +229,35 @@ impl Daemon {
                 Ok(json!({ "you": room.slot(), "members": members }))
             }
             Request::RoomLeave => {
-                if !self.leave_room().await {
+                if !app.leave_room().await {
                     return Err("not in a room".into());
                 }
                 Ok(json!({ "left": true }))
             }
             Request::PushSet { urls } => {
                 let targets = urls.iter().map(|u| push_target(u)).collect::<Result<Vec<_>, _>>()?;
-                node.set_push(targets).await.map_err(|e| e.to_string())?;
+                node.set_push(targets).await.map_err(text)?;
                 Ok(json!({ "push": urls }))
             }
             Request::Storage { cap } => {
                 if let Some(cap) = cap {
-                    node.set_storage_cap(Some(cap)).await.map_err(|e| e.to_string())?;
+                    node.set_storage_cap(Some(cap)).await.map_err(text)?;
                 }
-                let used = node.storage_used().await.map_err(|e| e.to_string())?;
+                let used = node.storage_used().await.map_err(text)?;
                 Ok(json!({ "used": used, "cap": node.storage_cap() }))
             }
         }
     }
 
-    pub async fn leave_room(&self) -> bool {
-        let Some(room) = self.room.lock().await.take() else { return false };
-        room.close();
-        self.folder.forget_room();
-        true
-    }
-
-    pub async fn host_again(&self) {
-        let Some((name, secret, members)) = self.folder.hosted_room() else { return };
-        match Room::host_again(self.node.clone(), name.clone(), secret, members).await {
-            Ok(room) => {
-                self.watch_room(room.clone(), Some((name, secret)));
-                *self.room.lock().await = Some(room);
-            }
-            Err(error) => eprintln!("could not host the room again: {error}"),
-        }
-    }
-
-    fn watch_room(&self, room: Arc<Room>, hosted: Option<(String, [u8; 32])>) {
+    pub async fn listen(&self, room: Arc<Room>) {
         let events = self.room_events.clone();
-        let heard = room.clone();
-        tokio::spawn(async move {
-            while let Some((from, data)) = heard.next_datagram().await {
-                events.push(json!({ "event": "said", "from": from, "text": String::from_utf8_lossy(&data) })).await;
+        let task = tokio::spawn(async move {
+            while let Some((from, data)) = room.next_datagram().await {
+                events.push(json!({ "event": "said", "from": from, "text": String::from_utf8_lossy(&data) }));
             }
         });
-        let (events, folder) = (self.room_events.clone(), Folder(self.folder.path().to_path_buf()));
-        tokio::spawn(async move {
-            while let Some(event) = room.next_event().await {
-                events.push(room_event(&event)).await;
-                if let Some((name, secret)) = &hosted {
-                    folder.keep_room(name, secret, &room.members());
-                }
-            }
-        });
+        if let Some(old) = self.listening.lock().await.replace(task) {
+            old.abort();
+        }
     }
 }

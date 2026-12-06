@@ -475,6 +475,7 @@ name = "burrow"
 version = "0.2.0"
 dependencies = [
  "argon2",
+ "async-trait",
  "aws-lc-rs",
  "bip39",
  "blake3",

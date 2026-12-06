@@ -1,0 +1,276 @@
+use std::sync::Arc;
+
+use super::{
+    BurrowError, BurrowNode, BurrowRoom, endpoint,
+    node::{BurrowProgress, watch},
+    room::secret,
+};
+use crate::{
+    Attachment, PushTarget, Relays, SeedPolicy, Settings,
+    app::{
+        self, App, BurrowEvents, BurrowLinkUi, BurrowStorage, Config, Conversation, DeviceInfo, FriendInfo, InboxEntry, Me, NewAvatar,
+        Profile, RequestInfo, Retention, Setup,
+    },
+};
+
+#[derive(uniffi::Record)]
+pub struct BurrowConfig {
+    #[uniffi(default = "burrow")]
+    pub scheme: String,
+    #[uniffi(default = None)]
+    pub relays: Option<Vec<String>>,
+    #[uniffi(default = None)]
+    pub data: Option<String>,
+    #[uniffi(default = None)]
+    pub storage_cap: Option<u64>,
+    #[uniffi(default = None)]
+    pub keep_days: Option<u32>,
+    #[uniffi(default = None)]
+    pub keep_per_conversation: Option<u64>,
+    #[uniffi(default = 0)]
+    pub prefetch: u64,
+}
+
+impl From<BurrowConfig> for Config {
+    fn from(config: BurrowConfig) -> Self {
+        let relays = match config.relays {
+            None => Relays::Public,
+            Some(urls) if urls.is_empty() => Relays::None,
+            Some(urls) => Relays::Own(urls),
+        };
+        Config {
+            scheme: config.scheme,
+            settings: Settings { relays, dht: true, bootstrap: Vec::new(), data: config.data.map(Into::into), storage: config.storage_cap },
+            retention: Retention { days: config.keep_days, per_conversation: config.keep_per_conversation },
+            prefetch: config.prefetch,
+        }
+    }
+}
+
+#[derive(uniffi::Object)]
+pub struct Burrow {
+    app: Arc<App>,
+}
+
+#[derive(uniffi::Object)]
+pub struct BurrowSetup {
+    setup: Arc<Setup>,
+}
+
+#[derive(uniffi::Enum)]
+pub enum BurrowOpening {
+    Ready { burrow: Arc<Burrow> },
+    NeedsSetup { setup: Arc<BurrowSetup> },
+}
+
+#[derive(uniffi::Record)]
+pub struct BurrowSetupDone {
+    pub burrow: Arc<Burrow>,
+    pub recovery_phrase: String,
+}
+
+fn wrap(app: Arc<App>) -> Arc<Burrow> {
+    Arc::new(Burrow { app })
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn open_burrow(
+    storage: Arc<dyn BurrowStorage>,
+    events: Arc<dyn BurrowEvents>,
+    config: BurrowConfig,
+) -> Result<BurrowOpening, BurrowError> {
+    Ok(match app::open(storage, events, config.into()).await? {
+        app::Opening::Ready(app) => BurrowOpening::Ready { burrow: wrap(app) },
+        app::Opening::NeedsSetup(setup) => BurrowOpening::NeedsSetup { setup: Arc::new(BurrowSetup { setup }) },
+    })
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl BurrowSetup {
+    pub async fn create(&self, label: String) -> Result<BurrowSetupDone, BurrowError> {
+        let (app, recovery_phrase) = self.setup.create(label, true).await?;
+        Ok(BurrowSetupDone { burrow: wrap(app), recovery_phrase })
+    }
+
+    pub async fn recover(&self, phrase: String, label: String) -> Result<BurrowSetupDone, BurrowError> {
+        let (app, recovery_phrase) = self.setup.recover(&phrase, label).await?;
+        Ok(BurrowSetupDone { burrow: wrap(app), recovery_phrase })
+    }
+
+    pub async fn link_this_device(&self, ui: Arc<dyn BurrowLinkUi>) -> Result<Arc<Burrow>, BurrowError> {
+        Ok(wrap(self.setup.link_this_device(ui).await?))
+    }
+}
+
+fn id16(id: &[u8]) -> Result<Vec<u8>, BurrowError> {
+    if id.len() != 16 {
+        return Err(BurrowError::Key("not a message id".into()));
+    }
+    Ok(id.to_vec())
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl Burrow {
+    pub fn me(&self) -> Result<Me, BurrowError> {
+        Ok(self.app.me()?)
+    }
+
+    pub fn friends(&self) -> Vec<FriendInfo> {
+        self.app.friends()
+    }
+
+    pub fn requests(&self) -> Vec<RequestInfo> {
+        self.app.requests()
+    }
+
+    pub fn devices(&self) -> Vec<DeviceInfo> {
+        self.app.devices()
+    }
+
+    pub fn invite(&self) -> Result<String, BurrowError> {
+        Ok(self.app.invite()?)
+    }
+
+    pub async fn request(&self, invite: String, name: String) -> Result<String, BurrowError> {
+        Ok(self.app.request(&invite, name).await?)
+    }
+
+    pub async fn accept(&self, person: String, name: String) -> Result<(), BurrowError> {
+        Ok(self.app.accept(&person, name).await?)
+    }
+
+    pub async fn decline(&self, person: String) -> Result<(), BurrowError> {
+        Ok(self.app.decline(&person).await?)
+    }
+
+    pub async fn remove(&self, person: String) -> Result<(), BurrowError> {
+        Ok(self.app.remove(&person).await?)
+    }
+
+    pub async fn send(
+        &self,
+        person: String,
+        text: String,
+        attachments: Vec<Attachment>,
+        reply_to: Option<Vec<u8>>,
+    ) -> Result<InboxEntry, BurrowError> {
+        let reply_to = reply_to.as_deref().map(id16).transpose()?;
+        Ok(self.app.send(&person, text, reply_to, attachments).await?)
+    }
+
+    pub async fn post(&self, person: String, text: String) -> Result<InboxEntry, BurrowError> {
+        Ok(self.app.post(&person, text).await?)
+    }
+
+    pub async fn attach_file(
+        &self,
+        path: String,
+        name: String,
+        mime: String,
+        progress: Option<Arc<dyn BurrowProgress>>,
+    ) -> Result<Attachment, BurrowError> {
+        Ok(self.app.network().attach_file(path.as_ref(), name, mime, progress.map(watch)).await?)
+    }
+
+    pub async fn attach(&self, bytes: Vec<u8>, name: String, mime: String) -> Result<Attachment, BurrowError> {
+        Ok(self.app.network().attach(bytes, name, mime).await?)
+    }
+
+    pub async fn fetch(
+        &self,
+        person: String,
+        attachment: Attachment,
+        path: String,
+        progress: Option<Arc<dyn BurrowProgress>>,
+    ) -> Result<(), BurrowError> {
+        let from = app::person(&person)?;
+        Ok(self.app.network().fetch_attachment_to(from, &attachment, path.as_ref(), progress.map(watch)).await?)
+    }
+
+    pub async fn conversations(&self) -> Result<Vec<Conversation>, BurrowError> {
+        Ok(self.app.conversations().await?)
+    }
+
+    pub async fn messages(&self, person: String, before: Option<u64>, limit: u32) -> Result<Vec<InboxEntry>, BurrowError> {
+        Ok(self.app.messages(&person, before, limit).await?)
+    }
+
+    pub async fn mark_read(&self, person: String, up_to: u64) {
+        self.app.mark_read(&person, up_to).await;
+    }
+
+    pub async fn forget_conversation(&self, person: String) -> Result<(), BurrowError> {
+        Ok(self.app.forget_conversation(&person).await?)
+    }
+
+    pub async fn set_profile(&self, name: String, avatar: NewAvatar) -> Result<Profile, BurrowError> {
+        Ok(self.app.set_profile(name, avatar).await?)
+    }
+
+    pub async fn picture(&self, hash: Vec<u8>) -> Result<Option<Vec<u8>>, BurrowError> {
+        Ok(self.app.picture(&hash).await?)
+    }
+
+    pub async fn add_device(&self, code: String, label: String, as_keeper: bool, ui: Arc<dyn BurrowLinkUi>) -> Result<(), BurrowError> {
+        self.app.add_device(&code, label, as_keeper, ui).await?;
+        Ok(())
+    }
+
+    pub async fn remove_device(&self, device: String) -> Result<(), BurrowError> {
+        self.app.remove_device(&device).await?;
+        Ok(())
+    }
+
+    pub async fn rename_device(&self, device: String, label: String) -> Result<(), BurrowError> {
+        self.app.rename_device(&device, label).await?;
+        Ok(())
+    }
+
+    pub async fn restore_root(&self, phrase: String) -> Result<(), BurrowError> {
+        Ok(self.app.restore_root(&phrase).await?)
+    }
+
+    pub async fn room_host(&self, name: String, secret: Vec<u8>) -> Result<Arc<BurrowRoom>, BurrowError> {
+        Ok(Arc::new(BurrowRoom { room: self.app.host_room(name, self::secret(secret)?).await? }))
+    }
+
+    pub async fn room_join(&self, host: String, name: String, secret: Vec<u8>) -> Result<Arc<BurrowRoom>, BurrowError> {
+        Ok(Arc::new(BurrowRoom { room: self.app.join_room(endpoint(&host)?, name, self::secret(secret)?).await? }))
+    }
+
+    pub async fn room_leave(&self) -> bool {
+        self.app.leave_room().await
+    }
+
+    pub async fn room(&self) -> Option<Arc<BurrowRoom>> {
+        self.app.room().await.map(|room| Arc::new(BurrowRoom { room }))
+    }
+
+    pub async fn set_push(&self, targets: Vec<PushTarget>) -> Result<(), BurrowError> {
+        Ok(self.app.network().set_push(targets).await?)
+    }
+
+    pub fn set_seeding(&self, policy: SeedPolicy) {
+        self.app.network().set_seeding(policy);
+    }
+
+    pub async fn storage_used(&self) -> Result<u64, BurrowError> {
+        Ok(self.app.network().storage_used().await?)
+    }
+
+    pub async fn set_storage_cap(&self, cap: Option<u64>) -> Result<(), BurrowError> {
+        Ok(self.app.network().set_storage_cap(cap).await?)
+    }
+
+    pub async fn catch_up(&self) {
+        self.app.catch_up().await;
+    }
+
+    pub fn node(&self) -> Arc<BurrowNode> {
+        Arc::new(BurrowNode { node: self.app.network().clone() })
+    }
+
+    pub async fn close(&self) -> Result<(), BurrowError> {
+        Ok(self.app.close().await?)
+    }
+}
