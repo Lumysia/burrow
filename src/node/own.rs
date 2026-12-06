@@ -1,0 +1,58 @@
+use super::*;
+
+impl Shared {
+    pub(super) fn own_standing(&self, peer: &Peer, list: &DeviceList) -> Option<Option<bool>> {
+        let local = self.local.read().expect("local");
+        let ours = local.list.as_ref().filter(|ours| ours.person() == list.person())?;
+        let named = |l: &DeviceList| l.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device);
+        Some(match list.version().cmp(&ours.version()) {
+            std::cmp::Ordering::Less => named(ours).then_some(true),
+            std::cmp::Ordering::Equal => (list == ours && named(ours)).then_some(true),
+            std::cmp::Ordering::Greater => named(list).then_some(list.follows(ours, now())),
+        })
+    }
+
+    pub(super) fn own_behind(&self, peer: &Peer) -> Option<u64> {
+        let presented = peer.list.as_ref()?;
+        let ours = self.local.read().expect("local").list.clone()?;
+        (presented.person() == ours.person() && presented.version() > ours.version()).then_some(ours.version())
+    }
+
+    pub(super) fn follow_own(&self, presented: &DeviceList, lists: Vec<DeviceList>) {
+        let (ours, me) = {
+            let local = self.local.read().expect("local");
+            let Some(ours) = local.list.clone() else { return };
+            (ours, local.device.public())
+        };
+        if presented.person() != ours.person() || presented.version() <= ours.version() {
+            return;
+        }
+        let mut between: Vec<DeviceList> = lists
+            .into_iter()
+            .filter(|l| l.person() == ours.person() && l.version() > ours.version() && l.version() < presented.version())
+            .collect();
+        between.sort_by_key(DeviceList::version);
+        between.dedup_by_key(|l| l.version());
+        if !presented.follows_through(&ours, &between, now()) || presented.find(&me.endpoint).map(|e| &e.device) != Some(&me) {
+            return;
+        }
+        self.history.write().expect("history").extend(between);
+        if let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade) {
+            let presented = presented.clone();
+            tokio::spawn(async move { node.set_list(presented).await });
+        }
+    }
+}
+
+impl Node {
+    pub(super) fn reach_own(self: &Arc<Self>) {
+        let Some(list) = self.own_list() else { return };
+        let (me, mine) = (list.person(), self.id());
+        for entry in list.devices().iter().filter(|e| e.device.endpoint != mine) {
+            let (node, endpoint) = (self.clone(), entry.device.endpoint);
+            tokio::spawn(async move {
+                let _ = node.link(endpoint.into(), Some(me)).await;
+            });
+        }
+    }
+}

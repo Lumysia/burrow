@@ -16,6 +16,7 @@ use tokio::sync::{Mutex, mpsc};
 mod blobs;
 mod direct;
 mod links;
+mod own;
 mod seed;
 mod shared;
 
@@ -207,6 +208,7 @@ impl Node {
                 let _ = node.reach(&person).await;
             });
         }
+        self.reach_own();
     }
 
     pub async fn roll_over(self: &Arc<Self>, from: &Identity, to: &Identity, devices: Vec<DeviceEntry>) -> Result<DeviceList, Error> {
