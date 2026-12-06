@@ -95,6 +95,8 @@ The pattern is a standard one (a signed-KEM handshake in the shape of Noise KK w
 
 - Reaching a device is driven by learning where it is, not by a timer: a new address for a friend's or own device without a session dials it. An address sharing no direct address with the known one counts as the device having moved (a restart), and the old session is dropped; an address that only adds or drops some (LAN versus record) does not, so sessions do not flap.
 
+- Two devices that learn each other at once dial each other and hold two sessions. A change that replaces what the other device keeps (a push target) goes out on every open session to it, since sessions are not ordered against each other and the snapshot one sent when it opened would otherwise be the last to arrive.
+
 - On a Mac app without a stable signature, secrets live in 0600 files rather than the Keychain: the Keychain ties an item to the signature that made it, so every ad-hoc update would ask for the login password, and a file owned by the user is the same protection an SSH key has. Signed apps and iOS keep the Keychain.
 
 ## Under a censoring network

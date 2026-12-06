@@ -126,9 +126,7 @@ impl Node {
             return Err(Error::Stream("push targets must be public https addresses, at most four".into()));
         }
         self.shared.change(|circle| circle.push = targets.clone());
-        let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
-        let sessions = friends.iter().filter_map(|person| self.live(person)).chain(self.live_own());
-        for session in sessions.collect::<Vec<_>>() {
+        for session in self.shared.open_sessions().into_iter().filter(|s| self.shared.member(s.peer())) {
             let _ = write(&session, &Wire::Push(targets.clone())).await;
         }
         Ok(())

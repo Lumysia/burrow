@@ -206,6 +206,11 @@ impl Shared {
         serving.push((Arc::downgrade(session), peer));
     }
 
+    pub(super) fn open_sessions(&self) -> Vec<Arc<Session>> {
+        let serving = self.serving.lock().expect("serving");
+        serving.iter().filter_map(|(s, _)| s.upgrade()).filter(|s| s.connection().close_reason().is_none()).collect()
+    }
+
     pub(super) fn close_revoked(&self) {
         let serving: Vec<(Arc<Session>, Peer)> =
             self.serving.lock().expect("serving").iter().filter_map(|(s, peer)| Some((s.upgrade()?, peer.clone()))).collect();

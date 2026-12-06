@@ -13,12 +13,7 @@ impl Node {
     }
 
     pub(super) fn live_own(&self) -> Vec<Arc<Session>> {
-        let sessions = self.shared.sessions.lock().expect("sessions");
-        sessions
-            .values()
-            .filter_map(|live| live.session.upgrade())
-            .filter(|s| s.connection().close_reason().is_none() && self.shared.own_device(s.peer()))
-            .collect()
+        self.shared.open_sessions().into_iter().filter(|s| self.shared.own_device(s.peer())).collect()
     }
 
     pub(super) async fn reach(&self, person: &PersonId) -> Result<(), Error> {

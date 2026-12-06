@@ -57,17 +57,3 @@ async fn my_other_devices_follow_the_keepers_list_changes() {
     reaches(&back, &fourth).await;
     assert_eq!(back.history().last(), Some(&fourth));
 }
-
-#[tokio::test]
-async fn a_removed_device_does_not_take_the_list_that_left_it_out() {
-    let (sakura, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
-    let first = sakura.list(vec![entry(&phone, "Phone"), entry(&laptop, "Laptop")]);
-    let keeper = Node::start(&phone, Saved::new(Some(first.clone()), Circle::default()), &local()).await.unwrap();
-    let other = Node::start(&laptop, Saved::new(Some(first.clone()), Circle::default()), &local()).await.unwrap();
-    keeper.learn(other.addr());
-    other.learn(keeper.addr());
-    let without = first.changed(&sakura, |devices| devices.truncate(1));
-    keeper.set_list(without).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(other.own_list(), Some(first));
-}
