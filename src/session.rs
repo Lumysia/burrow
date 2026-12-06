@@ -173,6 +173,7 @@ struct Keys {
     suite: u16,
     send: [u8; 32],
     receive: [u8; 32],
+    binding: [u8; 32],
 }
 
 fn keys(secret: &[u8; 32], transcript: &Transcript, dialler: bool) -> Keys {
@@ -180,7 +181,7 @@ fn keys(secret: &[u8; 32], transcript: &Transcript, dialler: bool) -> Keys {
     let forward = derive(suite, "dialler to listener", &[secret, &transcript.hash]);
     let backward = derive(suite, "listener to dialler", &[secret, &transcript.hash]);
     let (send, receive) = if dialler { (forward, backward) } else { (backward, forward) };
-    Keys { suite, send, receive }
+    Keys { suite, send, receive, binding: derive(suite, "binding", &[secret, &transcript.hash]) }
 }
 
 pub struct Session {
@@ -277,6 +278,10 @@ impl Session {
 
     pub fn peer(&self) -> &Peer {
         &self.peer
+    }
+
+    pub fn binding(&self) -> [u8; 32] {
+        self.keys.binding
     }
 
     pub fn connection(&self) -> &Connection {

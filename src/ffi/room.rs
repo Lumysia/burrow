@@ -1,0 +1,177 @@
+use std::sync::Arc;
+
+use tokio::sync::Mutex;
+
+use super::{BurrowError, BurrowNode, endpoint};
+use crate::{
+    EVERYONE, RecordKey, Room, RoomEvent,
+    session::{Receiver, Sender},
+    suite::random,
+};
+
+#[derive(uniffi::Record)]
+pub struct BurrowMember {
+    pub slot: u16,
+    pub person: String,
+    pub device: String,
+    pub name: String,
+    pub host: bool,
+    pub connected: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct BurrowDatagram {
+    pub from: u16,
+    pub data: Vec<u8>,
+}
+
+#[derive(uniffi::Enum)]
+pub enum BurrowRoomEvent {
+    Joined { slot: u16, name: String },
+    Back { slot: u16, name: String },
+    Away { slot: u16, name: String },
+    Left { slot: u16, name: String },
+    Path { slot: u16, relayed: bool },
+    Reconnecting { reason: String },
+    Reconnected { seconds: f64 },
+    Ended { reason: String },
+}
+
+impl From<RoomEvent> for BurrowRoomEvent {
+    fn from(event: RoomEvent) -> Self {
+        match event {
+            RoomEvent::Joined { slot, name } => Self::Joined { slot, name },
+            RoomEvent::Back { slot, name } => Self::Back { slot, name },
+            RoomEvent::Away { slot, name } => Self::Away { slot, name },
+            RoomEvent::Left { slot, name } => Self::Left { slot, name },
+            RoomEvent::Path { slot, relayed } => Self::Path { slot, relayed },
+            RoomEvent::Reconnecting { reason } => Self::Reconnecting { reason },
+            RoomEvent::Reconnected { after } => Self::Reconnected { seconds: after.as_secs_f64() },
+            RoomEvent::Ended { reason } => Self::Ended { reason },
+        }
+    }
+}
+
+#[uniffi::export]
+pub fn room_everyone() -> u16 {
+    EVERYONE
+}
+
+#[uniffi::export]
+pub fn new_room_secret() -> Vec<u8> {
+    random::<32>().to_vec()
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn room_secret(topic: String, passphrase: String) -> Vec<u8> {
+    tokio::task::spawn_blocking(move || RecordKey::room(&topic, &passphrase).secret().to_vec()).await.expect("derives")
+}
+
+fn secret(bytes: Vec<u8>) -> Result<[u8; 32], BurrowError> {
+    bytes.try_into().map_err(|_| BurrowError::Key("a room secret has 32 bytes".into()))
+}
+
+#[derive(uniffi::Object)]
+pub struct BurrowStream {
+    send: Mutex<Option<Sender>>,
+    receive: Mutex<Receiver>,
+}
+
+impl BurrowStream {
+    fn new(send: Sender, receive: Receiver) -> Arc<Self> {
+        Arc::new(Self { send: Mutex::new(Some(send)), receive: Mutex::new(receive) })
+    }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl BurrowStream {
+    pub async fn send(&self, data: Vec<u8>) -> Result<(), BurrowError> {
+        let mut send = self.send.lock().await;
+        let send = send.as_mut().ok_or_else(|| BurrowError::Inner(crate::Error::Stream("finished".into())))?;
+        Ok(send.send(&data).await?)
+    }
+
+    pub async fn finish(&self) -> Result<(), BurrowError> {
+        match self.send.lock().await.take() {
+            Some(send) => Ok(send.finish().await?),
+            None => Ok(()),
+        }
+    }
+
+    pub async fn receive(&self) -> Result<Option<Vec<u8>>, BurrowError> {
+        Ok(self.receive.lock().await.recv().await?)
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct BurrowIncomingStream {
+    pub from: u16,
+    pub stream: Arc<BurrowStream>,
+}
+
+#[derive(uniffi::Object)]
+pub struct BurrowRoom {
+    room: Arc<Room>,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl BurrowRoom {
+    #[uniffi::constructor]
+    pub async fn host(node: Arc<BurrowNode>, name: String, secret: Vec<u8>) -> Result<Arc<Self>, BurrowError> {
+        Ok(Arc::new(Self { room: Room::host(node.node.clone(), name, self::secret(secret)?).await? }))
+    }
+
+    #[uniffi::constructor]
+    pub async fn join(node: Arc<BurrowNode>, host: String, name: String, secret: Vec<u8>) -> Result<Arc<Self>, BurrowError> {
+        Ok(Arc::new(Self { room: Room::join(node.node.clone(), endpoint(&host)?, name, self::secret(secret)?).await? }))
+    }
+
+    pub fn slot(&self) -> u16 {
+        self.room.slot()
+    }
+
+    pub fn members(&self) -> Vec<BurrowMember> {
+        self.room
+            .members()
+            .into_iter()
+            .map(|m| BurrowMember {
+                slot: m.slot,
+                person: m.person.to_text(),
+                device: m.device.to_z32(),
+                name: m.name,
+                host: m.host,
+                connected: m.connected,
+            })
+            .collect()
+    }
+
+    pub fn send_datagram(&self, to: u16, data: Vec<u8>) -> Result<(), BurrowError> {
+        Ok(self.room.send_datagram(to, &data)?)
+    }
+
+    pub async fn next_datagram(&self) -> Option<BurrowDatagram> {
+        self.room.next_datagram().await.map(|(from, data)| BurrowDatagram { from, data })
+    }
+
+    pub async fn open_stream(&self, to: u16) -> Result<Arc<BurrowStream>, BurrowError> {
+        let (send, receive) = self.room.open_stream(to).await?;
+        Ok(BurrowStream::new(send, receive))
+    }
+
+    pub async fn next_stream(&self) -> Option<BurrowIncomingStream> {
+        let (from, send, receive) = self.room.next_stream().await?;
+        Some(BurrowIncomingStream { from, stream: BurrowStream::new(send, receive) })
+    }
+
+    pub async fn next_event(&self) -> Option<BurrowRoomEvent> {
+        self.room.next_event().await.map(Into::into)
+    }
+
+    pub fn ended(&self) -> bool {
+        self.room.ended()
+    }
+
+    pub fn close(&self) {
+        self.room.close();
+    }
+}

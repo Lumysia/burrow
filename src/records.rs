@@ -11,7 +11,7 @@ use n0_mainline::{Dht, MutableItem, SigningKey};
 
 use crate::{Device, Error};
 
-const ROOM_HOST: &[u8] = b"nx2a-online room host v1";
+const ROOM_HOST: &[u8] = b"burrow room host";
 const ROOM_AGE: u64 = 24 * 60 * 60;
 
 pub struct Records {
@@ -21,24 +21,30 @@ pub struct Records {
 pub struct RecordKey {
     signer: SigningKey,
     seal: [u8; 32],
+    secret: [u8; 32],
 }
 
 impl RecordKey {
     pub(crate) fn derive(context: &str, material: &[u8]) -> Self {
-        let seed = blake3::derive_key(&format!("nx2a-online {context} signer"), material);
-        let seal = blake3::derive_key(&format!("nx2a-online {context} seal"), material);
-        Self { signer: SigningKey::from_bytes(&seed), seal }
+        let seed = blake3::derive_key(&format!("burrow {context} signer"), material);
+        let seal = blake3::derive_key(&format!("burrow {context} seal"), material);
+        let secret = blake3::derive_key(&format!("burrow {context} secret"), material);
+        Self { signer: SigningKey::from_bytes(&seed), seal, secret }
     }
 
-    pub fn room(title_id: u64, passphrase: &str) -> Self {
+    pub fn room(topic: &str, passphrase: &str) -> Self {
         let normalized = passphrase.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-        let salt = [b"nx2a-online room v2 ".as_slice(), &title_id.to_be_bytes()].concat();
+        let salt = blake3::derive_key("burrow room salt", topic.as_bytes());
         let params = Params::new(64 * 1024, 3, 1, Some(32)).expect("valid parameters");
         let mut stretched = [0u8; 32];
         Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
             .hash_password_into(normalized.as_bytes(), &salt, &mut stretched)
             .expect("a 32-byte output");
-        Self::derive("room v2", &stretched)
+        Self::derive("room", &stretched)
+    }
+
+    pub fn secret(&self) -> [u8; 32] {
+        self.secret
     }
 
     fn seal(&self, value: &[u8]) -> Result<Vec<u8>, Error> {

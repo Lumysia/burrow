@@ -11,13 +11,14 @@ Landed for 0.2:
 - **Breaking** Every connection between friends runs a post-quantum handshake first: suites offered and chosen with the transcript signed (no downgrade), X-Wing for the keys, ML-DSA-65 with Ed25519 signatures by each device, the person's device list shown and checked, capabilities exchanged. Streams and datagrams after it are sealed with ChaCha20-Poly1305 under its keys. A device that is not on its person's newest list is refused. One ALPN, `burrow/1`; 0.1 and 0.2 do not talk to each other.
 - **Breaking** `send(to:message:)` gives back a `BurrowPeer` (person and device), and `BurrowMessage.from` is one.
 - Messages travel in a versioned envelope (kind and version), so a kind or version a build does not know is skipped.
+- **Breaking** Rooms are a plain API between members: `BurrowRoom.host(node:name:secret:)` and `join(node:host:name:secret:)`, slots (`slot()`, the host is 0, `roomEveryone()`), `sendDatagram(to:data:)`, `nextDatagram()`, `openStream(to:)`, `nextStream()` with `BurrowStream` (`send`, `receive`, `finish`), and `nextEvent()` for joins, drops, paths and the end. `BurrowMember` has `slot`, `person` and `device` instead of `id`. They run on the handshake, and guests prove they know the room's secret: `roomSecret(topic:passphrase:)` or `newRoomSecret()`. The virtual-LAN bridge (`address()`, `engineEnv()`) is gone: build it in the app on top of datagrams and streams, mapping LAN addresses to slots.
+- **Breaking** `openRoom` and `findRoom` take a `topic` string instead of a `titleId`, and record contexts say `burrow`.
 - **Breaking** Invite links name the person and one of their devices, under the app's own scheme: `identity.invite(scheme:device:)`, read back with `readInvite(link:)`. `invitePlayer` and `playerFriendCode` become `readInvite` and `personFriendCode(id:)`.
 
 Still planned for 0.2, all **Breaking**:
 
-- Device lists signed by the identity, adding a device by QR code or short code with words to compare, and new identity keys by a statement both keys sign (in the crate, not yet in the Swift API).
-- Rooms on the handshake too, and record contexts under `burrow`.
-- Rooms get a plain datagram and stream API. The local virtual-LAN bridge (`address`, `engineEnv`) moves to the app that needs it.
+- Adding a device by QR code or short code with words to compare, removing one, and new identity keys by a statement both keys sign (in the crate, not yet in the Swift API).
+- DHT records as pointers under blinded, rotating keys, and a mailbox between friends.
 
 ## 0.1.1
 

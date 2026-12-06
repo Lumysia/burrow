@@ -6,7 +6,7 @@ use std::{
 
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMap, RelayMode, RelayUrl,
-    endpoint::{ConnectOptions, Connection, IdleTimeout, QuicTransportConfig, presets},
+    endpoint::{ConnectOptions, IdleTimeout, QuicTransportConfig, presets},
 };
 use iroh_mainline_address_lookup::DhtAddressLookup;
 use tokio::sync::{Mutex, mpsc};
@@ -47,7 +47,7 @@ pub struct Node {
 struct Shared {
     local: RwLock<Local>,
     lists: RwLock<HashMap<PersonId, DeviceList>>,
-    rooms: std::sync::Mutex<Option<mpsc::Sender<Connection>>>,
+    rooms: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
 }
 
 impl Shared {
@@ -70,13 +70,11 @@ impl Shared {
     }
 }
 
-pub const ROOM_ALPN: &[u8] = b"burrow/room/0";
-
 impl Node {
     pub async fn start(device: &Device, list: Option<DeviceList>, settings: &Settings) -> Result<Arc<Self>, Error> {
         let mut builder = Endpoint::builder(presets::Minimal)
             .secret_key(device.endpoint_secret().clone())
-            .alpns(vec![ALPN.to_vec(), ROOM_ALPN.to_vec()])
+            .alpns(vec![ALPN.to_vec()])
             .relay_mode(relay_mode(&settings.relays)?);
         if settings.dht {
             builder = builder.address_lookup(DhtAddressLookup::builder());
@@ -122,17 +120,22 @@ impl Node {
         self.messages.lock().await.recv().await
     }
 
-    pub(crate) fn take_rooms(&self, rooms: Option<mpsc::Sender<Connection>>) {
+    pub fn person(&self) -> Option<PersonId> {
+        self.shared.local.read().expect("local").list.as_ref().map(DeviceList::person)
+    }
+
+    pub(crate) fn take_rooms(&self, rooms: Option<mpsc::Sender<Session>>) {
         *self.shared.rooms.lock().expect("rooms") = rooms;
     }
 
-    pub(crate) async fn connect_room(&self, to: impl Into<EndpointAddr>) -> Result<Connection, Error> {
+    pub(crate) async fn dial_room(&self, to: impl Into<EndpointAddr>) -> Result<Session, Error> {
         let config = QuicTransportConfig::builder()
             .keep_alive_interval(Duration::from_secs(1))
             .max_idle_timeout(Some(IdleTimeout::try_from(Duration::from_secs(15)).expect("15 s is a valid idle timeout")))
             .build();
         let options = ConnectOptions::new().with_transport_config(config);
-        Ok(self.endpoint.connect_with_opts(to, ROOM_ALPN, options).await?.await?)
+        let connection = self.endpoint.connect_with_opts(to, ALPN, options).await?.await?;
+        Session::dial(connection, &self.shared.local(), Purpose::Room).await
     }
 
     pub async fn close(&self) {
@@ -173,16 +176,23 @@ async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Message)>, share
             let Ok(connection) = accepting.await else {
                 return;
             };
-            if connection.alpn() == ROOM_ALPN {
-                let room = shared.rooms.lock().expect("rooms").clone();
-                if let Some(room) = room {
-                    let _ = room.send(connection).await;
-                }
+            let room = shared.rooms.lock().expect("rooms").clone();
+            let admit = |peer: &Peer| {
+                let wanted = match peer.purpose {
+                    Purpose::Friends => true,
+                    Purpose::Room => room.is_some(),
+                    Purpose::Link => false,
+                };
+                wanted && peer.list.is_some() && shared.current(peer)
+            };
+            let Ok(session) = Session::accept(connection, &shared.local(), admit).await else {
                 return;
-            }
-            let admit = |peer: &Peer| peer.purpose == Purpose::Friends && peer.list.is_some() && shared.current(peer);
-            if let Ok(session) = Session::accept(connection, &shared.local(), admit).await {
-                read(session, sender).await;
+            };
+            match (session.peer().purpose, room) {
+                (Purpose::Room, Some(room)) => {
+                    let _ = room.send(session).await;
+                }
+                _ => read(session, sender).await,
             }
         });
     }

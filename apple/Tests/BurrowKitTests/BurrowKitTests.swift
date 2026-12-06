@@ -18,4 +18,12 @@ final class BurrowKitTests: XCTestCase {
         XCTAssertEqual(invite?.person, person.id())
         XCTAssertEqual(invite?.device, device.endpoint())
     }
+
+    func testRoomSecrets() async throws {
+        XCTAssertEqual(newRoomSecret().count, 32)
+        let secret = await roomSecret(topic: "kart", passphrase: "Blue Shell")
+        let again = await roomSecret(topic: "kart", passphrase: "  blue   shell ")
+        XCTAssertEqual(secret, again)
+        XCTAssertNotEqual(secret, await roomSecret(topic: "golf", passphrase: "blue shell"))
+    }
 }

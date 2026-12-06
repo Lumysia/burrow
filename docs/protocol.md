@@ -60,3 +60,14 @@ One message per unidirectional stream, as one frame: `Envelope { kind: u16, vers
 | 6 | Profile | name, avatar (`Animal { name }` or `Picture { hash }`) |
 | 7 | PictureAsk | BLAKE3 hash |
 | 8 | Picture | hash, bytes (at most 64 KiB) |
+
+## Rooms
+
+A guest dials the host with the purpose `Room`; the node lets it in only while it hosts a room. Over that session:
+
+- The guest's first unidirectional stream carries `0 ‖ Hello { name, token }`, where `token = derive(suite, "room token", [room secret, binding])` and `binding = derive(suite, "binding", [handshake, transcript])` from the session. The host closes the connection with code 1 on a wrong token, and with code 0 when the room closes; a guest does not dial again after either.
+- The host answers, and repeats whenever the room changes, with `0 ‖ Roster { members, you }` on a unidirectional stream. Slots are the host's 0, guests from 1; a guest who comes back gets its slot back.
+- Datagrams are `slot (u16, big-endian) ‖ data`: to the host, the slot it is for (65535 is everyone); from the host, the slot it came from. One too big for the path goes on a unidirectional stream as `1 ‖ slot ‖ data`.
+- A stream to a member is a bidirectional stream whose first frame is `Open { to }` from a guest or `Opened { from }` from the host. The host passes a guest's stream on to its target frame by frame.
+
+A passphrase room's secret is `derive_key("burrow room secret", stretched)`, where `stretched` is Argon2id (64 MiB, 3 passes, one lane) of the passphrase, whitespace collapsed and lower-cased, salted with `derive_key("burrow room salt", topic)`.
