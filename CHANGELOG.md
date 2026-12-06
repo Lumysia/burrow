@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- Friends pass each other where their friends are. Each device hands its signed, sealed address record to friends and its own devices it has a session with, and a device that cannot reach someone asks its connected friends for that device's record (wire kinds 28 `Pointers` and 29 `PointersWanted`), alongside the DHT, Nostr and the LAN, so a circle finds itself with no public network at all. Records on Nostr are signed over `"burrow record"` now (was `"burrow nostr record"`).
+
 - Groups: a member device that did not answer is not dialled again for two minutes; it still gets what it missed through sync once either side reaches the other.
 - CLI: `burrow groups`, `burrow group create|members|add|remove|role|leave|rename|say` and `burrow moments`, `burrow moment post|comment|like|unlike|delete` (docs/cli.md, Groups and Moments). Group messages show in `inbox` as `"event":"group"` with `"author"`; moments as `"event":"moment"`.
 

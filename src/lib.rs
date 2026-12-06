@@ -4,6 +4,7 @@ mod attachments;
 mod board;
 mod circle;
 pub mod ffi;
+mod gossip;
 pub mod groups;
 mod identity;
 mod items;

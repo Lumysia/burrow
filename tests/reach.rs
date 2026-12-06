@@ -215,3 +215,36 @@ async fn friends_on_one_network_find_each_other_with_nothing_else() {
         assert!(!heard.iter().any(|name| forms.iter().any(|form| name.contains(form.as_str()))), "no device id on the LAN");
     }
 }
+
+async fn befriend(a: &Person, b: &Person) {
+    a.node.learn(b.node.addr());
+    b.node.learn(a.node.addr());
+    a.node.request(&b.node.invite().unwrap(), "A".into()).await.unwrap();
+    assert!(matches!(next(&b.node).await.1, Message::Request { .. }));
+    b.node.accept(a.identity.id(), "B".into()).await.unwrap();
+    assert!(matches!(next(&a.node).await.1, Message::Accept { .. }));
+}
+
+#[tokio::test]
+async fn friends_pass_on_where_a_friend_moved_with_nothing_else() {
+    let settings = Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: false, ..Settings::default() };
+    let (sakura, haru) = (person(&settings).await, person(&settings).await);
+    let (identity, device) = (Identity::generate(), Device::generate());
+    let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Laptop".into(), added: 0 }]);
+    let mio = Person { identity, node: Node::start(&device, Saved::new(Some(list), Circle::default()), &settings).await.unwrap() };
+    befriend(&sakura, &haru).await;
+    befriend(&sakura, &mio).await;
+    befriend(&haru, &mio).await;
+
+    let saved = mio.node.saved();
+    mio.node.close().await;
+    let mio = Person { identity: mio.identity, node: Node::start(&device, saved, &settings).await.unwrap() };
+    mio.node.learn(haru.node.addr());
+    mio.node.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.unwrap();
+    assert_eq!(next(&haru.node).await.1, Message::Presence(Presence::Online));
+    sakura.node.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.unwrap();
+    assert_eq!(next(&haru.node).await.1, Message::Presence(Presence::Online));
+
+    sakura.node.send(mio.identity.id(), &Message::Presence(Presence::Online)).await.expect("haru told sakura where mio is now");
+    assert_eq!(next(&mio.node).await, (Some(sakura.identity.id()), Message::Presence(Presence::Online)));
+}

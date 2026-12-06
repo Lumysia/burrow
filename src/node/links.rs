@@ -266,6 +266,9 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             super::seed::ask(&session, &shared, &person).await;
         }
         shared.groups.met(&session, shared.member(&peer)).await;
+        if shared.member(&peer) {
+            super::gossip::share(&session, &shared).await;
+        }
     }
     let mut gathered: Vec<DeviceList> = Vec::new();
     while let Ok(mut stream) = session.accept_uni().await {
@@ -299,6 +302,19 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                         tell(&session, &shared, &person).await;
                     }
                 });
+                None
+            }
+            Wire::Pointers(pointers) => {
+                if shared.member(&peer) {
+                    shared.gossip.take(pointers);
+                }
+                None
+            }
+            Wire::PointersWanted(wanted) => {
+                if shared.member(&peer) {
+                    let (session, shared) = (session.clone(), shared.clone());
+                    tokio::spawn(async move { super::gossip::answer(&session, &shared, &wanted).await });
+                }
                 None
             }
             Wire::SeedWanted(tags) => {

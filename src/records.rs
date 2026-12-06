@@ -68,11 +68,19 @@ impl RecordKey {
         self.secret
     }
 
-    fn seal(&self, value: &[u8]) -> Result<Vec<u8>, Error> {
+    pub(crate) fn signer(&self) -> &SigningKey {
+        &self.signer
+    }
+
+    pub(crate) fn public(&self) -> [u8; 32] {
+        self.signer.verifying_key().to_bytes()
+    }
+
+    pub(crate) fn seal(&self, value: &[u8]) -> Result<Vec<u8>, Error> {
         seal_value(&self.seal, self.signer.verifying_key().as_bytes(), value)
     }
 
-    fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
+    pub(crate) fn open(&self, sealed: &[u8]) -> Option<Vec<u8>> {
         open_value(&self.seal, self.signer.verifying_key().as_bytes(), sealed)
     }
 }
@@ -99,6 +107,19 @@ fn open_value(seal: &[u8; 32], signer: &[u8; 32], sealed: &[u8]) -> Option<Vec<u
         return None;
     }
     rest.get(..usize::from(u16::from_be_bytes([*high, *low]))).map(<[u8]>::to_vec)
+}
+
+pub(crate) fn address_value(addr: &EndpointAddr) -> Vec<u8> {
+    let mut addr = addr.clone();
+    let mut value = postcard::to_stdvec(&addr).expect("encodes");
+    while value.len() > MAX_ADDRESS && addr.addrs.pop_last().is_some() {
+        value = postcard::to_stdvec(&addr).expect("encodes");
+    }
+    value
+}
+
+pub(crate) fn open_address(key: &RecordKey, sealed: &[u8], endpoint: &EndpointId) -> Option<EndpointAddr> {
+    crate::strict::<EndpointAddr>(&key.open(sealed)?).filter(|addr| addr.id == *endpoint)
 }
 
 pub(crate) fn recovery_signer(seed: &[u8; 32]) -> [u8; 32] {
@@ -188,20 +209,15 @@ impl Records {
     }
 
     pub async fn publish_address(&self, finding: &[u8; 32], addr: &EndpointAddr) -> Result<(), Error> {
-        let mut addr = addr.clone();
-        let mut value = postcard::to_stdvec(&addr).expect("encodes");
-        while value.len() > MAX_ADDRESS && addr.addrs.pop_last().is_some() {
-            value = postcard::to_stdvec(&addr).expect("encodes");
-        }
-        self.publish(&RecordKey::address(finding, now() / PERIOD, &addr.id), &value).await
+        self.publish(&RecordKey::address(finding, now() / PERIOD, &addr.id), &address_value(addr)).await
     }
 
     pub async fn find_address(&self, finding: &[u8; 32], endpoint: &EndpointId) -> Option<EndpointAddr> {
         let period = now() / PERIOD;
         for period in [period, period.saturating_sub(1)] {
-            if let Some(value) = self.read(&RecordKey::address(finding, period, endpoint)).await
-                && let Some(addr) = crate::strict::<EndpointAddr>(&value)
-                && addr.id == *endpoint
+            let key = RecordKey::address(finding, period, endpoint);
+            if let Some(found) = self.newest(&key.public(), None).await
+                && let Some(addr) = open_address(&key, &found.value, endpoint)
             {
                 return Some(addr);
             }
