@@ -20,11 +20,12 @@ Not goals: anonymity against a global observer (use Tor or Veilid for that), lar
 
 **Discovery (from 0.2).** Finding a device means finding a small pointer: the device's addresses, sealed so that only people who know the person can read them, published under a key that changes every day and that only they can derive. The pointer is the same wherever it comes from, and several sources are asked at once behind one seam, the first answer that opens and leads to a device passing the handshake wins:
 
-1. **Friends** (0.2 or 0.3): friends who are connected pass each other the pointers they know, so a circle finds itself without any public network.
-2. **The local network** (0.2 or 0.3): mDNS on the LAN, and Apple's nearby networking (Multipeer, AWDL) through the Swift layer, which work with no internet at all.
+1. **Friends**: friends who are connected pass each other the addresses they know, so a circle finds itself without any public network.
+2. **The local network**: iroh's local discovery on the LAN, which works with no internet at all.
 3. **The Mainline DHT** (0.2): BEP 44 records under the blinded keys, read as a client, within BEP 44's sizes and republished about hourly.
-4. **Nostr relays**, after the censorship basics: the same sealed pointers as events on many public relays over WebSocket on 443, with a list the user can change.
-5. **Tor onion services** through Arti, last.
+4. **Nostr relays**, the fallback after the censorship basics: the same sealed pointers as events on many public relays over WebSocket on 443, with a list the user can change.
+
+Tor (through Arti) is not planned: it is a heavy dependency for little gain over Nostr relays and relays on 443. Discovery sources and transports each sit behind one interface, so another can be added later without touching the rest.
 
 Invite links also carry the last pointer they knew. iroh's own Mainline publishing, which puts a device's addresses in plain text under its endpoint id, is not used.
 
@@ -63,7 +64,7 @@ The pattern is a standard one (a signed-KEM handshake in the shape of Noise KK w
 - **Key rollover.** An identity can move to new keys with a statement signed by both the old and the new keys. Friends follow it on their own.
 - **Capabilities.** The handshake also exchanges what each side can do (rooms, direct messages, posts, seeding, with versions), so older and newer clients still talk and a missing feature degrades cleanly.
 - **Versioned messages.** Every wire message has a type id and a version. postcard is not self-describing, so unknown types and newer versions are skipped, not fatal.
-- **Seams, only where a second option is real.** Transport (iroh today), discovery sources (Mainline DHT, LAN mDNS, manual), relays, blob storage, and the seeding policy, whose caps and expiry are data, not constants.
+- **Seams, only where a second option is real.** Transport (iroh today), discovery sources (Mainline DHT, the LAN, friends, Nostr relays later, manual), relays, blob storage, and the seeding policy, whose caps and expiry are data, not constants.
 
 ## People and devices (0.2)
 
@@ -88,13 +89,14 @@ What Burrow shows today, honestly:
 
 What we build, in this order:
 
-1. **Proxies for everything.** SOCKS5 with UDP ASSOCIATE, and the system proxy, so someone behind a firewall can ride the VPN or proxy client they already use. Per-connection routing is respected: nothing goes around the proxy.
+1. **Proxies for everything.** The system proxy, and SOCKS5 with UDP ASSOCIATE, so someone behind a firewall can ride the VPN or proxy client they already use. Per-connection routing is respected: nothing goes around the proxy.
 2. **Blinded, rotating DHT keys.** As Tor v3 onion services do: records are published under a key derived from the identity and the current time period, so watchers can neither list who uses Burrow, nor link one person's records across periods, nor read addresses (records only hold encrypted pointers, see "DHT records become pointers"). BEP 44 still signs with an Ed25519 key, the blinded one, which is fine for an address.
 3. **Relays on plain HTTPS.** A relay reachable as HTTPS or WebSocket on port 443, behind any domain or CDN the user picks. No hard dependency on n0's domains.
-4. **QUIC that looks like HTTP/3.** The ALPN is already `h3` (0.2). Go through what iroh's handshake exposes in cleartext (SNI, ALPN, the certificate type, Initial sizes) and make it look like an ordinary HTTP/3 client where iroh lets us.
-5. **Later: Tor as an optional transport**, through Arti (Tor in Rust), with bridges.
+4. **Nostr relays** as the discovery fallback (see Discovery).
 
-Looking a friend up also says something. A device that looks up a friend's address record for the day tells the DHT nodes near that key, from its own IP, that it wants it; an ex-friend who still holds the old finding secret can run nodes there and learn who else looks. A new finding secret after every removed friend shortens that window, but does not close it, and neither does padding. Proxies and Tor are the answer here too.
+The ALPN is `h3` (0.2), and that is as far as Burrow goes in looking like HTTP/3: relays on 443 are the disguise. Copying more of an HTTP/3 client's handshake is not planned.
+
+Looking a friend up also says something. A device that looks up a friend's address record for the day tells the DHT nodes near that key, from its own IP, that it wants it; an ex-friend who still holds the old finding secret can run nodes there and learn who else looks. A new finding secret after every removed friend shortens that window, but does not close it, and neither does padding. A proxy is the answer here too.
 
 What this does not stop: a state that blocks or throttles UDP, blocks whole IP ranges, or whitelists what may pass. The proxy path is the answer to those, and it is only as good as the proxy. Burrow tries not to stand out; it does not promise to get through.
 
@@ -111,7 +113,7 @@ Groups are in scope: friends circles, group messages and group posts.
 
 What a holder sees: that some items came from the sender, when, how many and how large; which of them share a lookup tag, that is, went to the same person on the same day; and, once that person asks with a matching tag, who it was. So a holder that is asked learns that the sender wrote to the recipient, with the times, counts and sizes. A friend who is asked also learns roughly how many friends the asker has, from the number of tags it sends, and a holder that does not know the recipient fetches the attachments for nothing. Handing items to at most three friends limits both.
 
-**Planned extension: holders who are not friends of the recipient.** Friends of the sender who do not know the recipient, and friends of friends, could also hold items: the sender gives a holder a voucher (the lookup tag, a separate pointer key and the hash of a fetch token), the holder publishes its address on the DHT sealed under the pointer key, and the recipient looks it up and proves the token over a connection with a purpose of its own. It waits for relay-only fetching from the censorship work, since otherwise people who are not the recipient's friends learn its IP address, and every node would offer a service to strangers. Mutual friends cover most of the gap until then.
+Only friends of both sides hold items. Holders who are not the recipient's friends (friends of the sender who do not know the recipient, or friends of friends, with a voucher to find them) are not planned: they would learn the recipient's IP address and make every node a service to strangers, for little gain over mutual friends.
 
 ### Group encryption
 
@@ -140,13 +142,13 @@ We looked for something to build on before building more.
 - **Own** what makes Burrow what it is: people and devices, the post-quantum handshake and suites, the mailbox, the seeding policy. None of the candidates has them in the shape we need, and p2panda's identity is Ed25519 at its core.
 - **Adopt where it is crypto-free or already ours.** iroh stays. `iroh-blobs` for content-addressed seeding (BLAKE3-verified streaming). `p2panda-auth` for group membership: it is generic over the author and operation id types and does no cryptography itself, so its operations are signed with our hybrid signatures.
 - **Adapt the group encryption.** `p2panda-encryption` is the design to follow, and its licence lets us carry it. Its primitives are internal, so Burrow vendors it and swaps them for hybrid ones (see "Group encryption").
-- **Borrow ideas**: Veilid's numbered crypto kinds (our suites), Holepunch's blind peers (friends of friends seeding what they cannot read), Wesh's multi-device account groups.
+- **Borrow ideas**: Veilid's numbered crypto kinds (our suites), Holepunch's blind peers (holders seeding what they cannot read), Wesh's multi-device account groups.
 
 ## Notifications
 
 No server of ours, and no other app needed where it can be avoided.
 
-- **Known in advance** (a game night, a friend's planned room): a local notification each device schedules for itself.
+- **Known in advance** (an event a friend planned): a local notification each device schedules for itself.
 - **Mac**: a small login item keeps the node up in the background and shows native notifications.
 - **iPhone, app alive**: the node runs while iOS lets it, and background refresh checks the mailbox when iOS allows.
 - **Push providers, built in and pluggable.** A notifier seam in Burrow with three kinds: [ntfy](https://ntfy.sh) (any instance, ntfy.sh by default), [Gotify](https://gotify.net), and a generic UnifiedPush or webhook endpoint. The apps subscribe to the chosen instance themselves (SSE or WebSocket), so on the Mac and while the iPhone app is alive nothing else is installed.
@@ -161,5 +163,7 @@ No server of ours, and no other app needed where it can be avoided.
 2. 0.2: people and devices, the post-quantum handshake, suites and capabilities, pointer records, a plain room API.
 3. 0.3: direct messages with attachments, seeding, notifications.
 4. 0.4: groups (vendored p2panda encryption with hybrid primitives) and posts.
-5. Under a censoring network: proxies, blinded DHT keys, HTTPS relays, then the QUIC handshake (see that section).
-6. Then: voice in rooms (Opus over the session, push-to-talk or open mic, mute per person); block, mute and per-friend presence visibility (a blocked peer is dropped at the handshake); opt-in public lobbies per topic on the DHT, off by default and clearly marked; events with a time and RSVPs, each device scheduling its own reminder; quick capture of a screenshot or the last 30 seconds into a post.
+5. Under a censoring network: the system proxy, relays on 443, blinded DHT keys, Nostr relays as the discovery fallback (see that section).
+6. Then: block, mute and privacy settings such as per-friend presence visibility (a blocked peer is dropped at the handshake); LAN discovery through iroh's local discovery; friends passing each other the addresses they know.
+
+Not in the core: voice in rooms, public lobbies, and holders who are not the recipient's friends are dropped. Game nights and quick screenshot sharing are for apps to build on groups and attachments.

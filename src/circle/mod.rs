@@ -36,8 +36,8 @@ pub struct Friend {
     told: Option<(Keyed, Keyed)>,
     outbox: Vec<Letter>,
     next_letter: u64,
-    seen: BTreeSet<u64>,
-    ack_due: Option<u64>,
+    seen: BTreeMap<iroh::EndpointId, BTreeSet<u64>>,
+    ack_due: BTreeMap<iroh::EndpointId, u64>,
     pub push: BTreeMap<iroh::EndpointId, Vec<crate::PushTarget>>,
     stamp: Stamp,
 }
@@ -52,8 +52,8 @@ impl Friend {
             told: None,
             outbox: Vec::new(),
             next_letter: 1,
-            seen: BTreeSet::new(),
-            ack_due: None,
+            seen: BTreeMap::new(),
+            ack_due: BTreeMap::new(),
             push: BTreeMap::new(),
             stamp,
         }
@@ -185,28 +185,38 @@ impl Circle {
         self.friends.iter().filter(|(_, f)| !f.outbox.is_empty()).map(|(p, f)| (*p, f.pair.secret, f.outbox.clone())).collect()
     }
 
-    pub(crate) fn receive_letters(&mut self, person: &PersonId, letters: Vec<Letter>) -> Vec<Letter> {
+    pub(crate) fn receive_letters(&mut self, person: &PersonId, from: iroh::EndpointId, letters: Vec<Letter>) -> Vec<Letter> {
         let Some(friend) = self.friends.get_mut(person) else {
             return Vec::new();
         };
-        let fresh: Vec<Letter> = letters.into_iter().filter(|l| !friend.seen.contains(&l.number)).collect();
-        for letter in &fresh {
-            friend.seen.insert(letter.number);
-            friend.ack_due = friend.ack_due.max(Some(letter.number));
+        if friend.list.find(&from).is_none() {
+            return Vec::new();
         }
-        while friend.seen.len() > SEEN {
-            friend.seen.pop_first();
+        let list = &friend.list;
+        friend.seen.retain(|device, _| list.find(device).is_some());
+        friend.ack_due.retain(|device, _| list.find(device).is_some());
+        let seen = friend.seen.entry(from).or_default();
+        let fresh: Vec<Letter> = letters.into_iter().filter(|l| !seen.contains(&l.number)).collect();
+        for letter in &fresh {
+            seen.insert(letter.number);
+            let due = friend.ack_due.entry(from).or_default();
+            *due = (*due).max(letter.number);
+        }
+        while seen.len() > SEEN {
+            seen.pop_first();
         }
         fresh
     }
 
-    pub(crate) fn ack_due(&self, person: &PersonId) -> Option<u64> {
-        self.friends.get(person)?.ack_due
+    pub(crate) fn ack_due(&self, person: &PersonId) -> Vec<(iroh::EndpointId, u64)> {
+        self.friends.get(person).map(|f| f.ack_due.iter().map(|(device, up_to)| (*device, *up_to)).collect()).unwrap_or_default()
     }
 
-    pub(crate) fn acked_by_me(&mut self, person: &PersonId) {
-        if let Some(friend) = self.friends.get_mut(person) {
-            friend.ack_due = None;
+    pub(crate) fn acked_by_me(&mut self, person: &PersonId, device: &iroh::EndpointId, up_to: u64) {
+        if let Some(friend) = self.friends.get_mut(person)
+            && friend.ack_due.get(device) == Some(&up_to)
+        {
+            friend.ack_due.remove(device);
         }
     }
 

@@ -393,9 +393,9 @@ async fn upkeep(node: std::sync::Weak<Node>) {
         node.flush_all().await;
         node.prune_seeds().await;
         let outboxes = node.shared.circle.read().expect("circle").outboxes();
-        if let (Some(records), Some(me)) = (&node.records, node.person()) {
+        if let Some(records) = &node.records {
             for (_, pair, letters) in outboxes {
-                let _ = records.post(&pair, &me, &letters).await;
+                let _ = records.post(&pair, &node.id(), &letters).await;
             }
         }
     }

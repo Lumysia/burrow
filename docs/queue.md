@@ -7,3 +7,4 @@ Known gaps and rare issues, in no particular order.
 - Fuzz the decoders: `Wire::decode`, `Message::decode`, the handshake's `Hello`, `Reply` and `Proof`, `LinkMessage`, the room's `Control` and `Circle::from_bytes`, one `cargo fuzz` target each.
 - Room records signed by the host's device key, and guests that stick to the first host they met, so a member who knows the passphrase cannot take a room over.
 - `cargo audit` flags heapless 0.7 (RUSTSEC-2026-0575 to 0581, fixed in 0.9.4). postcard 1.x needs heapless 0.7 and iroh uses postcard 1, so it goes away with postcard 2. postcard uses only `heapless::Vec` and `String`, none of the affected types.
+- Nostr relays as the fallback discovery source: the same sealed pointers as events on public relays over 443, behind the discovery interface (design.md, Discovery).
