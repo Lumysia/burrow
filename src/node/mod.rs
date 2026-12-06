@@ -29,6 +29,7 @@ use shared::Source;
 
 use crate::{
     Circle, Device, DeviceEntry, DeviceList, DevicePublic, Error, Identity, Invite, Letter, MAX_LETTER, PersonId, RecordKey, Records,
+    circle::Keyed,
     circle::Seen,
     messages::{MAX_MESSAGE, Message, Wire},
     now,
@@ -111,7 +112,8 @@ struct Shared {
     heard: std::sync::Mutex<std::collections::VecDeque<u64>>,
     sessions: std::sync::Mutex<HashMap<EndpointId, Live>>,
     strangers: RwLock<HashMap<PersonId, DeviceList>>,
-    asked: std::sync::Mutex<HashMap<PersonId, [u8; 32]>>,
+    asked: std::sync::Mutex<HashMap<PersonId, Keyed>>,
+    serving: std::sync::Mutex<Vec<std::sync::Weak<Session>>>,
     asking: std::sync::Mutex<HashMap<PersonId, Asking>>,
     invitations: std::sync::Mutex<HashMap<EndpointId, [u8; 32]>>,
     rooms: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
@@ -121,7 +123,8 @@ struct Shared {
 struct Asking {
     name: String,
     list: DeviceList,
-    pair: [u8; 32],
+    finding: Keyed,
+    half: Keyed,
 }
 
 const MAX_STRANGERS: usize = 256;
@@ -131,7 +134,7 @@ const HEARD: usize = 1024;
 impl Node {
     pub async fn start(device: &Device, saved: crate::Saved, settings: &Settings) -> Result<Arc<Self>, Error> {
         let crate::Saved { list, history, mut circle } = saved;
-        circle.set_own(list.as_ref().map_or(0, DeviceList::version));
+        circle.set_own(list.as_ref());
         let known = MemoryLookup::new();
         let builder = Endpoint::builder(presets::Minimal)
             .secret_key(device.endpoint_secret().clone())
@@ -163,6 +166,7 @@ impl Node {
             circle: RwLock::new(circle),
             strangers: RwLock::default(),
             asked: std::sync::Mutex::default(),
+            serving: std::sync::Mutex::default(),
             asking: std::sync::Mutex::default(),
             invitations: std::sync::Mutex::default(),
             rooms: std::sync::Mutex::new(None),
@@ -242,7 +246,7 @@ impl Node {
             history.drain(..extra);
             let dropped = current
                 .is_some_and(|old| old.person() == list.person() && old.devices().iter().any(|e| list.find(&e.device.endpoint).is_none()));
-            circle.set_own(list.version());
+            circle.set_own(Some(&list));
             match how {
                 Install::Change if dropped => circle.rekey(),
                 Install::Moved { statement, .. } => {
@@ -253,9 +257,7 @@ impl Node {
             }
             local.list = Some(list);
         }
-        self.shared.share_bonds();
-        self.shared.changes.send_modify(|count| *count += 1);
-        self.shared.close_revoked();
+        self.shared.changed();
         self.links.lock().await.clear();
         self.shared.sessions.lock().expect("sessions").clear();
         let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
@@ -373,7 +375,7 @@ impl Node {
     }
 
     pub fn set_circle(&self, mut circle: Circle) {
-        circle.set_own(self.own_list().map_or(0, |list| list.version()));
+        circle.set_own(self.own_list().as_ref());
         *self.shared.circle.write().expect("circle") = circle;
     }
 
@@ -405,6 +407,10 @@ impl Node {
             ..self.shared.local()
         };
         Session::dial(connection, &local, purpose).await
+    }
+
+    pub(crate) fn guard(&self, session: &Arc<Session>) {
+        self.shared.serve(session);
     }
 
     pub(crate) fn take_rooms(&self, rooms: Option<mpsc::Sender<Session>>) {

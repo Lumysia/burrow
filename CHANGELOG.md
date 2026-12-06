@@ -16,7 +16,9 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - Seeding: a holder no longer grants the friend who hands it an item access to the hashes that item names, and gives an asking recipient only blobs it fetched from that sender for that item, never one it had from elsewhere. Held items count against the storage cap too.
 
-- Own devices: tombstones of ended friendships no longer expire (the newest 4096 are kept), so a device back after months cannot restore a removed friend. A keeper's new list and its new keys are saved as one change. A device's list history is extended only when the newer list is taken. Sync parts split tombstones and moves under the size budget too. A device away from its siblings for over a week waits briefly for one before publishing its address.
+- Revocation now also closes room and attachment sessions of a removed device, and every change to the circle or the device list runs the same path (notify, close revoked sessions, sync own devices). A friend's newer list from a sibling is taken only if it follows the one held.
+
+- Own devices: tombstones of ended friendships no longer expire, so a device back after months cannot restore a removed friend. A keeper's new list and its new keys are saved as one change. A device's list history is extended only when the newer list is taken. Sync parts split tombstones and moves under the size budget too. A device away from its siblings for over a week waits briefly for one before publishing its address.
 
 - Linking: a new device gets the person's friendships and keys but none of the keeper's own letters, receipts, queues or push targets. A keeper handover is built from the list as it is once the device confirmed and fails ("link again") if the list changed before the move, so a removed device cannot come back with it. If the grant cannot be sent, the keeper takes the device off its list again.
 
@@ -36,7 +38,7 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - A person's devices keep their friendships the same: a friend added or removed on one device, new keys, tickets and the finding secret reach the others when they meet or as it happens, through new message kinds 23 to 25. Before, a device only had the friends it was linked with, and kept a removed friend. Queues, pushes and letters stay per device.
 
-- Removing a device gives every friend new keys: the keeper makes a new finding secret and new pair secrets, a friend that sees a device leave a list makes a new pair secret too, and they go out with the new list. Secrets shared beyond one device carry an epoch, and of two the larger wins. Message kind 13 is now `Keys` (version 2) and `Accept` is version 2. Shared secrets are ordered by the signed list versions they were made under, so no device can set one beyond the next list change.
+- **Breaking (wire)** Removing a device gives every friend new keys. Each friendship's pair secret is derived from two halves, one per person, and only a person's own devices change their half or their finding secret, always at the version of the signed list that removed a device; friends take a half only up to the owner's list they verified, so a removed device's keys always lose and it cannot read what follows. `Request`, `Accept` and `Keys` carry the halves (version 3).
 
 - Revocation: sessions with a device that leaves a friend's list or one's own, or with a removed friend, are closed at once, and removing a friendship, the finding secret, letters and blobs go only to devices that are current at that moment, not to whoever the session was opened with.
 

@@ -1,6 +1,5 @@
 use super::*;
 
-const MAX_TOMBSTONES: usize = 4096;
 const MAX_TICKETS: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -22,7 +21,8 @@ pub(crate) struct Summary {
     stamp: Stamp,
     name: String,
     list: u64,
-    pair: Keyed,
+    mine: Keyed,
+    theirs: Option<Keyed>,
     finding: Option<Keyed>,
 }
 
@@ -41,7 +41,8 @@ fn summary(person: &PersonId, friend: &Friend) -> Summary {
         stamp: friend.stamp,
         name: friend.name.clone(),
         list: friend.list.version(),
-        pair: friend.pair,
+        mine: friend.mine,
+        theirs: friend.theirs,
         finding: friend.finding,
     }
 }
@@ -99,7 +100,7 @@ impl Circle {
         let mut changed = false;
         self.synced = now;
         let ahead = |stamp: &Stamp| stamp.at > now.saturating_add(crate::identity::SKEW);
-        if bonds.finding.lists <= self.own && bonds.finding > self.finding {
+        if bonds.finding.version <= self.own && bonds.finding > self.finding {
             self.finding = bonds.finding;
             changed = true;
         }
@@ -138,7 +139,7 @@ impl Circle {
             }
         }
         changed |= self.settle_moves();
-        self.keep_tombstones();
+
         if changed {
             self.revision += 1;
         }
@@ -159,32 +160,25 @@ impl Circle {
             }
             match self.friends.get_mut(&summary.person) {
                 Some(friend) => {
-                    if list.version() > friend.list.version() {
+                    if list.follows(&friend.list, now) {
                         friend.list = list;
                         changed = true;
                     }
                     changed |= take_summary(friend, &summary, own);
                 }
-                None => {
-                    let bound = own.saturating_add(list.version());
-                    let pair = if summary.pair.lists <= bound { summary.pair } else { Keyed::first(bound, crate::suite::random()) };
-                    let finding = summary.finding.filter(|f| f.lists <= list.version());
-                    let friend = Friend::new(summary.name.clone(), list, finding, pair, summary.stamp);
+                None if summary.mine.version <= own => {
+                    let mut friend = Friend::new(summary.name.clone(), list, None, summary.mine, None, summary.stamp);
+                    take_summary(&mut friend, &summary, own);
                     self.friends.insert(summary.person, friend);
                     changed = true;
                 }
+                None => {}
             }
         }
         changed |= self.settle_moves();
+        self.derive_pairs();
         if changed {
             self.revision += 1;
-        }
-    }
-
-    pub(super) fn keep_tombstones(&mut self) {
-        while self.removed.len() > MAX_TOMBSTONES {
-            let Some(oldest) = self.removed.iter().min_by_key(|(_, stamp)| **stamp).map(|(person, _)| *person) else { break };
-            self.removed.remove(&oldest);
         }
     }
 
@@ -224,13 +218,16 @@ fn take_summary(friend: &mut Friend, summary: &Summary, own: u64) -> bool {
         friend.name = summary.name.clone();
         changed = true;
     }
-    if summary.pair.lists <= own.saturating_add(friend.list.version()) && summary.pair > friend.pair {
-        friend.pair = summary.pair;
-        changed = true;
-    }
-    if summary.finding.is_none_or(|f| f.lists <= friend.list.version()) && summary.finding > friend.finding {
-        friend.finding = summary.finding;
-        changed = true;
+    changed |= Keyed::take(&mut friend.mine, summary.mine, own);
+    let verified = friend.list.version();
+    for (known, offered) in [(&mut friend.theirs, summary.theirs), (&mut friend.finding, summary.finding)] {
+        if let Some(offered) = offered
+            && offered.version <= verified
+            && known.is_none_or(|k| offered > k)
+        {
+            *known = Some(offered);
+            changed = true;
+        }
     }
     changed
 }

@@ -439,6 +439,8 @@ impl Node {
 
 pub(super) async fn provide(session: Session, shared: Arc<Shared>) {
     let Some(asker) = session.peer().person() else { return };
+    let session = Arc::new(session);
+    shared.serve(&session);
     let peer = session.peer().clone();
     let mask = EventMask { get: RequestMode::Intercept, get_many: RequestMode::Disabled, ..EventMask::DEFAULT };
     let (events, mut requests) = EventSender::channel(16, mask);

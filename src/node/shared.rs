@@ -79,9 +79,7 @@ impl Shared {
         let seen = self.circle.write().expect("circle").see(list, &peer.device, now());
         match seen {
             Seen::Updated => {
-                self.changes.send_modify(|count| *count += 1);
-                self.close_revoked();
-                self.share_bonds();
+                self.changed();
                 return Some(true);
             }
             Seen::Current => return Some(true),
@@ -107,10 +105,14 @@ impl Shared {
 
     pub(super) fn change<R>(&self, f: impl FnOnce(&mut Circle) -> R) -> R {
         let result = f(&mut self.circle.write().expect("circle"));
+        self.changed();
+        result
+    }
+
+    pub(super) fn changed(&self) {
         self.changes.send_modify(|count| *count += 1);
         self.close_revoked();
         self.share_bonds();
-        result
     }
 
     pub(super) fn related(&self, peer: &Peer) -> bool {
@@ -128,11 +130,32 @@ impl Shared {
                 .any(|(known, friend)| *known == person || friend.list.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device))
     }
 
+    fn dropped(&self, peer: &Peer) -> bool {
+        let Some(person) = peer.person() else { return false };
+        let named = |list: &DeviceList| list.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device);
+        if let Some(own) = self.local.read().expect("local").list.as_ref().filter(|l| l.person() == person) {
+            return !named(own);
+        }
+        self.circle.read().expect("circle").friend(&person).is_some_and(|friend| !named(&friend.list))
+    }
+
     pub(super) fn member(&self, peer: &Peer) -> bool {
         self.own_device(peer) || peer.person().is_some_and(|p| self.circle.read().expect("circle").knows(&p, &peer.device))
     }
 
+    pub(super) fn serve(&self, session: &Arc<Session>) {
+        let mut serving = self.serving.lock().expect("serving");
+        serving.retain(|s| s.strong_count() > 0);
+        serving.push(Arc::downgrade(session));
+    }
+
     pub(super) fn close_revoked(&self) {
+        let serving: Vec<Arc<Session>> = self.serving.lock().expect("serving").iter().filter_map(std::sync::Weak::upgrade).collect();
+        for session in serving {
+            if self.dropped(session.peer()) || session.peer().purpose == Purpose::Blobs && !self.member(session.peer()) {
+                session.close(REVOKED, b"no longer a current device of this circle");
+            }
+        }
         let live: Vec<(Arc<Session>, bool)> = {
             let sessions = self.sessions.lock().expect("sessions");
             sessions.values().filter_map(|live| Some((live.session.upgrade()?, live.member))).collect()
@@ -177,25 +200,25 @@ impl Shared {
         let person = peer.person()?;
         let list = peer.list.clone()?;
         match wire {
-            Wire::Request { name, ticket, pair } => {
+            Wire::Request { name, ticket, finding, half } => {
                 if !self.circle.read().expect("circle").valid_ticket(&ticket, now()) {
                     return None;
                 }
                 let mut asking = self.asking.lock().expect("asking");
-                if asking.len() >= MAX_ASKING && !asking.contains_key(&person) || asking.get(&person).is_some_and(|a| a.pair == pair) {
+                if asking.len() >= MAX_ASKING && !asking.contains_key(&person) || asking.get(&person).is_some_and(|a| a.half == half) {
                     return None;
                 }
-                asking.insert(person, Asking { name: name.clone(), list, pair });
+                asking.insert(person, Asking { name: name.clone(), list, finding, half });
                 Some(Message::Request { name })
             }
-            Wire::Accept { name, finding } => {
-                let pair = self.asked.lock().expect("asked").remove(&person)?;
-                self.change(|circle| circle.add(name.clone(), list, Some(finding), pair));
+            Wire::Accept { name, finding, half } => {
+                let mine = self.asked.lock().expect("asked").remove(&person)?;
+                self.change(|circle| circle.add(name.clone(), list, mine, Some((finding, half))));
                 Some(Message::Accept { name })
             }
-            Wire::Keys { finding, pair } => {
+            Wire::Keys { finding, half } => {
                 if self.circle.read().expect("circle").knows(&person, &peer.device) {
-                    self.change(|circle| circle.learn_keys(&person, finding, pair));
+                    self.change(|circle| circle.learn_keys(&person, finding, half));
                 }
                 None
             }

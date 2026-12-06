@@ -5,12 +5,23 @@ fn entry(device: &Device) -> DeviceEntry {
     DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }
 }
 
+fn known(version: u64, byte: u8) -> Keyed {
+    Keyed { version, count: 0, secret: [byte; 32] }
+}
+
+fn me(circle: &mut Circle) -> (Identity, DeviceList) {
+    let (identity, device) = (Identity::generate(), Device::generate());
+    let list = identity.list(vec![entry(&device)]);
+    circle.set_own(Some(&list));
+    (identity, list)
+}
+
 #[test]
 fn a_newer_list_replaces_the_one_kept_and_an_older_one_does_not() {
     let (identity, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
     let both = identity.list(vec![entry(&phone), entry(&laptop)]);
     let mut circle = Circle::new();
-    circle.add("Haru".into(), both.clone(), Some(Keyed::first(1, [1; 32])), [2; 32]);
+    circle.add("Haru".into(), both.clone(), Keyed::fresh(0), Some((known(1, 1), known(1, 2))));
     let now = crate::now();
     assert_eq!(circle.see(&both, &laptop.public(), now), Seen::Current);
 
@@ -41,7 +52,7 @@ fn a_jump_is_taken_only_with_every_list_between() {
     let second = first.changed(&identity, |d| d.push(entry(&laptop)));
     let third = second.changed(&identity, |d| d.retain(|e| e.device.endpoint == phone.endpoint()));
     let mut circle = Circle::new();
-    circle.add("Haru".into(), first.clone(), Some(Keyed::first(1, [1; 32])), [2; 32]);
+    circle.add("Haru".into(), first.clone(), Keyed::fresh(0), Some((known(1, 1), known(1, 2))));
     let now = crate::now();
     assert_eq!(circle.see(&third, &phone.public(), now), Seen::Gap(1));
     let forged = identity.list(vec![entry(&phone), entry(&laptop)]).changed(&identity, |_| {}).changed(&identity, |_| {});
@@ -63,7 +74,7 @@ fn tickets_expire_and_a_rotation_must_be_told() {
     assert_ne!(circle.ticket(now + TICKET_LIFE), ticket);
 
     let (identity, phone) = (Identity::generate(), Device::generate());
-    circle.add("Haru".into(), identity.list(vec![entry(&phone)]), Some(Keyed::first(1, [1; 32])), [2; 32]);
+    circle.add("Haru".into(), identity.list(vec![entry(&phone)]), Keyed::fresh(0), Some((known(1, 1), known(1, 2))));
     let keys = circle.keys_for(&identity.id()).unwrap();
     circle.told(&identity.id(), keys);
     assert!(circle.keys_for(&identity.id()).is_none());
@@ -74,70 +85,72 @@ fn tickets_expire_and_a_rotation_must_be_told() {
 }
 
 #[test]
-fn a_dropped_device_rotates_the_pair_and_rotations_meet_on_the_larger() {
+fn a_half_is_taken_only_up_to_the_list_it_was_verified_with_and_ties_go_to_the_larger_secret() {
+    let mut circle = Circle::new();
+    me(&mut circle);
     let (identity, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
     let both = identity.list(vec![entry(&phone), entry(&laptop)]);
-    let mut circle = Circle::new();
-    circle.add("Haru".into(), both.clone(), Some(Keyed::first(1, [1; 32])), [2; 32]);
+    circle.add("Haru".into(), both.clone(), circle.half(), Some((known(1, 1), known(1, 2))));
     let id = identity.id();
     let first = circle.friend(&id).unwrap().pair;
-    let renamed = both.changed(&identity, |d| d[0].label = "Old phone".into());
-    assert_eq!(circle.see(&renamed, &phone.public(), crate::now()), Seen::Updated);
-    assert_eq!(circle.friend(&id).unwrap().pair, first, "nothing left the list");
-    let phone_only = renamed.changed(&identity, |d| d.retain(|e| e.device.endpoint == phone.endpoint()));
-    assert_eq!(circle.see(&phone_only, &phone.public(), crate::now()), Seen::Updated);
-    let rotated = circle.friend(&id).unwrap().pair;
-    assert_eq!((rotated.lists, rotated.count), (phone_only.version(), 0));
-    assert_ne!(rotated.secret, first.secret);
+    circle.learn_keys(&id, known(50, 1), known(50, 9));
+    circle.learn_keys(&id, known(2, 1), known(2, 9));
+    assert_eq!(circle.friend(&id).unwrap().pair, first, "a half ahead of every list Haru signed is refused");
 
-    let theirs = first.next(phone_only.version());
-    circle.learn_keys(&id, Keyed::first(1, [1; 32]), theirs);
-    assert_eq!(circle.friend(&id).unwrap().pair, rotated.max(theirs), "both sides end on the same pair");
+    let phone_only = both.changed(&identity, |d| d.retain(|e| e.device.endpoint == phone.endpoint()));
+    assert_eq!(circle.see(&phone_only, &phone.public(), crate::now()), Seen::Updated);
+    assert_eq!(circle.friend(&id).unwrap().pair, first, "Haru's half is Haru's to change");
+    circle.learn_keys(&id, known(2, 1), known(2, 5));
+    let second = circle.friend(&id).unwrap().pair;
+    assert_ne!(second, first);
+    circle.learn_keys(&id, known(2, 1), known(2, 3));
+    assert_eq!(circle.friend(&id).unwrap().pair, second, "of two halves at one version the larger secret wins");
+    circle.learn_keys(&id, known(2, 1), known(2, 7));
+    assert_ne!(circle.friend(&id).unwrap().pair, second);
+    circle.learn_keys(&id, known(1, 1), known(1, 255));
+    assert_eq!(circle.friend(&id).unwrap().theirs, Some(known(2, 7)), "an older half is ignored");
+
     let keys = circle.keys_for(&id).unwrap();
     circle.told(&id, keys);
-    circle.learn_keys(&id, Keyed::first(1, [1; 32]), first);
-    assert!(circle.keys_for(&id).is_some(), "a friend who is behind is told again");
-    let finding = Keyed { lists: 2, count: 1, secret: [9; 32] };
-    circle.learn_keys(&id, finding, first);
-    circle.learn_keys(&id, Keyed::first(1, [1; 32]), first);
-    assert_eq!(circle.friend(&id).unwrap().finding, Some(finding), "an older finding secret is ignored");
+    assert!(circle.keys_for(&id).is_none());
+    circle.rekey();
+    assert!(circle.keys_for(&id).is_some(), "a new half of mine goes out");
 }
 
 #[test]
-fn a_device_that_pushes_the_largest_counter_loses_once_it_is_removed() {
+fn a_device_removed_from_its_list_cannot_derive_the_pair_that_follows() {
     let (sakura, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
     let both = sakura.list(vec![entry(&phone), entry(&laptop)]);
     let haru_list = haru.list(vec![entry(&tablet)]);
     let (mut keeper, mut friend) = (Circle::new(), Circle::new());
-    keeper.set_own(both.version());
-    friend.set_own(haru_list.version());
-    keeper.add("Haru".into(), haru_list.clone(), Some(Keyed::first(1, [1; 32])), [2; 32]);
-    friend.add("Sakura".into(), both.clone(), Some(*keeper.finding()), [2; 32]);
+    keeper.set_own(Some(&both));
+    friend.set_own(Some(&haru_list));
+    let haru_half = friend.half();
+    keeper.add("Haru".into(), haru_list.clone(), keeper.half(), Some((*friend.finding(), haru_half)));
+    let sakura_half = keeper.friend(&haru.id()).unwrap().mine;
+    friend.add("Sakura".into(), both.clone(), haru_half, Some((*keeper.finding(), sakura_half)));
+    assert_eq!(keeper.friend(&haru.id()).unwrap().pair, friend.friend(&sakura.id()).unwrap().pair);
 
-    let planted = Keyed { lists: both.version() + haru_list.version(), count: u64::MAX, secret: [6; 32] };
-    let planted_finding = Keyed { lists: both.version(), count: u64::MAX, secret: [6; 32] };
-    let beyond = Keyed { lists: 50, count: 0, secret: [5; 32] };
-    friend.learn_keys(&sakura.id(), beyond, beyond);
-    assert!(
-        friend.friend(&sakura.id()).is_some_and(|f| f.pair.secret != [5; 32] && f.finding.is_some_and(|k| k.secret != [5; 32])),
-        "no list says 50"
-    );
-    friend.learn_keys(&sakura.id(), planted_finding, planted);
-    keeper.learn_keys(&haru.id(), Keyed::first(1, [1; 32]), planted);
-    assert_eq!(friend.friend(&sakura.id()).unwrap().pair.secret, [6; 32], "a listed device can do this");
+    let planted = Keyed { version: both.version(), count: u64::MAX, secret: [255; 32] };
+    friend.learn_keys(&sakura.id(), planted, Keyed { version: 50, ..planted });
+    assert_eq!(friend.friend(&sakura.id()).unwrap().theirs, Some(sakura_half), "a far-future version is refused");
+    friend.learn_keys(&sakura.id(), planted, planted);
+    assert_eq!(friend.friend(&sakura.id()).unwrap().theirs, Some(planted), "while listed, the laptop can set the largest half");
 
     let phone_only = both.changed(&sakura, |d| d.retain(|e| e.device.endpoint == phone.endpoint()));
-    keeper.set_own(phone_only.version());
+    keeper.set_own(Some(&phone_only));
     keeper.rekey();
     assert_eq!(friend.see(&phone_only, &phone.public(), crate::now()), Seen::Updated);
-    friend.learn_keys(&sakura.id(), *keeper.finding(), keeper.friend(&haru.id()).unwrap().pair);
-    keeper.learn_keys(&haru.id(), Keyed::first(1, [1; 32]), friend.friend(&sakura.id()).unwrap().pair);
-    let (theirs, mine) = (friend.friend(&sakura.id()).unwrap(), keeper.friend(&haru.id()).unwrap());
-    assert_eq!(theirs.pair, mine.pair, "they agree again");
-    assert_ne!(theirs.pair.secret, [6; 32], "on a pair the removed laptop never saw");
-    assert_eq!(theirs.finding, Some(*keeper.finding()));
-    assert_ne!(keeper.finding().secret, [6; 32]);
+    let new_half = keeper.friend(&haru.id()).unwrap().mine;
+    friend.learn_keys(&sakura.id(), *keeper.finding(), new_half);
+    friend.learn_keys(&sakura.id(), planted, planted);
+    let pair = friend.friend(&sakura.id()).unwrap().pair;
+    assert_eq!(pair, keeper.friend(&haru.id()).unwrap().pair, "they agree again");
+    for guess in [planted, sakura_half] {
+        assert_ne!(pair_of(&sakura.id(), &guess, &haru.id(), Some(&haru_half)), pair, "nothing the laptop held derives it");
+    }
+    assert_eq!(friend.friend(&sakura.id()).unwrap().finding, Some(*keeper.finding()));
 }
 
 #[test]
@@ -145,7 +158,7 @@ fn friends_follow_a_rollover_once() {
     let (old, new, phone) = (Identity::generate(), Identity::generate(), Device::generate());
     let list = old.list(vec![entry(&phone)]);
     let mut circle = Circle::new();
-    circle.add("Haru".into(), list.clone(), Some(Keyed::first(1, [1; 32])), [2; 32]);
+    circle.add("Haru".into(), list.clone(), Keyed::fresh(0), Some((known(1, 1), known(1, 2))));
     let now = crate::now();
     let new_list = new.list(vec![entry(&phone)]);
     let rollover = old.roll_over(&new);
@@ -171,13 +184,16 @@ fn own_devices_share_friendships_removals_and_keys() {
     let (mio, watch) = (Identity::generate(), Device::generate());
     let mut phone = Circle::new();
     let mut laptop = Circle::new();
-    phone.add("Haru".into(), haru.list(vec![entry(&tablet)]), Some(Keyed::first(1, [1; 32])), [2; 32]);
+    let (_, mine) = me(&mut phone);
+    laptop.set_own(Some(&mine));
+    phone.add("Haru".into(), haru.list(vec![entry(&tablet)]), Keyed::fresh(0), Some((known(1, 1), known(1, 2))));
     phone.rotate_finding();
     sync(&phone, &mut laptop);
     assert_eq!(laptop.friend(&haru.id()).map(|f| (f.name.clone(), f.pair)), phone.friend(&haru.id()).map(|f| (f.name.clone(), f.pair)));
+    assert_ne!(laptop.friend(&haru.id()).unwrap().pair, [0; 32]);
     assert_eq!(laptop.finding(), phone.finding());
 
-    laptop.add("Mio".into(), mio.list(vec![entry(&watch)]), None, [3; 32]);
+    laptop.add("Mio".into(), mio.list(vec![entry(&watch)]), laptop.half(), None);
     phone.remove(&haru.id());
     sync(&phone, &mut laptop);
     sync(&laptop, &mut phone);
@@ -185,15 +201,16 @@ fn own_devices_share_friendships_removals_and_keys() {
     assert!(phone.friend(&haru.id()).is_none(), "and the laptop did not bring Haru back");
     assert!(phone.friend(&mio.id()).is_some(), "the laptop's new friend reached the phone");
 
-    let before = laptop.friend(&mio.id()).unwrap().pair;
+    let before = laptop.friend(&mio.id()).unwrap().mine;
     laptop.rekey();
     sync(&laptop, &mut phone);
-    let after = phone.friend(&mio.id()).unwrap().pair;
+    let after = phone.friend(&mio.id()).unwrap().mine;
     assert!(after > before);
     sync(&phone, &mut laptop);
-    assert_eq!(laptop.friend(&mio.id()).unwrap().pair, after, "taking keys from a sibling rotates nothing");
+    assert_eq!(laptop.friend(&mio.id()).unwrap().mine, after, "taking keys from a sibling rotates nothing");
+    assert_eq!(laptop.friend(&mio.id()).unwrap().pair, phone.friend(&mio.id()).unwrap().pair);
 
-    phone.add("Haru again".into(), haru.list(vec![entry(&tablet)]), None, [4; 32]);
+    phone.add("Haru again".into(), haru.list(vec![entry(&tablet)]), phone.half(), None);
     sync(&phone, &mut laptop);
     assert_eq!(laptop.friend(&haru.id()).map(|f| f.name.clone()), Some("Haru again".into()), "a later friendship outranks the removal");
 }
@@ -202,7 +219,7 @@ fn own_devices_share_friendships_removals_and_keys() {
 fn a_new_device_gets_the_friendships_but_nothing_of_this_device() {
     let (identity, phone) = (Identity::generate(), Device::generate());
     let mut circle = Circle::new();
-    circle.add("Haru".into(), identity.list(vec![entry(&phone)]), Some(Keyed::first(1, [1; 32])), [2; 32]);
+    circle.add("Haru".into(), identity.list(vec![entry(&phone)]), Keyed::fresh(0), Some((known(1, 1), known(1, 2))));
     circle.queue_letter(&identity.id(), b"see you".to_vec(), crate::now());
     circle.push = vec![crate::PushTarget::Ntfy { url: "https://ntfy.example.org/mine".into() }];
     circle.set_push(&identity.id(), phone.endpoint(), vec![crate::PushTarget::Ntfy { url: "https://ntfy.example.org/theirs".into() }]);
@@ -220,7 +237,7 @@ fn a_new_device_gets_the_friendships_but_nothing_of_this_device() {
 fn an_ended_friendship_stays_ended_when_an_old_device_comes_back_much_later() {
     let (haru, tablet) = (Identity::generate(), Device::generate());
     let mut phone = Circle::new();
-    phone.add("Haru".into(), haru.list(vec![entry(&tablet)]), None, [2; 32]);
+    phone.add("Haru".into(), haru.list(vec![entry(&tablet)]), phone.half(), None);
     let old_laptop = phone.clone();
     phone.remove(&haru.id());
     let later = crate::now() + 200 * 24 * 60 * 60;

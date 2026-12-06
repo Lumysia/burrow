@@ -18,17 +18,23 @@ impl Node {
         };
         self.shared.invitations.lock().expect("invitations").remove(&invite.device);
         let session = session?;
-        let pair = crate::suite::random();
-        self.shared.asked.lock().expect("asked").insert(invite.person, pair);
-        write(&session, &Wire::Request { name, ticket: invite.ticket, pair }).await
+        let (finding, half) = {
+            let circle = self.shared.circle.read().expect("circle");
+            (*circle.finding(), circle.half())
+        };
+        self.shared.asked.lock().expect("asked").insert(invite.person, half);
+        write(&session, &Wire::Request { name, ticket: invite.ticket, finding, half }).await
     }
 
     pub async fn accept(&self, person: PersonId, name: String) -> Result<(), Error> {
         let asking =
             self.shared.asking.lock().expect("asking").remove(&person).ok_or_else(|| Error::Stream("no request from them".into()))?;
-        self.shared.change(|circle| circle.add(asking.name, asking.list, None, asking.pair));
-        let finding = *self.shared.circle.read().expect("circle").finding();
-        self.deliver(&person, &Wire::Accept { name, finding }).await
+        let half = self.shared.circle.read().expect("circle").half();
+        let finding = self.shared.change(|circle| {
+            circle.add(asking.name, asking.list, half, Some((asking.finding, asking.half)));
+            *circle.finding()
+        });
+        self.deliver(&person, &Wire::Accept { name, finding, half }).await
     }
 
     pub async fn decline(&self, person: PersonId) -> Result<(), Error> {
@@ -49,7 +55,7 @@ impl Node {
             return Ok(());
         }
         let records = self.records.as_ref().ok_or_else(|| Error::Publish("the friend is away and the DHT is off".into()))?;
-        let pair = self.circle().friend(&person).map(|f| f.pair.secret).ok_or_else(|| Error::Stream("not a friend".into()))?;
+        let pair = self.circle().friend(&person).map(|f| f.pair).ok_or_else(|| Error::Stream("not a friend".into()))?;
         records.post(&pair, &self.id(), &outbox).await
     }
 
@@ -57,8 +63,7 @@ impl Node {
         let Some(records) = &self.records else {
             return Vec::new();
         };
-        let friends: Vec<(PersonId, [u8; 32], DeviceList)> =
-            self.circle().friends().map(|(p, f)| (*p, f.pair.secret, f.list.clone())).collect();
+        let friends: Vec<(PersonId, [u8; 32], DeviceList)> = self.circle().friends().map(|(p, f)| (*p, f.pair, f.list.clone())).collect();
         let mut fresh = Vec::new();
         for (person, pair, list) in friends {
             for device in list.devices().iter().map(|e| e.device.endpoint) {

@@ -403,9 +403,9 @@ pub(super) async fn tell(session: &Session, shared: &Shared, person: &PersonId) 
         return;
     }
     let keys = shared.circle.read().expect("circle").keys_for(person);
-    if let Some((finding, pair)) = keys
-        && write(session, &Wire::Keys { finding, pair }).await.is_ok()
+    if let Some((finding, half)) = keys
+        && write(session, &Wire::Keys { finding, half }).await.is_ok()
     {
-        shared.change(|circle| circle.told(person, (finding, pair)));
+        shared.change(|circle| circle.told(person, (finding, half)));
     }
 }

@@ -78,11 +78,11 @@ fn encoded<T: Serialize>(value: &T) -> Vec<u8> {
 pub(crate) enum Wire {
     Nothing,
     Message(Message),
-    Request { name: String, ticket: [u8; 32], pair: [u8; 32] },
-    Keys { finding: crate::circle::Keyed, pair: crate::circle::Keyed },
+    Request { name: String, ticket: [u8; 32], finding: crate::circle::Keyed, half: crate::circle::Keyed },
+    Keys { finding: crate::circle::Keyed, half: crate::circle::Keyed },
     Letters(Vec<Letter>),
     LettersRead { device: iroh::EndpointId, up_to: u64 },
-    Accept { name: String, finding: crate::circle::Keyed },
+    Accept { name: String, finding: crate::circle::Keyed, half: crate::circle::Keyed },
     Rollover(Box<(Rollover, DeviceList)>),
     Followed(crate::PersonId),
     Item(Box<crate::Item>),
@@ -130,11 +130,11 @@ impl Wire {
             Wire::Drop(drops) => (20, encoded(drops)),
             Wire::Push(targets) => (21, encoded(targets)),
             Wire::Took(ids) => (22, encoded(ids)),
-            Wire::Request { name, ticket, pair } => (1, encoded(&(name, ticket, pair))),
-            Wire::Keys { finding, pair } => (13, encoded(&(finding, pair))),
+            Wire::Request { name, ticket, finding, half } => (1, encoded(&(name, ticket, finding, half))),
+            Wire::Keys { finding, half } => (13, encoded(&(finding, half))),
             Wire::Letters(letters) => (14, encoded(letters)),
             Wire::LettersRead { device, up_to } => (15, encoded(&(device, up_to))),
-            Wire::Accept { name, finding } => (2, encoded(&(name, finding))),
+            Wire::Accept { name, finding, half } => (2, encoded(&(name, finding, half))),
             Wire::Message(message) => return message.encode(),
             Wire::Nothing => return None,
             Wire::Lists(lists) => (11, encoded(lists)),
@@ -143,7 +143,13 @@ impl Wire {
             Wire::BondsWanted(persons) => (24, encoded(persons)),
             Wire::Bonded(entries) => (25, encoded(entries)),
         };
-        let version = if [2, 13, 15].contains(&kind) { 2 } else { 1 };
+        let version = if [15].contains(&kind) {
+            2
+        } else if [1, 2, 13].contains(&kind) {
+            3
+        } else {
+            1
+        };
         Some(encoded(&Envelope { id: u64::from_le_bytes(crate::suite::random()), kind, version, body }))
     }
 
@@ -153,13 +159,13 @@ impl Wire {
 
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
         let Envelope { kind, version, body, .. } = crate::strict(bytes)?;
-        if version == 1 && kind == 1 {
-            let (name, ticket, pair) = crate::strict(&body)?;
-            return Some(Wire::Request { name, ticket, pair });
+        if version == 3 && kind == 1 {
+            let (name, ticket, finding, half) = crate::strict(&body)?;
+            return Some(Wire::Request { name, ticket, finding, half });
         }
-        if version == 2 && kind == 2 {
-            let (name, finding) = crate::strict(&body)?;
-            return Some(Wire::Accept { name, finding });
+        if version == 3 && kind == 2 {
+            let (name, finding, half) = crate::strict(&body)?;
+            return Some(Wire::Accept { name, finding, half });
         }
         if version == 1 && kind == 17 {
             let (tag, item, blobs): ([u8; 32], crate::Item, Vec<crate::seeds::BlobRef>) = crate::strict(&body)?;
@@ -193,9 +199,9 @@ impl Wire {
             let (device, up_to) = crate::strict(&body)?;
             return Some(Wire::LettersRead { device, up_to });
         }
-        if version == 2 && kind == 13 {
-            let (finding, pair) = crate::strict(&body)?;
-            return Some(Wire::Keys { finding, pair });
+        if version == 3 && kind == 13 {
+            let (finding, half) = crate::strict(&body)?;
+            return Some(Wire::Keys { finding, half });
         }
         if version == 1 && kind == 23 {
             return Some(Wire::Bonds(Box::new(crate::strict(&body)?)));
