@@ -6,21 +6,15 @@ use rand_core::{OsRng, RngCore};
 
 use crate::{Device, Error, RecordKey, Records};
 
-/// How many records a player's mailbox has. Anyone can write to any of them, so a letter can be overwritten by
-/// another one before it is read: the sender keeps trying directly as well.
 pub const SLOTS: u8 = 4;
 
 const CONTEXT: &[u8] = b"nx2a-online letter v2";
-/// Older letters are dropped: a copy someone saved and publishes again later says nothing new.
 pub const MAX_AGE: u64 = 30 * 24 * 60 * 60;
 const SKEW: u64 = 24 * 60 * 60;
 
-/// A signed message for a player who may be offline, sealed so that only they read it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Letter {
     pub from: EndpointId,
-    /// When it was written, in seconds since 1970, as the sender signed it. The reader keeps the newest it has seen from each
-    /// sender and drops anything not newer.
     pub sent: u64,
     pub body: Vec<u8>,
 }
@@ -51,7 +45,6 @@ impl Records {
         self.publish(&slot(&to, (OsRng.next_u32() % u32::from(SLOTS)) as u8), &sealed).await
     }
 
-    /// The letters waiting for `me` that open, carry their sender's signature and are not older than MAX_AGE.
     pub async fn collect(&self, me: &Device) -> Vec<Letter> {
         let secret = SecretKey::from(me.endpoint_secret().as_signing_key().to_scalar_bytes());
         let mut letters = Vec::new();

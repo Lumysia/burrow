@@ -1,45 +1,25 @@
 use serde::{Deserialize, Serialize};
 
-/// What friends say to each other, one message per stream. On the wire each kind has a number and a version
-/// (`Envelope`), so a kind or version this build does not know is skipped, not fatal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum Message {
-    Request {
-        name: String,
-    },
-    Accept {
-        name: String,
-    },
+    Request { name: String },
+    Accept { name: String },
     Decline,
     Remove,
     Presence(Presence),
-    /// How this player looks to friends: their name and avatar. Sent when they become friends and when either changes.
-    Profile {
-        name: String,
-        avatar: Avatar,
-    },
-    /// Asks a friend for the picture with this hash (`picture_hash`), as their profile named it.
-    PictureAsk {
-        hash: Vec<u8>,
-    },
-    /// A picture a friend asked for. Check `picture_hash(bytes) == hash` before keeping it.
-    Picture {
-        hash: Vec<u8>,
-        bytes: Vec<u8>,
-    },
+    Profile { name: String, avatar: Avatar },
+    PictureAsk { hash: Vec<u8> },
+    Picture { hash: Vec<u8>, bytes: Vec<u8> },
 }
 
-/// A player's avatar: one of the app's drawn animals, by name, or a picture of their own, by its hash (`picture_hash`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 pub enum Avatar {
     Animal { name: String },
     Picture { hash: Vec<u8> },
 }
 
-/// The largest picture a profile may carry. A square of about 128 points as JPEG or HEIC is a few kilobytes.
 pub const MAX_PICTURE: usize = 64 * 1024;
 
-/// The hash a profile names a picture by: BLAKE3, 32 bytes.
 pub fn picture_hash(bytes: &[u8]) -> Vec<u8> {
     blake3::hash(bytes).as_bytes().to_vec()
 }
@@ -48,18 +28,11 @@ pub fn picture_hash(bytes: &[u8]) -> Vec<u8> {
 pub enum Presence {
     Offline,
     Online,
-    /// `room`: the link of a room of the game this player hosts, for friends to join without asking.
-    Playing {
-        title_id: u64,
-        game: String,
-        room: Option<String>,
-    },
+    Playing { title_id: u64, game: String, room: Option<String> },
 }
 
-/// A picture and its hash, with room to spare.
 pub(crate) const MAX_MESSAGE: usize = MAX_PICTURE + 1024;
 
-/// A message on the wire: its kind, the version of that kind, and the body in that version's encoding.
 #[derive(Serialize, Deserialize)]
 struct Envelope {
     kind: u16,
@@ -86,7 +59,6 @@ impl Message {
         encoded(&Envelope { kind, version: 1, body })
     }
 
-    /// The message, None for anything malformed and for kinds and versions this build does not know.
     pub(crate) fn decode(bytes: &[u8]) -> Option<Self> {
         let Envelope { kind, version, body } = postcard::from_bytes(bytes).ok()?;
         if version != 1 {

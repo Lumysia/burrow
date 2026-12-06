@@ -1,17 +1,3 @@
-//! A room: the virtual LAN that local wireless plays on over the internet (docs/design.md, "Rooms"; the bridge is NX2Apple Online's, its "Internet play for local-wireless games").
-//!
-//! The engine runs with DM_NETWORK=vlan and sends everything for the LAN to a port on 127.0.0.1 (net_vlan.h in patch 9001).
-//! This side of that port carries it to the other players in the room over iroh. The host is the middle of the room: guests
-//! connect to the host, the host forwards between guests and copies broadcasts to everyone. Each player's address on the LAN
-//! comes from their key, so nobody hands addresses out.
-//!
-//! Short outages are part of the internet. A room connection sends a keep-alive every second and gives up after 15 quiet seconds,
-//! and QUIC rides out lost packets and path changes below that, so a blip is invisible to the game. When a guest's connection does
-//! end, the guest dials the host again by itself with a growing wait, under the same address on the LAN, and the host keeps the
-//! guest's place in the roster for a minute, marked as not connected. A datagram meant for a player who is away is lost, as on
-//! real wireless. A TCP connection of the game rides a stream of the QUIC connection, so it survives what QUIC survives, and ends
-//! with it otherwise: the game then sees it closed, as when a console walks out of range.
-
 use std::{
     collections::{HashMap, VecDeque},
     net::{Ipv4Addr, SocketAddr},
@@ -38,29 +24,21 @@ use tokio::{
 
 use crate::{Error, Node};
 
-/// The engine's header on 127.0.0.1 (net_vlan.h): 'N' 'V', kind, 0, address, port, local port.
 const HEADER: usize = 12;
 const DATA: u8 = 0;
 const CONNECT: u8 = 1;
 const HELLO: u8 = 2;
-/// A line about the room for the game's log, after the header (net_vlan.h).
 const LOG: u8 = 3;
 const LOG_MAX: usize = 400;
-/// The lines kept for an engine that says hello later (the room opens before the game starts).
 const LOG_KEPT: usize = 64;
-/// Between players: from, to, from port, to port, then the datagram or the connection's bytes.
 const FRAME: usize = 12;
 const MAX_DATAGRAM: usize = 65535;
-/// How long a connection from the engine waits for the message naming where it goes.
 const ANNOUNCE: Duration = Duration::from_secs(2);
-/// What a unidirectional stream between players carries, in its first byte.
 const STREAM_FRAME: u8 = 0;
 const STREAM_CONTROL: u8 = 1;
 const MAX_CONTROL: usize = 16 * 1024;
-/// Close codes the host uses on purpose: a guest does not dial again after them.
 const CLOSED: u32 = 0;
 const TAKEN: u32 = 1;
-/// How long the host keeps the place of a guest whose link dropped.
 pub const KEEP_PLACE: Duration = Duration::from_secs(60);
 const RETRY_FIRST: Duration = Duration::from_millis(250);
 const RETRY_MOST: Duration = Duration::from_secs(4);
@@ -68,7 +46,6 @@ const RETRY_MOST: Duration = Duration::from_secs(4);
 pub const PREFIX: u8 = 16;
 const BROADCAST: Ipv4Addr = Ipv4Addr::new(10, 13, 255, 255);
 
-/// A player's address on the virtual LAN, from their key: 10.13.x.y.
 pub fn lan_address(id: &iroh::EndpointId) -> Ipv4Addr {
     let hash = blake3::hash(id.as_bytes());
     let [x, y, ..] = *hash.as_bytes();
@@ -128,21 +105,17 @@ fn read_header(bytes: &[u8]) -> Option<(u8, Ipv4Addr, u16, u16)> {
     Some((head[2], address, u16::from_be_bytes([head[8], head[9]]), u16::from_be_bytes([head[10], head[11]])))
 }
 
-/// A player in the room as everyone sees it: the host tells the guests whenever it changes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
     pub id: [u8; 32],
     pub name: String,
     pub host: bool,
-    /// False while their link is down and the room keeps their place.
     pub connected: bool,
 }
 
 #[derive(Serialize, Deserialize)]
 enum Control {
-    /// A guest's name, sent each time it connects.
     Hello { name: String },
-    /// Everyone in the room, from the host.
     Roster(Vec<Member>),
 }
 
@@ -160,25 +133,17 @@ struct Shared {
     id: EndpointId,
     name: String,
     hosting: bool,
-    /// The room as the host last told it (a guest), or as it is (the host, see `roster`).
     members: Mutex<Vec<Member>>,
-    /// The host's guests by address, kept a while after their link drops. Locked after `links`, never before.
     guests: Mutex<HashMap<Ipv4Addr, Guest>>,
-    /// The host closed the room, or refused this guest.
     ended: AtomicBool,
     udp: UdpSocket,
-    /// Guests by address at the host, the host at a guest.
     links: Mutex<HashMap<Ipv4Addr, Connection>>,
-    /// Connections the engine announced, by the port they come from.
     announced: Mutex<HashMap<u16, (Ipv4Addr, u16)>>,
     announcements: Notify,
-    /// The engine's inbox, where a connection is named before it is made. 0 until the engine says hello.
     inbox: AtomicU16,
-    /// What happened in the room, for the game's log: names, addresses on the LAN, paths and reasons, never keys.
     events: Mutex<VecDeque<String>>,
 }
 
-/// A room this player hosts or joined. The engine plays in it with `engine_env`.
 pub struct Room {
     shared: Arc<Shared>,
     port: u16,
@@ -187,7 +152,6 @@ pub struct Room {
 }
 
 impl Room {
-    /// Opens a room on this player's node: other players join with this node's address. `name` is how they see this player.
     pub async fn host(node: Arc<Node>, name: String) -> Result<Arc<Self>, Error> {
         let room = Self::start(node.clone(), true, name).await?;
         room.shared.say(format!("opened a room as {} ({})", room.shared.me, room.shared.name));
@@ -256,7 +220,6 @@ impl Room {
         Ok(room)
     }
 
-    /// Joins the room a player hosts, and stays in it across outages until it closes. `name` is how the others see this player.
     pub async fn join(node: Arc<Node>, host: impl Into<EndpointAddr>, name: String) -> Result<Arc<Self>, Error> {
         let host = host.into();
         let connection = node.connect_room(host.clone()).await?;
@@ -295,17 +258,14 @@ impl Room {
         Ok(Arc::new(Self { shared, port, node, tasks: Mutex::new(tasks) }))
     }
 
-    /// This player's address on the virtual LAN.
     pub fn address(&self) -> Ipv4Addr {
         self.shared.me
     }
 
-    /// The port on 127.0.0.1 the engine sends the LAN's traffic to.
     pub fn port(&self) -> u16 {
         self.port
     }
 
-    /// DM_NETWORK, DM_VLAN_IP and DM_VLAN_RELAY for the engine.
     pub fn engine_env(&self) -> Vec<(String, String)> {
         vec![
             ("DM_NETWORK".into(), "vlan".into()),
@@ -314,7 +274,6 @@ impl Room {
         ]
     }
 
-    /// Everyone in the room, this player included, the host first. At a guest whose link is down, the others show as not connected.
     pub fn members(&self) -> Vec<Member> {
         if self.shared.hosting {
             return self.shared.roster();
@@ -327,7 +286,6 @@ impl Room {
         members
     }
 
-    /// The host closed the room or turned this guest away: it will not come back.
     pub fn ended(&self) -> bool {
         self.shared.ended.load(Ordering::Relaxed)
     }
@@ -353,7 +311,6 @@ impl Drop for Room {
 }
 
 impl Shared {
-    /// A line about the room for the game's log, kept for an engine that starts later.
     fn say(&self, line: String) {
         let mut line = line;
         while line.len() > LOG_MAX {
@@ -378,7 +335,6 @@ impl Shared {
         }
     }
 
-    /// Who is at the other end of a link, for the log.
     fn who(&self, address: Ipv4Addr) -> String {
         if !self.hosting {
             return "the host".into();
@@ -389,7 +345,6 @@ impl Shared {
         }
     }
 
-    /// The room as it is, at the host: the host, then the guests it has or keeps.
     fn roster(&self) -> Vec<Member> {
         let links = self.links.lock().expect("links");
         let guests = self.guests.lock().expect("guests");
@@ -408,7 +363,6 @@ impl Shared {
         members
     }
 
-    /// Tells every guest who is in the room (the host only).
     fn publish(&self) {
         if !self.hosting {
             return;
@@ -440,7 +394,6 @@ impl Shared {
         }
     }
 
-    /// Where a frame goes next, besides the engine here.
     fn next(&self, to: Ipv4Addr, came_from: Option<Ipv4Addr>) -> Vec<Connection> {
         let links = self.links.lock().expect("links");
         if !self.hosting {
@@ -452,7 +405,6 @@ impl Shared {
         links.get(&to).filter(|_| Some(to) != came_from).cloned().into_iter().collect()
     }
 
-    /// A datagram on the LAN, from the engine here (came_from None) or from another player.
     async fn datagram(&self, frame: Frame, payload: &[u8], came_from: Option<Ipv4Addr>) {
         if came_from.is_some() && (frame.to == self.me || broadcast(frame.to)) {
             let mut out = header(DATA, frame.from, frame.from_port, 0).to_vec();
@@ -480,7 +432,6 @@ impl Shared {
         }
     }
 
-    /// A connection on the LAN: to the engine here, or on to the player it is for.
     async fn open(&self, frame: Frame, came_from: Option<Ipv4Addr>) -> Option<Box<dyn Pipe>> {
         if frame.to == self.me {
             let inbox = self.inbox.load(Ordering::Relaxed);
@@ -574,7 +525,6 @@ async fn engine_connections(shared: Arc<Shared>, listener: TcpListener) {
     }
 }
 
-/// Everything another player sends: datagrams, datagrams too big for one, and connections.
 async fn link(shared: Arc<Shared>, address: Ipv4Addr, connection: Connection) {
     let sender = |frame: Frame| {
         if shared.hosting { Frame { from: address, ..frame } } else { frame }
@@ -662,13 +612,11 @@ fn send_control(connection: Connection, message: &Control) {
     });
 }
 
-/// The host closed the room or refused this guest: no point dialling again.
 fn on_purpose(connection: &Connection) -> bool {
     matches!(connection.close_reason(), Some(ConnectionError::ApplicationClosed(close))
         if [u64::from(CLOSED), u64::from(TAKEN)].contains(&close.error_code.into_inner()))
 }
 
-/// A guest's side of the room: its link to the host, and a new one each time it drops, until the host closes the room.
 async fn guest(shared: Arc<Shared>, node: Arc<Node>, host: EndpointAddr, address: Ipv4Addr, mut connection: Connection) {
     loop {
         shared.links.lock().expect("links").insert(address, connection.clone());
@@ -762,7 +710,6 @@ mod tests {
         assert!(!guest.ended());
         assert_eq!(guest.address(), lan_address(&guest_node.id()), "the same address on the LAN");
 
-        // and the LAN carries datagrams again: the guest's engine to the host's
         let at_host = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let at_guest = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let mut out = header(DATA, host.address(), at_host.local_addr().unwrap().port(), 0).to_vec();
@@ -804,7 +751,6 @@ mod tests {
         assert_eq!(seen(&guest)[0], ("Mio".into(), true, false));
     }
 
-    /// The lines an engine's inbox hears, read until one contains `want`.
     async fn hear(inbox: &UdpSocket, want: &str, heard: &mut Vec<String>) {
         let mut buffer = [0; 1024];
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -825,7 +771,6 @@ mod tests {
         let guest = Room::join(guest_node, host_node.addr(), "Kaito".into()).await.unwrap();
         until("the guest joined", || seen(&host) == everyone(true)).await;
 
-        // an engine that starts after the room hears what happened before, then what happens next
         let (at_host, at_guest) =
             (UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap(), UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap());
         for (inbox, room) in [(&at_host, &host), (&at_guest, &guest)] {

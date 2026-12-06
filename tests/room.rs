@@ -1,5 +1,3 @@
-//! Rooms with fake engines: sockets on 127.0.0.1 that speak net_vlan.h's header to the room's port, as patch 9001 does.
-
 use std::{net::Ipv4Addr, sync::Arc, time::Duration};
 
 use burrow::{Device, Node, Relays, Room, Settings, lan_address};
@@ -12,7 +10,6 @@ use tokio::{
 const DATA: u8 = 0;
 const CONNECT: u8 = 1;
 const HELLO: u8 = 2;
-/// Lines about the room for the game's log, which the inbox also gets.
 const LOG: u8 = 3;
 
 fn header(kind: u8, address: Ipv4Addr, port: u16, local_port: u16) -> Vec<u8> {
@@ -49,7 +46,6 @@ async fn room(players: usize) -> (Arc<Room>, Vec<Arc<Room>>) {
     (room, guests)
 }
 
-/// The engine's socket on the LAN: sends through the room's port, keeps sending until the other side answers.
 struct Engine {
     socket: UdpSocket,
     room: u16,
