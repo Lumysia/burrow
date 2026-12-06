@@ -253,7 +253,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
         }
         let message = match wire {
             Wire::ListsWanted { after } => {
-                if !shared.related(&peer) {
+                if !shared.friendly(&peer) {
                     continue;
                 }
                 let lists = shared.lists_after(after);

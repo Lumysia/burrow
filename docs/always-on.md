@@ -27,7 +27,7 @@ The folder holds the device's own secret keys (`device`, unencrypted on disk), `
 
 Set `--storage` to what the disk can spare. It caps the attachments kept: 2 GiB unless set, 0 for no limit. Before fetching anything it makes room for the whole attachment, at most four at a time, and it does not fetch one bigger than the cap.
 
-If `state` does not read, `burrow run` stops with an error instead of starting with an empty one that would overwrite it on the next save; restore the file from a backup. It saves and closes cleanly on SIGINT and SIGTERM, so `systemctl stop` and `docker stop` lose nothing. `status` shows whose device it is, the devices and the friends.
+`burrow run` needs the `device` key that `link` made and stops without it; a key is made only by `link`. If `state` does not read, `burrow run` stops with an error instead of starting with an empty one that would overwrite it on the next save; restore the file from a backup. It saves and closes cleanly on SIGINT and SIGTERM, so `systemctl stop` and `docker stop` lose nothing. `status` shows whose device it is, the devices and the friends.
 
 ### systemd
 

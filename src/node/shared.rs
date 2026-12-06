@@ -114,9 +114,12 @@ impl Shared {
     }
 
     pub(super) fn related(&self, peer: &Peer) -> bool {
+        self.friendly(peer) || peer.person().is_some_and(|person| self.asked.lock().expect("asked").contains_key(&person))
+    }
+
+    pub(super) fn friendly(&self, peer: &Peer) -> bool {
         let Some(person) = peer.person() else { return false };
         self.local.read().expect("local").list.as_ref().is_some_and(|l| l.person() == person)
-            || self.asked.lock().expect("asked").contains_key(&person)
             || self
                 .circle
                 .read()

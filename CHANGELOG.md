@@ -12,6 +12,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - A new invite or finding secret is published at once, not at the next address change or hourly round. Every dial to one's own or a friend's device (catching up, deliveries, attachments) looks the address up on the DHT when it has none, so two devices started from saved state alone find each other.
 
+- A device list names at most 16 devices with labels of at most 64 bytes, so it always fits one message. A room host's list goes to a guest only in the roster, after the guest proved the room secret, and list history only to friends and one's own devices. Joining a room looks the host up on the DHT like other dials. The address publisher refreshes on a fixed deadline. `burrow run` refuses a folder without its device key instead of making a new one.
+
 - Seeding: a holder no longer grants the friend who hands it an item access to the hashes that item names, and gives an asking recipient only blobs it fetched from that sender for that item, never one it had from elsewhere. Held items count against the storage cap too.
 
 - Own devices: tombstones of ended friendships no longer expire (the newest 4096 are kept), so a device back after months cannot restore a removed friend. A keeper's new list and its new keys are saved as one change. A device's list history is extended only when the newer list is taken. Sync parts split tombstones and moves under the size budget too. A device away from its siblings for over a week waits briefly for one before publishing its address.

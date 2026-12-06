@@ -129,3 +129,17 @@ async fn an_always_on_device_delivers_what_the_phone_could_not() {
     assert_eq!(std::fs::read(&circle).unwrap(), broken);
     let _ = std::fs::remove_dir_all(folder);
 }
+
+#[test]
+fn run_refuses_a_folder_without_its_device_key() {
+    let place = std::env::temp_dir().join(format!("burrow-nokey-{}", std::process::id()));
+    std::fs::create_dir_all(&place).unwrap();
+    let (identity, device) = (burrow::Identity::generate(), Device::generate());
+    let saved = Saved::new(Some(identity.list(vec![entry(&device, "Server")])), Circle::default());
+    std::fs::write(place.join("state"), saved.to_bytes()).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_burrow")).args(["run", place.to_str().unwrap()]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no device key"), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!place.join("device").exists(), "no key is made up for a folder that should have one");
+    let _ = std::fs::remove_dir_all(place);
+}

@@ -2,9 +2,15 @@ use super::*;
 
 impl Shared {
     pub(super) fn take_roster(&self, roster: Control, session: &Session) -> Result<(), Unproven> {
-        let Control::Roster { members, you, token } = roster else { return Err(Unproven::Missing) };
+        let Control::Roster { mut members, you, token, host } = roster else { return Err(Unproven::Missing) };
         if !bool::from(token.ct_eq(&host_token(&self.secret, session))) {
             return Err(Unproven::Wrong);
+        }
+        let device = session.peer().device.clone();
+        let host = host.filter(|list| list.verify().is_ok() && list.find(&device.endpoint).is_some_and(|e| e.device == device));
+        let host = host.ok_or(Unproven::Wrong)?;
+        for member in members.iter_mut().filter(|m| m.slot == HOST) {
+            (member.person, member.device, member.host) = (host.person(), device.endpoint, true);
         }
         self.slot.store(you, Ordering::Relaxed);
         *self.members.lock().expect("members") = members;
