@@ -5,6 +5,7 @@ mod state;
 mod sync;
 #[cfg(test)]
 mod tests;
+mod wire;
 
 use std::fmt;
 
@@ -16,10 +17,18 @@ use serde::{Deserialize, Serialize};
 use crate::identity::PersonId;
 use crate::suite::{Digest, SUITE_1};
 
-pub use entry::{Content, Entry, Payload};
+pub use entry::{Content, Entry, Payload, Person};
 pub use keys::GroupKeys;
 pub use state::{Event, Group, GroupError, Member};
 pub use sync::Have;
+pub use wire::{Door, GroupWire, MAX_GROUP_MESSAGE};
+
+pub type Bundle = p2panda_encryption::key_bundle::LongTermKeyBundle;
+
+pub fn bundle_fits(bundle: &Bundle, device: &crate::identity::DevicePublic) -> bool {
+    use p2panda_encryption::traits::KeyBundle;
+    bundle.identity_key() == &keys::identity_key(device) && bundle.verify().is_ok()
+}
 
 pub const MAX_PEOPLE: usize = 64;
 pub const MAX_ENTRY: usize = 1024 * 1024;
@@ -126,7 +135,7 @@ pub struct DataId {
     pub number: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, uniffi::Enum)]
 pub enum Role {
     Reader,
     Member,

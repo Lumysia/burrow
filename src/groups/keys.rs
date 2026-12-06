@@ -4,7 +4,7 @@ use std::convert::Infallible;
 use p2panda_encryption::Rng;
 use p2panda_encryption::crypto::x25519::{PublicKey, SecretKey};
 use p2panda_encryption::key_bundle::{Lifetime, LongTermKeyBundle};
-use p2panda_encryption::key_manager::{KeyManager, KeyManagerState};
+use p2panda_encryption::key_manager::{KeyManager, KeyManagerState, PreKeyBundlesState};
 use p2panda_encryption::key_registry::KeyRegistry;
 use p2panda_encryption::traits::KeyBundle as _;
 use p2panda_encryption::traits::{GroupMembership, PreKeyManager};
@@ -59,17 +59,32 @@ pub(crate) fn identity_key(device: &DevicePublic) -> PublicKey {
     PublicKey::new(device.kem.clone(), device.signing.clone())
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug)]
 pub struct GroupKeys {
     manager: KeyManagerState,
 }
 
+fn secret_of(device: &Device) -> SecretKey {
+    let (kem, signing) = device.seeds();
+    SecretKey::from_seeds(kem, signing)
+}
+
 impl GroupKeys {
     pub fn new(device: &Device) -> Self {
-        let (kem, signing) = device.seeds();
-        let manager = KeyManager::init(&SecretKey::from_seeds(kem, signing)).expect("a device key is a key");
+        let manager = KeyManager::init(&secret_of(device)).expect("a device key is a key");
         let manager = KeyManager::rotate_prekey(manager, Lifetime::new(PREKEY_LIFE), &rng()).expect("a prekey is made");
         Self { manager }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        postcard::to_stdvec(self.manager.prekey_bundles()).expect("encodes")
+    }
+
+    pub fn from_bytes(device: &Device, bytes: &[u8]) -> Option<Self> {
+        let prekeys: PreKeyBundlesState = crate::strict(bytes)?;
+        let manager = KeyManager::init_from_prekey_bundles(&secret_of(device), prekeys).ok()?;
+        KeyManager::prekey_bundle(&manager).ok()?;
+        Some(Self { manager })
     }
 
     pub fn bundle(&self) -> LongTermKeyBundle {
@@ -87,5 +102,44 @@ impl GroupKeys {
 
     pub(crate) fn manager(&self) -> KeyManagerState {
         self.manager.clone()
+    }
+}
+
+pub(crate) mod without_keys {
+    use std::collections::HashMap;
+
+    use p2panda_encryption::crypto::x25519::SecretKey;
+    use p2panda_encryption::key_bundle::LongTermKeyBundle;
+    use p2panda_encryption::key_manager::KeyManager;
+    use p2panda_encryption::key_registry::KeyRegistryState;
+    use p2panda_encryption::two_party::TwoPartyState;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::{DcgkaState, DeviceId, Members};
+
+    #[derive(Serialize)]
+    struct Out<'a> {
+        pki: &'a KeyRegistryState<DeviceId>,
+        my_id: DeviceId,
+        two_party: &'a HashMap<DeviceId, TwoPartyState<LongTermKeyBundle>>,
+        dgm: &'a Members,
+    }
+
+    #[derive(Deserialize)]
+    struct In {
+        pki: KeyRegistryState<DeviceId>,
+        my_id: DeviceId,
+        two_party: HashMap<DeviceId, TwoPartyState<LongTermKeyBundle>>,
+        dgm: Members,
+    }
+
+    pub fn serialize<S: Serializer>(state: &DcgkaState, serializer: S) -> Result<S::Ok, S::Error> {
+        Out { pki: &state.pki, my_id: state.my_id, two_party: &state.two_party, dgm: &state.dgm }.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<DcgkaState, D::Error> {
+        let In { pki, my_id, two_party, dgm } = In::deserialize(deserializer)?;
+        let my_keys = KeyManager::init(&SecretKey::from_seeds(&[0; 32], &[0; 32])).map_err(serde::de::Error::custom)?;
+        Ok(DcgkaState { pki, my_keys, my_id, two_party, dgm })
     }
 }

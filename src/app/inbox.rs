@@ -17,6 +17,7 @@ const CACHED_PAGES: usize = 256;
 pub enum InboxEntryKind {
     Direct,
     Letter,
+    Group,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -24,6 +25,7 @@ pub struct InboxEntry {
     pub seq: u64,
     pub id: Vec<u8>,
     pub kind: InboxEntryKind,
+    pub author: String,
     pub mine: bool,
     pub sent: u64,
     pub received: u64,

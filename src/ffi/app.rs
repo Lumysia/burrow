@@ -8,9 +8,10 @@ use super::{
 use crate::{
     Attachment, PushTarget, SeedPolicy, Settings,
     app::{
-        self, App, BurrowEvents, BurrowLinkUi, BurrowStorage, Config, Conversation, DeviceInfo, FriendInfo, InboxEntry, Me, NewAvatar,
-        Profile, RequestInfo, Retention, Setup,
+        self, App, BurrowEvents, BurrowLinkUi, BurrowStorage, Config, Conversation, DeviceInfo, FriendInfo, GroupInfo, GroupMemberInfo,
+        InboxEntry, Me, NewAvatar, Profile, RequestInfo, Retention, Setup,
     },
+    groups::Role,
 };
 
 #[derive(uniffi::Record)]
@@ -265,6 +266,52 @@ impl Burrow {
 
     pub fn node(&self) -> Arc<BurrowNode> {
         Arc::new(BurrowNode { node: self.app.network().clone() })
+    }
+
+    pub async fn groups(&self) -> Vec<GroupInfo> {
+        self.app.groups().await
+    }
+
+    pub async fn group(&self, group: String) -> Result<GroupInfo, BurrowError> {
+        Ok(self.app.group(&group).await?)
+    }
+
+    pub async fn group_members(&self, group: String) -> Result<Vec<GroupMemberInfo>, BurrowError> {
+        Ok(self.app.group_members(&group).await?)
+    }
+
+    pub async fn create_group(&self, name: String, members: Vec<String>) -> Result<GroupInfo, BurrowError> {
+        Ok(self.app.create_group(name, members).await?)
+    }
+
+    pub async fn add_to_group(&self, group: String, person: String, role: Role) -> Result<(), BurrowError> {
+        Ok(self.app.add_to_group(&group, &person, role).await?)
+    }
+
+    pub async fn remove_from_group(&self, group: String, person: String) -> Result<(), BurrowError> {
+        Ok(self.app.remove_from_group(&group, &person).await?)
+    }
+
+    pub async fn set_group_role(&self, group: String, person: String, role: Role) -> Result<(), BurrowError> {
+        Ok(self.app.set_group_role(&group, &person, role).await?)
+    }
+
+    pub async fn leave_group(&self, group: String) -> Result<(), BurrowError> {
+        Ok(self.app.leave_group(&group).await?)
+    }
+
+    pub async fn rename_group(&self, group: String, name: String) -> Result<(), BurrowError> {
+        Ok(self.app.rename_group(&group, name).await?)
+    }
+
+    pub async fn send_to_group(
+        &self,
+        group: String,
+        text: String,
+        attachments: Vec<Attachment>,
+        reply_to: Option<Vec<u8>>,
+    ) -> Result<InboxEntry, BurrowError> {
+        Ok(self.app.send_to_group(&group, text, reply_to, attachments).await?)
     }
 
     pub async fn close(&self) -> Result<(), BurrowError> {

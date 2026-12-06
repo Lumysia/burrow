@@ -17,6 +17,7 @@ use tokio::sync::{Mutex, mpsc};
 mod blobs;
 mod direct;
 mod friends;
+mod groups;
 mod keeper;
 mod links;
 mod own;
@@ -26,6 +27,7 @@ mod shared;
 
 pub use blobs::Progress;
 pub use direct::MAX_TEXT;
+pub use groups::GroupIn;
 pub use recovery::recovered;
 
 use links::{accept, write};
@@ -130,6 +132,7 @@ struct Shared {
     invitations: std::sync::Mutex<HashMap<EndpointId, [u8; 32]>>,
     rooms: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
     linking: std::sync::Mutex<Option<mpsc::Sender<Session>>>,
+    groups: groups::Hub,
 }
 
 const MAX_STRANGERS: usize = 256;
@@ -192,6 +195,7 @@ impl Node {
             invitations: std::sync::Mutex::default(),
             rooms: std::sync::Mutex::new(None),
             linking: std::sync::Mutex::new(None),
+            groups: groups::Hub::new(),
         });
         tokio::spawn(accept(endpoint.clone(), sender.clone(), shared.clone()));
         if let Some(records) = &records {
@@ -532,6 +536,7 @@ async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>)
     }
     let mut addresses = endpoint.watch_addr().stream();
     let mut circle = shared.changes.subscribe();
+    let mut grouped = shared.groups.subscribe();
     let mut last: Option<(EndpointAddr, Vec<[u8; 32]>)> = None;
     let mut refresh = tokio::time::Instant::now() + jittered(REPUBLISH);
     loop {
@@ -542,7 +547,7 @@ async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>)
         let addr = endpoint.addr();
         let secrets: Vec<[u8; 32]> = {
             let circle = shared.circle.read().expect("circle");
-            std::iter::once(circle.finding().secret).chain(circle.tickets(now())).collect()
+            std::iter::once(circle.finding().secret).chain(circle.tickets(now())).chain(shared.groups.addresses()).collect()
         };
         let current = (addr.clone(), secrets.clone());
         let joining = shared.circle.read().expect("circle").is_joining();
@@ -562,6 +567,11 @@ async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>)
                 }
             }
             changed = circle.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            changed = grouped.changed() => {
                 if changed.is_err() {
                     return;
                 }

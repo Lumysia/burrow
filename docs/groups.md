@@ -100,8 +100,18 @@ Deviations, each to be checked in review:
 - **Prekeys.** The paper's `ek_T` is ephemeral. Groups use one signed prekey per device (the data scheme's long-term bundle), valid 180 days and replaced after 30 (`Prekey` entries), as X3DH's signed prekey; the device keeps the old one until it expires, so a first message made from an older bundle still opens. While a prekey is reused, the state-leakage and forward-secrecy guarantees for first messages are those of X3DH's signed prekey. The vendored crate's one-time prekeys belong to the message scheme, which Burrow does not use.
 - **After the first message**, 2SM upstream seals later messages with HPKE to keys the other side rotates. Burrow seals them with X-Wing (KEM plus ChaCha20-Poly1305), and their senders are authenticated by the signed entry that carries them, as DCGKA assumes.
 
+## Reaching each other
+
+A group does not split when the member who links two others is offline:
+
+- Friend links: a device passes a group's entries to member devices it has sessions with, and every device asks every member device it meets for what it lacks.
+- Group sessions: a device dials a member who is not its friend with the `Group` purpose. The listener admits only devices on the current lists of its groups' people, and the dialler proves it holds one of the group's two newest secrets with a token bound to the session. Such a session carries only that group's entries and closes when the device leaves the group.
+- Group addresses: each device publishes its address record under a key derived from its group's newest secret, the same sealed record as a friend's address, so members find each other without a common friend online. Removing a member rotates the secret, so a removed member can neither read new entries nor find the others' new records. What members do learn about each other is inherent to being in a group with someone: person ids, device lists and device addresses, while they are members.
+
+Before adding a person, the adder needs a prekey bundle for each of their devices: friends and one person's devices hand theirs to each other when they meet.
+
 ## What this does not cover yet
 
-- Reaching each other (planned with the node work): devices pass a group's entries to the member devices they have sessions with, and dial members they are not friends with through group-scoped address records and a `Group` handshake purpose, so a group never splits when the member who links two others is offline.
 - A secret's recipients are what its writer claims; a member who lies about them only hurts their own group's healing.
 - A device away for more than 30 days misses what was written while it was away beyond that window.
+- Attachments in group messages are fetched like direct messages' attachments, from devices of friends or one's own; a member who is not the sender's friend cannot fetch them yet.

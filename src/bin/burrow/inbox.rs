@@ -25,8 +25,9 @@ pub fn attachment_id(attachment: &Attachment) -> String {
 
 pub fn entry(person: &str, entry: &InboxEntry) -> Value {
     json!({
-        "event": match entry.kind { InboxEntryKind::Direct => "direct", InboxEntryKind::Letter => "letter" },
+        "event": match entry.kind { InboxEntryKind::Direct => "direct", InboxEntryKind::Letter => "letter", InboxEntryKind::Group => "group" },
         "with": person,
+        "author": entry.author,
         "seq": entry.seq,
         "id": hex(&entry.id),
         "mine": entry.mine,
@@ -71,6 +72,9 @@ fn describe(event: &BurrowEvent) -> Value {
         BurrowEvent::ThisDeviceRemoved => json!({ "event": "this_device_removed" }),
         BurrowEvent::Room { event } => room_event(event),
         BurrowEvent::RoomOpenedAgain => json!({ "event": "room_opened_again" }),
+        BurrowEvent::GroupJoined { group } => json!({ "event": "group_joined", "group": group }),
+        BurrowEvent::GroupChanged { group } => json!({ "event": "group_changed", "group": group }),
+        BurrowEvent::GroupLeft { group } => json!({ "event": "group_left", "group": group }),
         BurrowEvent::NotKept { person, id, attachment, reason } => {
             json!({ "event": "not_kept", "with": person, "id": hex(id), "attachment": attachment, "reason": reason })
         }

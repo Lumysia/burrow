@@ -261,7 +261,7 @@ impl Shared {
                 });
                 Some(Message::Accept { name })
             }
-            Wire::Rejoin { .. } => None,
+            Wire::Rejoin { .. } | Wire::Group(_) => None,
             Wire::Keys { finding, half, recovery } => {
                 if self.circle.read().expect("circle").knows(&person, &peer.device) {
                     self.change_if(|circle| {

@@ -29,12 +29,13 @@ Calls that need a person exist only on `Burrow`, so nothing can be sent before s
 
 | `BurrowEvent` | When |
 | --- | --- |
-| `.message(person:entry:)` | A direct message or letter was stored in the inbox (also one this person sent from another device, `entry.mine`) |
+| `.message(person:entry:)` | A direct message, letter or group message was stored in the inbox (also one this person sent from another device, `entry.mine`). For a group, `person` is the group's conversation, `group-<id>` |
 | `.request(person:name:)`, `.accepted`, `.declined`, `.removed`, `.moved(from:to:)` | Friendship changes; open requests are also in `requests()` |
 | `.profile(person:profile:)` | A friend's name or avatar changed, or their picture arrived (`picture(hash:)`); with this person's own id, the profile was set on another of their devices |
 | `.presence(person:device:presence:)` | A friend's device is online, offline or playing |
 | `.devices`, `.thisDeviceRemoved` | This person's device list changed; this device was taken off it |
 | `.room(event:)`, `.roomOpenedAgain` | Room membership; a room this device hosted was opened again after a restart (`room()`) |
+| `.groupJoined(group:)`, `.groupChanged(group:)`, `.groupLeft(group:)` | This person was added to a group (it is in `groups()` now); its members, roles or name changed; this person left it or was removed |
 | `.notKept(person:id:attachment:reason:)` | An attachment `prefetch` should have kept could not be fetched |
 | `.trouble(reason:)` | Something could not be saved; Burrow keeps retrying |
 
@@ -60,13 +61,17 @@ Calls that need a person exist only on `Burrow`, so nothing can be sent before s
 | `addDevice(code:label:asKeeper:ui:)`, `removeDevice(device:)`, `renameDevice(device:label:)` | Keeper only |
 | `restoreRoot(phrase:)` | On a device the list names as keeper but that lost its root: puts the root back from the phrase |
 | `roomHost(name:secret:) -> BurrowRoom`, `roomJoin(host:name:secret:) -> BurrowRoom`, `roomLeave()`, `room()` | One room at a time. A hosted room opens again by itself after a restart. Membership comes as events; use the room's datagrams and streams for data, not its `nextEvent()` |
+| `groups() -> [GroupInfo]`, `group(group:) -> GroupInfo` | `group` (its id), `conversation` (`group-<id>`, for `messages`), `name`, `role` (this person's, nil once out), `members`, `active` |
+| `createGroup(name:members:) -> GroupInfo` | A group with these friends as members and this person as admin. A friend's devices share their group keys with this one when they meet; until then this throws, saying whose keys are missing |
+| `groupMembers(group:) -> [GroupMemberInfo]` | `person`, `role` (`.reader`, `.member`, `.inviter`, `.admin`), `devices`, `friend`. Members need not be friends of each other |
+| `addToGroup(group:person:role:)`, `removeFromGroup(group:person:)`, `setGroupRole(group:person:role:)` | Admins add with any role, remove and change roles; inviters add friends as readers or members |
+| `leaveGroup(group:)`, `renameGroup(group:name:)` | |
+| `sendToGroup(group:text:attachments:replyTo:) -> InboxEntry` | A group message, stored in the group's conversation as `mine`. Members read it in `messages(person: "group-<id>")` |
 | `setPush(targets:)`, `setSeeding(policy:)`, `storageUsed()`, `setStorageCap(cap:)`, `catchUp()` | As on the node; call `catchUp()` when a wake-up arrives or the app comes to the foreground |
 | `node() -> BurrowNode` | The node underneath, for what the app layer does not cover |
 | `close()` | Saves what is pending and goes offline |
 
-`BurrowConfig`: `scheme` (default `burrow`), `network` (a `BurrowNetwork`, as for `BurrowNode.start`), `data` (a folder for attachments, or nil for memory), `storageCap`, `keepDays` and `keepPerConversation` (inbox retention; nil keeps everything), `prefetch` (fetch attachments up to this many bytes as they arrive; 0 for none). `InboxEntry`: `seq` (its place in the conversation), `id`, `kind` (`.direct` or `.letter`), `mine`, `sent`, `received`, `text`, `replyTo`, `attachments`.
-
-The groups and other features coming later are added to `Burrow` the same way, with their own events.
+`BurrowConfig`: `scheme` (default `burrow`), `network` (a `BurrowNetwork`, as for `BurrowNode.start`), `data` (a folder for attachments, or nil for memory), `storageCap`, `keepDays` and `keepPerConversation` (inbox retention; nil keeps everything), `prefetch` (fetch attachments up to this many bytes as they arrive; 0 for none). `InboxEntry`: `seq` (its place in the conversation), `id`, `kind` (`.direct`, `.letter` or `.group`), `author` (the person who wrote it), `mine`, `sent`, `received`, `text`, `replyTo`, `attachments`.
 
 ## Underneath: the node
 
