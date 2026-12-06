@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+## 0.3.0
+
 - CLI: `stop` answers once `run` has closed everything, so `burrow stop F && burrow run F` works. `device link` prints the four words as soon as both sides have them, before anyone types `yes` (a first line `{"words":[...],"confirm":"on the new device"}`). Errors no longer start with "a message did not go through:" (`Error::Stream` shows its text alone).
 - A new device is added to the list only once it says it is ready, so a keeper cut off in the middle of a link leaves no device behind that never ran.
 - A message to a friend none of whose devices is connected is handed to mutual friends at once instead of after three seconds. A fetch whose sender is away tries the sender's devices together and gives up after ten seconds, not one after another. A friend that cannot be reached is looked up under its recovery key at once (at most every five minutes, was hourly and only on catch-up), so friends find a recovered person sooner.
