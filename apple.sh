@@ -14,7 +14,7 @@ for build in $builds; do
 done
 rm -rf "$out/BurrowFFI.xcframework" "$out/Sources/BurrowKit/burrow.swift" "$out/build"
 cargo run --locked --features bindgen --bin uniffi-bindgen -- generate \
-  --library "target/aarch64-apple-darwin/$profile/libnxp2p.dylib" --language swift --out-dir "$out/build/bindings"
+  --library "target/aarch64-apple-darwin/$profile/libburrow.dylib" --language swift --out-dir "$out/build/bindings"
 mkdir -p "$out/Sources/BurrowKit"
 mv "$out/build/bindings/BurrowKit.swift" "$out/Sources/BurrowKit/burrow.swift"
 
@@ -51,7 +51,7 @@ for build in $builds; do
     plist MinimumOSVersion 17.0 > "$root/Info.plist"
     install=@rpath/BurrowFFI.framework/BurrowFFI
   fi
-  cp "target/$target/$profile/libnxp2p.dylib" "$root/BurrowFFI"
+  cp "target/$target/$profile/libburrow.dylib" "$root/BurrowFFI"
   install_name_tool -id "$install" "$root/BurrowFFI"
   cp "$out/build/bindings/BurrowFFI.h" "$root/Headers/"
   printf 'framework module BurrowFFI {\n    umbrella header "BurrowFFI.h"\n    export *\n}\n' > "$root/Modules/module.modulemap"
