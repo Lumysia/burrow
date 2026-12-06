@@ -137,6 +137,7 @@ impl Node {
         circle.set_own(list.as_ref());
         let known = MemoryLookup::new();
         let builder = Endpoint::builder(presets::Minimal)
+            .crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .secret_key(device.endpoint_secret().clone())
             .alpns(vec![ALPN.to_vec()])
             .relay_mode(relay_mode(&settings.relays)?)

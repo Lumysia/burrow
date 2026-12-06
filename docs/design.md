@@ -45,6 +45,8 @@ Harvest-now-decrypt-later is real for anything recorded today, and recent guidan
 
 **What we cannot change, we use for addressing only.** iroh endpoint ids, QUIC's raw-public-key authentication and Mainline DHT (BEP 44) record signatures are Ed25519 by protocol. Burrow treats them as addresses: a forged one can at worst cause a failed connection, never impersonation or a read.
 
+**The transport's own key exchange is hybrid too.** Under Burrow's handshake, iroh's QUIC connection runs TLS 1.3, whose key exchange iroh leaves to the TLS crypto provider. Burrow gives it aws-lc-rs (already a dependency for ML-DSA), whose first choice is X25519MLKEM768, so the transport itself resists harvest-now-decrypt-later, not only what Burrow seals on top. It still accepts plain X25519 from a peer or relay that offers nothing else, so it works with any iroh endpoint; between Burrow devices both sides offer the hybrid group and it is what they use. The cost is about 1.1 KB more in each direction of the first flight (the ML-KEM-768 key in the ClientHello, its ciphertext in the ServerHello), so the handshake takes an extra UDP packet each way but no extra round trip. The authentication inside that TLS handshake stays Ed25519, by iroh's protocol, as above.
+
 **A post-quantum handshake on every connection.** Right after QUIC connects, both sides run a small mutual handshake before anything else:
 
 - a hybrid KEM, ML-KEM-768 and X25519 combined in the X-Wing construction, whose shared secret keys everything that follows on the connection, datagrams and streams alike;

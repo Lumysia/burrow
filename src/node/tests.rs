@@ -213,3 +213,18 @@ async fn a_letter_kept_for_later_is_a_success_and_arrives_once() {
     }
     assert_eq!(got, vec![b"see you".to_vec()], "delivered once, without a second post");
 }
+
+#[tokio::test]
+async fn the_transport_takes_a_hybrid_post_quantum_key_exchange() {
+    let (identity, device) = (Identity::generate(), Device::generate());
+    let list = identity.list(vec![entry(&device, "Phone")]);
+    let node = Node::start(&device, Saved::new(Some(list), Circle::new()), &local()).await.unwrap();
+    let hybrid_only = rustls::crypto::CryptoProvider {
+        kx_groups: vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768],
+        ..rustls::crypto::aws_lc_rs::default_provider()
+    };
+    let dialler =
+        Endpoint::builder(presets::Minimal).crypto_provider(Arc::new(hybrid_only)).relay_mode(RelayMode::Disabled).bind().await.unwrap();
+    let connected = tokio::time::timeout(Duration::from_secs(10), dialler.connect(node.addr(), ALPN)).await.unwrap();
+    assert!(connected.is_ok(), "a dialler that offers only X25519MLKEM768 gets through: {:?}", connected.err());
+}
