@@ -36,8 +36,8 @@ fn plain_len(size: u64, index: u64) -> u64 {
     if index + 1 == chunks(size) { size - index * CHUNK } else { CHUNK }
 }
 
-pub(crate) fn sealed_size(size: u64) -> u64 {
-    size + chunks(size) * TAG
+pub(crate) fn sealed_size(size: u64) -> Option<u64> {
+    size.checked_add(chunks(size).checked_mul(TAG)?)
 }
 
 pub(crate) fn seal_stream<R>(reader: R, size: u64, key: [u8; 32]) -> impl Stream<Item = io::Result<Bytes>> + Send + 'static
@@ -122,13 +122,14 @@ mod tests {
             let bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
             let key = random::<32>();
             let sealed = sealed(&bytes, key).await;
-            assert_eq!(sealed.len() as u64, sealed_size(size as u64));
+            assert_eq!(Some(sealed.len() as u64), sealed_size(size as u64));
             assert_eq!(opened(&sealed, &key, size as u64).await.unwrap(), bytes, "size {size}");
             if size > chunk {
                 assert!(opened(&sealed[..chunk + TAG as usize], &key, size as u64).await.is_err(), "a cut is caught");
                 assert!(opened(&sealed[..chunk + TAG as usize], &key, chunk as u64).await.is_err(), "a first chunk is not a last one");
             }
             assert!(opened(&sealed, &random::<32>(), size as u64).await.is_err());
+            assert_eq!(sealed_size(u64::MAX), None);
             let mut longer = sealed.clone();
             longer.push(0);
             assert!(opened(&longer, &key, size as u64).await.is_err());

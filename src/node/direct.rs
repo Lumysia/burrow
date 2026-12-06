@@ -136,7 +136,7 @@ fn attachments_of(content: &[u8]) -> Vec<crate::seeds::BlobRef> {
     direct
         .attachments
         .iter()
-        .filter_map(|a| Some((<[u8; 32]>::try_from(a.hash.as_slice()).ok()?, crate::attachments::sealed_size(a.size))))
+        .filter_map(|a| Some((<[u8; 32]>::try_from(a.hash.as_slice()).ok()?, crate::attachments::sealed_size(a.size)?)))
         .collect()
 }
 

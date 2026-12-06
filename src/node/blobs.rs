@@ -26,6 +26,8 @@ use crate::{
 pub type Progress = Arc<dyn Fn(u64, u64) + Send + Sync>;
 
 const SWEEP: Duration = Duration::from_secs(10 * 60);
+pub const DEFAULT_STORAGE: u64 = 2 * 1024 * 1024 * 1024;
+pub const MAX_IN_MEMORY: u64 = 64 * 1024 * 1024;
 
 pub(super) struct Blobs {
     store: Kept,
@@ -70,7 +72,7 @@ impl Blobs {
                 Kept::Files(FsStore::load_with_opts(root.join("blobs.db"), options).await.map_err(blob_error)?)
             }
         };
-        Ok(Self { store, cap: AtomicU64::new(cap.unwrap_or(0)) })
+        Ok(Self { store, cap: AtomicU64::new(cap.unwrap_or(DEFAULT_STORAGE)) })
     }
 
     pub(super) fn store(&self) -> &Store {
@@ -131,6 +133,23 @@ impl Blobs {
 }
 
 impl Blobs {
+    async fn got_once(&self, hash: Hash) -> Result<(), Error> {
+        let tags: Vec<TagInfo> =
+            self.store().tags().list_prefix(b"got/").await.map_err(blob_error)?.try_collect().await.map_err(blob_error)?;
+        if tags.iter().any(|t| t.hash == hash) {
+            return Ok(());
+        }
+        self.store().tags().set(got(now(), &hash), hash).await.map_err(blob_error)
+    }
+
+    pub(super) async fn release(&self, hash: Hash) -> Result<(), Error> {
+        let tags: Vec<TagInfo> = self.store().tags().list().await.map_err(blob_error)?.try_collect().await.map_err(blob_error)?;
+        for tag in tags.into_iter().filter(|t| t.hash == hash && !t.name.as_ref().starts_with(b"mine/")) {
+            self.store().tags().delete(&tag.name).await.map_err(blob_error)?;
+        }
+        Ok(())
+    }
+
     pub(super) async fn keep_seed(&self, hash: Hash, expires: u64) -> Result<(), Error> {
         self.store().tags().set(seed(expires, &hash), hash).await.map_err(blob_error)
     }
@@ -172,7 +191,7 @@ impl Node {
         R: AsyncRead + Unpin + Send + 'static,
     {
         let key = random::<32>();
-        let total = sealed_size(size);
+        let total = sealed_size(size).ok_or_else(|| Error::Stream("an attachment that large is not sent".into()))?;
         let mut done = 0;
         let stream = seal_stream(reader, size, key).inspect(move |part| {
             if let (Ok(part), Some(progress)) = (part, &progress) {
@@ -190,6 +209,9 @@ impl Node {
     }
 
     pub async fn fetch_attachment(&self, from: PersonId, attachment: &Attachment) -> Result<Vec<u8>, Error> {
+        if attachment.size > MAX_IN_MEMORY {
+            return Err(Error::Stream("an attachment that large is fetched to a file".into()));
+        }
         let mut bytes = Vec::new();
         self.fetch_into(from, attachment, &mut bytes, None).await?;
         Ok(bytes)
@@ -221,8 +243,13 @@ impl Node {
         if blobs.complete(hash).await {
             return Ok(());
         }
-        blobs.store().tags().set(got(now(), &hash), hash).await.map_err(blob_error)?;
-        self.fetch_blob(from, hash, sealed_size(attachment.size), None).await
+        let total = sealed_size(attachment.size).ok_or_else(|| Error::Stream("not an attachment".into()))?;
+        blobs.got_once(hash).await?;
+        let fetched = self.fetch_blob(from, hash, total, None).await;
+        if fetched.is_err() {
+            let _ = blobs.release(hash).await;
+        }
+        fetched
     }
 
     pub async fn forget_attachment(&self, attachment: &Attachment) -> Result<(), Error> {
@@ -240,7 +267,7 @@ impl Node {
     }
 
     pub async fn set_storage_cap(&self, cap: Option<u64>) -> Result<(), Error> {
-        self.shared.blobs.cap.store(cap.unwrap_or(0), Ordering::Relaxed);
+        self.shared.blobs.cap.store(cap.unwrap_or(DEFAULT_STORAGE), Ordering::Relaxed);
         self.shared.blobs.keep_within_cap(None).await
     }
 
@@ -250,11 +277,14 @@ impl Node {
     {
         let malformed = |_| Error::Stream("not an attachment".into());
         let (hash, key) = (attachment.hash().map_err(malformed)?, attachment.key().map_err(malformed)?);
-        let total = sealed_size(attachment.size);
+        let total = sealed_size(attachment.size).ok_or_else(|| Error::Stream("not an attachment".into()))?;
         let blobs = &self.shared.blobs;
         if !blobs.complete(hash).await {
-            blobs.store().tags().set(got(now(), &hash), hash).await.map_err(blob_error)?;
-            self.fetch_blob(from, hash, total, progress.clone()).await?;
+            blobs.got_once(hash).await?;
+            if let Err(error) = self.fetch_blob(from, hash, total, progress.clone()).await {
+                let _ = blobs.release(hash).await;
+                return Err(error);
+            }
         } else if let Some(progress) = &progress {
             progress(total, total);
         }
@@ -273,6 +303,9 @@ impl Node {
         }
         if fetched.is_err() && self.fetch_from_friends(from, hash, total, progress).await.is_ok() {
             fetched = Ok(());
+        }
+        if fetched.is_ok() && !(self.shared.blobs.complete(hash).await && self.shared.blobs.size(hash).await == total) {
+            fetched = Err(Error::Stream("the blob is not the size it was sent as".into()));
         }
         self.shared.blobs.keep_within_cap(Some(hash)).await?;
         fetched
@@ -323,6 +356,10 @@ impl Node {
         while let Some(item) = items.next().await {
             match item {
                 GetProgressItem::Progress(done) => {
+                    if done > total {
+                        result = Err(Error::Stream("the blob is larger than it was sent as".into()));
+                        break;
+                    }
                     if let Some(progress) = &progress {
                         progress(done.min(total), total);
                     }

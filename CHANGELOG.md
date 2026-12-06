@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- Fetching an attachment, also for seeding and in the always-on device, stops once a friend sends more than the attachment says, and keeps nothing from a failed fetch. **Breaking** the storage cap defaults to 2 GiB (`storage: nil`); 0 means no limit. `fetchAttachment` into memory takes attachments up to 64 MiB.
+
 - `burrow`, a program for an always-on device (home server, NAS, VPS): `burrow link <folder>` joins a person through the short code, `burrow run <folder>` stays online, delivers what the person's other devices could not, keeps items for friends and fetches attachments sent to the person. systemd and Docker in docs/always-on.md. `node.prefetchAttachment` (Rust) keeps an attachment without opening it.
 
 - A person's other devices follow the keeper's list changes: the keeper also reaches them, and a device that meets one of its own with a newer list takes it once the chain between checks out. Before this, a device not reached by hand kept showing an old list that friends refused. `catchUp()` also reaches one's own devices.

@@ -37,7 +37,9 @@ impl Node {
             if self.shared.blobs.keep_seed(hash, expires).await.is_err() {
                 return;
             }
-            let _ = self.fetch_blob(from, hash, size, None).await;
+            if self.fetch_blob(from, hash, size, None).await.is_err() {
+                let _ = self.shared.blobs.release(hash).await;
+            }
         }
     }
 
@@ -91,7 +93,10 @@ pub(super) async fn send_drops(session: &Session, shared: &Shared, holder: &Pers
 
 impl Shared {
     pub(super) fn take_hold(&self, from: PersonId, tag: [u8; 32], item: Item, blobs: Vec<crate::seeds::BlobRef>) {
-        let size = postcard::to_stdvec(&item).map_or(0, |b| b.len() as u64) + blobs.iter().map(|(_, s)| s).sum::<u64>();
+        let item_size = postcard::to_stdvec(&item).map_or(0, |b| b.len() as u64);
+        let Some(size) = blobs.iter().try_fold(item_size, |sum, (_, s)| sum.checked_add(*s)) else {
+            return;
+        };
         let Some(expires) = self.change(|circle| circle.seeds.hold(from, tag, item, blobs.iter().map(|(h, _)| *h).collect(), size, now()))
         else {
             return;
