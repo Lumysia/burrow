@@ -11,13 +11,13 @@ mod room;
 pub mod session;
 pub mod suite;
 
-pub use attachments::{Attachment, MAX_ATTACHMENT, MAX_ATTACHMENTS};
+pub use attachments::{Attachment, MAX_ATTACHMENTS};
 pub use circle::{Circle, Friend};
 pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, Invite, PersonId, Rollover};
 pub use items::{Draft, Item, Opened};
 pub use link::{Joined, Joining, Linking, Meeting, Offer};
 pub use messages::{Avatar, MAX_PICTURE, Message, Presence, picture_hash};
-pub use node::{MAX_TEXT, Node, Relays, Settings};
+pub use node::{MAX_TEXT, Node, Progress, Relays, Settings};
 pub use records::{LETTERS, Letter, MAX_LETTER, PERIOD, RecordKey, Records};
 pub use room::{EVERYONE, HOST, KEEP_PLACE, MAX_DATAGRAM, Member, Room, RoomEvent};
 

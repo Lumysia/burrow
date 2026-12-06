@@ -1,16 +1,38 @@
-use std::path::Path;
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use iroh_blobs::{
     Hash,
-    api::Store,
+    api::{Store, blobs::BlobStatus, remote::GetProgressItem, tags::TagInfo},
     provider::events::EventSender,
-    store::{fs::FsStore, mem::MemStore},
+    store::{
+        GcConfig,
+        fs::{FsStore, options::Options as FsOptions},
+        mem::{MemStore, Options as MemOptions},
+    },
 };
+use tokio::io::{AsyncRead, AsyncWrite};
 
 use super::*;
-use crate::{Attachment, attachments};
+use crate::{
+    Attachment,
+    attachments::{open_into, seal_stream, sealed_size},
+    suite::random,
+};
 
-pub(super) enum Blobs {
+pub type Progress = Arc<dyn Fn(u64, u64) + Send + Sync>;
+
+const SWEEP: Duration = Duration::from_secs(10 * 60);
+
+pub(super) struct Blobs {
+    store: Kept,
+    pub(super) cap: AtomicU64,
+}
+
+enum Kept {
     Memory(MemStore),
     Files(FsStore),
 }
@@ -19,45 +41,192 @@ fn blob_error(error: impl std::fmt::Display) -> Error {
     Error::Stream(format!("the blob store: {error}"))
 }
 
+fn mine(hash: &Hash) -> String {
+    format!("mine/{}", hash.to_hex())
+}
+
+fn got(at: u64, hash: &Hash) -> String {
+    format!("got/{at:016x}/{}", hash.to_hex())
+}
+
 impl Blobs {
-    pub(super) async fn open(dir: Option<&Path>) -> Result<Self, Error> {
-        match dir {
-            None => Ok(Self::Memory(MemStore::new())),
-            Some(dir) => FsStore::load(dir.join("blobs")).await.map(Self::Files).map_err(blob_error),
-        }
+    pub(super) async fn open(dir: Option<&Path>, cap: Option<u64>) -> Result<Self, Error> {
+        let gc = || Some(GcConfig { interval: SWEEP, add_protected: None });
+        let store = match dir {
+            None => Kept::Memory(MemStore::new_with_opts(MemOptions { gc_config: gc() })),
+            Some(dir) => {
+                let root = dir.join("blobs");
+                let mut options = FsOptions::new(&root);
+                options.gc = gc();
+                Kept::Files(FsStore::load_with_opts(root.join("blobs.db"), options).await.map_err(blob_error)?)
+            }
+        };
+        Ok(Self { store, cap: AtomicU64::new(cap.unwrap_or(0)) })
     }
 
     pub(super) fn store(&self) -> &Store {
-        match self {
-            Self::Memory(store) => store,
-            Self::Files(store) => store,
+        match &self.store {
+            Kept::Memory(store) => store,
+            Kept::Files(store) => store,
         }
+    }
+
+    async fn size(&self, hash: Hash) -> u64 {
+        match self.store().status(hash).await {
+            Ok(BlobStatus::Complete { size }) => size,
+            Ok(BlobStatus::Partial { size }) => size.unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    async fn complete(&self, hash: Hash) -> bool {
+        matches!(self.store().status(hash).await, Ok(BlobStatus::Complete { .. }))
+    }
+
+    async fn held(&self) -> Result<(Vec<TagInfo>, HashMap<Hash, usize>, u64), Error> {
+        let tags: Vec<TagInfo> = self.store().tags().list().await.map_err(blob_error)?.try_collect().await.map_err(blob_error)?;
+        let mut held: HashMap<Hash, usize> = HashMap::new();
+        for tag in &tags {
+            *held.entry(tag.hash).or_default() += 1;
+        }
+        let mut total = 0;
+        for hash in held.keys() {
+            total += self.size(*hash).await;
+        }
+        Ok((tags, held, total))
+    }
+
+    pub(super) async fn keep_within_cap(&self, spare: Option<Hash>) -> Result<(), Error> {
+        let cap = self.cap.load(Ordering::Relaxed);
+        if cap == 0 {
+            return Ok(());
+        }
+        let (tags, mut held, mut total) = self.held().await?;
+        for tag in tags.iter().filter(|t| t.name.as_ref().starts_with(b"got/")) {
+            if total <= cap {
+                break;
+            }
+            if Some(tag.hash) == spare {
+                continue;
+            }
+            self.store().tags().delete(&tag.name).await.map_err(blob_error)?;
+            let count = held.entry(tag.hash).or_default();
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                total = total.saturating_sub(self.size(tag.hash).await);
+            }
+        }
+        Ok(())
     }
 }
 
 impl Node {
-    pub async fn attach(&self, bytes: &[u8], name: String, mime: String) -> Result<Attachment, Error> {
-        let (key, sealed) = attachments::seal(bytes).map_err(|_| Error::Stream("an attachment that large is not sent".into()))?;
-        let tag = self.shared.blobs.store().add_bytes(sealed).await.map_err(blob_error)?;
-        Ok(Attachment { hash: tag.hash.as_bytes().to_vec(), key: key.to_vec(), size: bytes.len() as u64, name, mime })
+    pub async fn attach(&self, bytes: Vec<u8>, name: String, mime: String) -> Result<Attachment, Error> {
+        let size = bytes.len() as u64;
+        self.attach_from(std::io::Cursor::new(bytes), size, name, mime, None).await
+    }
+
+    pub async fn attach_file(&self, path: &Path, name: String, mime: String, progress: Option<Progress>) -> Result<Attachment, Error> {
+        let file = tokio::fs::File::open(path).await?;
+        let size = file.metadata().await?.len();
+        self.attach_from(file, size, name, mime, progress).await
+    }
+
+    async fn attach_from<R>(
+        &self,
+        reader: R,
+        size: u64,
+        name: String,
+        mime: String,
+        progress: Option<Progress>,
+    ) -> Result<Attachment, Error>
+    where
+        R: AsyncRead + Unpin + Send + 'static,
+    {
+        let key = random::<32>();
+        let total = sealed_size(size);
+        let mut done = 0;
+        let stream = seal_stream(reader, size, key).inspect(move |part| {
+            if let (Ok(part), Some(progress)) = (part, &progress) {
+                done += part.len() as u64;
+                progress(done, total);
+            }
+        });
+        let store = self.shared.blobs.store();
+        let temp = store.add_stream(stream).await.temp_tag().await.map_err(blob_error)?;
+        let hash = temp.hash();
+        store.tags().set(mine(&hash), hash).await.map_err(blob_error)?;
+        drop(temp);
+        self.shared.blobs.keep_within_cap(Some(hash)).await?;
+        Ok(Attachment { hash: hash.as_bytes().to_vec(), key: key.to_vec(), size, name, mime })
     }
 
     pub async fn fetch_attachment(&self, from: PersonId, attachment: &Attachment) -> Result<Vec<u8>, Error> {
-        let malformed = |_| Error::Stream("not an attachment".into());
-        let (hash, key) = (attachment.hash().map_err(malformed)?, attachment.key().map_err(malformed)?);
-        let store = self.shared.blobs.store();
-        if !store.remote().local(hash).await.is_ok_and(|info| info.is_complete()) {
-            self.fetch_from_any(from, hash).await?;
-        }
-        let sealed = store.get_bytes(hash).await.map_err(blob_error)?;
-        let bytes = attachments::open(&key, &sealed).map_err(|_| Error::Stream("the attachment does not open".into()))?;
-        if bytes.len() as u64 != attachment.size {
-            return Err(Error::Stream("the attachment is not the size it was sent as".into()));
-        }
+        let mut bytes = Vec::new();
+        self.fetch_into(from, attachment, &mut bytes, None).await?;
         Ok(bytes)
     }
 
-    async fn fetch_from_any(&self, from: PersonId, hash: Hash) -> Result<(), Error> {
+    pub async fn fetch_attachment_to(
+        &self,
+        from: PersonId,
+        attachment: &Attachment,
+        path: &Path,
+        progress: Option<Progress>,
+    ) -> Result<(), Error> {
+        let mut partial = path.as_os_str().to_owned();
+        partial.push(".part");
+        let mut file = tokio::fs::File::create(&partial).await?;
+        if let Err(error) = self.fetch_into(from, attachment, &mut file, progress).await {
+            drop(file);
+            let _ = tokio::fs::remove_file(&partial).await;
+            return Err(error);
+        }
+        drop(file);
+        tokio::fs::rename(&partial, path).await?;
+        Ok(())
+    }
+
+    pub async fn forget_attachment(&self, attachment: &Attachment) -> Result<(), Error> {
+        let hash = attachment.hash().map_err(|_| Error::Stream("not an attachment".into()))?;
+        let tags = self.shared.blobs.store().tags();
+        let named: Vec<_> = tags.list().await.map_err(blob_error)?.try_collect().await.map_err(blob_error)?;
+        for tag in named.into_iter().filter(|t| t.hash == hash) {
+            tags.delete(&tag.name).await.map_err(blob_error)?;
+        }
+        Ok(())
+    }
+
+    pub async fn storage_used(&self) -> Result<u64, Error> {
+        Ok(self.shared.blobs.held().await?.2)
+    }
+
+    pub async fn set_storage_cap(&self, cap: Option<u64>) -> Result<(), Error> {
+        self.shared.blobs.cap.store(cap.unwrap_or(0), Ordering::Relaxed);
+        self.shared.blobs.keep_within_cap(None).await
+    }
+
+    async fn fetch_into<W>(&self, from: PersonId, attachment: &Attachment, writer: &mut W, progress: Option<Progress>) -> Result<(), Error>
+    where
+        W: AsyncWrite + Unpin,
+    {
+        let malformed = |_| Error::Stream("not an attachment".into());
+        let (hash, key) = (attachment.hash().map_err(malformed)?, attachment.key().map_err(malformed)?);
+        let total = sealed_size(attachment.size);
+        let blobs = &self.shared.blobs;
+        if !blobs.complete(hash).await {
+            blobs.store().tags().set(got(now(), &hash), hash).await.map_err(blob_error)?;
+            self.fetch_from_any(from, hash, total, progress.clone()).await?;
+            blobs.keep_within_cap(Some(hash)).await?;
+        } else if let Some(progress) = &progress {
+            progress(total, total);
+        }
+        open_into(blobs.store().reader(hash), writer, &key, attachment.size, &|_| {})
+            .await
+            .map_err(|error| Error::Stream(format!("the attachment: {error}")))
+    }
+
+    async fn fetch_from_any(&self, from: PersonId, hash: Hash, total: u64, progress: Option<Progress>) -> Result<(), Error> {
         let own = self.own_list().filter(|list| list.person() == from);
         let list = match own {
             Some(list) => list,
@@ -65,7 +234,7 @@ impl Node {
         };
         let mut last = Error::Stream("no device of theirs has it".into());
         for entry in list.devices().iter().filter(|e| e.device.endpoint != self.id()) {
-            match self.fetch_from(entry.device.endpoint, from, hash).await {
+            match self.fetch_from(entry.device.endpoint, from, hash, total, progress.clone()).await {
                 Ok(()) => return Ok(()),
                 Err(error) => last = error,
             }
@@ -73,15 +242,40 @@ impl Node {
         Err(last)
     }
 
-    async fn fetch_from(&self, endpoint: EndpointId, person: PersonId, hash: Hash) -> Result<(), Error> {
+    async fn fetch_from(
+        &self,
+        endpoint: EndpointId,
+        person: PersonId,
+        hash: Hash,
+        total: u64,
+        progress: Option<Progress>,
+    ) -> Result<(), Error> {
         let session = self.dial(endpoint.into(), Purpose::Blobs).await?;
         if session.peer().person() != Some(person) {
             session.close(0, b"not who was asked for");
             return Err(Error::Handshake("the device belongs to someone else".into()));
         }
-        let fetched = self.shared.blobs.store().remote().fetch(session.connection().clone(), hash).await;
+        let mut items = std::pin::pin!(self.shared.blobs.store().remote().fetch(session.connection().clone(), hash).stream());
+        let mut result = Err(Error::Stream("the transfer stopped".into()));
+        while let Some(item) = items.next().await {
+            match item {
+                GetProgressItem::Progress(done) => {
+                    if let Some(progress) = &progress {
+                        progress(done.min(total), total);
+                    }
+                }
+                GetProgressItem::Done(_) => {
+                    result = Ok(());
+                    break;
+                }
+                GetProgressItem::Error(error) => {
+                    result = Err(blob_error(error));
+                    break;
+                }
+            }
+        }
         session.close(0, b"done");
-        fetched.map(|_| ()).map_err(blob_error)
+        result
     }
 }
 

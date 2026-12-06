@@ -53,6 +53,7 @@ impl BurrowNode {
         circle: Option<Vec<u8>>,
         relays: Option<Vec<String>>,
         data: Option<String>,
+        storage: Option<u64>,
     ) -> Result<Arc<Self>, BurrowError> {
         let relays = match relays {
             None => Relays::Public,
@@ -67,7 +68,7 @@ impl BurrowNode {
             &device.device,
             list.map(|l| l.list.clone()),
             circle,
-            &Settings { relays, dht: true, bootstrap: Vec::new(), data: data.map(Into::into) },
+            &Settings { relays, dht: true, bootstrap: Vec::new(), data: data.map(Into::into), storage },
         )
         .await?;
         Ok(Arc::new(Self { node }))
@@ -136,11 +137,43 @@ impl BurrowNode {
     }
 
     pub async fn attach(&self, bytes: Vec<u8>, name: String, mime: String) -> Result<crate::Attachment, BurrowError> {
-        Ok(self.node.attach(&bytes, name, mime).await?)
+        Ok(self.node.attach(bytes, name, mime).await?)
     }
 
     pub async fn fetch_attachment(&self, from: String, attachment: crate::Attachment) -> Result<Vec<u8>, BurrowError> {
         Ok(self.node.fetch_attachment(self::person(&from)?, &attachment).await?)
+    }
+
+    pub async fn attach_file(
+        &self,
+        path: String,
+        name: String,
+        mime: String,
+        progress: Option<Arc<dyn BurrowProgress>>,
+    ) -> Result<crate::Attachment, BurrowError> {
+        Ok(self.node.attach_file(path.as_ref(), name, mime, progress.map(watch)).await?)
+    }
+
+    pub async fn fetch_attachment_to(
+        &self,
+        from: String,
+        attachment: crate::Attachment,
+        path: String,
+        progress: Option<Arc<dyn BurrowProgress>>,
+    ) -> Result<(), BurrowError> {
+        Ok(self.node.fetch_attachment_to(self::person(&from)?, &attachment, path.as_ref(), progress.map(watch)).await?)
+    }
+
+    pub async fn forget_attachment(&self, attachment: crate::Attachment) -> Result<(), BurrowError> {
+        Ok(self.node.forget_attachment(&attachment).await?)
+    }
+
+    pub async fn storage_used(&self) -> Result<u64, BurrowError> {
+        Ok(self.node.storage_used().await?)
+    }
+
+    pub async fn set_storage_cap(&self, cap: Option<u64>) -> Result<(), BurrowError> {
+        Ok(self.node.set_storage_cap(cap).await?)
     }
 
     pub async fn collect(&self) -> Vec<BurrowLetter> {
@@ -182,4 +215,13 @@ impl BurrowNode {
     pub async fn close(&self) {
         self.node.close().await;
     }
+}
+
+#[uniffi::export(with_foreign)]
+pub trait BurrowProgress: Send + Sync {
+    fn progress(&self, done: u64, total: u64);
+}
+
+fn watch(progress: Arc<dyn BurrowProgress>) -> crate::Progress {
+    Arc::new(move |done, total| progress.progress(done, total))
 }

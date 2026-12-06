@@ -18,6 +18,7 @@ mod direct;
 mod links;
 mod shared;
 
+pub use blobs::Progress;
 pub use direct::MAX_TEXT;
 
 use links::{accept, write};
@@ -45,11 +46,12 @@ pub struct Settings {
     pub dht: bool,
     pub bootstrap: Vec<String>,
     pub data: Option<std::path::PathBuf>,
+    pub storage: Option<u64>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { relays: Relays::Public, dht: true, bootstrap: Vec::new(), data: None }
+        Self { relays: Relays::Public, dht: true, bootstrap: Vec::new(), data: None, storage: None }
     }
 }
 
@@ -120,7 +122,7 @@ impl Node {
         };
         let endpoint = builder.bind().await?;
         let (sender, messages) = mpsc::channel(64);
-        let blobs = blobs::Blobs::open(settings.data.as_deref()).await?;
+        let blobs = blobs::Blobs::open(settings.data.as_deref(), settings.storage).await?;
         let shared = Arc::new(Shared {
             blobs,
             local: RwLock::new(Local { device: device.clone(), list: list.clone() }),

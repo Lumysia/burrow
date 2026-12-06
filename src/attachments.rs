@@ -1,11 +1,15 @@
+use std::io;
+
+use bytes::Bytes;
+use futures_lite::Stream;
 use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-use crate::suite::{CryptoError, SUITE_1, aead_open, aead_seal, derive, random};
+use crate::suite::{CryptoError, SUITE_1, aead_open, aead_seal, derive};
 
-pub const MAX_ATTACHMENT: u64 = 64 * 1024 * 1024;
 pub const MAX_ATTACHMENTS: usize = 16;
-const CHUNK: usize = 64 * 1024;
-const TAG: usize = 16;
+const CHUNK: u64 = 64 * 1024;
+const TAG: u64 = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct Attachment {
@@ -24,32 +28,63 @@ fn aad(last: bool) -> [u8; 1] {
     [u8::from(last)]
 }
 
-pub(crate) fn seal(bytes: &[u8]) -> Result<([u8; 32], Vec<u8>), CryptoError> {
-    if bytes.len() as u64 > MAX_ATTACHMENT {
-        return Err(CryptoError::Malformed);
-    }
-    let key = random::<32>();
-    let sealing = chunk_key(&key);
-    let count = bytes.len().div_ceil(CHUNK).max(1);
-    let mut sealed = Vec::with_capacity(bytes.len() + count * TAG);
-    for index in 0..count {
-        let part = &bytes[(index * CHUNK).min(bytes.len())..((index + 1) * CHUNK).min(bytes.len())];
-        sealed.extend(aead_seal(&sealing, index as u64, &aad(index + 1 == count), part));
-    }
-    Ok((key, sealed))
+fn chunks(size: u64) -> u64 {
+    size.div_ceil(CHUNK).max(1)
 }
 
-pub(crate) fn open(key: &[u8; 32], sealed: &[u8]) -> Result<Vec<u8>, CryptoError> {
-    let opening = chunk_key(key);
-    let parts: Vec<&[u8]> = sealed.chunks(CHUNK + TAG).collect();
-    if parts.is_empty() {
-        return Err(CryptoError::Open);
+fn plain_len(size: u64, index: u64) -> u64 {
+    if index + 1 == chunks(size) { size - index * CHUNK } else { CHUNK }
+}
+
+pub(crate) fn sealed_size(size: u64) -> u64 {
+    size + chunks(size) * TAG
+}
+
+pub(crate) fn seal_stream<R>(reader: R, size: u64, key: [u8; 32]) -> impl Stream<Item = io::Result<Bytes>> + Send + 'static
+where
+    R: AsyncRead + Unpin + Send + 'static,
+{
+    let (count, sealing) = (chunks(size), chunk_key(&key));
+    futures_lite::stream::unfold((reader, 0u64), move |(mut reader, index)| async move {
+        if index >= count {
+            return None;
+        }
+        let mut part = vec![0u8; plain_len(size, index) as usize];
+        let sealed = match reader.read_exact(&mut part).await {
+            Ok(_) => Ok(Bytes::from(aead_seal(&sealing, index, &aad(index + 1 == count), &part))),
+            Err(error) => Err(error),
+        };
+        let next = if sealed.is_ok() { index + 1 } else { count };
+        Some((sealed, (reader, next)))
+    })
+}
+
+pub(crate) async fn open_into<R, W>(
+    mut reader: R,
+    writer: &mut W,
+    key: &[u8; 32],
+    size: u64,
+    progress: &(dyn Fn(u64) + Send + Sync),
+) -> io::Result<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let (count, opening) = (chunks(size), chunk_key(key));
+    let mut done = 0;
+    for index in 0..count {
+        let mut part = vec![0u8; (plain_len(size, index) + TAG) as usize];
+        reader.read_exact(&mut part).await?;
+        let plain = aead_open(&opening, index, &aad(index + 1 == count), &part)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "the attachment does not open"))?;
+        writer.write_all(&plain).await?;
+        done += plain.len() as u64;
+        progress(done);
     }
-    let mut bytes = Vec::with_capacity(sealed.len());
-    for (index, part) in parts.iter().enumerate() {
-        bytes.extend(aead_open(&opening, index as u64, &aad(index + 1 == parts.len()), part)?);
+    if reader.read(&mut [0u8; 1]).await? != 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "the attachment is longer than it was sent as"));
     }
-    Ok(bytes)
+    writer.flush().await
 }
 
 impl Attachment {
@@ -66,17 +101,37 @@ impl Attachment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::suite::random;
+    use futures_lite::StreamExt;
 
-    #[test]
-    fn sealed_attachments_open_whole_and_not_cut() {
-        for size in [0, 1, CHUNK - 1, CHUNK, CHUNK + 1, 3 * CHUNK + 5] {
+    async fn sealed(bytes: &[u8], key: [u8; 32]) -> Vec<u8> {
+        let parts: Vec<Bytes> = seal_stream(io::Cursor::new(bytes.to_vec()), bytes.len() as u64, key).try_collect().await.unwrap();
+        parts.concat()
+    }
+
+    async fn opened(sealed: &[u8], key: &[u8; 32], size: u64) -> io::Result<Vec<u8>> {
+        let mut out = Vec::new();
+        open_into(sealed, &mut out, key, size, &|_| {}).await?;
+        Ok(out)
+    }
+
+    #[tokio::test]
+    async fn streamed_attachments_open_whole_and_not_cut() {
+        let chunk = CHUNK as usize;
+        for size in [0, 1, chunk - 1, chunk, chunk + 1, 3 * chunk + 5] {
             let bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
-            let (key, sealed) = seal(&bytes).unwrap();
-            assert_eq!(open(&key, &sealed).unwrap(), bytes, "size {size}");
-            if size > CHUNK {
-                assert!(open(&key, &sealed[..CHUNK + TAG]).is_err(), "a cut after a whole chunk is caught");
+            let key = random::<32>();
+            let sealed = sealed(&bytes, key).await;
+            assert_eq!(sealed.len() as u64, sealed_size(size as u64));
+            assert_eq!(opened(&sealed, &key, size as u64).await.unwrap(), bytes, "size {size}");
+            if size > chunk {
+                assert!(opened(&sealed[..chunk + TAG as usize], &key, size as u64).await.is_err(), "a cut is caught");
+                assert!(opened(&sealed[..chunk + TAG as usize], &key, chunk as u64).await.is_err(), "a first chunk is not a last one");
             }
-            assert!(open(&random::<32>(), &sealed).is_err());
+            assert!(opened(&sealed, &random::<32>(), size as u64).await.is_err());
+            let mut longer = sealed.clone();
+            longer.push(0);
+            assert!(opened(&longer, &key, size as u64).await.is_err());
         }
     }
 }
