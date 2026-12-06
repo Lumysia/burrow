@@ -50,10 +50,17 @@ impl Node {
                 circle.items.put(device.endpoint, item.clone(), now());
             }
         });
-        for (owner, device) in recipients {
-            let node = self.clone();
-            tokio::spawn(async move { node.flush(device.endpoint, owner).await });
-        }
+        let blobs: Vec<crate::seeds::BlobRef> = attachments_of(&content);
+        let node = self.clone();
+        tokio::spawn(async move {
+            let mut flushes = tokio::task::JoinSet::new();
+            for (owner, device) in recipients {
+                let node = node.clone();
+                flushes.spawn(async move { node.flush(device.endpoint, owner).await });
+            }
+            while flushes.join_next().await.is_some() {}
+            node.seed_out(person, item, blobs).await;
+        });
         Ok(id)
     }
 
@@ -85,8 +92,22 @@ pub(super) async fn hand_over(session: &Session, shared: &Shared, waiting: Vec<I
         if write(session, &Wire::Item(Box::new(item))).await.is_err() {
             return;
         }
-        shared.change(|circle| circle.items.delivered(&endpoint, &id));
+        shared.change(|circle| {
+            circle.items.delivered(&endpoint, &id);
+            if !circle.items.anywhere(&id) {
+                circle.seeds.delivered(&id);
+            }
+        });
     }
+}
+
+fn attachments_of(content: &[u8]) -> Vec<crate::seeds::BlobRef> {
+    let Some(direct) = crate::strict::<Direct>(content) else { return Vec::new() };
+    direct
+        .attachments
+        .iter()
+        .filter_map(|a| Some((<[u8; 32]>::try_from(a.hash.as_slice()).ok()?, crate::attachments::sealed_size(a.size))))
+        .collect()
 }
 
 impl Shared {

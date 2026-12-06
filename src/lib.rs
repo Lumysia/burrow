@@ -8,6 +8,7 @@ mod messages;
 mod node;
 mod records;
 mod room;
+mod seeds;
 pub mod session;
 pub mod suite;
 
@@ -20,6 +21,7 @@ pub use messages::{Avatar, MAX_PICTURE, Message, Presence, picture_hash};
 pub use node::{MAX_TEXT, Node, Progress, Relays, Settings};
 pub use records::{LETTERS, Letter, MAX_LETTER, PERIOD, RecordKey, Records};
 pub use room::{EVERYONE, HOST, KEEP_PLACE, MAX_DATAGRAM, Member, Room, RoomEvent};
+pub use seeds::SeedPolicy;
 
 uniffi::setup_scaffolding!();
 

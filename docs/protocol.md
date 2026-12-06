@@ -82,6 +82,10 @@ One message per unidirectional stream, as one frame: `Envelope { id: u64, kind: 
 | 8 | Picture | hash, bytes (at most 64 KiB) |
 | 9 | Rollover | the rollover statement and the new device list. Sent to every friend, and again whenever a friend who has not had it is met, until each has. A friend who missed several gets them oldest first. A rollover counts as delivered to a friend only when they answer `Followed` |
 | 10 | Item | a sealed item (see Items), from a friend's device or one of the person's own |
+| 17 | Hold | a lookup tag, a sealed item, and the hashes and sealed sizes of its attachments: please keep this for the friend it is for. Taken only from friends |
+| 18 | SeedWanted | lookup tags, at most 1024 per message |
+| 19 | Seeded | items held under those tags, in messages of at most 48 KiB |
+| 20 | Drop | (tag, item id) pairs the holder may let go of, from the friend who handed them |
 | 16 | Followed | the person id the sender now follows the other side as, sent after taking a rollover (or on getting one already taken) |
 | 11 | Lists | device lists of the sender's person, oldest first |
 | 12 | ListsWanted | the version the asker knows; the answer is `Lists` with every later list |
@@ -99,6 +103,10 @@ An item is something one person sends that only named devices can read: a direct
 A recipient checks the signature against the sender's device on the sender's list (a friend's, or its own person's), and takes an item only when it is to its person from a friend, or from its own person to a friend. Ids already taken (the last 4096) are dropped.
 
 Kind 1 is a direct message: `content` is `Direct { text, reply_to: Option<id>, attachments }`, text at most 16 KiB, at most 16 attachments. It is sealed for the friend's devices and the sender's other devices, and handed to each over its session. A device that cannot be reached gets it when it is next met; items wait at most 30 days and 256 per device, and those for a removed friend are dropped.
+
+## Seeding
+
+A lookup tag is `derive(suite, "seed tag", [pair secret, day])`, with `day` the Unix time divided by 86400 when the item was sent. A sender that could not reach every device of the recipient sends `Hold` to each friend it has a live session with. A holder keeps the item if its policy allows (its cap per friend counts the item and the attachments' sealed sizes; its expiry is at most 14 days), and fetches the attachments from the sender over a `Blobs` connection. When a device meets a friend, it sends `SeedWanted` with the tags of all its other friendships for the days since it last asked that friend (at most the last 14), and the friend answers `Seeded` with what it holds under them. The asker opens and checks each item as if it had come from the sender. When the sender has handed an item to every device of the recipient, it owes each holder a `Drop`, sent the next time they meet.
 
 ## Attachments
 

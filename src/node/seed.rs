@@ -1,0 +1,117 @@
+use super::*;
+use crate::{Item, SeedPolicy, records::PERIOD, seeds::tag};
+
+const MAX_TAGS: usize = 1024;
+const SEEDED_BYTES: usize = 48 * 1024;
+
+impl Node {
+    pub fn set_seeding(&self, policy: SeedPolicy) {
+        self.shared.change(|circle| circle.seeds.set_policy(policy));
+    }
+
+    pub fn seeding(&self) -> SeedPolicy {
+        self.shared.circle.read().expect("circle").seeds.policy()
+    }
+
+    pub(super) async fn seed_out(&self, to: PersonId, item: Item, blobs: Vec<crate::seeds::BlobRef>) {
+        let circle = self.circle();
+        let Some(friend) = circle.friend(&to) else { return };
+        let undelivered = friend.list.devices().iter().any(|e| circle.items.holds(&e.device.endpoint, &item.id));
+        if !undelivered {
+            return;
+        }
+        let tag = tag(&friend.pair, now() / PERIOD);
+        let holders: Vec<PersonId> = circle.friends().map(|(p, _)| *p).filter(|p| *p != to).collect();
+        for holder in holders {
+            let Some(session) = self.live(&holder) else { continue };
+            let hold = Wire::Hold { tag, item: Box::new(item.clone()), blobs: blobs.clone() };
+            if write(&session, &hold).await.is_ok() {
+                self.shared.change(|circle| circle.seeds.handed(item.id, tag, to, holder, now()));
+            }
+        }
+    }
+
+    pub(super) async fn hold_blobs(&self, from: PersonId, blobs: Vec<crate::seeds::BlobRef>, expires: u64) {
+        for (hash, size) in blobs {
+            let hash = iroh_blobs::Hash::from_bytes(hash);
+            if self.shared.blobs.keep_seed(hash, expires).await.is_err() {
+                return;
+            }
+            let _ = self.fetch_blob(from, hash, size, None).await;
+        }
+    }
+
+    pub(super) async fn prune_seeds(&self) {
+        self.shared.change(|circle| circle.seeds.expire(now()));
+        let held = self.shared.circle.read().expect("circle").seeds.blobs_held();
+        let _ = self.shared.blobs.prune_seeds(&held, now()).await;
+    }
+}
+
+pub(super) async fn ask(session: &Session, shared: &Shared, holder: &PersonId) {
+    let today = now() / PERIOD;
+    let (days, pairs) = {
+        let circle = shared.circle.read().expect("circle");
+        let pairs: Vec<[u8; 32]> = circle.friends().filter(|(p, _)| *p != holder).map(|(_, f)| f.pair).collect();
+        (circle.seeds.days_to_ask(holder, today), pairs)
+    };
+    let tags: Vec<[u8; 32]> = pairs.iter().flat_map(|pair| days.clone().map(move |day| tag(pair, day))).collect();
+    for part in tags.chunks(MAX_TAGS) {
+        if write(session, &Wire::SeedWanted(part.to_vec())).await.is_err() {
+            return;
+        }
+    }
+    shared.change(|circle| circle.seeds.asked(*holder, today));
+}
+
+pub(super) async fn answer(session: &Session, shared: &Shared, tags: &[[u8; 32]]) {
+    let items = shared.circle.read().expect("circle").seeds.matching(tags, now());
+    let mut batch: Vec<Item> = Vec::new();
+    let mut bytes = 0;
+    for item in items {
+        let size = postcard::to_stdvec(&item).map_or(0, |b| b.len());
+        if !batch.is_empty() && bytes + size > SEEDED_BYTES {
+            let _ = write(session, &Wire::Seeded(std::mem::take(&mut batch))).await;
+            bytes = 0;
+        }
+        bytes += size;
+        batch.push(item);
+    }
+    if !batch.is_empty() {
+        let _ = write(session, &Wire::Seeded(batch)).await;
+    }
+}
+
+pub(super) async fn send_drops(session: &Session, shared: &Shared, holder: &PersonId) {
+    let drops = shared.circle.read().expect("circle").seeds.drops_for(holder);
+    if !drops.is_empty() && write(session, &Wire::Drop(drops)).await.is_ok() {
+        shared.change(|circle| circle.seeds.drops_sent(holder));
+    }
+}
+
+impl Shared {
+    pub(super) fn take_hold(&self, from: PersonId, tag: [u8; 32], item: Item, blobs: Vec<crate::seeds::BlobRef>) {
+        let size = postcard::to_stdvec(&item).map_or(0, |b| b.len() as u64) + blobs.iter().map(|(_, s)| s).sum::<u64>();
+        let Some(expires) = self.change(|circle| circle.seeds.hold(from, tag, item, blobs.iter().map(|(h, _)| *h).collect(), size, now()))
+        else {
+            return;
+        };
+        if blobs.is_empty() {
+            return;
+        }
+        if let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade) {
+            tokio::spawn(async move { node.hold_blobs(from, blobs, expires).await });
+        }
+    }
+
+    pub(super) fn take_drops(&self, from: PersonId, drops: Vec<crate::seeds::DropNotice>) {
+        self.change(|circle| {
+            for (tag, id) in &drops {
+                circle.seeds.dropped(&from, tag, std::slice::from_ref(id));
+            }
+        });
+        if let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade) {
+            tokio::spawn(async move { node.prune_seeds().await });
+        }
+    }
+}

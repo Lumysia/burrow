@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- Seeding by mutual friends: a direct message that does not reach every device of its friend is handed, sealed, to the friends the sender is connected to, who keep it and its attachments under their own caps and expiry (`setSeeding(policy:)`), and give it to the recipient when they meet. Attachments can come from any friend who has them. New message kinds 17 to 20.
+
 - Attachments of any size: `node.attachFile(path:name:mime:progress:)` encrypts a file as it reads it and keeps it, `sendDirect` takes up to 16 of them, and `fetchAttachmentTo(from:attachment:path:progress:)` gets one from the sender's devices over iroh-blobs, resuming where a stopped transfer left off, and decrypts it into a file. `attach(bytes:...)` and `fetchAttachment` do the same in memory. `forgetAttachment`, `storageUsed()` and `setStorageCap(cap:)` keep the store within what the app allows; over the cap, fetched attachments go oldest first. **Breaking** `BurrowNode.start` takes `data:` (a folder for attachments, nil keeps them in memory) and `storage:` (the cap), and `Settings` has both. New connection purpose `Blobs`.
 - Direct messages: `node.sendDirect(person:text:replyTo:)` and `.direct(id:with:mine:sent:text:replyTo:)` messages. Each is a sealed item: encrypted for the friend's devices and this person's other ones, signed by the sending device inside the encryption, and kept for devices that are away until they are next met. New message kind 10 (Item).
 
