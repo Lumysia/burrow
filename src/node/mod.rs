@@ -77,6 +77,7 @@ const GATE_TIME: Duration = Duration::from_secs(2);
 
 const REPUBLISH: Duration = Duration::from_secs(45 * 60);
 const HISTORY: usize = 64;
+const REVOKED: u32 = 3;
 const SETTLE_TIME: Duration = Duration::from_secs(20);
 
 pub struct Node {
@@ -410,12 +411,18 @@ impl Node {
         Session::dial(connection, &local, purpose).await
     }
 
+    #[doc(hidden)]
+    pub fn pair_with(&self, person: &PersonId) -> Option<[u8; 32]> {
+        self.shared.circle.read().expect("circle").pair(person)
+    }
+
     pub(crate) fn guard(&self, session: &Arc<Session>, list: Option<DeviceList>) -> bool {
         let peer = Peer { list: list.or_else(|| session.peer().list.clone()), ..session.peer().clone() };
+        self.shared.serve(session, peer.clone());
         if self.shared.dropped(&peer) {
+            session.close(REVOKED, b"no longer a current device of this circle");
             return false;
         }
-        self.shared.serve(session, peer);
         true
     }
 

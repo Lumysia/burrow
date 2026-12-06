@@ -1,7 +1,5 @@
 use super::*;
 
-const REVOKED: u32 = 3;
-
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Source {
     Ip(std::net::IpAddr),
@@ -276,7 +274,10 @@ impl Shared {
             }
             Wire::Followed(to) => {
                 if self.circle.read().expect("circle").knows(&person, &peer.device) {
-                    self.change(|circle| circle.rollover_followed(&person, &to));
+                    self.change(|circle| {
+                        circle.rollover_followed(&person, &to);
+                        circle.untold(&person);
+                    });
                 }
                 None
             }

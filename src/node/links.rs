@@ -371,8 +371,12 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 let to = rollover.0.to();
                 let moved = shared.take(&peer, Wire::Rollover(rollover));
                 if shared.circle.read().expect("circle").friend(&to).is_some() {
-                    let session = session.clone();
-                    tokio::spawn(async move { write(&session, &Wire::Followed(to)).await });
+                    let (session, shared) = (session.clone(), shared.clone());
+                    tokio::spawn(async move {
+                        if write(&session, &Wire::Followed(to)).await.is_ok() {
+                            tell(&session, &shared, &to).await;
+                        }
+                    });
                 }
                 moved
             }

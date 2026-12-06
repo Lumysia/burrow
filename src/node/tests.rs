@@ -184,3 +184,32 @@ async fn a_removed_device_cannot_read_letters_left_under_the_pair_that_followed(
     assert!(!letters.is_empty(), "the letter is there for whoever holds the new pair");
     assert!(records.letters(&stolen, &tablet.endpoint()).await.is_empty(), "and nothing is under the pair the laptop knew");
 }
+
+#[tokio::test]
+async fn a_letter_kept_for_later_is_a_success_and_arrives_once() {
+    let testnet = n0_mainline::Testnet::new(5).await.unwrap();
+    let dht = Settings { relays: Relays::None, dht: true, bootstrap: testnet.bootstrap.clone(), data: None, storage: None };
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let on_phone = Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default()), &dht).await.unwrap();
+    let haru_list = haru.list(vec![entry(&tablet, "Tablet")]);
+    let half = on_phone.circle().half();
+    on_phone.shared.change(|circle| circle.add("Haru".into(), haru_list.clone(), half, None, None));
+    assert!(on_phone.circle().pair(&haru.id()).is_none(), "Haru's half has not come yet");
+    on_phone.post(haru.id(), b"see you").await.expect("kept for later is a success");
+
+    let on_tablet = Node::start(&tablet, Saved::new(Some(haru_list), Circle::default()), &dht).await.unwrap();
+    let mine = on_tablet.circle().half();
+    on_tablet.shared.change(|circle| circle.add("Sakura".into(), on_phone.own_list().unwrap(), mine, None, Some(half)));
+    on_phone.shared.change(|circle| circle.learn_keys(&haru.id(), *on_tablet.circle().finding(), mine));
+    on_phone.learn(on_tablet.addr());
+    on_tablet.learn(on_phone.addr());
+    on_phone.catch_up().await;
+    let mut got = Vec::new();
+    while let Ok(Some((_, Message::Letter { body, .. }))) =
+        tokio::time::timeout(Duration::from_millis(1500), on_tablet.next_message()).await
+    {
+        got.push(body);
+    }
+    assert_eq!(got, vec![b"see you".to_vec()], "delivered once, without a second post");
+}

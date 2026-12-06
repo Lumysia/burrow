@@ -16,6 +16,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - Seeding: a holder no longer grants the friend who hands it an item access to the hashes that item names, and gives an asking recipient only blobs it fetched from that sender for that item, never one it had from elsewhere. Held items count against the storage cap too.
 
+- After a keeper handover both devices hold the same new keys: the old keeper's `Moved` carries its circle after the move, which the new keeper takes. A friend that follows a rollover sends its half to the new identity. `post` succeeds once the letter is kept, also when it waits for the friend's keys, so a retry is a second letter. A room session is registered for revocation before its last membership check.
+
 - Fixes from the targeted re-check: the pair is derived from its halves on every use, so siblings never keep a stale one; after a rollover the new halves are made under the new identity's list; the finding secret goes only after a request is accepted; a local list that would not verify (17 devices, a 65-byte label) is refused before it is saved; one lock order; the daemon no longer saves in a loop and keeps forwarding a redelivered message; a guest leaves a room whose host was removed and room sessions are closed on revocation both ways; seed holders fetch only from the sender; a room dial looks the host up on any connection failure.
 
 - Revocation now also closes room and attachment sessions of a removed device, and every change to the circle or the device list runs the same path (notify, close revoked sessions, sync own devices). A friend's newer list from a sibling is taken only if it follows the one held.

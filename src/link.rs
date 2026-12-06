@@ -28,7 +28,7 @@ enum LinkMessage {
     Handover { devices: Vec<DeviceEntry>, circle: Vec<u8>, at: u64 },
     Confirmed,
     Stored { list: Box<DeviceList>, accepted: Box<Tagged> },
-    Moved(Box<Rollover>),
+    Moved { statement: Box<Rollover>, circle: Vec<u8> },
 }
 
 fn normalize(code: &str) -> String {
@@ -192,15 +192,19 @@ impl Meeting {
     pub async fn stored(&self, joined: &mut Joined) -> Result<(), Error> {
         let accepted = joined.accepted.clone().ok_or_else(|| Error::Handshake("not a handover".into()))?;
         say(&self.session, &LinkMessage::Stored { list: Box::new(joined.list.clone()), accepted: Box::new(accepted) }).await?;
-        let LinkMessage::Moved(statement) = hear(&self.session, ANSWER_TIME).await? else {
+        let LinkMessage::Moved { statement, circle } = hear(&self.session, ANSWER_TIME).await? else {
             return Err(Error::Handshake("the keeper did not say it moved".into()));
         };
+        let circle = Circle::from_bytes(&circle).map_err(|_| Error::Handshake("the circle does not read".into()))?;
         let old = self.session.peer().list.as_ref().ok_or_else(|| Error::Handshake("the keeper showed no list".into()))?;
         statement.follows(old, crate::now()).map_err(|_| Error::Handshake("a move the keeper's person did not sign".into()))?;
         if statement.to() != joined.list.person() || statement.new_key() != joined.list.key() {
             return Err(Error::Handshake("a move to another identity".into()));
         }
-        joined.circle.start_rollover(*statement, joined.list.clone());
+        if !circle.moving_to(&statement, &joined.list) {
+            return Err(Error::Handshake("a circle without the move".into()));
+        }
+        joined.circle = circle;
         Ok(())
     }
 }
@@ -264,7 +268,8 @@ impl Linking {
             self.session.close(1, b"the device list changed meanwhile; link again");
             return Err(error);
         }
-        let _ = say(&self.session, &LinkMessage::Moved(Box::new(statement))).await;
+        let circle = node.circle().for_new_device().to_bytes();
+        let _ = say(&self.session, &LinkMessage::Moved { statement: Box::new(statement), circle }).await;
         Ok(*list)
     }
 }
