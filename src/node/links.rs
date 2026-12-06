@@ -7,7 +7,7 @@ impl Node {
         friend.list.devices().iter().find_map(|entry| {
             sessions
                 .get(&entry.device.endpoint)
-                .and_then(std::sync::Weak::upgrade)
+                .and_then(|live| live.session.upgrade())
                 .filter(|s| s.connection().close_reason().is_none() && s.peer().person() == Some(*person))
         })
     }
@@ -16,7 +16,7 @@ impl Node {
         let sessions = self.shared.sessions.lock().expect("sessions");
         sessions
             .values()
-            .filter_map(std::sync::Weak::upgrade)
+            .filter_map(|live| live.session.upgrade())
             .filter(|s| s.connection().close_reason().is_none() && self.shared.own_device(s.peer()))
             .collect()
     }
@@ -74,7 +74,7 @@ impl Node {
         }
         drop(links);
         let mut sessions = self.shared.sessions.lock().expect("sessions");
-        if sessions.get(endpoint).is_some_and(|s| std::ptr::eq(s.as_ptr(), Arc::as_ptr(failed))) {
+        if sessions.get(endpoint).is_some_and(|live| std::ptr::eq(live.session.as_ptr(), Arc::as_ptr(failed))) {
             sessions.remove(endpoint);
         }
         drop(sessions);
@@ -86,7 +86,7 @@ impl Node {
         if let Some(session) = self.links.lock().await.get(to).filter(|s| open(s)) {
             return Some(session.clone());
         }
-        let live = self.shared.sessions.lock().expect("sessions").get(to).and_then(std::sync::Weak::upgrade);
+        let live = self.shared.sessions.lock().expect("sessions").get(to).and_then(|live| live.session.upgrade());
         live.filter(|s| open(s) && s.peer().purpose == Purpose::Friends)
     }
 
@@ -196,9 +196,10 @@ pub(super) async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Messa
 pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Message)>, shared: Arc<Shared>) {
     let peer = session.peer().clone();
     {
+        let member = shared.member(&peer);
         let mut sessions = shared.sessions.lock().expect("sessions");
-        sessions.retain(|_, s| s.strong_count() > 0);
-        sessions.insert(session.remote(), Arc::downgrade(&session));
+        sessions.retain(|_, live| live.session.strong_count() > 0);
+        sessions.insert(session.remote(), super::Live { session: Arc::downgrade(&session), member });
     }
     if let Some(person) = peer.person() {
         let known = shared.circle.read().expect("circle").friend(&person).map(|f| f.list.version());
@@ -219,7 +220,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
         }
         tell(&session, &shared, &person).await;
         let outbox = shared.circle.read().expect("circle").outbox(&person);
-        if !outbox.is_empty() {
+        if !outbox.is_empty() && shared.circle.read().expect("circle").knows(&person, &peer.device) {
             let _ = write(&session, &Wire::Letters(outbox)).await;
         }
         acknowledge(&session, &shared, &person).await;
@@ -267,7 +268,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 None
             }
             Wire::Item(item) => {
-                if !peer.person().is_some_and(|p| shared.sends_items(&p, &peer)) {
+                if !shared.member(&peer) {
                     continue;
                 }
                 let id = item.id;
@@ -349,6 +350,9 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
 }
 
 pub(super) async fn acknowledge(session: &Session, shared: &Shared, person: &PersonId) {
+    if !shared.circle.read().expect("circle").knows(person, &session.peer().device) {
+        return;
+    }
     let due = shared.circle.read().expect("circle").ack_due(person);
     if let Some(up_to) = due
         && write(session, &Wire::LettersRead { up_to }).await.is_ok()
@@ -358,6 +362,9 @@ pub(super) async fn acknowledge(session: &Session, shared: &Shared, person: &Per
 }
 
 pub(super) async fn tell(session: &Session, shared: &Shared, person: &PersonId) {
+    if !shared.circle.read().expect("circle").knows(person, &session.peer().device) {
+        return;
+    }
     let untold = shared.circle.read().expect("circle").untold(person);
     if untold {
         let finding = *shared.circle.read().expect("circle").finding();

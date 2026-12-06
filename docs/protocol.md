@@ -53,6 +53,8 @@ After the handshake: `dialler to listener = derive(suite, "dialler to listener",
 - **Streams.** Frames: `flag (u8) ‖ sealed`, where the stream key is `derive(suite, "stream", [direction key, QUIC stream id (u64, big-endian)])`, the counter counts frames from 0 and the flag is the associated data. Flag 0 is data, flag 1 the end. A stream that stops without an end frame was cut.
 - **Datagrams.** `counter (u64, big-endian) ‖ sealed` under `derive(suite, "datagram", [direction key])`. Datagrams that do not open are dropped, and so are counters already seen or more than 128 behind the newest.
 
+A session is checked against the circle as it is now, not as it was when it opened. Whatever changes a friendship or releases something private (removing the friendship, the finding secret, letters, items, pushes, holds, drops, blobs) is done only for a device that is, at that moment, on its person's current list and that person is a friend, or a device of one's own. When a friend's list drops a device, a friend is removed, or one's own list drops a device, every session that was opened with such a device is closed with code 3. List repair (`ListsWanted`, `Lists`, `Rollover`) stays open to any session, since it carries only signed lists.
+
 ## A person's own devices
 
 Each device keeps its person's newest device list. When the keeper changes it, it dials the person's other devices as well as friends. A device that meets one of its own devices showing a newer list takes it if it follows its own, or asks `ListsWanted` and takes it once the lists between form an unbroken chain, and only if the newer list still names it with its own keys. A device showing an older list is still let in while the newer list names it, so it can catch up.

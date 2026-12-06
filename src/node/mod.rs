@@ -81,6 +81,11 @@ pub struct Node {
     sender: mpsc::Sender<(Peer, Message)>,
 }
 
+pub(super) struct Live {
+    session: std::sync::Weak<Session>,
+    member: bool,
+}
+
 struct Shared {
     blobs: blobs::Blobs,
     pusher: crate::push::Pusher,
@@ -93,7 +98,7 @@ struct Shared {
     history: RwLock<Vec<DeviceList>>,
     changes: tokio::sync::watch::Sender<u64>,
     heard: std::sync::Mutex<std::collections::VecDeque<u64>>,
-    sessions: std::sync::Mutex<HashMap<EndpointId, std::sync::Weak<Session>>>,
+    sessions: std::sync::Mutex<HashMap<EndpointId, Live>>,
     strangers: RwLock<HashMap<PersonId, DeviceList>>,
     asked: std::sync::Mutex<HashMap<PersonId, [u8; 32]>>,
     asking: std::sync::Mutex<HashMap<PersonId, Asking>>,
@@ -199,6 +204,7 @@ impl Node {
             }
         }
         self.shared.local.write().expect("local").list = Some(list);
+        self.shared.close_revoked();
         self.links.lock().await.clear();
         self.shared.sessions.lock().expect("sessions").clear();
         let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
