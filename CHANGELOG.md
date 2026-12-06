@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- Seeding: held items live in the blob store instead of the circle, at most 64 items and 4 MiB of items per friend, and a friend who hands over many no longer pushes out other friends' items. A sender hands an item to at most three friends. design.md says what a holder learns once the recipient asks.
+
 - Fetching an attachment, also for seeding and in the always-on device, stops once a friend sends more than the attachment says, and keeps nothing from a failed fetch. **Breaking** the storage cap defaults to 2 GiB (`storage: nil`); 0 means no limit. `fetchAttachment` into memory takes attachments up to 64 MiB.
 
 - `burrow`, a program for an always-on device (home server, NAS, VPS): `burrow link <folder>` joins a person through the short code, `burrow run <folder>` stays online, delivers what the person's other devices could not, keeps items for friends and fetches attachments sent to the person. systemd and Docker in docs/always-on.md. `node.prefetchAttachment` (Rust) keeps an attachment without opening it.

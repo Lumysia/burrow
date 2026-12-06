@@ -3,6 +3,7 @@ use crate::{Item, SeedPolicy, records::PERIOD, seeds::tag};
 
 const MAX_TAGS: usize = 1024;
 const SEEDED_BYTES: usize = 48 * 1024;
+const HOLDERS: usize = 3;
 
 impl Node {
     pub fn set_seeding(&self, policy: SeedPolicy) {
@@ -22,8 +23,8 @@ impl Node {
         }
         let tag = tag(&friend.pair, now() / PERIOD);
         let holders: Vec<PersonId> = circle.friends().map(|(p, _)| *p).filter(|p| *p != to).collect();
-        for holder in holders {
-            let Some(session) = self.live(&holder) else { continue };
+        let live: Vec<(PersonId, Arc<Session>)> = holders.into_iter().filter_map(|p| Some((p, self.live(&p)?))).take(HOLDERS).collect();
+        for (holder, session) in live {
             let hold = Wire::Hold { tag, item: Box::new(item.clone()), blobs: blobs.clone() };
             if write(&session, &hold).await.is_ok() {
                 self.shared.change(|circle| circle.seeds.handed(item.id, tag, to, holder, now()));
@@ -31,7 +32,13 @@ impl Node {
         }
     }
 
-    pub(super) async fn hold_blobs(&self, from: PersonId, blobs: Vec<crate::seeds::BlobRef>, expires: u64) {
+    pub(super) async fn hold_blobs(&self, from: PersonId, item: Vec<u8>, blobs: Vec<crate::seeds::BlobRef>, expires: u64) {
+        let store = self.shared.blobs.store();
+        let Ok(temp) = store.add_bytes(item).temp_tag().await else { return };
+        if self.shared.blobs.keep_seed(temp.hash(), expires).await.is_err() {
+            return;
+        }
+        drop(temp);
         for (hash, size) in blobs {
             let hash = iroh_blobs::Hash::from_bytes(hash);
             if self.shared.blobs.keep_seed(hash, expires).await.is_err() {
@@ -67,11 +74,13 @@ pub(super) async fn ask(session: &Session, shared: &Shared, holder: &PersonId) {
 }
 
 pub(super) async fn answer(session: &Session, shared: &Shared, tags: &[[u8; 32]]) {
-    let items = shared.circle.read().expect("circle").seeds.matching(tags, now());
+    let held = shared.circle.read().expect("circle").seeds.matching(tags, now());
     let mut batch: Vec<Item> = Vec::new();
     let mut bytes = 0;
-    for item in items {
-        let size = postcard::to_stdvec(&item).map_or(0, |b| b.len());
+    for hash in held {
+        let Ok(stored) = shared.blobs.store().get_bytes(iroh_blobs::Hash::from_bytes(hash)).await else { continue };
+        let Some(item) = crate::strict::<Item>(&stored) else { continue };
+        let size = stored.len();
         if !batch.is_empty() && bytes + size > SEEDED_BYTES {
             let _ = write(session, &Wire::Seeded(std::mem::take(&mut batch))).await;
             bytes = 0;
@@ -93,19 +102,22 @@ pub(super) async fn send_drops(session: &Session, shared: &Shared, holder: &Pers
 
 impl Shared {
     pub(super) fn take_hold(&self, from: PersonId, tag: [u8; 32], item: Item, blobs: Vec<crate::seeds::BlobRef>) {
-        let item_size = postcard::to_stdvec(&item).map_or(0, |b| b.len() as u64);
-        let Some(size) = blobs.iter().try_fold(item_size, |sum, (_, s)| sum.checked_add(*s)) else {
+        let bytes = postcard::to_stdvec(&item).expect("an item encodes");
+        let Some(blob_size) = blobs.iter().try_fold(0u64, |sum, (_, s)| sum.checked_add(*s)) else {
             return;
         };
-        let Some(expires) = self.change(|circle| circle.seeds.hold(from, tag, item, blobs.iter().map(|(h, _)| *h).collect(), size, now()))
-        else {
+        let entry = crate::seeds::Entry {
+            id: item.id,
+            item: *iroh_blobs::Hash::new(&bytes).as_bytes(),
+            item_size: bytes.len() as u64,
+            blobs: blobs.iter().map(|(h, _)| *h).collect(),
+            blob_size,
+        };
+        let Some(expires) = self.change(|circle| circle.seeds.hold(from, tag, entry, now())) else {
             return;
         };
-        if blobs.is_empty() {
-            return;
-        }
         if let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade) {
-            tokio::spawn(async move { node.hold_blobs(from, blobs, expires).await });
+            tokio::spawn(async move { node.hold_blobs(from, bytes, blobs, expires).await });
         }
     }
 
