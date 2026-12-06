@@ -215,3 +215,41 @@ fn a_new_device_gets_the_friendships_but_nothing_of_this_device() {
     assert!(fresh.outbox(&identity.id()).is_empty() && fresh.push.is_empty() && friend.push.is_empty());
     assert_eq!(fresh.finding(), circle.finding());
 }
+
+#[test]
+fn an_ended_friendship_stays_ended_when_an_old_device_comes_back_much_later() {
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let mut phone = Circle::new();
+    phone.add("Haru".into(), haru.list(vec![entry(&tablet)]), None, [2; 32]);
+    let old_laptop = phone.clone();
+    phone.remove(&haru.id());
+    let later = crate::now() + 200 * 24 * 60 * 60;
+    for part in old_laptop.bonds_in_parts() {
+        let wanted = phone.merge_bonds(part, later);
+        phone.merge_bonded(old_laptop.bonded(&wanted), later);
+    }
+    assert!(phone.friend(&haru.id()).is_none(), "the old laptop does not bring Haru back");
+    let mut laptop = old_laptop;
+    for part in phone.bonds_in_parts() {
+        laptop.merge_bonds(part, later);
+    }
+    assert!(laptop.friend(&haru.id()).is_none(), "and lets Haru go itself");
+}
+
+#[test]
+fn many_tombstones_and_moves_are_split_under_the_message_budget() {
+    let mut circle = Circle::new();
+    for n in 0..3000u32 {
+        let mut bytes = [0u8; 32];
+        bytes[..4].copy_from_slice(&n.to_be_bytes());
+        let person = Identity::from_root(&bytes).id();
+        circle.removed.insert(person, Stamp::after(crate::now(), None));
+        circle.moved.insert(person, person);
+    }
+    let parts = circle.bonds_in_parts();
+    assert!(parts.len() > 1);
+    for part in parts {
+        let encoded = crate::messages::Wire::Bonds(Box::new(part)).encode().unwrap();
+        assert!(encoded.len() <= crate::messages::MAX_MESSAGE, "{}", encoded.len());
+    }
+}

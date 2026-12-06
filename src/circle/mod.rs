@@ -10,6 +10,7 @@ use bonds::Stamp;
 pub(crate) use bonds::{Bonds, Summary};
 
 const SEEN: usize = 64;
+const AWAY: u64 = 7 * 24 * 60 * 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct Keyed {
@@ -77,6 +78,7 @@ pub struct Circle {
     revision: u64,
     #[serde(skip)]
     own: u64,
+    synced: u64,
     rollovers: Vec<PendingRollover>,
     pub(crate) items: ItemQueue,
     pub(crate) seeds: Seeds,
@@ -129,6 +131,7 @@ impl Circle {
             removed: BTreeMap::new(),
             revision: 0,
             own: 0,
+            synced: 0,
             rollovers: Vec::new(),
             items: ItemQueue::default(),
             seeds: Seeds::default(),
@@ -153,12 +156,17 @@ impl Circle {
             friend.push.clear();
         }
         circle.rollovers.clear();
+        circle.synced = 0;
         circle.items = ItemQueue::default();
         circle.seeds = Seeds::default();
         circle.push.clear();
         circle.own_push.clear();
         circle.access = crate::access::Access::default();
         circle
+    }
+
+    pub(crate) fn away_long(&self, now: u64) -> bool {
+        self.synced != 0 && now.saturating_sub(self.synced) > AWAY
     }
 
     pub(crate) fn set_own(&mut self, version: u64) {
@@ -354,6 +362,7 @@ impl Circle {
         };
         let stamp = Stamp::after(crate::now(), Some(friend.stamp.max(self.removed.get(person).copied().unwrap_or(friend.stamp))));
         self.removed.insert(*person, stamp);
+        self.keep_tombstones();
         true
     }
 

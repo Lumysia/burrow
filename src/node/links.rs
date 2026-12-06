@@ -321,6 +321,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             Wire::Bonds(bonds) => {
                 if shared.own_device(&peer) {
                     let wanted = shared.change(|circle| circle.merge_bonds(*bonds, now()));
+                    shared.settled.send_replace(true);
                     if !wanted.is_empty() {
                         let session = session.clone();
                         tokio::spawn(async move { write(&session, &Wire::BondsWanted(wanted)).await });

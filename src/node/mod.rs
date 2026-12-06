@@ -46,7 +46,7 @@ pub enum Relays {
 #[derive(Clone, Debug)]
 pub(super) enum Install {
     Change,
-    Follow,
+    Follow(Vec<DeviceList>),
     Moved { lists: Vec<DeviceList>, from: Box<DeviceList>, statement: Box<crate::Rollover> },
     Adopted(Vec<DeviceList>),
 }
@@ -76,6 +76,7 @@ const GATE_TIME: Duration = Duration::from_secs(2);
 
 const REPUBLISH: Duration = Duration::from_secs(45 * 60);
 const HISTORY: usize = 64;
+const SETTLE_TIME: Duration = Duration::from_secs(20);
 
 pub struct Node {
     endpoint: Endpoint,
@@ -106,6 +107,7 @@ struct Shared {
     history: RwLock<Vec<DeviceList>>,
     changes: tokio::sync::watch::Sender<u64>,
     shared_revision: std::sync::atomic::AtomicU64,
+    settled: tokio::sync::watch::Sender<bool>,
     heard: std::sync::Mutex<std::collections::VecDeque<u64>>,
     sessions: std::sync::Mutex<HashMap<EndpointId, Live>>,
     strangers: RwLock<HashMap<PersonId, DeviceList>>,
@@ -155,6 +157,7 @@ impl Node {
             history: RwLock::new(if history.is_empty() { list.iter().cloned().collect() } else { history }),
             changes: tokio::sync::watch::Sender::new(0),
             shared_revision: std::sync::atomic::AtomicU64::new(0),
+            settled: tokio::sync::watch::Sender::new(false),
             heard: std::sync::Mutex::default(),
             sessions: std::sync::Mutex::default(),
             circle: RwLock::new(circle),
@@ -211,45 +214,46 @@ impl Node {
     }
 
     pub(super) async fn install_list(self: &Arc<Self>, list: DeviceList, how: Install) -> Result<(), Error> {
-        let dropped = {
+        {
             let mut local = self.shared.local.write().expect("local");
             let mut history = self.shared.history.write().expect("history");
+            let mut circle = self.shared.circle.write().expect("circle");
             let current = local.list.clone();
             match (&how, &current) {
-                (Install::Change | Install::Follow, Some(current)) if current.person() == list.person() => {
-                    let between: Vec<DeviceList> =
-                        history.iter().filter(|l| l.version() > current.version() && l.version() < list.version()).cloned().collect();
-                    if !list.follows_through(current, &between, now()) {
-                        return Err(Error::Handshake("a list that does not follow this device's newest".into()));
-                    }
-                    history.retain(|l| l.version() < list.version());
-                    history.push(list.clone());
-                    let extra = history.len().saturating_sub(HISTORY);
-                    history.drain(..extra);
+                (Install::Change, Some(current)) if current.person() == list.person() && list.follows(current, now()) => {}
+                (Install::Follow(between), Some(current))
+                    if current.person() == list.person() && list.follows_through(current, between, now()) =>
+                {
+                    history.retain(|l| l.version() <= current.version());
+                    history.extend(between.iter().cloned());
                 }
                 (Install::Moved { lists, from, .. }, Some(current)) if current == from.as_ref() && lists.last() == Some(&list) => {
-                    *history = lists.clone()
+                    history.clear()
                 }
-                (Install::Adopted(lists), None) if lists.last() == Some(&list) => *history = lists.clone(),
+                (Install::Adopted(lists), None) if lists.last() == Some(&list) => *history = lists[..lists.len() - 1].to_vec(),
+                (Install::Change | Install::Follow(_), _) => {
+                    return Err(Error::Handshake("a list that does not follow this device's newest".into()));
+                }
                 _ => return Err(Error::Handshake("not a list this device may take".into())),
             }
+            history.retain(|l| l.version() < list.version() || l.person() != list.person());
+            history.push(list.clone());
+            let extra = history.len().saturating_sub(HISTORY);
+            history.drain(..extra);
             let dropped = current
                 .is_some_and(|old| old.person() == list.person() && old.devices().iter().any(|e| list.find(&e.device.endpoint).is_none()));
-            local.list = Some(list);
-            dropped
-        };
-        let version = self.own_list().map_or(0, |list| list.version());
-        self.shared.change(|circle| {
-            circle.set_own(version);
+            circle.set_own(list.version());
             match how {
                 Install::Change if dropped => circle.rekey(),
-                Install::Moved { statement, lists, .. } => {
+                Install::Moved { statement, .. } => {
                     circle.fresh_keys();
-                    circle.start_rollover(*statement, lists.last().cloned().expect("a moved list"));
+                    circle.start_rollover(*statement, list.clone());
                 }
                 _ => {}
             }
-        });
+            local.list = Some(list);
+        }
+        self.shared.share_bonds();
         self.shared.changes.send_modify(|count| *count += 1);
         self.shared.close_revoked();
         self.links.lock().await.clear();
@@ -428,6 +432,10 @@ impl Node {
 }
 
 async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>) {
+    if shared.circle.read().expect("circle").away_long(now()) && shared.local().list.is_some_and(|list| list.devices().len() > 1) {
+        let mut settled = shared.settled.subscribe();
+        let _ = tokio::time::timeout(SETTLE_TIME, settled.wait_for(|done| *done)).await;
+    }
     let mut addresses = endpoint.watch_addr().stream();
     let mut circle = shared.changes.subscribe();
     let mut last: Option<(EndpointAddr, Vec<[u8; 32]>)> = None;
