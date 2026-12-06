@@ -41,6 +41,8 @@ struct Ticket {
     expires: u64,
 }
 
+const FORMAT: u16 = 1;
+
 pub const TICKET_LIFE: u64 = 7 * 24 * 60 * 60;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,11 +83,14 @@ impl Circle {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        postcard::to_stdvec(self).expect("encodes")
+        postcard::to_stdvec(&(FORMAT, self)).expect("encodes")
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
-        let circle: Circle = crate::strict(bytes).ok_or(CryptoError::Malformed)?;
+        let (format, circle): (u16, Circle) = crate::strict(bytes).ok_or(CryptoError::Malformed)?;
+        if format != FORMAT {
+            return Err(CryptoError::Malformed);
+        }
         for (person, friend) in &circle.friends {
             friend.list.verify()?;
             if friend.list.person() != *person {

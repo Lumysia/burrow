@@ -17,7 +17,9 @@ pub const PERIOD: u64 = 24 * 60 * 60;
 pub const MAX_LETTER: usize = 240;
 pub const LETTERS: usize = 3;
 const PADDED: usize = 930;
-const MAX_ADDRESS: usize = PADDED - 2;
+const FORMAT: u8 = 1;
+const HEADER: usize = 3;
+const MAX_ADDRESS: usize = PADDED - HEADER;
 const LETTER_AGE: u64 = 30 * 24 * 60 * 60;
 
 pub struct Records {
@@ -63,12 +65,13 @@ impl RecordKey {
     }
 
     fn seal(&self, value: &[u8]) -> Result<Vec<u8>, Error> {
-        if value.len() > PADDED - 2 {
+        if value.len() > PADDED - HEADER {
             return Err(Error::Publish("a record is too large".into()));
         }
         let mut padded = vec![0u8; PADDED];
-        padded[..2].copy_from_slice(&(value.len() as u16).to_be_bytes());
-        padded[2..2 + value.len()].copy_from_slice(value);
+        padded[0] = FORMAT;
+        padded[1..HEADER].copy_from_slice(&(value.len() as u16).to_be_bytes());
+        padded[HEADER..HEADER + value.len()].copy_from_slice(value);
         let value = padded.as_slice();
         let mut nonce = [0u8; 24];
         getrandom::fill(&mut nonce).map_err(|_| Error::Seal)?;
@@ -83,8 +86,11 @@ impl RecordKey {
         let padded = cipher(&self.seal)
             .decrypt(&XNonce::try_from(nonce).ok()?, Payload { msg: body, aad: self.signer.verifying_key().as_bytes() })
             .ok()?;
-        let (length, rest) = padded.split_first_chunk::<2>()?;
-        rest.get(..usize::from(u16::from_be_bytes(*length))).map(<[u8]>::to_vec)
+        let ([format, high, low], rest) = padded.split_first_chunk::<HEADER>()?;
+        if *format != FORMAT {
+            return None;
+        }
+        rest.get(..usize::from(u16::from_be_bytes([*high, *low]))).map(<[u8]>::to_vec)
     }
 }
 

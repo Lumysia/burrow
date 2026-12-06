@@ -79,8 +79,7 @@ impl BurrowMeeting {
     pub async fn joined(&self, node: Arc<BurrowNode>) -> Result<BurrowJoined, BurrowError> {
         let joined = self.meeting.joined(&self.device.device.public()).await?;
         if joined.root.is_some() {
-            let kept = crate::Joined { list: joined.list.clone(), lists: joined.lists.clone(), circle: joined.circle.clone(), root: None };
-            *self.handover.lock().expect("handover") = Some(kept);
+            *self.handover.lock().expect("handover") = Some(joined.without_root());
         } else {
             node.node.adopt(&joined).await;
         }
