@@ -58,6 +58,17 @@ impl Shared {
         self.standing(peer) == Some(true)
     }
 
+    pub(super) fn sends_items(&self, person: &PersonId, peer: &Peer) -> bool {
+        let own = self
+            .local
+            .read()
+            .expect("local")
+            .list
+            .as_ref()
+            .is_some_and(|l| l.person() == *person && l.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device));
+        own || self.circle.read().expect("circle").knows(person, &peer.device)
+    }
+
     pub(super) fn standing(&self, peer: &Peer) -> Option<bool> {
         let Some(list) = &peer.list else {
             return None;
@@ -158,16 +169,7 @@ impl Shared {
                 });
                 removed.then_some(Message::Remove)
             }
-            Wire::Item(item) => {
-                let own = self
-                    .local
-                    .read()
-                    .expect("local")
-                    .list
-                    .as_ref()
-                    .is_some_and(|l| l.person() == person && l.find(&peer.device.endpoint).is_some_and(|e| e.device == peer.device));
-                if own || self.circle.read().expect("circle").knows(&person, &peer.device) { self.receive_item(&item) } else { None }
-            }
+            Wire::Item(_) | Wire::Took(_) => None,
             Wire::Hold { tag, item, blobs } => {
                 if self.circle.read().expect("circle").knows(&person, &peer.device) {
                     self.take_hold(person, tag, *item, blobs);

@@ -4,6 +4,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 ## Unreleased
 
+- An item counts as delivered only when the device answers that it took it (new message kind 22), not when it was written; holders are told to drop an item only after that.
+
 - Items: a commitment to the content key, so every recipient opens the same plaintext; wrap keys also bind the encapsulation and the recipient's endpoint; items come only from friends' or one's own devices, are dropped before any work if their id was already taken, and are refused when more than 45 days old or a day ahead. Item format changed.
 
 - Seeding: held items live in the blob store instead of the circle, at most 64 items and 4 MiB of items per friend, and a friend who hands over many no longer pushes out other friends' items. A sender hands an item to at most three friends. design.md says what a holder learns once the recipient asks.

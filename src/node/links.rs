@@ -221,7 +221,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             }
         }
         let waiting = shared.circle.read().expect("circle").items.waiting_for(&session.remote(), now());
-        super::direct::hand_over(&session, &shared, waiting).await;
+        super::direct::hand_over(&session, waiting).await;
         if shared.circle.read().expect("circle").knows(&person, &peer.device) {
             let push = shared.circle.read().expect("circle").push.clone();
             let _ = write(&session, &Wire::Push(push)).await;
@@ -251,6 +251,31 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                     let (session, shared) = (session.clone(), shared.clone());
                     tokio::spawn(async move { super::seed::answer(&session, &shared, &tags).await });
                 }
+                None
+            }
+            Wire::Item(item) => {
+                if !peer.person().is_some_and(|p| shared.sends_items(&p, &peer)) {
+                    continue;
+                }
+                let id = item.id;
+                let before = shared.circle.read().expect("circle").items.heard(&id);
+                let message = shared.receive_item(&item);
+                if before || message.is_some() {
+                    let session = session.clone();
+                    tokio::spawn(async move { write(&session, &Wire::Took(vec![id])).await });
+                }
+                message
+            }
+            Wire::Took(ids) => {
+                let endpoint = session.remote();
+                shared.change(|circle| {
+                    for id in &ids {
+                        circle.items.delivered(&endpoint, id);
+                        if !circle.items.anywhere(id) {
+                            circle.seeds.delivered(id);
+                        }
+                    }
+                });
                 None
             }
             Wire::Seeded(items) => {

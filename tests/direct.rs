@@ -154,3 +154,36 @@ async fn my_other_device_delivers_what_my_phone_could_not() {
     assert_eq!((with, text.as_str()), (sakura.id().to_text(), "from my phone"));
     assert_eq!(back.fetch_attachment(sakura.id(), &note).await.unwrap(), vec![5; 70_000], "the laptop had the attachment too");
 }
+
+#[tokio::test]
+async fn an_item_stays_queued_until_the_friend_says_it_took_it() {
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let haru_list = haru.list(vec![entry(&tablet, "Tablet")]);
+    let on_phone = Node::start(&phone, Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default(), &local()).await.unwrap();
+    let on_tablet = Node::start(&tablet, Some(haru_list.clone()), Circle::default(), &local()).await.unwrap();
+    introduce(&[&on_phone, &on_tablet]);
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+    let saved = on_tablet.circle();
+    on_tablet.close().await;
+    let empty = Node::start(&tablet, Some(haru_list.clone()), Circle::default(), &local()).await.unwrap();
+    introduce(&[&on_phone, &empty]);
+    let before = on_phone.circle().to_bytes().len();
+    on_phone.send_direct(haru.id(), "did you get it", None, Vec::new()).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(on_phone.circle().to_bytes().len() > before + 2_000, "not taken, so still queued");
+    empty.close().await;
+
+    let back = Node::start(&tablet, Some(haru_list), saved, &local()).await.unwrap();
+    introduce(&[&on_phone, &back]);
+    back.catch_up().await;
+    let (_, _, text, _, _) = direct(&back).await;
+    assert_eq!(text, "did you get it");
+    timeout(Duration::from_secs(5), async {
+        while on_phone.circle().to_bytes().len() > before + 2_000 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("taken, so no longer queued");
+}

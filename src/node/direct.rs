@@ -76,7 +76,7 @@ impl Node {
             }
             return;
         };
-        hand_over(&session, &self.shared, waiting).await;
+        hand_over(&session, waiting).await;
     }
 
     pub async fn set_push(self: &Arc<Self>, targets: Vec<crate::PushTarget>) -> Result<(), Error> {
@@ -115,19 +115,11 @@ impl Node {
     }
 }
 
-pub(super) async fn hand_over(session: &Session, shared: &Shared, waiting: Vec<Item>) {
-    let endpoint = session.remote();
+pub(super) async fn hand_over(session: &Session, waiting: Vec<Item>) {
     for item in waiting {
-        let id = item.id;
         if write(session, &Wire::Item(Box::new(item))).await.is_err() {
             return;
         }
-        shared.change(|circle| {
-            circle.items.delivered(&endpoint, &id);
-            if !circle.items.anywhere(&id) {
-                circle.seeds.delivered(&id);
-            }
-        });
     }
 }
 
