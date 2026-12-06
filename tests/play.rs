@@ -119,3 +119,29 @@ async fn a_request_survives_a_restart_and_a_declined_one_is_gone() {
     let already = haru.node.request(&back.invite().unwrap(), "Haru".into()).await.unwrap_err().to_string();
     assert_eq!(already, "you are already friends");
 }
+
+#[tokio::test]
+async fn a_message_to_someone_away_is_held_even_if_the_sender_leaves_soon_after() {
+    let (sakura, haru, kaito) = (person().await, person().await, person().await);
+    befriend(&sakura, &haru).await;
+    befriend(&sakura, &kaito).await;
+    befriend(&haru, &kaito).await;
+    let saved = haru.node.saved();
+    haru.node.close().await;
+    let id = sakura.node.send_direct(haru.identity.id(), "while you were away", None, Vec::new()).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    sakura.node.close().await;
+
+    let back = Node::start(&haru.device, saved, &local()).await.unwrap();
+    back.learn(kaito.node.addr());
+    kaito.node.learn(back.addr());
+    let mut got = None;
+    for _ in 0..20 {
+        back.catch_up().await;
+        got = next_direct(&back, Duration::from_millis(500)).await;
+        if got.is_some() {
+            break;
+        }
+    }
+    assert_eq!(got, Some(id.to_vec()), "kaito held it for haru");
+}

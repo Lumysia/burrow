@@ -5,7 +5,7 @@ const CLOSED_FOR: u64 = 30 * 24 * 60 * 60;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Pending {
-    Incoming { name: String, list: DeviceList, half: Keyed },
+    Incoming { name: String, list: Box<DeviceList>, half: Keyed },
     Outgoing { half: Keyed },
     Closed,
 }
@@ -30,7 +30,7 @@ impl Circle {
             return false;
         }
         let stamp = Stamp::after(now, before);
-        self.asks.insert(person, Ask { stamp, pending: Pending::Incoming { name, list, half } });
+        self.asks.insert(person, Ask { stamp, pending: Pending::Incoming { name, list: Box::new(list), half } });
         true
     }
 
@@ -55,7 +55,7 @@ impl Circle {
             return None;
         }
         match self.close_ask(person, now)? {
-            Pending::Incoming { name, list, half } => Some((name, list, half)),
+            Pending::Incoming { name, list, half } => Some((name, *list, half)),
             _ => None,
         }
     }

@@ -104,7 +104,7 @@ burrow friends <folder>
 burrow send <folder> <person> <text...> [--reply <message id>] [--attach <file>]...
 ```
 
-A direct message to a friend's devices (and this person's other devices), up to 16 KiB of text and 16 attachments of any size. `{"id":"<message id>"}`. If the friend is away it waits, and is handed to mutual friends to hold.
+A direct message to a friend's devices (and this person's other devices), up to 16 KiB of text and 16 attachments of any size. `{"id":"<message id>"}`. If the friend is away it waits, and within a few seconds is handed to mutual friends who are connected, to hold; keep `run` running for those seconds after sending.
 
 ```
 burrow inbox <folder> [--follow]
