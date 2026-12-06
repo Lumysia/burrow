@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 use tokio::{sync::mpsc, task::JoinSet};
 
+mod guest;
+
 use crate::{
     Error, Node, PersonId,
     session::{Receiver, Sender, Session},
@@ -162,6 +164,10 @@ impl Room {
             connected: true,
         };
         room.shared.members.lock().expect("members").insert(0, host_member);
+        if let Err(unproven) = room.shared.prove(&session).await {
+            session.close(DENIED, unproven.reason());
+            return Err(Error::Handshake(String::from_utf8_lossy(unproven.reason()).into_owned()));
+        }
         room.tasks.lock().expect("tasks").spawn(room.shared.clone().guest_side(node, host, session));
         Ok(room)
     }
@@ -410,15 +416,11 @@ impl Shared {
                     match bytes.split_first() {
                         Some((&UNI_DATAGRAM, packet)) => shared.packet(link, packet),
                         Some((&UNI_CONTROL, rest)) => {
-                            if let Some(Control::Roster { members, you, token }) = crate::strict(rest)
+                            if let Some(roster) = crate::strict(rest)
                                 && !shared.hosting
+                                && let Err(unproven) = shared.take_roster(roster, &session)
                             {
-                                if !bool::from(token.ct_eq(&host_token(&shared.secret, &session))) {
-                                    session.close(DENIED, b"the host does not know the room's secret");
-                                    return;
-                                }
-                                shared.slot.store(you, Ordering::Relaxed);
-                                *shared.members.lock().expect("members") = members;
+                                session.close(DENIED, unproven.reason());
                             }
                         }
                         _ => {}
@@ -473,32 +475,6 @@ impl Shared {
             self.datagram(link, slot, data, Some(link));
         } else {
             self.datagram(slot, self.slot.load(Ordering::Relaxed), data, Some(HOST));
-        }
-    }
-
-    async fn guest_side(self: Arc<Self>, node: Arc<Node>, host: EndpointAddr, mut session: Arc<Session>) {
-        loop {
-            *self.host.lock().expect("host") = Some(session.clone());
-            send_control(session.clone(), Control::Hello { name: self.name.clone(), token: token(&self.secret, &session) });
-            self.carry(session.clone(), HOST).await;
-            let reason = session.connection().close_reason();
-            if let Some(ConnectionError::ApplicationClosed(close)) = &reason
-                && [u64::from(CLOSED), u64::from(DENIED)].contains(&close.error_code.into_inner())
-            {
-                self.ended.store(true, Ordering::Relaxed);
-                self.tell(RoomEvent::Ended { reason: String::from_utf8_lossy(&close.reason).into_owned() });
-                return;
-            }
-            self.tell(RoomEvent::Reconnecting { reason: reason.map(|r| r.to_string()).unwrap_or_default() });
-            let (mut wait, lost) = (RETRY_FIRST, Instant::now());
-            session = loop {
-                tokio::time::sleep(wait).await;
-                match node.dial_room(host.clone()).await {
-                    Ok(session) => break Arc::new(session),
-                    Err(_) => wait = (wait * 2).min(RETRY_MOST),
-                }
-            };
-            self.tell(RoomEvent::Reconnected { after: lost.elapsed() });
         }
     }
 }

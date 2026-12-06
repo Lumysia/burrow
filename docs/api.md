@@ -99,7 +99,7 @@ A few people's devices sharing datagrams and streams through the one that hosts 
 | Call | What |
 | --- | --- |
 | `host(node:name:secret:)` | Opens a room. `name` is how the others see this person |
-| `join(node:host:name:secret:)` | Joins the room a device hosts, and stays across outages until it closes |
+| `join(node:host:name:secret:)` | Joins the room a device hosts, and stays across outages until it closes. Returns only once the host has shown it knows the room's secret, and throws when it does not (a wrong secret on either side, or no answer within 30 seconds) |
 | `slot() -> UInt16` | This member's slot (a guest learns it from the host) |
 | `members() -> [BurrowMember]` | Everyone, the host first: `slot`, `person`, `device`, `name`, `host`, `connected` (false while their link is down and the room keeps their place, 60 s) |
 | `sendDatagram(to:data:)` | Unreliable, to a slot or everyone, up to 64 KiB (bigger than the path takes goes on a stream) |

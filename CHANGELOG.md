@@ -10,6 +10,8 @@ Every release is a git tag. Breaking changes are marked **Breaking**, with what 
 
 - Items: a commitment to the content key, so every recipient opens the same plaintext; wrap keys also bind the encapsulation and the recipient's endpoint; items come only from friends' or one's own devices, are dropped before any work if their id was already taken, and are refused when more than 45 days old or a day ahead. Item format changed.
 
+- **Breaking** Rooms: `join` returns only after the host has proven it knows the room's secret, on every reconnect too; nothing from the host is delivered and nothing is sent before that. A wrong secret now makes `join` throw instead of returning a room that ends at once.
+
 - **Breaking** Before 1.0, saved state may not carry over between releases: a circle, item or record from an earlier release may not read, and apps start such a device fresh (link it again). A circle that does not read is an error, never an empty circle. Formats that leave a device now say their version: DHT records start with a format byte, a circle with its format, items are version 2, and the `link` capability is 2.
 
 - Keeper handover: the new keeper makes the fresh root itself and the old keeper only countersigns the move, so the root never leaves the device that keeps it. The link messages changed (`Grant` no longer carries a root; new `Handover`; `Stored` carries the first list and the new identity's rollover signature). The app API is the same. api.md no longer says to keep `root()` on every device: it belongs on the keeper only.
