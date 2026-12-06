@@ -25,7 +25,7 @@ pub struct BurrowDatagram {
     pub data: Vec<u8>,
 }
 
-#[derive(uniffi::Enum)]
+#[derive(Clone, Debug, uniffi::Enum)]
 pub enum BurrowRoomEvent {
     Joined { slot: u16, name: String },
     Back { slot: u16, name: String },
@@ -67,7 +67,7 @@ pub async fn room_secret(topic: String, passphrase: String) -> Result<Vec<u8>, B
     Ok(super::stretched(topic, passphrase).await?.secret().to_vec())
 }
 
-fn secret(bytes: Vec<u8>) -> Result<[u8; 32], BurrowError> {
+pub(super) fn secret(bytes: Vec<u8>) -> Result<[u8; 32], BurrowError> {
     bytes.try_into().map_err(|_| BurrowError::Key("a room secret has 32 bytes".into()))
 }
 
@@ -111,7 +111,7 @@ pub struct BurrowIncomingStream {
 
 #[derive(uniffi::Object)]
 pub struct BurrowRoom {
-    room: Arc<Room>,
+    pub(crate) room: Arc<Room>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]

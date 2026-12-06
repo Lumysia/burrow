@@ -1,0 +1,166 @@
+use std::sync::Arc;
+
+use super::{
+    App, Profile,
+    events::own_entry,
+    inbox::{Conversation, InboxEntry, InboxEntryKind, letter_id},
+};
+use crate::{Attachment, Error, Invite, PersonId};
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct Me {
+    pub person: String,
+    pub device: String,
+    pub friend_code: String,
+    pub keeper: bool,
+    pub holds_root: bool,
+    pub removed: bool,
+    pub recovering: bool,
+    pub profile: Option<Profile>,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FriendInfo {
+    pub person: String,
+    pub name: String,
+    pub profile: Option<Profile>,
+    pub devices: Vec<String>,
+    pub keys_ready: bool,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct RequestInfo {
+    pub person: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct DeviceInfo {
+    pub device: String,
+    pub label: String,
+    pub added: u64,
+    pub this: bool,
+    pub keeper: bool,
+}
+
+pub(crate) fn person(text: &str) -> Result<PersonId, Error> {
+    PersonId::from_text(text.trim()).ok_or_else(|| Error::Refused(format!("not a person id: {text}")))
+}
+
+impl App {
+    pub fn me(&self) -> Result<Me, Error> {
+        let list = self.node.own_list().ok_or_else(|| Error::Refused("this device has no person yet".into()))?;
+        Ok(Me {
+            person: list.person().to_text(),
+            device: self.node.id().to_z32(),
+            friend_code: list.person().friend_code(),
+            keeper: self.node.is_keeper(),
+            holds_root: self.holds_root(),
+            removed: self.node.removed(),
+            recovering: self.node.recovering(),
+            profile: self.own_profile(),
+        })
+    }
+
+    pub fn devices(&self) -> Vec<DeviceInfo> {
+        let Some(list) = self.node.own_list() else { return Vec::new() };
+        list.devices()
+            .iter()
+            .map(|e| DeviceInfo {
+                device: e.device.endpoint.to_z32(),
+                label: e.label.clone(),
+                added: e.added,
+                this: e.device.endpoint == self.node.id(),
+                keeper: list.keeper() == Some(e.device.endpoint),
+            })
+            .collect()
+    }
+
+    pub fn friends(&self) -> Vec<FriendInfo> {
+        self.node
+            .circle()
+            .friends()
+            .map(|(p, f)| FriendInfo {
+                person: p.to_text(),
+                name: f.name.clone(),
+                profile: self.profile_of(&p.to_text()),
+                devices: f.list.devices().iter().map(|e| e.device.endpoint.to_z32()).collect(),
+                keys_ready: self.node.pair_with(p).is_some(),
+            })
+            .collect()
+    }
+
+    pub fn requests(&self) -> Vec<RequestInfo> {
+        self.node.circle().requests().into_iter().map(|(person, name)| RequestInfo { person: person.to_text(), name }).collect()
+    }
+
+    pub fn invite(&self) -> Result<String, Error> {
+        Ok(self.node.invite().ok_or_else(|| Error::Refused("this device has no person yet".into()))?.link(self.scheme()))
+    }
+
+    pub async fn request(&self, invite: &str, name: String) -> Result<String, Error> {
+        let invite = Invite::read(invite).ok_or_else(|| Error::Refused("not an invite link".into()))?;
+        self.node.request(&invite, name).await?;
+        Ok(invite.person.to_text())
+    }
+
+    pub async fn accept(self: &Arc<Self>, who: &str, name: String) -> Result<(), Error> {
+        self.node.accept(person(who)?, name).await?;
+        self.tell_profile_if_due(who);
+        Ok(())
+    }
+
+    pub async fn decline(&self, who: &str) -> Result<(), Error> {
+        self.node.decline(person(who)?).await
+    }
+
+    pub async fn remove(&self, who: &str) -> Result<(), Error> {
+        self.node.remove(person(who)?).await?;
+        self.forget_profile(who);
+        Ok(())
+    }
+
+    pub async fn send(
+        &self,
+        who: &str,
+        text: String,
+        reply_to: Option<Vec<u8>>,
+        attachments: Vec<Attachment>,
+    ) -> Result<InboxEntry, Error> {
+        let reply = match &reply_to {
+            Some(id) => Some(<[u8; 16]>::try_from(id.as_slice()).map_err(|_| Error::Refused("not a message id".into()))?),
+            None => None,
+        };
+        let id = self.node.send_direct(person(who)?, &text, reply, attachments.clone()).await?;
+        let mut entry = own_entry(id.to_vec(), InboxEntryKind::Direct, crate::now(), text);
+        entry.reply_to = reply_to;
+        entry.attachments = attachments;
+        self.keep_own(who, entry).await
+    }
+
+    pub async fn post(&self, who: &str, text: String) -> Result<InboxEntry, Error> {
+        self.node.post(person(who)?, text.as_bytes()).await?;
+        let sent = crate::now();
+        let me = self.node.person().map(|p| p.to_text()).unwrap_or_default();
+        let id = letter_id(&me, sent, text.as_bytes());
+        self.keep_own(who, own_entry(id, InboxEntryKind::Letter, sent, text)).await
+    }
+
+    pub async fn conversations(&self) -> Result<Vec<Conversation>, Error> {
+        self.inbox.conversations().await
+    }
+
+    pub async fn messages(&self, who: &str, before: Option<u64>, limit: u32) -> Result<Vec<InboxEntry>, Error> {
+        self.inbox.messages(who, before, limit).await
+    }
+
+    pub async fn mark_read(&self, who: &str, up_to: u64) {
+        self.inbox.mark_read(who, up_to).await;
+    }
+
+    pub async fn forget_conversation(&self, who: &str) -> Result<(), Error> {
+        let dropped = self.inbox.forget(who).await?;
+        self.forget_attachments(dropped).await;
+        Ok(())
+    }
+}

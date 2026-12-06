@@ -1,7 +1,8 @@
 mod access;
+pub mod app;
 mod attachments;
 mod circle;
-mod ffi;
+pub mod ffi;
 mod identity;
 mod items;
 mod link;
@@ -57,6 +58,8 @@ pub enum Error {
     Stream(String),
     #[error("{0}")]
     Refused(String),
+    #[error("{0}")]
+    Storage(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]

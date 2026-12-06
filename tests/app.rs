@@ -1,0 +1,201 @@
+use std::{sync::Arc, time::Duration};
+
+use burrow::{
+    Relays, Settings,
+    app::{self, App, BurrowEvent, BurrowEvents, BurrowLinkUi, BurrowStorage, Config, MemoryStorage, NewAvatar, Opening, Retention},
+};
+use tokio::{sync::mpsc, time::timeout};
+
+struct Collect(mpsc::UnboundedSender<BurrowEvent>);
+
+impl BurrowEvents for Collect {
+    fn event(&self, event: BurrowEvent) {
+        let _ = self.0.send(event);
+    }
+}
+
+struct Heard(mpsc::UnboundedReceiver<BurrowEvent>);
+
+impl Heard {
+    async fn until<T>(&mut self, mut wanted: impl FnMut(&BurrowEvent) -> Option<T>) -> T {
+        timeout(Duration::from_secs(20), async {
+            loop {
+                let event = self.0.recv().await.expect("events go on");
+                if let Some(found) = wanted(&event) {
+                    return found;
+                }
+            }
+        })
+        .await
+        .expect("the event came")
+    }
+}
+
+fn config(retention: Retention) -> Config {
+    Config { settings: Settings { relays: Relays::None, dht: false, ..Settings::default() }, retention, ..Config::default() }
+}
+
+async fn open(storage: &Arc<MemoryStorage>, retention: Retention) -> (Opening, Heard) {
+    let (sender, heard) = mpsc::unbounded_channel();
+    let opening = app::open(storage.clone(), Arc::new(Collect(sender)), config(retention)).await.unwrap();
+    (opening, Heard(heard))
+}
+
+async fn person(label: &str) -> (Arc<MemoryStorage>, Arc<App>, Heard) {
+    let storage = Arc::new(MemoryStorage::default());
+    let (Opening::NeedsSetup(setup), heard) = open(&storage, Retention::default()).await else { panic!("a fresh storage needs setup") };
+    let (app, phrase) = setup.create(label.into(), true).await.unwrap();
+    assert_eq!(phrase.split_whitespace().count(), 24);
+    (storage, app, heard)
+}
+
+fn introduce(apps: &[&Arc<App>]) {
+    for a in apps {
+        for b in apps {
+            if !Arc::ptr_eq(a, b) {
+                a.network().learn(b.network().addr());
+            }
+        }
+    }
+}
+
+async fn befriend(a: &Arc<App>, b: &Arc<App>, b_heard: &mut Heard, a_heard: &mut Heard) {
+    a.request(&b.invite().unwrap(), "Sakura".into()).await.unwrap();
+    let asking = b_heard.until(|e| matches!(e, BurrowEvent::Request { .. }).then(|| a.me().unwrap().person)).await;
+    b.accept(&asking, "Haru".into()).await.unwrap();
+    a_heard.until(|e| matches!(e, BurrowEvent::Accepted { .. }).then_some(())).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn friends_talk_and_see_each_others_profiles_through_the_app_layer() {
+    let (_, sakura, mut sakura_heard) = person("Phone").await;
+    let (haru_storage, haru, mut haru_heard) = person("Tablet").await;
+    introduce(&[&sakura, &haru]);
+    befriend(&sakura, &haru, &mut haru_heard, &mut sakura_heard).await;
+    let (sakura_id, haru_id) = (sakura.me().unwrap().person, haru.me().unwrap().person);
+
+    let picture = vec![7u8; 1000];
+    sakura.set_profile("Sakura".into(), NewAvatar::Picture { bytes: picture.clone() }).await.unwrap();
+    let profile = haru_heard
+        .until(|e| match e {
+            BurrowEvent::Profile { person, profile } if person == &sakura_id && haru.profile_of(person).is_some() => Some(profile.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!(profile.name, "Sakura");
+    let burrow::Avatar::Picture { hash } = profile.avatar else { panic!("a picture avatar") };
+    timeout(Duration::from_secs(10), async {
+        while haru.picture(&hash).await.unwrap().is_none() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the picture came without the app asking");
+    assert_eq!(haru.picture(&hash).await.unwrap(), Some(picture));
+
+    let sent = sakura.send(&haru_id, "hello".into(), None, Vec::new()).await.unwrap();
+    assert!(sent.mine);
+    let got = haru_heard
+        .until(|e| match e {
+            BurrowEvent::Message { person, entry } if person == &sakura_id => Some(entry.clone()),
+            _ => None,
+        })
+        .await;
+    assert_eq!((got.text.as_str(), got.id.as_slice(), got.mine), ("hello", sent.id.as_slice(), false));
+    let conversations = haru.conversations().await.unwrap();
+    assert_eq!((conversations.len(), conversations[0].unread), (1, 1));
+    haru.mark_read(&sakura_id, got.seq).await;
+    assert_eq!(haru.conversations().await.unwrap()[0].unread, 0);
+    assert_eq!(sakura.messages(&haru_id, None, 10).await.unwrap()[0].text, "hello");
+
+    haru.close().await.unwrap();
+    let (Opening::Ready(again), _) = open(&haru_storage, Retention::default()).await else { panic!("a set-up storage is ready") };
+    let kept = again.messages(&sakura_id, None, 10).await.unwrap();
+    assert_eq!(kept.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), ["hello"]);
+    assert_eq!(again.conversations().await.unwrap()[0].unread, 0);
+    assert_eq!(again.profile_of(&sakura_id).map(|p| p.name), Some("Sakura".into()));
+    assert!(again.me().unwrap().keeper && again.me().unwrap().holds_root);
+    again.close().await.unwrap();
+    sakura.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_inbox_keeps_what_the_retention_allows_and_pages_newest_first() {
+    let (_, sakura, mut sakura_heard) = person("Phone").await;
+    let haru_storage = Arc::new(MemoryStorage::default());
+    let keep = Retention { days: None, per_conversation: Some(70) };
+    let (Opening::NeedsSetup(setup), mut haru_heard) = open(&haru_storage, keep).await else { panic!() };
+    let (haru, _) = setup.create("Tablet".into(), true).await.unwrap();
+    introduce(&[&sakura, &haru]);
+    befriend(&sakura, &haru, &mut haru_heard, &mut sakura_heard).await;
+    let haru_id = haru.me().unwrap().person;
+    let sakura_id = sakura.me().unwrap().person;
+    for i in 0..100 {
+        sakura.send(&haru_id, format!("note {i}"), None, Vec::new()).await.unwrap();
+    }
+    haru_heard.until(|e| matches!(e, BurrowEvent::Message { entry, .. } if entry.text == "note 99").then_some(())).await;
+    let conversation = &haru.conversations().await.unwrap()[0];
+    assert_eq!(conversation.count, 70);
+    let newest = haru.messages(&sakura_id, None, 30).await.unwrap();
+    assert_eq!(newest.first().unwrap().text, "note 99");
+    let older = haru.messages(&sakura_id, Some(newest.last().unwrap().seq), 100).await.unwrap();
+    assert_eq!(older.len(), 40);
+    assert_eq!(older.last().unwrap().text, "note 30");
+    haru.close().await.unwrap();
+    sakura.close().await.unwrap();
+}
+
+struct Link {
+    code: Option<mpsc::UnboundedSender<String>>,
+    words: mpsc::UnboundedSender<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl BurrowLinkUi for Link {
+    fn show_code(&self, _code: String, link: String) {
+        let _ = self.code.as_ref().expect("only the new device shows a code").send(link);
+    }
+
+    async fn confirm_words(&self, words: Vec<String>) -> bool {
+        let _ = self.words.send(words);
+        true
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn linking_with_the_keeper_role_moves_the_root_and_saves_everything() {
+    let (phone_storage, phone, _) = person("Phone").await;
+    let laptop_storage = Arc::new(MemoryStorage::default());
+    let (Opening::NeedsSetup(setup), _) = open(&laptop_storage, Retention::default()).await else { panic!() };
+    let (code, mut shown) = mpsc::unbounded_channel();
+    let (words, mut new_words) = mpsc::unbounded_channel();
+    let joining = tokio::spawn(async move { setup.link_this_device(Arc::new(Link { code: Some(code), words })).await });
+    let link = shown.recv().await.unwrap();
+    let (words, mut keeper_words) = mpsc::unbounded_channel();
+    phone.add_device(&link, "Laptop".into(), true, Arc::new(Link { code: None, words })).await.unwrap();
+    let laptop = joining.await.unwrap().unwrap();
+    assert_eq!(new_words.recv().await, keeper_words.recv().await);
+
+    let me = laptop.me().unwrap();
+    assert!(me.keeper && me.holds_root);
+    assert_eq!(me.person, phone.me().unwrap().person);
+    assert!(!phone.me().unwrap().holds_root);
+    assert!(laptop_storage.get("v1/root".into()).unwrap().is_some());
+    assert_eq!(laptop_storage.kind("v1/root"), Some(burrow::app::StorageKind::Secret));
+    assert!(phone_storage.get("v1/root".into()).unwrap().is_none());
+    let saved = app::stored_state(laptop_storage.as_ref()).unwrap().unwrap();
+    assert_eq!(saved.list.unwrap().keeper().map(|k| k.to_z32()), Some(me.device));
+    laptop.close().await.unwrap();
+    phone.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_state_without_its_device_key_is_never_started() {
+    let (storage, app, _) = person("Phone").await;
+    app.close().await.unwrap();
+    storage.delete("v1/device".into()).unwrap();
+    let (sender, _heard) = mpsc::unbounded_channel();
+    let refused = app::open(storage.clone(), Arc::new(Collect(sender)), config(Retention::default())).await;
+    assert!(refused.is_err());
+    assert!(storage.get("v1/device".into()).unwrap().is_none());
+}
