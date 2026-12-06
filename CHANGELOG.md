@@ -19,11 +19,8 @@ Landed for 0.2:
 - **Breaking** The mailbox is between friends: `node.post(person:body:)` and `node.collect()`, keyed by a secret the two share since they became friends. The old four-slot mailbox (X25519 sealing, Ed25519 signatures) is gone.
 - **Breaking** Invites come from the node, `node.invite(scheme:)`, and carry the finding secret; `request(invite:name:)` takes the link. `identity.invite` is gone.
 - Room hosts prove they know the room's secret too.
+- Adding a device: the new device offers a QR code or a short code (`offerLink`), the keeper finds it (`linkDevice`), both show four words to compare, and the keeper signs a list with the new device and hands it over with the friends (`confirm`), optionally moving the keeper role. `BurrowNode.start` takes `list: nil` for a device not yet part of a person, and `setCircle(circle:)`.
 - **Breaking** Invite links name the person and one of their devices, under the app's own scheme: `identity.invite(scheme:device:)`, read back with `readInvite(link:)`. `invitePlayer` and `playerFriendCode` become `readInvite` and `personFriendCode(id:)`.
-
-Still planned for 0.2, all **Breaking**:
-
-- Adding a device by QR code or short code with words to compare.
 
 ## 0.1.1
 

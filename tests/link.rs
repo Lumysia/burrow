@@ -70,11 +70,13 @@ async fn the_wrong_code_links_nothing() {
     let (_, _, keeper) = person(None).await;
     let laptop = Device::generate();
     let fresh = Node::start(&laptop, None, Circle::new(), &settings(None)).await.unwrap();
-    let (offer, _joining) = fresh.offer_link().await.unwrap();
+    let (offer, joining) = fresh.offer_link().await.unwrap();
     let link = offer.link("burrow-test");
     let code = link.split('/').nth(3).unwrap().to_string();
     let wrong = link.replace(&code, "aaaaaaaaaa");
+    let waiting = tokio::spawn(async move { timeout(Duration::from_secs(5), joining.meet()).await });
     assert!(keeper.link_device(&wrong).await.is_err());
+    assert!(waiting.await.unwrap().is_err(), "the new device is still waiting for its keeper");
 }
 
 #[tokio::test]

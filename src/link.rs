@@ -15,11 +15,12 @@ const CODE: usize = 10;
 const WORDS: usize = 4;
 const MAX_GRANT: usize = 512 * 1024;
 const TOPIC: &str = "burrow device link";
+const ANSWER_TIME: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Serialize, Deserialize)]
 enum LinkMessage {
     Token([u8; 32]),
-    Grant { list: DeviceList, circle: Vec<u8>, root: Option<[u8; 32]> },
+    Grant { list: Box<DeviceList>, circle: Vec<u8>, root: Option<[u8; 32]> },
 }
 
 fn normalize(code: &str) -> String {
@@ -117,6 +118,7 @@ impl Meeting {
         let LinkMessage::Grant { list, circle, root } = hear(&self.session).await? else {
             return Err(Error::Handshake("not a grant".into()));
         };
+        let list = *list;
         list.verify().map_err(|_| Error::Handshake("a list its person did not sign".into()))?;
         if Some(list.person()) != self.session.peer().person() || list.find(&me.endpoint).map(|e| &e.device) != Some(me) {
             return Err(Error::Handshake("a list that does not name this device".into()));
@@ -147,7 +149,8 @@ impl Linking {
             devices.retain(|d| d.device.endpoint != entry.device.endpoint);
             devices.push(entry);
         });
-        let grant = LinkMessage::Grant { list: list.clone(), circle: node.circle().to_bytes(), root: keeper.then(|| *identity.root()) };
+        let grant =
+            LinkMessage::Grant { list: Box::new(list.clone()), circle: node.circle().to_bytes(), root: keeper.then(|| *identity.root()) };
         say(&self.session, &grant).await?;
         node.set_list(list.clone()).await;
         Ok(list)
@@ -196,7 +199,9 @@ impl Node {
         };
         let session = self.dial(to.into(), Purpose::Link).await?;
         say(&session, &LinkMessage::Token(token(&code, "keeper", &session))).await?;
-        match hear(&session).await? {
+        let answer =
+            tokio::time::timeout(ANSWER_TIME, hear(&session)).await.map_err(|_| Error::Handshake("the device did not answer".into()))?;
+        match answer? {
             LinkMessage::Token(theirs) if theirs == token(&code, "device", &session) => {}
             _ => return Err(Error::Handshake("the device does not know the code".into())),
         }
