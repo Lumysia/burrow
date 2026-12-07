@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.8.0
+
+- `setPresence(_:friends:)`: friends can get a different presence (say `.online`, or `.offline` to hide) while this person's own devices get the full one. `friends` defaults to the same value, so existing calls are unchanged.
+
 ## 0.7.0
 
 - `setPresence` also reaches this person's other devices; `DeviceInfo.presence` shows each device's current presence, and changes arrive as `.presence` with this person's own id.

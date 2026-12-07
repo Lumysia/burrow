@@ -58,6 +58,11 @@ impl Shared {
         self.standing(peer) == Some(true)
     }
 
+    pub(super) fn presence_for(&self, peer: &Peer) -> Option<Wire> {
+        let (own, friends) = self.presence.lock().expect("presence").clone()?;
+        Some(Wire::Message(Message::Presence(if self.own_device(peer) { own } else { friends })))
+    }
+
     pub(super) fn own_device(&self, peer: &Peer) -> bool {
         self.local
             .read()

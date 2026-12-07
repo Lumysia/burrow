@@ -42,8 +42,8 @@ fn sync_exports_run_without_a_runtime() {
         burrow.friends();
         burrow.requests();
         burrow.sent_requests();
-        burrow.set_presence(presence);
-        burrow.set_presence(Presence::Online);
+        burrow.set_presence(presence, Some(Presence::Online));
+        burrow.set_presence(Presence::Online, None);
         burrow.devices();
         let _ = burrow.invite();
         burrow.invites();
