@@ -149,7 +149,7 @@ impl Node {
             {
                 tokio::spawn({
                     let shared = self.shared.clone();
-                    async move { super::links::acknowledge(&session, &shared, &person).await }
+                    async move { super::serve::acknowledge(&session, &shared, &person).await }
                 });
             }
         }
