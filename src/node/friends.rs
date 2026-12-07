@@ -103,8 +103,11 @@ impl Node {
             sessions
                 .values()
                 .filter_map(|live| live.session.upgrade())
-                .filter(|s| s.connection().close_reason().is_none() && !self.shared.own_device(s.peer()))
-                .filter(|s| s.peer().person().is_some_and(|p| self.shared.circle.read().expect("circle").knows(&p, &s.peer().device)))
+                .filter(|s| s.connection().close_reason().is_none())
+                .filter(|s| {
+                    self.shared.own_device(s.peer())
+                        || s.peer().person().is_some_and(|p| self.shared.circle.read().expect("circle").knows(&p, &s.peer().device))
+                })
                 .collect()
         };
         let wire = Wire::Message(Message::Presence(presence));
@@ -113,6 +116,10 @@ impl Node {
                 let _ = write(&session, &wire).await;
             }
         });
+    }
+
+    pub fn presence(&self) -> Option<crate::Presence> {
+        self.shared.presence.lock().expect("presence").clone()
     }
 
     pub fn rename_friend(&self, person: PersonId, name: String) -> Result<(), Error> {

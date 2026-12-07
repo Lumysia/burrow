@@ -49,6 +49,7 @@ pub struct DeviceInfo {
     pub added: u64,
     pub this: bool,
     pub keeper: bool,
+    pub presence: crate::Presence,
 }
 
 pub(crate) fn person(text: &str) -> Result<PersonId, Error> {
@@ -80,6 +81,7 @@ impl App {
                 added: e.added,
                 this: e.device.endpoint == self.node.id(),
                 keeper: list.keeper() == Some(e.device.endpoint),
+                presence: self.device_presence(&e.device.endpoint),
             })
             .collect()
     }
@@ -114,6 +116,15 @@ impl App {
 
     pub(crate) fn heard_presence(&self, person: &str, device: &str, presence: &crate::Presence) {
         self.presences.lock().expect("presences").entry(person.to_string()).or_default().insert(device.to_string(), presence.clone());
+    }
+
+    fn device_presence(&self, device: &iroh::EndpointId) -> crate::Presence {
+        if *device == self.node.id() {
+            return self.node.presence().unwrap_or(crate::Presence::Online);
+        }
+        let me = self.node.person().map(|p| p.to_text()).unwrap_or_default();
+        let heard = self.presences.lock().expect("presences").get(&me).and_then(|d| d.get(&device.to_z32()).cloned());
+        heard.filter(|_| self.node.connected(device)).unwrap_or(crate::Presence::Offline)
     }
 
     fn presence_of(&self, person: &str, list: &crate::DeviceList) -> crate::Presence {

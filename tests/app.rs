@@ -249,6 +249,19 @@ async fn a_profile_set_on_one_device_shows_on_the_others() {
     let burrow::Avatar::Picture { hash } = profile.avatar else { panic!("a picture avatar") };
     assert_eq!(phone.picture(&hash).await.unwrap(), Some(picture));
     assert_eq!(phone.me().unwrap().profile.map(|p| p.name), Some("Sakura".into()));
+
+    let hosting = burrow::Presence::Playing { title_id: 7, game: "Kart".into(), room: Some("a-room".into()) };
+    laptop.set_presence(hosting.clone());
+    let laptop_id = laptop.network().id().to_z32();
+    phone_heard
+        .until(|e| {
+            matches!(e, BurrowEvent::Presence { person, device, presence } if person == &me && device == &laptop_id && *presence == hosting)
+                .then_some(())
+        })
+        .await;
+    let seen = phone.devices().into_iter().find(|d| d.device == laptop_id).unwrap();
+    assert_eq!(seen.presence, hosting, "this person's other device shows what the laptop is doing");
+    assert_eq!(laptop.devices().into_iter().find(|d| d.this).unwrap().presence, hosting);
     laptop.close().await.unwrap();
     phone.close().await.unwrap();
 }

@@ -381,6 +381,7 @@ impl Shared {
                 | Message::Direct { .. }
                 | Message::Moment { .. },
             ) => None,
+            Wire::Message(presence @ Message::Presence(_)) if self.own_device(peer) => Some(presence),
             Wire::Message(message) => self.circle.read().expect("circle").knows(&person, &peer.device).then_some(message),
             Wire::Rollover(rollover) => {
                 let (statement, list) = *rollover;
