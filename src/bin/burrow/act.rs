@@ -78,7 +78,7 @@ pub async fn attach_files(node: &burrow::Node, paths: Vec<String>) -> Result<Vec
             return Err(format!("{}: no such file", path.display()));
         }
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        attachments.push(node.attach_file(path, name, "application/octet-stream".into(), None).await.map_err(text)?);
+        attachments.push(node.attach_file(path, name, String::new(), None).await.map_err(text)?);
     }
     Ok(attachments)
 }

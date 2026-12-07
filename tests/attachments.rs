@@ -81,6 +81,11 @@ async fn attachments_stay_in_the_data_folder_across_a_restart() {
     let list = sakura.list(vec![entry(&phone, "Phone")]);
     let node = Node::start(&phone, Saved::new(Some(list.clone()), Circle::default()), &settings).await.unwrap();
     let attachment = node.attach(b"kept".to_vec(), "note.txt".into(), "text/plain".into()).await.unwrap();
+    let picture = std::env::temp_dir().join(format!("burrow-guess-{}", std::process::id()));
+    std::fs::write(&picture, [0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, b'J', b'F', b'I', b'F', 0, 1]).unwrap();
+    let guessed = node.attach_file(&picture, "x".into(), String::new(), None).await.unwrap();
+    std::fs::remove_file(&picture).unwrap();
+    assert_eq!(guessed.mime, "image/jpeg", "a file without a type is typed from its bytes");
     node.close().await;
     drop(node);
     tokio::time::sleep(Duration::from_millis(200)).await;

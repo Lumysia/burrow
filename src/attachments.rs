@@ -98,8 +98,31 @@ impl Attachment {
     }
 }
 
+const UNKNOWN: &str = "application/octet-stream";
+pub(crate) const SNIFF: usize = 8192;
+
+pub fn guess_mime(given: &str, head: &[u8], name: &str) -> String {
+    if !given.is_empty() && given != UNKNOWN {
+        return given.to_owned();
+    }
+    infer::get(head)
+        .map(|kind| kind.mime_type().to_owned())
+        .or_else(|| mime_guess::from_path(name).first().map(|mime| mime.essence_str().to_owned()))
+        .unwrap_or_else(|| UNKNOWN.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_missing_mime_is_guessed_from_the_bytes_then_the_name() {
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, b'J', b'F', b'I', b'F'];
+        assert_eq!(guess_mime("", &jpeg, "x.bin"), "image/jpeg");
+        assert_eq!(guess_mime("application/octet-stream", b"\x89PNG\r\n\x1a\n", "x"), "image/png");
+        assert_eq!(guess_mime("", b"plain words", "notes.txt"), "text/plain");
+        assert_eq!(guess_mime("", b"???", "noname"), "application/octet-stream");
+        assert_eq!(guess_mime("video/mp4", &jpeg, "x.jpg"), "video/mp4", "a given type stays");
+    }
+
     use super::*;
     use crate::suite::random;
     use futures_lite::StreamExt;

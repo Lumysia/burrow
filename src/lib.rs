@@ -22,7 +22,7 @@ mod seeds;
 pub mod session;
 pub use burrow_suite as suite;
 
-pub use attachments::{Attachment, MAX_ATTACHMENTS};
+pub use attachments::{Attachment, MAX_ATTACHMENTS, guess_mime};
 pub use board::NOSTR_RELAYS;
 pub use circle::{Circle, Friend, InviteState, Mark, OwnProfile, invite_id};
 pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, Invite, PersonId, RecoveryKey, RecoverySecret, Rollover};
