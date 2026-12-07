@@ -73,6 +73,11 @@ async fn datagrams_reach_one_member_or_everyone() {
     assert_eq!(slots(&host), [(1, true), (2, true)], "the host measures each guest, directly here");
     assert_eq!(slots(&kaito), [(HOST, true)], "a guest measures the host it goes through");
     assert!(host.paths().iter().all(|p| p.rtt > Duration::ZERO));
+    until("every guest sees each member's link to the host", || {
+        [&kaito, &rin].iter().all(|r| r.host_paths().iter().map(|p| p.slot).collect::<Vec<_>>() == [1, 2])
+    })
+    .await;
+    assert_eq!(slots(&host), host.host_paths().iter().map(|p| (p.slot, p.relay.is_none())).collect::<Vec<_>>());
 
     kaito.send_datagram(2, b"to rin").unwrap();
     assert_eq!(heard(&rin).await, (1, b"to rin".to_vec()));

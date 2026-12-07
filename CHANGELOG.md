@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.13.0
+
+- `BurrowMember.link`: the host's measured round trip and path to each member, shown on every member's device. Older guests ignore it.
+
 ## 0.12.0
 
 - `BurrowRoom.paths()`: per slot, the round trip from this device, whether it is direct, and the relay's host name when relayed.

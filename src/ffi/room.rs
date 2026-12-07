@@ -17,6 +17,8 @@ pub struct BurrowMember {
     pub name: String,
     pub host: bool,
     pub connected: bool,
+    #[uniffi(default = None)]
+    pub link: Option<BurrowPath>,
 }
 
 #[derive(uniffi::Record)]
@@ -25,6 +27,12 @@ pub struct BurrowPath {
     pub rtt_ms: f64,
     pub direct: bool,
     pub relay: Option<String>,
+}
+
+impl From<crate::RoomPath> for BurrowPath {
+    fn from(p: crate::RoomPath) -> Self {
+        Self { slot: p.slot, rtt_ms: p.rtt.as_secs_f64() * 1000.0, direct: p.relay.is_none(), relay: p.relay }
+    }
 }
 
 #[derive(uniffi::Record)]
@@ -171,10 +179,12 @@ impl BurrowRoom {
 
     pub fn members(&self) -> Vec<BurrowMember> {
         let _runtime = self.runtime.enter();
+        let links = self.room.host_paths();
         self.room
             .members()
             .into_iter()
             .map(|m| BurrowMember {
+                link: links.iter().find(|p| p.slot == m.slot).cloned().map(BurrowPath::from),
                 slot: m.slot,
                 person: m.person.to_text(),
                 device: m.device.to_z32(),
@@ -220,11 +230,7 @@ impl BurrowRoom {
 
     pub fn paths(&self) -> Vec<BurrowPath> {
         let _runtime = self.runtime.enter();
-        self.room
-            .paths()
-            .into_iter()
-            .map(|p| BurrowPath { slot: p.slot, rtt_ms: p.rtt.as_secs_f64() * 1000.0, direct: p.relay.is_none(), relay: p.relay })
-            .collect()
+        self.room.paths().into_iter().map(BurrowPath::from).collect()
     }
 
     pub fn is_public(&self) -> bool {
