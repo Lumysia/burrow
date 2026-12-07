@@ -51,6 +51,7 @@ pub struct DeviceInfo {
     pub keeper: bool,
     pub presence: crate::Presence,
     pub last_seen: u64,
+    pub color: Option<String>,
 }
 
 pub(crate) fn person(text: &str) -> Result<PersonId, Error> {
@@ -85,6 +86,7 @@ impl App {
                 },
                 device: e.device.endpoint.to_z32(),
                 label: self.node.device_name(&e.device.endpoint).unwrap_or_else(|| e.label.clone()),
+                color: self.node.device_color(&e.device.endpoint),
                 added: e.added,
                 this: e.device.endpoint == self.node.id(),
                 keeper: list.keeper() == Some(e.device.endpoint),

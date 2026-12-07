@@ -130,6 +130,20 @@ impl Node {
         Ok(())
     }
 
+    pub fn color_device(&self, device: EndpointId, color: Option<String>) -> Result<(), Error> {
+        if !crate::circle::color_fits(&color) {
+            return Err(Error::Refused(format!("a device color is 1 to {} bytes", crate::circle::MAX_COLOR)));
+        }
+        let list = self.own_list().ok_or_else(|| Error::Refused("this device has no person yet".into()))?;
+        list.find(&device).ok_or_else(|| Error::Refused("not one of this person's devices".into()))?;
+        self.shared.change_if(|circle| circle.color_device(device, color, now()));
+        Ok(())
+    }
+
+    pub fn device_color(&self, device: &EndpointId) -> Option<String> {
+        self.shared.circle.read().expect("circle").device_color(device).map(str::to_owned)
+    }
+
     pub fn device_name(&self, device: &EndpointId) -> Option<String> {
         let named = self.shared.circle.read().expect("circle").device_name(device).map(str::to_owned);
         named.or_else(|| self.own_list()?.find(device).map(|e| e.label.clone()))

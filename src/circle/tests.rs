@@ -425,9 +425,13 @@ fn a_circle_saved_before_device_names_still_reads_and_names_survive_a_save() {
     assert!(circle.name_device(device, "Kitchen tablet".into(), 10));
     assert!(!circle.name_device(device, "Kitchen tablet".into(), 11), "the same name is no change");
     assert_eq!(Circle::from_bytes(&circle.to_bytes()).unwrap().device_name(&device), Some("Kitchen tablet"));
+    let names_only = postcard::to_stdvec(&(3u16, &circle, circle.names.clone())).unwrap();
+    assert_eq!(Circle::from_bytes(&names_only).unwrap().device_name(&device), Some("Kitchen tablet"), "a circle saved before colors reads");
+    assert!(circle.color_device(device, Some("#FFB7C5".into()), 12));
+    assert_eq!(Circle::from_bytes(&circle.to_bytes()).unwrap().device_color(&device), Some("#FFB7C5"));
     let mut other = Circle::new();
     other.name_device(device, "Older".into(), 5);
     assert!(other.merge_names(circle.names(), 20));
     assert_eq!(other.device_name(&device), Some("Kitchen tablet"));
-    assert!(!other.merge_names(vec![(device, Named { name: "Stale".into(), stamp: Stamp::after(1, None) })], 20), "an older name loses");
+    assert!(!other.merge_names(vec![(device, Named { value: "Stale".into(), stamp: Stamp::after(1, None) })], 20), "an older name loses");
 }

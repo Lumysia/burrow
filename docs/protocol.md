@@ -156,6 +156,7 @@ One message per unidirectional stream, one frame: `Envelope { id: u64, kind: u16
 | 27 | Group | 1 | `GroupWire` (Groups). May be up to 1 MiB + 4 KiB |
 | 28 | Pointers | 1 | `(record public key, Signed)` pairs, at most 32: `address` records under a finding secret. A device sends its own on every session with a friend or own device and when its address changes. Taken only from those, signature checked, highest `seq` per key kept 2 days, at most 1024 |
 | 30 | Names | 1 | `(device endpoint, name, stamp)` for this person's devices, sent with `Bonds` to own devices. Taken only from an own device, only for devices on the current list, names up to 64 bytes, newest stamp wins |
+| 31 | Colors | 1 | `(device endpoint, color or none, stamp)`, as `Names`: own devices only, current list only, colors 1 to 32 bytes, newest stamp wins |
 | 29 | PointersWanted | 1 | record keys, at most 32, answered with `Pointers`. A device that cannot reach someone asks connected friends for today's and yesterday's keys and waits 2 s while also asking the boards |
 
 Recover purpose: a friend that finds a `recovery` record dials with `Recover`, which shows no list. A device with an announcement, or recovering, admits it, sends its rollover chain (kind 9, oldest first, at most four) and waits for the dialler to close. The dialler follows only if the chain starts at the old person's list as it holds it, each link verifies, the last names the record's person and the chain hashes to the record's hash. Lookups happen at most every 5 minutes per person (`src/node/recovery.rs`).

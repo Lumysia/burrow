@@ -250,7 +250,7 @@ async fn a_device_linked_after_the_group_exists_joins_it() {
     let (code, mut shown) = mpsc::unbounded_channel();
     let joining = tokio::spawn(async move { setup.link_this_device(Arc::new(Link { code: Some(code) })).await });
     let link = shown.recv().await.unwrap();
-    ada.add_device(&link, "Laptop".into(), false, Arc::new(Link { code: None })).await.unwrap();
+    ada.add_device(&link, "Laptop".into(), None, false, Arc::new(Link { code: None })).await.unwrap();
     let laptop = joining.await.unwrap().unwrap();
     introduce(&[&ada, &bo, &laptop]);
     assert_eq!(joined(&mut laptop_heard).await, group);
