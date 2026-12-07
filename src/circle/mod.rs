@@ -6,12 +6,14 @@ use crate::{DeviceList, DevicePublic, Letter, PersonId, Rollover, items::ItemQue
 
 mod bonds;
 mod invites;
+mod letters;
 mod marks;
 mod names;
 mod probation;
 mod profile;
 pub(crate) mod recovery;
 mod requests;
+mod rollovers;
 pub(crate) use requests::Asked;
 
 use bonds::Stamp;
@@ -302,75 +304,6 @@ impl Circle {
         self.friends.keys().filter_map(|person| Some((*person, self.pair(person)?)))
     }
 
-    pub(crate) fn queue_letter(&mut self, person: &PersonId, body: Vec<u8>, now: u64) -> Option<Vec<Letter>> {
-        let friend = self.friends.get_mut(person)?;
-        friend.outbox.push(Letter { number: friend.next_letter, sent: now, body });
-        friend.next_letter += 1;
-        let extra = friend.outbox.len().saturating_sub(LETTERS);
-        friend.outbox.drain(..extra);
-        Some(friend.outbox.clone())
-    }
-
-    pub(crate) fn outbox(&self, person: &PersonId) -> Vec<Letter> {
-        self.friends.get(person).map(|f| f.outbox.clone()).unwrap_or_default()
-    }
-
-    pub(crate) fn outboxes(&self) -> Vec<(PersonId, [u8; 32], Vec<Letter>)> {
-        self.friends.iter().filter(|(_, f)| !f.outbox.is_empty()).filter_map(|(p, f)| Some((*p, self.pair(p)?, f.outbox.clone()))).collect()
-    }
-
-    pub(crate) fn receive_letters(&self, person: &PersonId, from: iroh::EndpointId, letters: Vec<Letter>) -> Vec<Letter> {
-        let Some(friend) = self.friends.get(person) else {
-            return Vec::new();
-        };
-        if friend.list.find(&from).is_none() {
-            return Vec::new();
-        }
-        let seen = friend.seen.get(&from);
-        letters.into_iter().filter(|l| seen.is_none_or(|seen| !seen.contains(&l.number))).collect()
-    }
-
-    pub(crate) fn keep_letter(&mut self, person: &PersonId, from: iroh::EndpointId, number: u64) -> bool {
-        let Some(friend) = self.friends.get_mut(person) else { return false };
-        if friend.list.find(&from).is_none() {
-            return false;
-        }
-        let list = &friend.list;
-        friend.seen.retain(|device, _| list.find(device).is_some());
-        friend.ack_due.retain(|device, _| list.find(device).is_some());
-        let seen = friend.seen.entry(from).or_default();
-        if !seen.insert(number) {
-            return false;
-        }
-        while seen.len() > SEEN {
-            seen.pop_first();
-        }
-        let due = friend.ack_due.entry(from).or_default();
-        *due = (*due).max(number);
-        true
-    }
-
-    pub(crate) fn ack_due(&self, person: &PersonId) -> Vec<(iroh::EndpointId, u64)> {
-        self.friends.get(person).map(|f| f.ack_due.iter().map(|(device, up_to)| (*device, *up_to)).collect()).unwrap_or_default()
-    }
-
-    pub(crate) fn acked_by_me(&mut self, person: &PersonId, device: &iroh::EndpointId, up_to: u64) {
-        if let Some(friend) = self.friends.get_mut(person)
-            && friend.ack_due.get(device) == Some(&up_to)
-        {
-            friend.ack_due.remove(device);
-        }
-    }
-
-    pub(crate) fn acked(&mut self, person: &PersonId, up_to: u64) -> bool {
-        let Some(friend) = self.friends.get_mut(person) else {
-            return false;
-        };
-        let before = friend.outbox.len();
-        friend.outbox.retain(|l| l.number > up_to);
-        friend.outbox.len() != before
-    }
-
     pub(crate) fn rotate_finding(&mut self) {
         self.finding = self.finding.next(self.own);
         self.revision += 1;
@@ -519,100 +452,6 @@ impl Circle {
 
     pub(crate) fn knows(&self, person: &PersonId, device: &DevicePublic) -> bool {
         self.friends.get(person).and_then(|f| f.list.find(&device.endpoint)).is_some_and(|e| e.device == *device)
-    }
-
-    pub(crate) fn start_rollover(&mut self, statement: Rollover, list: DeviceList) {
-        self.keep_rollover(&statement, &list);
-        if self.rollovers.iter().any(|p| p.statement == statement) {
-            return;
-        }
-        if self.rollovers.len() >= PENDING_ROLLOVERS {
-            self.rollovers.remove(0);
-        }
-        self.rollovers.push(PendingRollover { statement, list, followed: BTreeSet::new() });
-    }
-
-    pub(crate) fn moved_from(&self, person: &PersonId) -> bool {
-        self.rollovers.iter().any(|p| p.statement.from() == *person)
-    }
-
-    pub(crate) fn own_rollovers(&self) -> Vec<(Rollover, DeviceList)> {
-        self.rollovers.iter().map(|p| (p.statement.clone(), p.list.clone())).collect()
-    }
-
-    pub(crate) fn rollovers_for(&self, person: &PersonId) -> Vec<(Rollover, DeviceList)> {
-        if !self.friends.contains_key(person) {
-            return Vec::new();
-        }
-        self.rollovers.iter().filter(|p| !p.followed.contains(person)).map(|p| (p.statement.clone(), p.list.clone())).collect()
-    }
-
-    pub(crate) fn rollover_followed(&mut self, person: &PersonId, to: &PersonId) {
-        let Some(reached) = self.rollovers.iter().position(|p| &p.statement.to() == to) else { return };
-        for pending in &mut self.rollovers[..=reached] {
-            pending.followed.insert(*person);
-        }
-        self.settle_rollovers();
-    }
-
-    fn settle_rollovers(&mut self) {
-        if self.joining.is_some() || self.friends.is_empty() {
-            return;
-        }
-        let friends: BTreeSet<PersonId> = self.friends.keys().copied().collect();
-        let done = self.rollovers.iter().take_while(|p| friends.is_subset(&p.followed)).count();
-        self.rollovers.drain(..done);
-    }
-
-    pub(crate) fn take_rollovers(&mut self, offered: Vec<(Rollover, DeviceList, BTreeSet<PersonId>)>) -> bool {
-        let Some(me) = self.me else { return false };
-        let before = self.rollovers.clone();
-        let mut known: Vec<PendingRollover> = std::mem::take(&mut self.rollovers);
-        for (statement, list, followed) in offered {
-            if statement.verify().is_err() || list.verify().is_err() || list.person() != statement.to() || list.key() != statement.new_key()
-            {
-                continue;
-            }
-            match known.iter_mut().find(|p| p.statement == statement) {
-                Some(pending) => pending.followed.extend(followed),
-                None => known.push(PendingRollover { statement, list, followed }),
-            }
-        }
-        let mut chain = Vec::new();
-        let mut to = me;
-        while let Some(at) = known.iter().position(|p| p.statement.to() == to) {
-            let link = known.swap_remove(at);
-            to = link.statement.from();
-            chain.push(link);
-            if chain.len() >= PENDING_ROLLOVERS {
-                break;
-            }
-        }
-        chain.reverse();
-        self.rollovers = chain;
-        self.settle_rollovers();
-        self.rollovers != before
-    }
-
-    pub(crate) fn waiting_for_rollover(&self) -> Vec<PersonId> {
-        self.friends.keys().filter(|person| self.rollovers.iter().any(|p| !p.followed.contains(person))).copied().collect()
-    }
-
-    pub(crate) fn roll_over(&mut self, rollover: &Rollover, list: &DeviceList, now: u64) -> Result<PersonId, CryptoError> {
-        let old = rollover.from();
-        let friend = self.friends.get(&old).ok_or(CryptoError::Signature)?;
-        rollover.follows(&friend.list, now)?;
-        list.verify()?;
-        if list.person() != rollover.to() || list.key() != rollover.new_key() {
-            return Err(CryptoError::Signature);
-        }
-        let friend = Friend { list: list.clone(), finding: None, theirs: None, recovery: None, ..friend.clone() };
-        self.friends.remove(&old);
-        self.keep_rollover(rollover, list);
-        self.moved.insert(old, rollover.to());
-        self.friends.insert(rollover.to(), friend);
-        self.revision += 1;
-        Ok(rollover.to())
     }
 }
 
