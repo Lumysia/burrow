@@ -17,8 +17,8 @@ pub struct Profile {
     pub avatar: Avatar,
 }
 
-pub const ANIMALS: [&str; 12] =
-    ["otter", "panda", "fox", "koala", "penguin", "owl", "rabbit", "turtle", "squid", "hedgehog", "dolphin", "lynx"];
+pub const ANIMALS: [&str; 13] =
+    ["otter", "panda", "fox", "koala", "penguin", "owl", "rabbit", "turtle", "squid", "hedgehog", "dolphin", "lynx", "cat"];
 
 pub fn animal(name: &str) -> Option<&'static str> {
     let name = name.trim().to_lowercase();
