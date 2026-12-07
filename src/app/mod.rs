@@ -20,7 +20,7 @@ pub use events::{BurrowEvent, BurrowEvents};
 pub use groups::{GroupInfo, GroupMemberInfo};
 pub use inbox::{Conversation, InboxEntry, InboxEntryKind, Retention};
 pub use moments::{MomentAudience, MomentComment, MomentInfo};
-pub use profiles::{NewAvatar, Profile};
+pub use profiles::{ANIMALS, NewAvatar, Profile, animal};
 pub use spam::{InviteInfo, MarkInfo};
 pub use storage::{BurrowStorage, FolderStorage, MemoryStorage, StorageError, StorageKind};
 

@@ -17,6 +17,14 @@ pub struct Profile {
     pub avatar: Avatar,
 }
 
+pub const ANIMALS: [&str; 12] =
+    ["otter", "panda", "fox", "koala", "penguin", "owl", "rabbit", "turtle", "squid", "hedgehog", "dolphin", "lynx"];
+
+pub fn animal(name: &str) -> Option<&'static str> {
+    let name = name.trim().to_lowercase();
+    ANIMALS.into_iter().find(|a| *a == name)
+}
+
 #[derive(Clone, Debug, uniffi::Enum)]
 pub enum NewAvatar {
     Animal { name: String },
@@ -80,7 +88,11 @@ impl App {
     pub async fn set_profile(self: &Arc<Self>, name: String, avatar: NewAvatar) -> Result<Profile, Error> {
         let old = self.node.own_profile();
         let (avatar, picture) = match avatar {
-            NewAvatar::Animal { name } => (Avatar::Animal { name }, None),
+            NewAvatar::Animal { name } => {
+                let known =
+                    animal(&name).ok_or_else(|| Error::Refused(format!("{name} is not one of the animals: {}", ANIMALS.join(", "))))?;
+                (Avatar::Animal { name: known.into() }, None)
+            }
             NewAvatar::Picture { bytes } => {
                 if bytes.len() > MAX_PICTURE {
                     return Err(Error::Refused(format!("a picture is at most {MAX_PICTURE} bytes")));

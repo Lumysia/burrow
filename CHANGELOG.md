@@ -4,6 +4,11 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.15.0
+
+- A connected friend or own device that never called `setPresence` now shows `.online` instead of `.offline`.
+- `animals()` lists the animal avatars; `setProfile` takes one of them, case and spaces ignored, and throws for others. The CLI's default animal is now `otter`.
+
 ## 0.14.1
 
 - An attachment given no type (an empty `mime`, or `application/octet-stream`) is typed from its first bytes, then its name; the CLI's `--attach` relies on it, so pictures it sends show as pictures.

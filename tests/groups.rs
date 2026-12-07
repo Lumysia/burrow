@@ -59,7 +59,7 @@ async fn person(label: &str) -> (Arc<MemoryStorage>, Arc<App>, Heard) {
     let storage = Arc::new(MemoryStorage::default());
     let (Opening::NeedsSetup(setup), heard) = open(&storage).await else { panic!("a fresh storage needs setup") };
     let (app, _) = setup.create(label.into(), true).await.unwrap();
-    app.set_profile(label.into(), NewAvatar::Animal { name: "cat".into() }).await.unwrap();
+    app.set_profile(label.into(), NewAvatar::Animal { name: "fox".into() }).await.unwrap();
     (storage, app, heard)
 }
 

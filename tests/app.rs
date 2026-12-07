@@ -49,7 +49,9 @@ async fn person(label: &str) -> (Arc<MemoryStorage>, Arc<App>, Heard) {
     let storage = Arc::new(MemoryStorage::default());
     let (Opening::NeedsSetup(setup), heard) = open(&storage, Retention::default()).await else { panic!("a fresh storage needs setup") };
     let (app, phrase) = setup.create(label.into(), true).await.unwrap();
-    app.set_profile(label.into(), NewAvatar::Animal { name: "cat".into() }).await.unwrap();
+    app.set_profile(label.into(), NewAvatar::Animal { name: " Otter".into() }).await.unwrap();
+    assert_eq!(app.me().unwrap().profile.unwrap().avatar, burrow::Avatar::Animal { name: "otter".into() }, "an animal is kept by its id");
+    assert!(app.set_profile(label.into(), NewAvatar::Animal { name: "cat".into() }).await.is_err(), "only the known animals");
     assert_eq!(phrase.split_whitespace().count(), 24);
     (storage, app, heard)
 }
@@ -141,7 +143,7 @@ async fn the_inbox_keeps_what_the_retention_allows_and_pages_newest_first() {
     let keep = Retention { days: None, per_conversation: Some(70) };
     let (Opening::NeedsSetup(setup), mut haru_heard) = open(&haru_storage, keep).await else { panic!() };
     let (haru, _) = setup.create("Tablet".into(), true).await.unwrap();
-    haru.set_profile("Tablet".into(), NewAvatar::Animal { name: "cat".into() }).await.unwrap();
+    haru.set_profile("Tablet".into(), NewAvatar::Animal { name: "panda".into() }).await.unwrap();
     introduce(&[&sakura, &haru]);
     befriend(&sakura, &haru, &mut haru_heard, &mut sakura_heard).await;
     let haru_id = haru.me().unwrap().person;
@@ -341,7 +343,7 @@ async fn presence_sent_requests_and_forgetting_this_device() {
     sakura_heard.until(|e| matches!(e, BurrowEvent::Accepted { .. }).then_some(())).await;
     assert!(sakura.sent_requests().is_empty(), "an answered request is no longer waiting");
 
-    assert_eq!(haru.friends()[0].presence, burrow::Presence::Offline, "nothing heard yet");
+    assert_eq!(haru.friends()[0].presence, burrow::Presence::Online, "a connected friend who said nothing is online");
     let playing = burrow::Presence::Playing { title_id: 7, game: "Kart".into(), room: Some("a-room".into()) };
     sakura.set_presence(playing.clone(), Some(burrow::Presence::Online));
     haru_heard.until(|e| matches!(e, BurrowEvent::Presence { presence: burrow::Presence::Online, .. }).then_some(())).await;
