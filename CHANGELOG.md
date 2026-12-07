@@ -4,6 +4,8 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.6.0
+
 - Public rooms for strangers: `publicWatch(topic:)`, `publicHost(topic:places:payload:name:)`, `publicJoin(listing:name:)`, on room `kick`, `ignore`, `setPayload`, `isPublic`, `places`. Each runs on a throwaway identity, relay only, listed on Nostr with proof of work.
 
 ## 0.5.1
