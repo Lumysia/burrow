@@ -243,3 +243,64 @@ async fn a_friend_cannot_fetch_what_was_sent_to_someone_else() {
     assert!(on_laptop.fetch_attachment(sakura.id(), &note).await.is_err(), "kai was not sent it");
     assert_eq!(on_tablet.fetch_attachment(sakura.id(), &note).await.unwrap(), vec![8; 50_000]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fetch_cut_off_midway_continues_where_it_stopped() {
+    let place = folder("resume");
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let at = |name: &str| Settings { data: Some(place.join(name)), ..local() };
+    let from = sakura.id();
+    let on_phone =
+        Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default()), &at("phone")).await.unwrap();
+    let on_tablet =
+        Node::start(&tablet, Saved::new(Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default()), &at("tablet")).await.unwrap();
+    introduce(&[&on_phone, &on_tablet]);
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+
+    let bytes: Vec<u8> = (0..(48 * 1024 * 1024 + 7u32)).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+    let attachment = on_phone.attach(bytes.clone(), "film.bin".into(), String::new()).await.unwrap();
+    on_phone.send_direct(haru.id(), "film", None, vec![attachment.clone()]).await.unwrap();
+    let target = place.join("film.bin");
+
+    let reports = Arc::new(std::sync::Mutex::new(Vec::<(u64, u64)>::new()));
+    let (cut, mut cutting) = tokio::sync::mpsc::unbounded_channel();
+    let seen = reports.clone();
+    let progress: burrow::Progress = Arc::new(move |done, total| {
+        seen.lock().unwrap().push((done, total));
+        if done > total / 3 {
+            let _ = cut.send(());
+        }
+    });
+    let fetching = {
+        let (on_tablet, attachment, target) = (on_tablet.clone(), attachment.clone(), target.clone());
+        tokio::spawn(async move { on_tablet.fetch_attachment_to(from, &attachment, &target, Some(progress)).await })
+    };
+    cutting.recv().await.expect("a third arrived");
+    let saved = on_phone.saved();
+    on_phone.close().await;
+    drop(on_phone);
+    assert!(timeout(Duration::from_secs(30), fetching).await.unwrap().unwrap().is_err(), "the sender went away midway");
+    let (stopped, total) = *reports.lock().unwrap().last().unwrap();
+    assert!(stopped < total, "cut before the end: {stopped} of {total}");
+    assert!(!target.exists());
+    assert!(on_tablet.storage_used().await.unwrap() > 0, "what arrived stays held, so a sweep keeps it");
+
+    let tablet_saved = on_tablet.saved();
+    on_tablet.close().await;
+    drop(on_tablet);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let on_tablet = Node::start(&tablet, tablet_saved, &at("tablet")).await.unwrap();
+    let on_phone = Node::start(&phone, saved, &at("phone")).await.unwrap();
+    introduce(&[&on_phone, &on_tablet]);
+    let again = Arc::new(std::sync::Mutex::new(Vec::<u64>::new()));
+    let seen = again.clone();
+    let progress: burrow::Progress = Arc::new(move |done, _| seen.lock().unwrap().push(done));
+    timeout(Duration::from_secs(60), on_tablet.fetch_attachment_to(from, &attachment, &target, Some(progress))).await.unwrap().unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), bytes, "the same bytes");
+    let first = again.lock().unwrap()[0];
+    assert!(first + 2 * 1024 * 1024 >= stopped, "after a restart too, progress picks up near {stopped}, not at 0: first report {first}");
+    on_phone.close().await;
+    on_tablet.close().await;
+    let _ = std::fs::remove_dir_all(place);
+}

@@ -96,7 +96,7 @@ Only for what `Burrow` does not cover (`burrow.node()`), or an app built directl
 | Device list | `setList` only on the keeper, throws for a list without this device (hand the role over first) and unless it follows the newest list: rebuild from `ownList()`. Show device management only when `isKeeper()`. A device off the newest list is refused; its sends throw |
 | `holdRecoveryKey` | Call at every start on the device holding the root |
 | Recovery | `recoverTo(fresh:...)` gives saved state for a fresh identity rolled over from the old one; show `fresh`'s phrase, keep its root. Old friends get `.request` under their old name: show it, since anyone who had the old recovery key, ex-friends included, can ask |
-| Attachments | `fetchAttachmentTo` writes `path.part` first and resumes a broken transfer. `forgetAttachment` once nothing the app keeps names it; space returns at the next sweep |
+| Attachments | `fetchAttachmentTo` (app: `fetch(person:attachment:path:progress:)`) resumes: what arrived stays held, also across restarts, and calling it again fetches only the rest; progress counts from what is already here. Partial data counts toward the storage cap. `forgetAttachment` once nothing the app keeps names it; space returns at the next sweep |
 | Pictures | Keep one only when `hashPicture(bytes:)` equals its hash and it fits `maxPicture()`; cache by hash |
 
 Linking on the node (`link.rs`), in order:

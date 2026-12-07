@@ -109,9 +109,14 @@ impl Blobs {
     pub(super) async fn size(&self, hash: Hash) -> u64 {
         match self.store().status(hash).await {
             Ok(BlobStatus::Complete { size }) => size,
-            Ok(BlobStatus::Partial { size }) => size.unwrap_or(0),
+            Ok(BlobStatus::Partial { size: Some(size) }) => size,
+            Ok(BlobStatus::Partial { size: None }) => self.arrived(hash).await,
             _ => 0,
         }
+    }
+
+    async fn arrived(&self, hash: Hash) -> u64 {
+        self.store().remote().local(hash).await.map(|local| local.local_bytes()).unwrap_or(0)
     }
 
     pub(super) async fn complete(&self, hash: Hash) -> bool {
@@ -200,6 +205,18 @@ impl Blobs {
             self.store().tags().delete(&tag.name).await.map_err(blob_error)?;
         }
         Ok(())
+    }
+
+    async fn release_unless_resumable(&self, hash: Hash, total: u64) {
+        let arrived = self.arrived(hash).await;
+        let honest = match self.store().status(hash).await {
+            Ok(BlobStatus::Partial { size: Some(size) }) => size == total,
+            Ok(BlobStatus::Partial { size: None }) => true,
+            _ => false,
+        };
+        if !(honest && arrived > 0 && arrived <= total) {
+            let _ = self.release(hash).await;
+        }
     }
 
     pub(super) async fn keep_seed(&self, hash: Hash, expires: u64) -> Result<(), Error> {
@@ -307,9 +324,7 @@ impl Node {
         blobs.keep_within_cap(Some(hash)).await?;
         match &fetched {
             Ok(()) => self.shared.change(|circle| circle.access.allow(*hash.as_bytes(), from)),
-            Err(_) => {
-                let _ = blobs.release(hash).await;
-            }
+            Err(_) => blobs.release_unless_resumable(hash, total).await,
         }
         fetched
     }
@@ -348,7 +363,7 @@ impl Node {
         if !blobs.complete(hash).await {
             blobs.got_once(hash).await?;
             if let Err(error) = self.fetch_blob(from, hash, total, progress.clone()).await {
-                let _ = blobs.release(hash).await;
+                blobs.release_unless_resumable(hash, total).await;
                 return Err(error);
             }
             self.shared.change(|circle| circle.access.allow(*hash.as_bytes(), from));
@@ -462,11 +477,13 @@ impl Node {
     }
 
     async fn fetch_over(&self, session: Session, hash: Hash, total: u64, progress: Option<Progress>) -> Result<(), Error> {
+        let had = self.shared.blobs.arrived(hash).await;
         let mut items = std::pin::pin!(self.shared.blobs.store().remote().fetch(session.connection().clone(), hash).stream());
         let mut result = Err(Error::Stream("the transfer stopped".into()));
         while let Some(item) = items.next().await {
             match item {
                 GetProgressItem::Progress(done) => {
+                    let done = had + done;
                     if done > total {
                         result = Err(Error::Stream("the blob is larger than it was sent as".into()));
                         break;
