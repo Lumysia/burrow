@@ -5,6 +5,7 @@ use tokio::task::JoinSet;
 mod circle;
 mod devices;
 mod events;
+mod group_sync;
 mod groups;
 mod inbox;
 mod moments;
@@ -232,7 +233,7 @@ impl App {
         self.spawn(Self::keep_saving(me.clone(), self.node.clone()));
         self.spawn(Self::upkeep(me.clone()));
         self.spawn(events::pump(me.clone(), self.node.clone()));
-        self.spawn(groups::pump(me.clone(), self.node.clone()));
+        self.spawn(group_sync::pump(me.clone(), self.node.clone()));
         let rehost = self.clone();
         tokio::spawn(async move { rehost.host_again().await });
     }
