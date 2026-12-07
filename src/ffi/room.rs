@@ -20,6 +20,14 @@ pub struct BurrowMember {
 }
 
 #[derive(uniffi::Record)]
+pub struct BurrowPath {
+    pub slot: u16,
+    pub rtt_ms: f64,
+    pub direct: bool,
+    pub relay: Option<String>,
+}
+
+#[derive(uniffi::Record)]
 pub struct BurrowDatagram {
     pub from: u16,
     pub data: Vec<u8>,
@@ -208,6 +216,15 @@ impl BurrowRoom {
     pub fn close(&self) {
         let _runtime = self.runtime.enter();
         self.room.close();
+    }
+
+    pub fn paths(&self) -> Vec<BurrowPath> {
+        let _runtime = self.runtime.enter();
+        self.room
+            .paths()
+            .into_iter()
+            .map(|p| BurrowPath { slot: p.slot, rtt_ms: p.rtt.as_secs_f64() * 1000.0, direct: p.relay.is_none(), relay: p.relay })
+            .collect()
     }
 
     pub fn is_public(&self) -> bool {

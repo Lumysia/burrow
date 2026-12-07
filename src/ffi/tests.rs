@@ -72,6 +72,7 @@ fn sync_exports_run_without_a_runtime() {
         let _ = room.send_datagram(0, vec![1]);
         room.ended();
         room.is_public();
+        room.paths();
         room.places();
         let _ = room.set_payload(vec![1]);
         let _ = room.kick(1);

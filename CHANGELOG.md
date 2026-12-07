@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.12.0
+
+- `BurrowRoom.paths()`: per slot, the round trip from this device, whether it is direct, and the relay's host name when relayed.
+
 ## 0.11.0
 
 - `close()` now stops all of a Burrow's background work, boards, proxy bridges and sockets even while the app still holds it, so profiles can be opened one after another in one process (each with its own storage service and folder).

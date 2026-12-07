@@ -17,6 +17,7 @@ mod guest;
 mod public;
 
 use guest::{pipe, send_control};
+pub use public::RoomPath;
 pub(crate) use public::{Farewell, Public};
 
 use crate::{
