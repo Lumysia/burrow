@@ -14,25 +14,35 @@ use iroh::{
 use n0_watcher::Watcher;
 use tokio::sync::{Mutex, mpsc};
 
+mod background;
 mod blobs;
+mod dialing;
 mod direct;
+mod fetch;
 mod friends;
 mod gossip;
 mod groups;
 mod keeper;
 mod links;
+mod lists;
 mod moments;
 mod own;
 mod recovery;
 mod seed;
+mod serve;
+mod settings;
 mod shared;
 mod spam;
 
+pub(crate) use background::jittered;
+use background::{owed, publish, upkeep};
 pub use blobs::Progress;
 pub use direct::MAX_TEXT;
 pub use groups::GroupIn;
 pub use moments::{MomentNote, NoteWhat};
 pub use recovery::recovered;
+pub(crate) use settings::{Install, relay_mode};
+pub use settings::{Relays, Settings};
 
 use links::{accept, write};
 use shared::Source;
@@ -45,50 +55,6 @@ use crate::{
     now,
     session::{ALPN, Local, Peer, Purpose, Session},
 };
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Relays {
-    #[default]
-    Public,
-    Own(Vec<String>),
-    None,
-}
-
-#[derive(Clone, Debug)]
-pub(super) enum Install {
-    Change,
-    Follow(Vec<DeviceList>),
-    Moved { lists: Vec<DeviceList>, from: Box<DeviceList>, statement: Box<crate::Rollover> },
-    Followed { from: Box<DeviceList>, statement: Box<crate::Rollover> },
-    Adopted(Vec<DeviceList>),
-}
-
-#[derive(Clone)]
-pub struct Settings {
-    pub relays: Relays,
-    pub proxy: Option<crate::Proxy>,
-    pub dht: bool,
-    pub bootstrap: Vec<String>,
-    pub nostr: Vec<String>,
-    pub lan: bool,
-    pub data: Option<std::path::PathBuf>,
-    pub storage: Option<u64>,
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Self {
-            relays: Relays::Public,
-            proxy: None,
-            dht: true,
-            bootstrap: Vec::new(),
-            nostr: crate::NOSTR_RELAYS.iter().map(|url| url.to_string()).collect(),
-            lan: true,
-            data: None,
-            storage: None,
-        }
-    }
-}
 
 const HANDSHAKES: usize = 32;
 const KNOWN_HANDSHAKES: usize = 16;
@@ -355,125 +321,6 @@ impl Node {
         self.shared.circle.read().expect("circle").clone()
     }
 
-    pub async fn set_list(self: &Arc<Self>, list: DeviceList) -> Result<(), Error> {
-        self.keeping()?;
-        if list.find(&self.id()).is_none() {
-            return Err(Error::Refused(
-                "this device is the keeper; hand the keeper role to another device before removing this one".into(),
-            ));
-        }
-        self.install_list(list, Install::Change).await
-    }
-
-    pub(super) async fn install_list(self: &Arc<Self>, list: DeviceList, how: Install) -> Result<(), Error> {
-        list.verify().map_err(|_| Error::Handshake("a list that does not verify".into()))?;
-        {
-            let mut local = self.shared.local.write().expect("local");
-            let mut history = self.shared.history.write().expect("history");
-            let mut circle = self.shared.circle.write().expect("circle");
-            let current = local.list.clone();
-            match (&how, &current) {
-                (Install::Change, Some(current)) if current.person() == list.person() && list.follows_through(current, &[], now()) => {}
-                (Install::Follow(between), Some(current))
-                    if current.person() == list.person() && list.follows_through(current, between, now()) =>
-                {
-                    history.retain(|l| l.version() <= current.version());
-                    history.extend(between.iter().cloned());
-                }
-                (Install::Moved { lists, from, .. }, Some(current)) if current == from.as_ref() && lists.last() == Some(&list) => {
-                    history.clear()
-                }
-                (Install::Followed { from, statement }, Some(current))
-                    if current == from.as_ref()
-                        && statement.follows(current, now()).is_ok()
-                        && list.person() == statement.to()
-                        && list.key() == statement.new_key() =>
-                {
-                    history.clear()
-                }
-                (Install::Adopted(lists), None) if lists.last() == Some(&list) => *history = lists[..lists.len() - 1].to_vec(),
-                (Install::Change | Install::Follow(_), _) => {
-                    return Err(Error::Handshake("a list that does not follow this device's newest".into()));
-                }
-                _ => return Err(Error::Handshake("not a list this device may take".into())),
-            }
-            history.retain(|l| l.version() < list.version() || l.person() != list.person());
-            history.push(list.clone());
-            let extra = history.len().saturating_sub(HISTORY);
-            history.drain(..extra);
-            let dropped = current
-                .is_some_and(|old| old.person() == list.person() && old.devices().iter().any(|e| list.find(&e.device.endpoint).is_none()));
-            circle.set_own(Some(&list));
-            match how {
-                Install::Change if dropped => circle.rekey(),
-                Install::Moved { statement, .. } => {
-                    circle.fresh_keys();
-                    circle.start_rollover(*statement, list.clone());
-                }
-                Install::Followed { statement, .. } => {
-                    circle.forget_halves();
-                    circle.start_rollover(*statement, list.clone());
-                }
-                _ => {}
-            }
-            local.list = Some(list);
-        }
-        self.shared.changed();
-        let mut superseded: Vec<Arc<Session>> = self.links.lock().await.drain().map(|(_, session)| session).collect();
-        superseded.extend(self.shared.sessions.lock().expect("sessions").drain().filter_map(|(_, live)| live.session.upgrade()));
-        tokio::spawn(async move {
-            tokio::time::sleep(SUPERSEDED_GRACE).await;
-            for session in superseded {
-                session.close(0, b"the device list changed");
-            }
-        });
-        let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
-        for person in friends {
-            let node = self.clone();
-            tokio::spawn(async move {
-                let _ = node.reach(&person).await;
-            });
-        }
-        self.reach_own();
-        Ok(())
-    }
-
-    pub async fn roll_over(self: &Arc<Self>, from: &Identity, to: &Identity, devices: Vec<DeviceEntry>) -> Result<DeviceList, Error> {
-        self.keeping()?;
-        let old = self.own_list().ok_or_else(|| Error::Handshake("no device list".into()))?;
-        if old.key() != &from.public() {
-            return Err(Error::Handshake("not this person's identity".into()));
-        }
-        let list = to.list_kept_by(self.id(), devices);
-        let statement = from.roll_over(to);
-        let digest = recovery::rollover_digest(&statement, &list);
-        self.move_to(statement, list.clone(), old).await?;
-        self.shared.change(|circle| {
-            circle.announce(from.recovery_secret(), to.id(), digest, now());
-            circle.hold_recovery_key(to.id(), to.recovery_key());
-        });
-        self.announce_recoveries().await;
-        Ok(list)
-    }
-
-    pub(crate) async fn move_to(self: &Arc<Self>, statement: crate::Rollover, list: DeviceList, from: DeviceList) -> Result<(), Error> {
-        statement.follows(&from, now()).map_err(|_| Error::Handshake("not this person's rollover".into()))?;
-        if list.person() != statement.to() || list.key() != statement.new_key() {
-            return Err(Error::Handshake("a list of another person".into()));
-        }
-        self.install_list(list.clone(), Install::Moved { lists: vec![list], from: Box::new(from), statement: Box::new(statement) })
-            .await
-            .map_err(|_| Error::Handshake("the device list changed meanwhile; link again".into()))
-    }
-
-    pub fn history(&self) -> Vec<DeviceList> {
-        self.shared.history.read().expect("history").clone()
-    }
-
-    pub(crate) async fn adopt_lists(self: &Arc<Self>, list: DeviceList, lists: Vec<DeviceList>) -> Result<(), Error> {
-        self.install_list(list, Install::Adopted(lists)).await
-    }
-
     pub fn sessions_opened(&self) -> u64 {
         self.shared.opened.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -562,67 +409,12 @@ impl Node {
         *self.shared.circle.write().expect("circle") = circle;
     }
 
-    pub(crate) async fn dial(&self, to: EndpointAddr, purpose: Purpose) -> Result<Session, Error> {
-        let id = to.id;
-        match self.dial_once(to, purpose).await {
-            Ok(session) => Ok(session),
-            Err(error) => match self.finding_for(&id) {
-                Some(finding) if self.locate(&finding, &id).await => self.dial_once(id.into(), purpose).await,
-                _ => Err(error),
-            },
-        }
-    }
-
     pub(crate) fn endpoint(&self) -> &Endpoint {
         &self.endpoint
     }
 
     pub(crate) fn watch_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.shared.changes.subscribe()
-    }
-
-    pub(crate) fn lan_secrets(&self) -> Vec<[u8; 32]> {
-        if self.own_list().is_none() {
-            return Vec::new();
-        }
-        let circle = self.shared.circle.read().expect("circle");
-        std::iter::once(circle.finding().secret).chain(circle.tickets(now())).chain(circle.replies()).collect()
-    }
-
-    pub(crate) fn lan_candidates(&self) -> Vec<(EndpointId, [u8; 32])> {
-        let own: Vec<EndpointId> =
-            self.own_list().map(|list| list.devices().iter().map(|e| e.device.endpoint).collect()).unwrap_or_default();
-        let mut candidates: Vec<(EndpointId, [u8; 32])> =
-            self.shared.invitations.lock().expect("invitations").iter().map(|(device, ticket)| (*device, *ticket)).collect();
-        let circle = self.shared.circle.read().expect("circle");
-        candidates.extend(own.into_iter().filter(|e| *e != self.id()).map(|e| (e, circle.finding().secret)));
-        for (_, friend) in circle.friends() {
-            if let Some(finding) = friend.finding {
-                candidates.extend(friend.list.devices().iter().map(|e| (e.device.endpoint, finding.secret)));
-            }
-        }
-        candidates
-    }
-
-    fn finding_for(&self, endpoint: &EndpointId) -> Option<[u8; 32]> {
-        let own = self.own_list().is_some_and(|list| list.find(endpoint).is_some());
-        let circle = self.shared.circle.read().expect("circle");
-        if own {
-            return Some(circle.finding().secret);
-        }
-        let (person, friend) = circle.friends().find(|(_, f)| f.list.find(endpoint).is_some())?;
-        friend.finding.map(|k| k.secret).or_else(|| circle.welcome_reply(person))
-    }
-
-    async fn dial_once(&self, to: EndpointAddr, purpose: Purpose) -> Result<Session, Error> {
-        let connection = tokio::time::timeout(CONNECT_TIME, self.endpoint.connect(to, ALPN))
-            .await
-            .map_err(|_| Error::Handshake("no answer".into()))??;
-        let local = Local {
-            ticket: self.shared.invitations.lock().expect("invitations").get(&connection.remote_id()).copied(),
-            ..self.shared.local()
-        };
-        Session::dial(connection, &local, purpose).await
     }
 
     #[doc(hidden)]
@@ -639,43 +431,8 @@ impl Node {
         self.shared.linking_slot.clone().try_acquire_owned().ok()
     }
 
-    pub(crate) fn guard(&self, session: &Arc<Session>, list: Option<DeviceList>) -> bool {
-        let peer = Peer { list: list.or_else(|| session.peer().list.clone()), ..session.peer().clone() };
-        self.shared.serve(session, peer.clone());
-        if self.shared.dropped(&peer) {
-            session.close(REVOKED, b"no longer a current device of this circle");
-            return false;
-        }
-        true
-    }
-
     pub(crate) fn take_rooms(&self, rooms: Option<mpsc::Sender<Session>>) {
         *self.shared.rooms.lock().expect("rooms") = rooms;
-    }
-
-    pub(crate) async fn dial_room(&self, to: impl Into<EndpointAddr>, room: Option<&RecordKey>) -> Result<Session, Error> {
-        let config = QuicTransportConfig::builder()
-            .keep_alive_interval(Duration::from_secs(1))
-            .max_idle_timeout(Some(IdleTimeout::try_from(Duration::from_secs(15)).expect("15 s is a valid idle timeout")))
-            .build();
-        let options = ConnectOptions::new().with_transport_config(config);
-        let to: EndpointAddr = to.into();
-        let id = to.id;
-        let connect = |to: EndpointAddr| {
-            let options = options.clone();
-            async move { Ok::<_, Error>(self.endpoint.connect_with_opts(to, ALPN, options).await?.await?) }
-        };
-        let connection = match connect(to).await {
-            Ok(connection) => connection,
-            Err(error) => match self.finding_for(&id) {
-                Some(finding) if self.locate(&finding, &id).await => connect(id.into()).await?,
-                _ => match room {
-                    Some(room) if self.find_room(room).await == Some(id) => connect(id.into()).await?,
-                    _ => return Err(error),
-                },
-            },
-        };
-        Session::dial(connection, &self.shared.local(), Purpose::Room).await
     }
 
     pub async fn close(&self) {
@@ -691,130 +448,6 @@ impl Node {
         }
         self.shared.pusher.stop();
     }
-}
-
-async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>) {
-    let siblings = shared.local().list.is_some_and(|list| list.devices().len() > 1);
-    let away = shared.circle.read().expect("circle").away_long(now());
-    if siblings && away {
-        let mut settled = shared.settled.subscribe();
-        let _ = tokio::time::timeout(SETTLE_TIME, settled.wait_for(|done| *done)).await;
-    }
-    let mut addresses = endpoint.watch_addr().stream();
-    let mut circle = shared.changes.subscribe();
-    let mut grouped = shared.groups.subscribe();
-    let mut last: Option<(EndpointAddr, Vec<[u8; 32]>, Vec<EndpointId>)> = None;
-    let mut refresh = tokio::time::Instant::now() + jittered(REPUBLISH);
-    loop {
-        if tokio::time::Instant::now() >= refresh {
-            last = None;
-            refresh = tokio::time::Instant::now() + jittered(REPUBLISH);
-        }
-        let addr = endpoint.addr();
-        let (secrets, tickets) = {
-            let circle = shared.circle.read().expect("circle");
-            let tickets = circle.tickets(now());
-            let secrets: Vec<[u8; 32]> = std::iter::once(circle.finding().secret)
-                .chain(tickets.iter().copied())
-                .chain(circle.replies())
-                .chain(shared.groups.addresses())
-                .collect();
-            (secrets, tickets)
-        };
-        let devices: Vec<EndpointId> =
-            shared.local().list.map(|list| list.devices().iter().map(|e| e.device.endpoint).collect()).unwrap_or_default();
-        let current = (addr.clone(), secrets.clone(), devices.clone());
-        let joining = shared.circle.read().expect("circle").is_joining();
-        if !joining && !addr.addrs.is_empty() && last.as_ref() != Some(&current) {
-            let mut published = true;
-            for secret in &secrets {
-                published &= records.publish_address(secret, &addr).await.is_ok();
-            }
-            for ticket in &tickets {
-                published &= records.publish_door(ticket, &devices).await.is_ok();
-            }
-            if published {
-                last = Some(current);
-            }
-        }
-        tokio::select! {
-            changed = addresses.next() => {
-                if changed.is_none() {
-                    return;
-                }
-            }
-            changed = circle.changed() => {
-                if changed.is_err() {
-                    return;
-                }
-            }
-            changed = grouped.changed() => {
-                if changed.is_err() {
-                    return;
-                }
-            }
-            _ = tokio::time::sleep_until(refresh) => {}
-        }
-    }
-}
-
-async fn upkeep(node: std::sync::Weak<Node>) {
-    loop {
-        tokio::time::sleep(jittered(REPUBLISH)).await;
-        let Some(node) = node.upgrade() else { return };
-        let waiting = node.shared.circle.read().expect("circle").waiting_for_rollover();
-        for person in waiting {
-            let _ = node.reach(&person).await;
-        }
-        node.flush_all().await;
-        node.announce_recoveries().await;
-        node.prune_seeds().await;
-        let outboxes = node.shared.circle.read().expect("circle").outboxes();
-        if let Some(records) = &node.records() {
-            for (_, pair, letters) in outboxes {
-                let _ = records.post(&pair, &node.id(), &letters).await;
-            }
-        }
-    }
-}
-
-async fn owed(node: std::sync::Weak<Node>) {
-    loop {
-        tokio::time::sleep(jittered(OWED_RETRY)).await;
-        let Some(node) = node.upgrade() else { return };
-        let owing = {
-            let circle = node.shared.circle.read().expect("circle");
-            !circle.farewells().is_empty() || !circle.welcomes().is_empty()
-        };
-        if owing {
-            node.say_owed().await;
-        }
-    }
-}
-
-pub(crate) fn jittered(base: Duration) -> Duration {
-    let spread = base.as_millis() as u64 / 5;
-    let offset = u64::from_le_bytes(crate::suite::random()) % (2 * spread + 1);
-    (base + Duration::from_millis(offset)).saturating_sub(Duration::from_millis(spread))
-}
-
-fn relay_mode(relays: &Relays) -> Result<RelayMode, Error> {
-    Ok(match relays {
-        Relays::Public => RelayMode::Default,
-        Relays::None => RelayMode::Disabled,
-        Relays::Own(urls) => RelayMode::Custom(urls.iter().map(|url| relay(url)).collect::<Result<RelayMap, _>>()?),
-    })
-}
-
-fn relay(text: &str) -> Result<RelayConfig, Error> {
-    let mut url = url::Url::parse(text).map_err(|_| Error::Relay(text.into()))?;
-    let token = url.query_pairs().find(|(name, _)| name == "token").map(|(_, value)| value.into_owned());
-    url.set_query(None);
-    let config = RelayConfig::from(RelayUrl::from(url));
-    Ok(match token {
-        Some(token) => config.with_auth_token(token),
-        None => config,
-    })
 }
 
 #[cfg(test)]
