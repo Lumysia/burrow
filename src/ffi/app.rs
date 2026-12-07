@@ -135,9 +135,10 @@ impl Burrow {
         self.app.sent_requests()
     }
 
-    pub fn set_presence(&self, presence: crate::Presence) {
+    #[uniffi::method(default(friends = None))]
+    pub fn set_presence(&self, presence: crate::Presence, friends: Option<crate::Presence>) {
         let _runtime = self.enter();
-        self.app.set_presence(presence)
+        self.app.set_presence(presence, friends)
     }
 
     pub async fn forget_this_device(&self) -> Result<(), BurrowError> {

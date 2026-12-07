@@ -110,8 +110,9 @@ impl App {
         self.node.circle().sent_requests().into_iter().map(|(person, sent)| SentRequest { person: person.to_text(), sent }).collect()
     }
 
-    pub fn set_presence(&self, presence: crate::Presence) {
-        self.node.set_presence(presence);
+    pub fn set_presence(&self, presence: crate::Presence, friends: Option<crate::Presence>) {
+        let friends = friends.unwrap_or_else(|| presence.clone());
+        self.node.set_presence(presence, friends);
     }
 
     pub(crate) fn heard_presence(&self, person: &str, device: &str, presence: &crate::Presence) {

@@ -148,7 +148,7 @@ struct Shared {
     own_rollovers: std::sync::Mutex<Vec<(crate::Rollover, DeviceList)>>,
     surfaced: std::sync::Mutex<std::collections::HashSet<[u8; 16]>>,
     letters: std::sync::Mutex<HashMap<[u8; 16], (PersonId, EndpointId, u64)>>,
-    presence: std::sync::Mutex<Option<crate::Presence>>,
+    presence: std::sync::Mutex<Option<(crate::Presence, crate::Presence)>>,
     looked: std::sync::Mutex<HashMap<PersonId, std::time::Instant>>,
     linking_slot: Arc<tokio::sync::Semaphore>,
     invitations: std::sync::Mutex<HashMap<EndpointId, [u8; 32]>>,

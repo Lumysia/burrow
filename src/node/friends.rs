@@ -96,9 +96,9 @@ impl Node {
         }
     }
 
-    pub fn set_presence(&self, presence: crate::Presence) {
-        *self.shared.presence.lock().expect("presence") = Some(presence.clone());
-        let friends: Vec<Arc<Session>> = {
+    pub fn set_presence(&self, own: crate::Presence, friends: crate::Presence) {
+        *self.shared.presence.lock().expect("presence") = Some((own, friends));
+        let sessions: Vec<Arc<Session>> = {
             let sessions = self.shared.sessions.lock().expect("sessions");
             sessions
                 .values()
@@ -110,16 +110,18 @@ impl Node {
                 })
                 .collect()
         };
-        let wire = Wire::Message(Message::Presence(presence));
+        let shared = self.shared.clone();
         tokio::spawn(async move {
-            for session in friends {
-                let _ = write(&session, &wire).await;
+            for session in sessions {
+                if let Some(wire) = shared.presence_for(session.peer()) {
+                    let _ = write(&session, &wire).await;
+                }
             }
         });
     }
 
     pub fn presence(&self) -> Option<crate::Presence> {
-        self.shared.presence.lock().expect("presence").clone()
+        self.shared.presence.lock().expect("presence").clone().map(|(own, _)| own)
     }
 
     pub fn rename_friend(&self, person: PersonId, name: String) -> Result<(), Error> {
