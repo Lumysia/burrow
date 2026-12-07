@@ -115,6 +115,7 @@ Not goals: anonymity against a global observer (use Tor or Veilid), large public
 - **Setup is a separate object** (`BurrowSetup`), so nothing that needs a person exists too early.
 - **Linking is one call per side** with the UI as callbacks. The keeper names the new device.
 - **Rooms**: datagrams and streams stay on the room, since a game owns that channel.
+- **Sync exports enter the node's Tokio runtime** (held by the node, the room keeps one too): apps call them from threads with no runtime, and a panic in a non-throwing export is a `try!` trap in Swift. `src/ffi/tests.rs` calls each one from a plain thread.
 
 ### Notifications
 

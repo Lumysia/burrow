@@ -4,6 +4,9 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.5.1
+
+- Calling a non-async method (`setPresence(_:)`, `renameFriend`, room `close()` and the rest) from a thread without a Tokio runtime, such as the main thread, no longer crashes the app.
 - Changing or clearing push targets now reaches own and friends' devices even when two devices dialled each other at once (older targets could come back).
 
 ## 0.5.0

@@ -46,6 +46,7 @@ impl BurrowNode {
     }
 
     pub fn stop_linking(&self) {
+        let _runtime = self.node.enter();
         self.node.stop_linking();
     }
 
