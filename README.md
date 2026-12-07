@@ -20,7 +20,7 @@ Behind a firewall everything can go through an HTTP or SOCKS5 proxy, or the syst
 
 - [docs/api.md](docs/api.md): the Swift API. Apps start with `openBurrow`, which gives a ready `Burrow` or a setup step.
 - [docs/cli.md](docs/cli.md): the `burrow` command, and [docs/always-on.md](docs/always-on.md) for running it as an always-on device.
-- [docs/design.md](docs/design.md), [docs/protocol.md](docs/protocol.md) and [docs/groups.md](docs/groups.md): how it works.
+- [docs/design.md](docs/design.md) and [docs/protocol.md](docs/protocol.md): how it works and why.
 
 ## Build
 

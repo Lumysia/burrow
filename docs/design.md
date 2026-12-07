@@ -1,213 +1,175 @@
 # Burrow design
 
-Burrow is a friends circle with no servers: people, their devices, friends, groups, messages and posts, peer to peer. This note is the plan. What already exists is marked **(0.1)**, everything else is planned and may still change before it ships.
+The decisions behind Burrow, why, and what was rejected, then the threat model and what each party can see. The wire format is in [protocol.md](protocol.md), known gaps in [queue.md](queue.md). Everything else, read the code.
 
 ## Goals
 
-- Nobody runs a server for it. Nothing to sign up for, nothing to shut down.
-- One person, several devices. Friends see the person, not the phone.
-- Confidential against someone who records traffic today and has a quantum computer later, and against weaknesses in elliptic curves on their own.
+- No servers: nothing to sign up for, nothing to shut down.
+- One person, several devices: friends see the person, not the phone.
+- Confidential against someone who records traffic now and has a quantum computer later, and against a break of elliptic curves alone.
 - Small enough to read. Seams only where a real second option exists.
-- A stable API for apps built on it, with breaking changes announced in the changelog.
-
-Not goals: anonymity against a global observer (use Tor or Veilid for that), large public groups, or storing things for strangers.
-
-## What 0.1 does
-
-**A player is a key pair (0.1).** Made on the device, kept in the Keychain or a file only the user can read. The public key is the identity. An invite link (or its QR code) carries the whole key, which is what makes adding someone from it safe. A short friend code from a hash of the key is for recognising someone, and it is not proof: it is short on purpose. Forgetting the identity deletes the key and the friends list, and what was published expires from the DHT within hours.
-
-**Transport: iroh (0.1).** [iroh](https://github.com/n0-computer/iroh) gives QUIC connections dialled by public key, with hole punching and a relay when punching fails. Datagrams for real-time traffic, streams for everything else. Compared with the others: libp2p's public relays only help set up hole punching and about a third of punches fail; Tailscale needs an account and a control server; WebRTC has free STUN but no free TURN.
-
-**Discovery (from 0.2).** Finding a device means finding a small pointer: the device's addresses, sealed so that only people who know the person can read them, published under a key that changes every day and that only they can derive. The pointer is the same wherever it comes from, and several sources are asked at once behind one seam, the first answer that opens and leads to a device passing the handshake wins:
-
-1. **Friends**: friends who are connected pass each other the addresses they know, so a circle finds itself without any public network. A device hands its own address pointer (the very record it would put on the DHT: sealed under its person's finding secret and the day, signed by the record key) to every friend and own device it has a session with, and again when its address changes. Each keeps what it was handed, newest per record key, for two days and at most 1024. A device that cannot reach someone looks in what it holds, and asks its connected friends for today's and yesterday's record keys of that device, waiting two seconds for an answer while the boards are asked too. A friend can only pass on what it was handed and cannot open a pointer it does not have the finding secret for; what it learns from a question is that the asker looks for someone whose pointer it holds, which it can name only if it is that person's friend too.
-2. **The local network**: mDNS, which works with no internet at all. A device announces itself not by its device id, which never changes and would let anyone on a café or hotel network follow the same laptop from place to place, but under tags only those who can find it anyway can compute: one per secret it publishes addresses under (the finding secret and live invite tickets), derived from the secret, the day and its device id, so they change daily and cannot be linked across days or networks. Others on the LAN see a name that means nothing to them, and the device's LAN address, which they see anyway. A listener keeps what it heard for two minutes and, when it wants a device (a friend's, one of its own, or the one an invite names), computes that device's tags for today and yesterday and looks them up. iroh's own mDNS lookup (`iroh-mdns-address-lookup`) announces the device id, so Burrow uses the layer under it, `swarm-discovery` (Apache-2.0), with iroh's service name `irohv1`, so the LAN sees an iroh device, not a Burrow one. Apps can turn it off; behind a proxy it is off, since a proxied node has no direct paths.
-3. **The Mainline DHT** (0.2): BEP 44 records under the blinded keys, read as a client, within BEP 44's sizes and republished about hourly.
-4. **Nostr relays**: the same sealed pointers as events on public relays over WebSocket on 443, with a list the user can change (four well-known relays by default, picked because they took and served the records in a live check; a list is data, not a promise).
-
-The seam is a **board**: somewhere a signed record can be put under a public key (and an optional salt) and read back, newest by sequence number. The Mainline DHT is one board and Nostr another; `Records` seals, signs and pads exactly as before and puts every record on every board at once (a put counts when one board took it), and a read asks every board at once and keeps the newest record whose signature checks. So addresses, letters, room records, link codes and recovery records all go through both. On Nostr a record is a parameterized replaceable event (kind 30078) whose `d` tag is a hash of the record's public key and salt, so a reader finds it knowing only what it already needs for the DHT; its content is the sequence number, the sealed value and the record key's Ed25519 signature, which is what readers check, since the event's own Schnorr signature is by a key anyone could make. The event's author is a key derived from the record's sealing key, public key and salt, which every reader of the record knows and nobody else does, and readers ask relays for that author only and drop events by anyone else, so a stranger who sees a `d` tag cannot bury the record under newer junk events; each record replaces only itself, and a watcher cannot link records by author. Someone who can read a record can still overwrite it, on Nostr as on the DHT. A device stamps successive events for one record at least a second apart, because a relay keeps one of two same-second replaceable events at random. Burrow adopts the `nostr` crate for events and keys and talks to relays itself over `tokio-websockets` (already under iroh's relay client), because `nostr-sdk` brings a database, gossip and its own WebSocket stack, and its connections would not go through Burrow's proxy.
-
-Tor (through Arti) is not planned: it is a heavy dependency for little gain over Nostr relays and relays on 443. Discovery sources and transports each sit behind one interface, so another can be added later without touching the rest.
-
-Invite links also carry the last pointer they knew. iroh's own Mainline publishing, which puts a device's addresses in plain text under its endpoint id, is not used.
-
-**Relays (0.1).** The one piece someone has to run. n0's public relays are free but rate-limited and meant for development. Apps use them by default and say so, and take the user's own relays, or none, instead. A relay only ever sees encrypted traffic. iroh's relay already speaks HTTPS with a WebSocket upgrade, so a self-hosted one is a web service on 443 behind any domain, path or CDN ([relays.md](relays.md)); Burrow writes no relay of its own. A relay URL may carry `?token=`, sent as iroh's bearer token, so a circle can keep its relay to itself.
-
-**Friends (0.1).** Requests, accept, decline, remove and presence, sent directly between friends. Blocks are local: a blocked key's connections are refused.
-
-**Mailbox (from 0.2).** For a friend who is offline: two friends share a secret made when they became friends, over the post-quantum handshake, and each leaves the other a short letter in a DHT slot only the two of them can find and open, under a key that changes every day. Readers drop letters older than 30 days and keep the newest from each friend. Direct delivery comes first; the mailbox is a fallback for short notes.
-
-**Rooms (0.1).** A topic and a passphrase name a room: the DHT key is derived from both with Argon2id, salted with the topic. The host publishes its key there, dated and signed. Members dial the host, who forwards datagrams and streams between them and tells everyone who is in the room. A connection keeps itself alive every second and counts as gone after 15 quiet seconds. A member who drops dials again with a growing wait and keeps their place for a minute. Anyone who knows the passphrase can publish a record naming themselves as host, and guests who look the room up after that dial them and send them their traffic and addresses. So a passphrase is as private as the people it was given to; apps should say so next to the passphrase field, and not suggest one for a public room. Signing room records with the host's device key, and guests sticking to the first host they met, is in the queue. Rooms of friends skip the passphrase: a friend's open room is in their presence.
-
-From 0.2 a room is a plain datagram and stream API between members, each with a slot number, over the same handshake as everything else; a guest proves it knows the room's secret, bound to its session, so knowing the host's address is not enough to join. The host forwards, so it sees the room's traffic. The local virtual-LAN bridge that 0.1 carried for the app Burrow came from lives in that app now, on top of this API.
-
-## Cryptography from 0.2
-
-Harvest-now-decrypt-later is real for anything recorded today, and recent guidance pushes away from curve-only cryptography. So Burrow does not rest its trust on X25519 or Ed25519 alone.
-
-**What we cannot change, we use for addressing only.** iroh endpoint ids, QUIC's raw-public-key authentication and Mainline DHT (BEP 44) record signatures are Ed25519 by protocol. Burrow treats them as addresses: a forged one can at worst cause a failed connection, never impersonation or a read.
-
-**The transport's own key exchange is hybrid too.** Under Burrow's handshake, iroh's QUIC connection runs TLS 1.3, whose key exchange iroh leaves to the TLS crypto provider. Burrow gives it aws-lc-rs (already a dependency for ML-DSA), whose first choice is X25519MLKEM768, so the transport itself resists harvest-now-decrypt-later, not only what Burrow seals on top. It still accepts plain X25519 from a peer or relay that offers nothing else, so it works with any iroh endpoint; between Burrow devices both sides offer the hybrid group and it is what they use. The cost is about 1.1 KB more in each direction of the first flight (the ML-KEM-768 key in the ClientHello, its ciphertext in the ServerHello), so the handshake takes an extra UDP packet each way but no extra round trip. The authentication inside that TLS handshake stays Ed25519, by iroh's protocol, as above.
-
-**A post-quantum handshake on every connection.** Right after QUIC connects, both sides run a small mutual handshake before anything else:
-
-- a hybrid KEM, ML-KEM-768 and X25519 combined in the X-Wing construction, whose shared secret keys everything that follows on the connection, datagrams and streams alike;
-- hybrid signatures over the whole transcript, ML-DSA-65 and Ed25519, both of which must verify, made with the device key and backed by the device's certificate from its identity;
-- a peer that fails any of it is dropped.
-
-The pattern is a standard one (a signed-KEM handshake in the shape of Noise KK with a hybrid KEM, or HPKE plus signatures), not something new. Primitives come from maintained crates, checked against published test vectors: ML-DSA from `aws-lc-rs` (AWS-LC, whose ML-DSA is in modules submitted for FIPS 140-3 validation), X-Wing from RustCrypto's `x-wing` (on RustCrypto `ml-kem`; neither has had an independent audit). AWS-LC's ML-KEM is formally verified and FIPS-validated, but `aws-lc-rs` has no X-Wing and no key generation from an X-Wing seed, so the KEM moves there when it does. QUIC itself also gets X25519MLKEM768 key exchange if iroh lets us switch rustls to aws-lc-rs with that group. That is a bonus, not what we rely on.
-
-**DHT records become pointers.** A DHT record carries only a pointer and a hash. The real record (presence, room, letter) is signed with hybrid signatures and sealed with the hybrid KEM, fetched directly or from seeders, and verified before use. ML-KEM public keys (1184 bytes) do not fit a DHT value (1000 bytes) or a short link, so links and records carry a hash of them, and the key itself travels over a direct connection or with seeded data.
-
-### Crypto agility
-
-- **Whole suites, not à-la-carte algorithms.** Suite 1 is ML-KEM-768+X25519, ML-DSA-65+Ed25519, ChaCha20-Poly1305, BLAKE3. A suite has a number and a version.
-- **Negotiated, with no downgrade.** Each side offers the suites it supports and the best common one wins. The whole transcript, offers included, is covered by both signatures, so nobody in the middle can force a weaker suite.
-- **A floor.** Releases raise the minimum accepted suite, and old suites are deleted, not kept forever.
-- **Everything is tagged.** Keys, signatures, hashes (multihash style) and sealed items carry their algorithm, so old data still reads after a switch.
-- **Key rollover.** An identity can move to new keys with a statement signed by both the old and the new keys. Friends follow it on their own.
-- **Capabilities.** The handshake also exchanges what each side can do (rooms, direct messages, posts, seeding, with versions), so older and newer clients still talk and a missing feature degrades cleanly.
-- **Versioned messages.** Every wire message has a type id and a version. postcard is not self-describing, so unknown types and newer versions are skipped, not fatal.
-- **Seams, only where a second option is real.** Transport (iroh today), discovery sources (Mainline DHT, the LAN, friends, Nostr relays later, manual), relays, blob storage, and the seeding policy, whose caps and expiry are data, not constants.
-
-## People and devices (0.2)
-
-- A person has an **identity key**, made from a root that lives in two places only: the recovery phrase, and one **keeper** device (the first one, unless the role moves). Each device has its own **device key**, listed in a device list the identity signs; that signed list is every device's certificate. Friends see one person. Rooms and connections use the device key, so two devices online at once never clash. Friends, name and avatar belong to the identity and travel with it.
-- **First start**: "Create my player" (one tap, a made-up name, editable later) or "I already have one".
-- **Adding a device**: the new device shows a QR code and a short code. The keeper scans or types it, both screens show the same few words to confirm, and the keeper signs a new list with the new device in it and hands it over end to end encrypted over a direct connection. Nothing for the user to copy. On a device that is not the keeper, "Add a device" says to do it on the keeper, by its name, or to enter the recovery phrase.
-- **Why a keeper**: a device that held the root could sign itself back onto the list after being removed, or move the person to keys it controls. With the root on one device and in the phrase, removing a stolen phone means something. The signed list itself names the keeper, so every device agrees which one it is: only that device signs list changes or a rollover, the keeper cannot remove itself (it hands the role over first), and the old keeper signs and takes the list naming the new keeper before it sends the root, so from that moment it signs nothing, whatever happens to the session. If a handover is cut short the root may sit on two devices, or the named device may have lost it; the list still names one keeper, the other does not act, and a named keeper without its root gets it back from the phrase. Verifiers accept any list the root signed, so this rule binds honest devices, not a second holder of the root. This fences honest devices only: whoever steals a root can sign whatever list they like, and the list cannot stop them. The answer to a stolen root is a rollover to new identity keys, from the phrase if need be; friends follow the rollover and drop the old identity.
-- **Removed devices**: a device that is taken off the list learns it the next time it meets one of its siblings, which tells it the newer lists and closes the session. From then on it refuses to send, saying it was removed, instead of sending into the void.
-- **Recovery**: the recovery phrase is strongly recommended at setup (one screen, skippable with a clear warning), entered under "I already have one". No reliance on iCloud Keychain sync.
-- **When one device is left, link; recovery is for when none is.** A device that still holds the person's state is the way back: link a new device from it, and hand it the keeper role if the keeper is gone (with the phrase on a device the list names as keeper but that lost its root, `recover` puts the root back in place; it changes nothing else). Recovery starts from the phrase alone, on a device with no device list, and refuses a folder that has one, so it can never fork a person who still has a device.
-- **What recovery does.** The phrase gives the old root, so the old identity A. The recovered device has none of A's state: not the device lists (it cannot sign a list that follows A's newest, since it does not know it), not the friends, not the keys. It also cannot know whether a lost device still holds A's root, so it does not continue A: it makes a fresh identity B (with a new phrase, which the person writes down; the old one only speaks for A from then on), signs a rollover from A to B with both keys, and starts B with a list naming only itself as keeper. Friends follow the rollover, so the friendship, its name and its history go on under B; nothing that A's lost devices sign later is taken by a friend who followed.
-- **How friends find it.** Every person derives two things from their root: a record signing key and a sealing key. The recovery key a friend gets is the public half of the first and the second, so friends can find and read the person's recovery records but only the root can write them. Each person gives it to each friend with the friendship (in the request or the acceptance, like the finding secret; to existing friends with the keys they exchange on every meeting). A person's devices share their friends' recovery keys like the rest of the friendship. Whenever a person rolls over, the old root's record key goes to the person's devices for 30 days, and each publishes, every day, a record under it (salted with the day), sealed with the sealing key: the new person id, a hash of the rollover, and that device's address. A recovery is a rollover, so the recovered device does the same. A friend who cannot reach any device of a person looks that record up for today and yesterday, at most once an hour. If it finds one, it dials the device without showing its own device list, and the device answers with the signed rollover chain. Only if the chain starts from A's key as the friend knows it, ends at the record's person and matches its hash does the friend follow it; until then it has revealed nothing but its device's address. After an ordinary rollover the device knows the friend and they go on as after any meeting. A recovered device knows nobody, so the friend then asks to be friends again, under the name it used with the person and proving it knows the recovery key, and the recovered person sees a request to accept or decline. The friend takes an acceptance for it only from the person it followed A to. Accepting gives both sides fresh keys under B.
-- **Who can find a recovered person.** Only holders of A's recovery key can find and read the record or prove the key: friends, and ex-friends who once had it. A recovery key cannot be taken back, since the phrase alone must be able to make it again. Nobody without the root can write the record, so no one can point friends elsewhere or hide the real record. What an ex-friend can still do: learn that A rolled over, B's id and a device's address for 30 days, and send a request, which the person sees with the name the ex-friend gives and declines like any other. B gets a new recovery key, which only the friends who come back receive; a person who rolls over for other reasons also gets a new one, since it comes from the new root.
-- **Recovering while an old device still lives** splits the person: friends who still reach the old device never look for the record, and the old device does not learn of the recovery. That is why recovery is only for when no device is left; with one left, link from it.
-- **What it does not cover.** A friend who was offline for all 30 days, or who no longer runs any device with the friendship, has to be asked again with an invite. Someone who has the old phrase can also recover A, and friends who have not followed yet take the first rollover they see; a phrase is the person, and whoever holds it can act as them. The same record covers a friend who only knows devices of the person that are gone after an ordinary rollover, which a friend who was away while the person added a device and then rolled over twice could not reach before.
-- **Devices list**: rename and remove on the keeper (or with the phrase), and "Forget this player". Lists form a chain: each has a version one above the list it replaces and names that list's hash, and carries the time it was issued. Friends keep the newest list of each person with the friend, so a removed device stays refused after a restart, and they refuse a list dated more than a day ahead.
-- **New keys**: a rollover statement signed by the old and the new identity key, sent to friends with the new list. The first valid rollover a friend sees for an old key wins; after it, lists signed by the old key are refused.
-- **Lock order**: a node's state is three locks, always taken as `local` (this device and its list), then `history`, then `circle`; code that needs the list and the circle reads the list first and lets it go, or takes them in that order. One order means no deadlock between a list change and anything reading the circle.
-- **Shared secrets have owners**: a friendship's pair secret is derived from two halves, one per person, and each half, like a person's finding secret, is changed only by that person's devices and stamped with their signed list version. Two people's lists change independently, so a single shared counter cannot order rotations from both sides; with owners, nothing is merged across people, a receiver can bound every secret by a list it verified, and a removed device's keys always lose to the ones made under the list that removed it. The pair is derived from the two halves each time it is used, never kept, so no device can hold a stale one. A device whose friend shows a newer list than it has verified asks for the lists between, and the friend sends its keys again after them, so a half is never lost while the chain is filled.
-- **Migration from 0.1**: today's key becomes the identity, and the device gets a new device key.
-
-- Friendship answers are owed, not sent once. `accept`, `decline` and `remove` change the circle at once and return; a device keeps what it owes a person (an Accept or a Remove) and gives it on the next session with them, on catch-up and every minute. A request carries a per-request reply secret rather than the finding secret, so whichever device answers can find the asker without the asker giving a stranger its finding secret.
-- An invite names one device, but a `door` record under its ticket names all of the person's devices, so a link shared from a phone that is off still works. One record per ticket and day, last writer wins: every current device writes the same list.
-
-- Reaching a device is driven by learning where it is, not by a timer: a new address for a friend's or own device without a session dials it. An address sharing no direct address with the known one counts as the device having moved (a restart), and the old session is dropped; an address that only adds or drops some (LAN versus record) does not, so sessions do not flap.
-
-- Two devices that learn each other at once dial each other and hold two sessions. A change that replaces what the other device keeps (a push target) goes out on every open session to it, since sessions are not ordered against each other and the snapshot one sent when it opened would otherwise be the last to arrive.
-
-- On a Mac app without a stable signature, secrets live in 0600 files rather than the Keychain: the Keychain ties an item to the signature that made it, so every ad-hoc update would ask for the login password, and a file owned by the user is the same protection an SSH key has. Signed apps and iOS keep the Keychain.
-
-## Under a censoring network
-
-Some people will use Burrow behind a national firewall. The threat: deep packet inspection of every first packet, blocking by SNI, IP and port, decrypting QUIC Initial packets at scale (their keys come from the packet itself, see [Zohaib et al., USENIX Security 2025](https://gfw.report/publications/usenixsecurity25/en/)), passive blocking of traffic that looks fully random ([Wu et al., USENIX Security 2023](https://gfw.report/publications/usenixsecurity23/en/)), and running its own DHT nodes to watch who publishes what.
-
-What Burrow shows today, honestly:
-
-- **QUIC Initials are readable by anyone on the path.** iroh's ClientHello carries an SNI derived from the endpoint id and ALPNs naming the protocol, and its raw-public-key TLS is unusual. That is a clean fingerprint.
-- **DHT records are linkable.** A record's key comes from a public key that does not change, so a watcher can follow one person over time and read the addresses in it.
-- **n0's relays** live on a few well-known domains, which are easy to list and block.
-
-What we build, in this order:
-
-1. **Proxies for everything.** The system proxy, an HTTP proxy or SOCKS5, so someone behind a firewall can ride the proxy client they already use. Nothing goes around the proxy: with one set, the node opens no UDP socket at all (no direct paths, no port mapping, no Mainline DHT, no LAN), every connection goes through a relay over TCP, and finding friends falls to the sources that also go through it (Nostr relays, reached through the proxy, and friends). Push wake-ups resolve the target's name on the device, keep only public addresses and ask the proxy for that address, so a friend cannot aim them into the proxy's own network. iroh only speaks HTTP CONNECT to a proxy, and only for its relay connections, so the node runs a small CONNECT bridge on loopback, guarded by a random password, that tunnels through the user's proxy (HTTP CONNECT, or SOCKS5 through `tokio-socks` with the name resolved by the proxy); iroh, push wake-ups and Nostr all use it. "System" means the `ALL_PROXY`, `HTTPS_PROXY` or `HTTP_PROXY` variables, then on Apple systems the SOCKS, HTTPS or HTTP proxy from `CFNetworkCopySystemProxySettings`. A VPN app needs nothing from Burrow. Direct UDP through SOCKS5 UDP ASSOCIATE needs an iroh transport of our own (iroh's custom transports are still unstable) and is in the queue.
-2. **Blinded, rotating DHT keys.** As Tor v3 onion services do: records are published under a key derived from the identity and the current time period, so watchers can neither list who uses Burrow, nor link one person's records across periods, nor read addresses (records only hold encrypted pointers, see "DHT records become pointers"). BEP 44 still signs with an Ed25519 key, the blinded one, which is fine for an address.
-3. **Relays on plain HTTPS.** A relay reachable as HTTPS or WebSocket on port 443, behind any domain or CDN the user picks. No hard dependency on n0's domains.
-4. **Nostr relays** as the discovery fallback (see Discovery).
-
-The ALPN is `h3` (0.2), and that is as far as Burrow goes in looking like HTTP/3: relays on 443 are the disguise. Copying more of an HTTP/3 client's handshake is not planned.
-
-Looking a friend up also says something. A device that looks up a friend's address record for the day tells the DHT nodes near that key, from its own IP, that it wants it; an ex-friend who still holds the old finding secret can run nodes there and learn who else looks. A new finding secret after every removed friend shortens that window, but does not close it, and neither does padding. A proxy is the answer here too.
-
-What this does not stop: a state that blocks or throttles UDP, blocks whole IP ranges, or whitelists what may pass. The proxy path is the answer to those, and it is only as good as the proxy. Burrow tries not to stand out; it does not promise to get through.
-
-## Groups, messages and posts
-
-Groups are in scope: friends circles, group messages and group posts.
-
-- **Direct messages**: sealed and signed end to end. Small ones can also wait in the mailbox, bigger ones are seeded (below). A message's key is wrapped to each recipient device's long-lived X-Wing key, so it can wait for a device that is offline; the price is no forward secrecy for stored messages: whoever later takes a device's keys can open every message wrapped to it that they recorded, until the device is removed and its keys are gone. Live sessions use fresh keys each time and do not have this weakness.
-- **Attachments, in direct messages and groups**: any type (photos, video, voice messages, files). Each is encrypted with its own key and sent as a content-addressed blob ([iroh-blobs](https://github.com/n0-computer/iroh-blobs), BLAKE3-verified), with a thumbnail or preview, resumable transfer, and the same seeding caps and expiry as posts.
-- **Posts ("moments")**: a line of text with pictures or clips, for an audience the author picks (some or all friends, or a group), with comments and likes, expiring after 30 days. To friends they travel as signed notes in items, like direct messages, and readers see only the reactions of people they know, so nobody learns the audience or the author's other friends; in a group, every member sees all of it (see groups.md, Moments).
-- **Seeding**: items are encrypted for their audience and seeded by the author's devices and by friends. Nobody seeds for strangers. No split by size: a per-friend cap and expiry are the only limits, and both are data the app sets.
-
-**Seeding in 0.3.** When a direct message has not reached every device of the friend it is for within three seconds, the sender hands the sealed item, with the hashes and sizes of its attachments, to up to three friends it is connected to at that moment. Each holder keeps it under its own caps and expiry (at most 14 days), fetches the attachments, and cannot read any of it. The item is filed under a lookup tag only the sender and the recipient can compute, `derive(suite, "seed tag", [their pair secret, day])`. When the recipient next meets a friend, it asks for the tags of every friendship for the days since it last asked that friend, and gets whatever that friend holds; attachments then come from the sender or from any friend who has them. So the holders that help are the friends both have in common. Holders keep an item until it expires, or until the sender, once every device of the recipient has it, sends them a drop notice over their own session; they do not drop it on the first hand-out, since the recipient may have several devices.
-
-What a holder sees: that some items came from the sender, when, how many and how large; which of them share a lookup tag, that is, went to the same person on the same day; and, once that person asks with a matching tag, who it was. So a holder that is asked learns that the sender wrote to the recipient, with the times, counts and sizes. A friend who is asked also learns roughly how many friends the asker has, from the number of tags it sends, and a holder that does not know the recipient fetches the attachments for nothing. Handing items to at most three friends limits both.
-
-Only friends of both sides hold items. Holders who are not the recipient's friends (friends of the sender who do not know the recipient, or friends of friends, with a voucher to find them) are not planned: they would learn the recipient's IP address and make every node a service to strangers, for little gain over mutual friends.
-
-### Group encryption
-
-Burrow takes [p2panda](https://github.com/p2panda/p2panda)'s group encryption rather than writing its own: `p2panda-encryption` (key agreement after the DCGKA paper, post-compromise security) and `p2panda-auth` (membership and roles as an eventually consistent CRDT), MIT/Apache-2.0, carried as vendored copies under `vendor/`, each with its licence and an `UPSTREAM.md` listing every change against 0.8.2. `p2panda-spaces` is not vendored: it is tied to p2panda's Ed25519 operation headers, so `src/groups/` follows its design on Burrow's own identities. How groups work: [groups.md](groups.md).
-
-The change to the crypto crate is the primitives: X25519 and HPKE become X-Wing, XEdDSA becomes the hybrid signature, X3DH becomes the SC-AKE of Hashimoto et al., and a device's group identity is its own device keys, which its signed list certifies. Its DCGKA logic and its tests stay as they are. Groups use its data scheme only, for chats and posts alike: one shared secret per epoch, new on every removal and at least daily, dropped after 30 days. The message scheme's per-message forward secrecy needs every member's messages in order and acknowledged by all; the data scheme lets any entry open whenever its secret arrives, from any member, in any order, which is what devices that are often offline need. The swap gets its own review round before groups ship.
-
-**Threat model.** Members are trusted with what they can read while they are members. A removed member, or a device taken over and then cleaned up, stops reading new messages after the next update (post-compromise security). A key stolen today does not open old messages (forward secrecy in the message ratchet). Relays, seeders and friends of friends see only ciphertext, sizes and timing. Membership changes made at the same time on two devices converge to the same group. Out of scope: a member who copies what they can read, traffic analysis by a global observer, and a device compromised while it is a member.
-
-**Why not MLS.** MLS (RFC 9420) needs its commits applied in one agreed order, which in practice means a delivery service that orders them. Burrow has no server and members are often offline, so commits would fork. DCGKA is built for exactly that: concurrent changes from members who sync whenever they meet.
-
-## Prior art: adopt, adapt or own
-
-We looked for something to build on before building more.
-
-| Project | What it is | Fit |
-| --- | --- | --- |
-| [p2panda](https://github.com/p2panda/p2panda) 0.8 | Rust, MIT/Apache, on iroh. `p2panda-auth` (group membership with roles, an eventually consistent CRDT), `p2panda-encryption` (group encryption with post-compromise security and optional forward secrecy, after the DCGKA paper), `p2panda-spaces` (multi-device groups), sync, blobs, discovery, experimental UniFFI bindings | The closest match. Pre-1.0 with breaking changes per minor release. Not post-quantum: its encryption README says so plainly, and its crypto (X25519, XEdDSA, HPKE) is internal, not pluggable. Ed25519 is in its core types |
-| [Veilid](https://gitlab.com/veilid/veilid) | Rust, MPL-2.0, its own routing network with private routes, versioned crypto kinds (VLD0) | Strong privacy, but a whole network to run on every phone. Its post-quantum kind (VLD1) is planned for 0.10 and the milestone had no work merged by its due date |
-| [Berty / Wesh](https://berty.tech/docs/protocol) | Go, IPFS and OrbitDB, multi-device accounts, groups | Heavy on mobile, Go via gomobile, not post-quantum. Good ideas about account groups across devices |
-| [Keet / Holepunch](https://holepunch.to) | JavaScript on the Bare runtime, Hypercore logs, Hyperswarm, Autobase | A different stack. Good ideas: signed append-only logs, and blind peers that store encrypted data for others |
-| [Jami](https://jami.net) | C++, OpenDHT, accounts across devices | GPLv3 does not fit an MIT core |
-
-**Recommendation: adapt.**
-
-- **Own** what makes Burrow what it is: people and devices, the post-quantum handshake and suites, the mailbox, the seeding policy. None of the candidates has them in the shape we need, and p2panda's identity is Ed25519 at its core.
-- **Adopt where it is crypto-free or already ours.** iroh stays. `iroh-blobs` for content-addressed seeding (BLAKE3-verified streaming). `p2panda-auth` for group membership: it is generic over the author and operation id types and does no cryptography itself, so its operations are signed with our hybrid signatures.
-- **Adapt the group encryption.** `p2panda-encryption` is the design to follow, and its licence lets us carry it. Its primitives are internal, so Burrow vendors it and swaps them for hybrid ones (see "Group encryption").
-- **Borrow ideas**: Veilid's numbered crypto kinds (our suites), Holepunch's blind peers (holders seeding what they cannot read), Wesh's multi-device account groups.
-
-## The app layer
-
-Apps build on `Burrow` (`src/app/`), not on the node, because the node leaves a long list of things to do in the right order, and getting one wrong loses friends or makes two keepers.
-
-- **Storage is the app's, the order is ours.** The app implements get, put and delete once; `put` returns when the value is durable and replaces a key in one step. Everything Burrow keeps goes through it under versioned keys (`v1/...`), secrets marked as such so a platform can put them in its keychain. One storage seam instead of a database: a Keychain and a folder are what every platform has, and the CLI's folder is the same thing.
-- **Writes settle per key.** A change marks its key; a quarter second later the newest value of every marked key is written once, and a value equal to the last one written is skipped. Where order matters (setup, each step of a device link, an inbox write before its messages are confirmed) the write happens at once and the next step waits for it.
-- **Stored, then confirmed, then told.** A reader drains the node's messages into memory as they come, so the network never waits on the app. Batches go to the inbox, then the node confirms them, then the app hears of them. A crash in between means the sender hands them over again, and the inbox drops what it already has by id.
-- **Setup is a separate object.** `openBurrow` gives either a ready `Burrow` or a `BurrowSetup`; nothing that needs a person exists before setup, so it cannot be called too early.
-- **One call per side for linking**, with the UI as callbacks (show the code, confirm the words); the root and the snapshot are saved at the right steps inside. The new device does not name itself: the keeper does, as the protocol has it.
-- **Rooms**: the layer hosts, joins, leaves and re-hosts after a restart, and turns membership into events. Datagrams and streams stay on the room, since a game's traffic owns that channel; a chat line is the app's to define.
-- **The inbox** is pages of 64 entries per friend, an index of counts and read marks, and the last 4096 ids per friend to drop repeats. Retention drops whole pages where it can and forgets attachments no kept message names.
-
-## Notifications
-
-No server of ours, and no other app needed where it can be avoided.
-
-- **Known in advance** (an event a friend planned): a local notification each device schedules for itself.
-- **Mac**: a small login item keeps the node up in the background and shows native notifications.
-- **iPhone, app alive**: the node runs while iOS lets it, and background refresh checks the mailbox when iOS allows.
-- **Push providers, built in and pluggable.** A notifier seam in Burrow with three kinds: [ntfy](https://ntfy.sh) (any instance, ntfy.sh by default), [Gotify](https://gotify.net), and a generic UnifiedPush or webhook endpoint. The apps subscribe to the chosen instance themselves (SSE or WebSocket), so on the Mac and while the iPhone app is alive nothing else is installed.
-- **Senders post only a wake-up** with no names or content ("A friend is inviting you to play"). The tap opens the app, which fetches the real message over Burrow.
-- **A closed iPhone app** can only be woken through APNs with the app's own key. For that case the settings offer "also notify through the ntfy app". A self-hosted ntfy needs `upstream-base-url` set to ntfy.sh for instant delivery on iOS, and the app's help says so.
-- **Topics are random secrets**, one per device, and can be rotated by setting new targets.
-- **In 0.3**: each device tells its friends and its own other devices its push targets over their sessions. A friend or own device whose message waits for a device it cannot reach posts a fixed wake-up to them, at most once per device every ten minutes, and the woken app calls `catchUp()`. Because a friend chooses the address another device will post to, the node posts only to public https addresses (no private, loopback, link-local, shared, benchmarking, reserved, multicast or NAT64 and 6to4 addresses, no `localhost` or `.local` names, no credentials in the URL). It resolves the name itself, drops every address that is not public and connects only to what is left, so a name that resolves to a private address, now or on a later lookup, reaches nothing. It goes through the node's proxy when one is set (see Under a censoring network) and otherwise through none, follows no redirects, sends nothing but the fixed text, and gives up after ten seconds. A push service learns when a device is woken and from which IPs, not by whom or why. A push target is a capability: every friend told it can post to it directly, not only through Burrow.
-
-## Order
-
-1. 0.1: the library as NX2Apple Online ships it, in its own repository.
-2. 0.2: people and devices, the post-quantum handshake, suites and capabilities, pointer records, a plain room API.
-3. 0.3: direct messages with attachments, seeding, notifications.
-4. 0.4: groups (vendored p2panda encryption with hybrid primitives) and posts.
-5. Under a censoring network: the system proxy, relays on 443, blinded DHT keys, Nostr relays as the discovery fallback (see that section).
-6. Then: block, mute and privacy settings such as per-friend presence visibility (see Spam below); LAN discovery through iroh's local discovery; friends passing each other the addresses they know.
-
-Not in the core: voice in rooms, public lobbies, and holders who are not the recipient's friends are dropped. Game nights and quick screenshot sharing are for apps to build on groups and attachments.
-
-## Spam
-
-Burrow has no network-wide bans and ships no default block lists: there is no one to run them, and whoever did would decide who may speak. Spam is kept out where it gets in:
-
-- **Invites.** An invite can be revoked, made single-use or good for a set number of uses, and requests through one invite are rate-limited (ten per ten minutes on each device). An invite with uses counts the people who asked through it, not the requests, and the count is the union of what each of the person's devices saw, so it holds across devices; a revocation is kept until the invite would have expired, so a device that has not heard of it cannot bring it back. A used-up or revoked invite is no longer published or let in.
-- **Groups.** Admins remove members, and adding members is a permission of its own, so a group decides who may bring people in.
-- **A block list per person.** Blocking a person id ends a friendship with them, closes their open request and their sessions, and refuses their sessions, requests and group items from then on. Muting keeps a person's messages but marks them, so the app does not notify. Both are kept with the person's own state, stamped, and synced across their devices with the newest change winning, so a block or an unblock holds everywhere.
-- **Later, opt-in:** following a friend's block list, for people who want to share the work.
-
+- A stable API, breaking changes announced in the changelog.
+
+Not goals: anonymity against a global observer (use Tor or Veilid), large public groups, storing things for strangers, voice in rooms, public lobbies. Game nights and screenshot sharing are for apps to build on groups and attachments.
+
+## Decisions
+
+### Prior art
+
+- **Own** people and devices, the post-quantum handshake and suites, the mailbox and seeding policy: no candidate has them in this shape.
+- **Adopt** iroh, `iroh-blobs` and p2panda's group crates (below; p2panda is the closest match but not post-quantum, with X25519, XEdDSA and HPKE internal and Ed25519 in its core types, hence vendored with swapped primitives).
+- **Rejected**: Veilid (a whole routing network on every phone, its post-quantum crypto kind not shipped), Berty/Wesh (Go through gomobile, heavy on mobile, not post-quantum), Keet/Holepunch (a different JavaScript stack), Jami (GPLv3 does not fit an MIT core).
+- **Ideas borrowed**: Veilid's numbered crypto kinds (suites), Holepunch's blind peers (holders seeding what they cannot read), Wesh's multi-device accounts.
+
+### Network
+
+- **iroh for transport**: QUIC dialled by public key, hole punching, relay fallback. Rejected libp2p (public relays only help set up punching, about a third of punches fail), Tailscale (account and control server), WebRTC (no free TURN).
+- **iroh's relay, no relay of our own**: it speaks HTTPS with a WebSocket upgrade, so a self-hosted relay is a web service on 443 behind any domain, path or CDN ([relays.md](relays.md)). n0's public relays are the default (free, rate-limited, meant for development, easy to block), apps say so and take the user's own or none. `?token=` in a relay URL is sent as iroh's bearer token, so a circle can keep a relay to itself.
+- **ALPN `h3`** so a QUIC Initial does not name Burrow. No further HTTP/3 mimicry: relays on 443 are the disguise.
+- **aws-lc-rs as the TLS crypto provider**: its first choice is X25519MLKEM768, so the transport itself resists record-now-decrypt-later. Costs about 1.1 KB per direction in the first flight (one more UDP packet each way, no extra round trip). It still accepts plain X25519 from a peer or relay that offers nothing else.
+- **A proxy carries everything when set** (system, HTTP CONNECT or SOCKS5): no UDP socket at all (no direct paths, port mapping, DHT or LAN), every connection relayed over TCP, discovery left to Nostr (through the proxy) and friends. iroh speaks only CONNECT and only for relays, so the node runs a loopback CONNECT bridge guarded by a random password that tunnels to the user's proxy (SOCKS5 through `tokio-socks`, name resolved by the proxy). iroh, push and Nostr all use it. "System" is `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, then on Apple `CFNetworkCopySystemProxySettings`. A VPN app needs nothing from Burrow. `src/proxy.rs`.
+- **No Tor (Arti)**: a heavy dependency for little gain over Nostr relays and relays on 443.
+- **Dial on learning an address, not on a timer**: a new address for a device without a session dials it. An address sharing no direct address with the known one means the device restarted and the old session is dropped; partial overlap (LAN versus record) does not, so sessions do not flap.
+
+### Discovery
+
+- **Sealed pointers under daily blinded keys** (as Tor v3 onion services): a device's addresses are sealed so only people who know the person can read them, under a key only they can derive, changing daily. Watchers cannot list users, link records across days or read addresses. iroh's own Mainline publishing (plain addresses under the endpoint id) is not used.
+- **Several sources at once, first that works wins**: friends, the LAN, the Mainline DHT, Nostr relays. A result counts when it opens and the device passes the handshake. Invite links also carry the last known address.
+- **One board seam** (`src/board/`): put a signed record under a public key and salt, read the newest by sequence number. Every record goes to every board, a put counts when one board took it, a read keeps the newest that checks out. Addresses, letters, room records, link codes and recovery records all use it.
+- **Friends pass pointers** (`src/gossip.rs`): a circle finds itself with no public network. A friend passes only what it was handed and cannot open a pointer without the finding secret.
+- **LAN by mDNS under daily tags, not the device id**: the device id never changes and would let anyone on a café network follow a laptop between places. Uses `swarm-discovery` (Apache-2.0) with iroh's service name `irohv1`, so the LAN sees an iroh device. Rejected `iroh-mdns-address-lookup`: it announces the device id. Apps can turn it off, and it is off behind a proxy.
+- **Nostr through the `nostr` crate plus our own WebSocket client** on `tokio-websockets` (already under iroh). Rejected `nostr-sdk`: it brings a database, gossip and its own WebSocket stack, and its connections would bypass the proxy. The Ed25519 record signature is what readers check, since anyone can make a Nostr key. The event author is derived from the record's keys, so a stranger who sees a `d` tag cannot bury the record under newer junk, and records cannot be linked by author. The default relay list (`NOSTR_RELAYS`) is four relays that took and served records in a live check, data not a promise.
+- **A new finding secret whenever a friendship ends or a device leaves the list**, so an ex-friend or removed device loses track from the next day's records.
+
+### Cryptography
+
+- **Trust never rests on X25519 or Ed25519 alone.** Where a protocol forces Ed25519 (iroh endpoint ids, QUIC raw-public-key TLS, BEP 44, Nostr), it is an address only: a forgery can fail a connection, never impersonate or read.
+- **Our own handshake on every connection**, after QUIC: an X-Wing KEM keys everything, and hybrid signatures (ML-DSA-65 and Ed25519, both must verify) by the device key cover the whole transcript. A standard signed-KEM pattern (Noise KK shape with a hybrid KEM), nothing new.
+- **Crates**: ML-DSA from `aws-lc-rs` (AWS-LC, in modules submitted for FIPS 140-3). X-Wing from RustCrypto `x-wing` on `ml-kem` (no independent audit), because `aws-lc-rs` has no X-Wing and no key generation from an X-Wing seed; it moves when it has. Checked against published vectors in `tests/vectors/`. Suite code: `crates/burrow-suite`.
+- **Whole numbered suites, not à-la-carte algorithms**, negotiated with the offers inside the signed transcript, so nobody in the middle can force a weaker one. Releases raise a floor and delete old suites. Everything carries its suite, so old data still reads after a switch.
+- **Versioned everything**: capabilities in the handshake, a version on every message, item, record and snapshot. postcard is not self-describing, so unknown kinds and versions are skipped, not fatal.
+- **Records carry only small sealed values** (addresses, short letters): an ML-KEM key (1184 bytes) does not fit a BEP 44 value (1000 bytes) or a short link, so KEM keys travel in device lists over sessions.
+- **Committing encryption** for items and group data: ChaCha20-Poly1305 alone does not commit to its key, so each ciphertext also carries a hash of its key, and every recipient opens the same plaintext.
+
+### People and devices
+
+- **A person is an identity key from a 32-byte root** held only in the recovery phrase and on one keeper device. Each device has its own keys, listed in a device list the identity signs, which is every device's certificate. Rooms and connections use device keys, so two devices online at once never clash.
+- **Why a keeper**: a device holding the root could sign itself back onto the list after removal, or move the person to keys it controls. With the root on one device, removing a stolen phone means something. The list names the keeper so all devices agree; only it signs list changes and rollovers, it cannot remove itself, and on handover it takes the list naming the new keeper before sending the root, then signs nothing.
+- **Lists form a hash chain** with versions and an issue time. Friends keep the newest per person, so a removed device stays refused after a restart. A removed device learns it from the next sibling it meets and refuses to send rather than send into the void.
+- **New keys by rollover**: a statement signed by the old and new identity keys. The first valid one a friend sees wins.
+- **Recovery makes a new identity B and rolls over from A**, instead of continuing A: the recovered device has none of A's state (lists, friends, keys) and cannot know whether a lost device still holds A's root. It runs only on a folder with no device list, so it never forks a person who still has a device. With a device left, link from it instead (and hand it the keeper role); `recover` with the phrase on a named keeper that lost its root only puts the root back.
+- **Friends find a recovered person through a recovery record** that only the old root can write and only holders of the recovery key can find or read. A recovery key cannot be taken back, since the phrase alone must be able to make it again.
+- **Shared secrets have owners**: the pair secret is derived from two halves, one per person; each half and each finding secret is changed only by its owner's devices and stamped with their signed list version. Two people's lists change independently, so a single shared counter cannot order rotations from both sides. With owners nothing merges across people, a receiver bounds every secret by a list it verified, and a removed device's keys always lose. The pair is derived on use, never stored, so no device holds a stale one.
+- **Friendship answers are owed, not sent once**: Accept and Remove are kept and given on every session and every minute until delivered.
+- **A request carries a fresh reply secret**, not the finding secret, so whichever of the answerer's devices replies can find the asker without the asker handing a stranger its finding secret.
+- **A `door` record per ticket lists all the person's devices**, so an invite shared from a phone that is off still works.
+- **Lock order `local`, then `history`, then `circle`** in the node: one order, no deadlock between a list change and readers of the circle.
+- **Secrets in 0600 files on an unsigned Mac app**, not the Keychain, which ties an item to the signature that made it and would ask for the login password on every ad-hoc update. Signed apps and iOS keep the Keychain.
+- **A replacing change goes out on every open session** to a device (two devices that learn each other at once hold two sessions, which are not ordered against each other).
+
+### Messages, seeding, attachments
+
+- **Direct delivery first.** The DHT mailbox (letters) is a fallback for short notes to a friend who is offline.
+- **Items wrap their key to each recipient device's long-lived X-Wing key**, so they can wait for a device that is offline. The price is no forward secrecy for stored items (threat model).
+- **Delivered means the recipient's app kept it** (`Took`): stored, then confirmed, then told. A crash in between means the item is handed over again and dropped by id.
+- **Only mutual friends seed**, at most three, after three seconds without delivery. Rejected holders who are not the recipient's friend (friends of the sender only, friends of friends with a voucher): they would learn the recipient's IP and make every node a service for strangers, for little gain.
+- **No split by size**: a per-friend cap and expiry are the only seeding limits, data the app sets (`SeedPolicy`).
+- **Attachments are iroh-blobs blobs** (content-addressed, BLAKE3-verified, resumable), each sealed under its own key.
+
+### Rooms
+
+- **A room is named by a topic and passphrase** (Argon2id, salted with the topic). Friends' rooms skip the passphrase: an open room is in their presence.
+- **The host forwards everything**, so it sees the room's traffic. A guest proves the room secret bound to its session, so knowing the host's address is not enough.
+- **A room is a plain datagram and stream API with slots**; chat lines and virtual-LAN bridging are for apps.
+
+### Groups
+
+- **Adopt p2panda's group crates, vendored**: `p2panda-auth` (membership and roles as a causal graph, concurrent changes resolved alike everywhere by "strong remove") and `p2panda-encryption` (DCGKA, after [Weidner et al.](https://eprint.iacr.org/2020/1281.pdf)), 0.8.2, MIT/Apache-2.0, under `vendor/`. Each `UPSTREAM.md` lists every change, so upstream fixes carry over by hand. `p2panda-spaces` is not vendored (tied to p2panda's Ed25519 operation headers and store); `src/groups/` follows its design on Burrow's identities. Changes to auth: the two `p2panda-core` traits defined locally, and a "may add members" condition.
+- **Primitives swapped, logic kept**: X25519 identity and prekeys become a device's X-Wing and hybrid signing keys (the ones its list certifies), X3DH becomes the SC-AKE below, HPKE for later 2SM messages becomes X-Wing with ChaCha20-Poly1305, XEdDSA on prekeys becomes the hybrid signature over the prekey and its lifetime (upstream signs the key alone, so a lifetime could be stretched). ChaCha20, XChaCha20 and HKDF-SHA256 stay. DCGKA, 2SM and their tests are unchanged and pass. Neither crate has had a security audit.
+- **The data scheme, not the message scheme**: per-message forward secrecy needs every member's messages in order and acknowledged by all. The data scheme opens any entry whenever its secret arrives, in any order, from any member, which suits devices that are often offline. Forward secrecy is coarse instead: secrets rotate at least daily and are dropped after 30 days.
+- **Not MLS** (RFC 9420): its commits need one agreed order, in practice a delivery service. With no server and members often offline, commits would fork. DCGKA is built for concurrent changes from members who sync when they meet.
+- **The SC-AKE of Hashimoto, Katsumata, Kwiatkowski and Prest replaces X3DH** ([ePrint 2021/616](https://eprint.iacr.org/2021/616), the KEM-plus-signature construction, not its deniable variant, following the authors' [reference implementation](https://github.com/post-quantum-cryptography/post-quantum-state-leakage-secure-ake)). It needs exactly what Burrow has, an IND-CCA KEM and a signature, and authenticates both sides. Rejected PQXDH (its mutual authentication still rests on discrete log, and Burrow has no DH keys) and K-Waay (needs split-KEMs, with no maintained implementation, and batch verification). The reference implementation's PRF is HMAC-SHA256, whose 32 bytes cover only the start of a long signature pad; Burrow uses BLAKE3's extendable output instead.
+- **Signed prekeys, not ephemeral ones**: one per device, valid 180 days, replaced after 30, old one kept until it expires, so first messages from older bundles still open. While reused, first messages get X3DH signed-prekey guarantees, not the paper's state-leakage ones.
+- **Seats and devices**: the auth graph's members are seats (named by the person id they were added under, holding that person's current list, authoring their entries); the key agreement's members are devices, since each holds its own keys. Apps see people.
+- **Roles**: Reader reads. Member also posts. Inviter also adds people as Readers or Members. Admin adds with any role, removes people and changes roles. Anyone may leave. At most 64 people.
+- **Members need not be friends**: an add carries the person's signed list and a prekey bundle per device, so every member can check them and open a channel to each device.
+- **A seat follows rollovers by a signed chain** (`Moved`), which any member's device may write, since the chain is the authority (a recovered device holds no group, so a friend in the group brings it back). Each seat keeps the path of identities it held: a `Moved` that repeats it changes nothing, one that extends it moves the seat, one that branches off empties the seat everywhere. Why: two rollovers from one root (owner and thief) would otherwise split members by which arrived first.
+- **Cuts on removal and demotion**: a data entry names its own auth heads, so a removed person could keep writing entries claiming pre-removal heads under secrets still kept. A `Remove` (or a `Role` without posting) records per device the highest data number held without gaps, and members refuse that seat's data above it unless the entry's heads descend from the removal. Only accepted membership operations count as heads, so the judgement rests on one history nobody can pad. What is lost is what the removed person wrote concurrently that the remover had not seen.
+- **Post under the newest secret held by exactly the current devices**, else write a `Rotate` first, and also when that secret is a day old. So removal always rotates, and the next poster heals any gap left by leaving, crossed adds and removals, or a secret from someone removed concurrently. Secrets need no agreement. Entries record publicly which devices got each secret.
+- **Future dates are fenced**: entries dated over a day ahead wait unstored, and a secret is taken only if dated at most a day after the entry carrying it. Otherwise one far-future date could pin the group's name, keep entries from expiring, or stop daily rotation and the 30-day drop for everyone.
+- **Refused operations still have their 2SM messages read**, so channels never fall out of step. Their secrets are never posted under by those who refused them.
+- **A group does not split when the member linking two others is offline**: entries pass over friend sessions, members who are not friends dial each other with the `Group` purpose, and each device publishes its address under a key from the group's newest secret.
+- **Sizes accepted**: a prekey bundle is about 6 KB, a first 2SM message about 10 KB, later ones carry a 1,120-byte encapsulation, a new secret for 50 devices about 60 KB. Fine for groups of friends.
+
+### Moments
+
+- **To friends**: signed notes in items, one item per friend, like direct messages, so they wait and are seeded the same way. Readers show only reactions whose signature they can check (their own and their friends'), so nobody learns the audience or the author's other friends. The posting device passes reactions on to the rest of the audience.
+- **To a group**: group data, every member sees everything.
+- Kept 30 days.
+
+### App layer (`src/app/`)
+
+- **Apps build on `Burrow`, not the node**: the node leaves ordered steps where one mistake loses friends or makes two keepers.
+- **One storage seam** (get, durable put, delete, versioned keys `v1/...`, secrets marked for a keychain) instead of a database: a keychain and a folder are what every platform has.
+- **Writes settle per key** (250 ms, equal values skipped); ordered steps (setup, each link step, an inbox write before confirming its messages) write at once.
+- **Setup is a separate object** (`BurrowSetup`), so nothing that needs a person exists too early.
+- **Linking is one call per side** with the UI as callbacks. The keeper names the new device.
+- **Rooms**: datagrams and streams stay on the room, since a game owns that channel.
+
+### Notifications
+
+- **No server of ours.** Planned events get local notifications each device schedules, the Mac app keeps the node up in a login item, and iOS uses background refresh while allowed.
+- **Pluggable push** (`src/push.rs`): ntfy (ntfy.sh by default), Gotify, UnifiedPush or webhook. Apps subscribe to their instance themselves, so nothing else is installed on the Mac or while the iPhone app is alive. A closed iPhone app can only be woken through APNs, so settings offer "also notify through the ntfy app"; a self-hosted ntfy needs `upstream-base-url` set to ntfy.sh for that.
+- **Push topics are random secrets**, one per device, changed by setting new targets.
+- **A wake-up is a fixed text**, no names or content; the app fetches the real message over Burrow. At most one per device every ten minutes.
+- **A friend picks the URL another device posts to**, so posting is fenced: public https only, the name resolved locally and every non-public address dropped (now and on later lookups), through the proxy when set, no redirects, nothing but the fixed text, 10-second limit.
+
+### Spam
+
+- **No network-wide bans or default block lists**: nobody to run them, and whoever did would decide who may speak.
+- **Invites** can be revoked or limited to a number of uses (counting people, the union of what all the person's devices saw), and take at most ten requests per ten minutes per device. A revocation is kept until the invite would have expired, so a device that missed it cannot bring it back.
+- **Groups**: adding is its own permission.
+- **Block and mute per person**, stamped and synced across the person's devices, newest wins. A block ends the friendship, closes their request and sessions, and refuses their sessions, requests and group items. A mute keeps messages but marks them so the app does not notify.
+
+## Threat model
+
+Defended against:
+
+- Recording traffic now to decrypt with a quantum computer later, and a break of elliptic curves alone.
+- Relays, DHT nodes, Nostr relays, seed holders and friends of friends: they get ciphertext, sizes and timing only.
+- A censoring network that inspects first packets, blocks by SNI, IP and port, decrypts QUIC Initials at scale ([Zohaib et al. 2025](https://gfw.report/publications/usenixsecurity25/en/)), blocks fully random-looking traffic ([Wu et al. 2023](https://gfw.report/publications/usenixsecurity23/en/)) and runs its own DHT nodes. Answers: the proxy path, blinded rotating keys, relays on 443, Nostr. Burrow tries not to stand out. It does not promise to get through.
+- In groups: a removed member, or a device taken over and then cleaned up, stops reading after the next update (post-compromise security). Concurrent membership changes converge.
+
+Limits:
+
+- A state that blocks or throttles UDP, blocks IP ranges or whitelists traffic: only the proxy helps, and only as well as the proxy.
+- A global observer: no anonymity.
+- Stored items have no forward secrecy: whoever later takes a device's keys opens every item wrapped to it that they recorded, until the device is removed. Live sessions use fresh keys.
+- Groups have only coarse forward secrecy: a device taken later opens at most the last 30 days it recorded. A member who copies what they read, and a device compromised while a member, are out of scope.
+- The keeper rule binds honest devices only: verifiers accept any list the root signed, so whoever steals the root signs what they like. The answer is a rollover to new identity keys, from the phrase if need be.
+- A phrase is the person: whoever holds the old phrase can recover A too, and friends who have not followed yet take the first rollover they see. Recovering while an old device still runs splits the person, since friends who reach the old device never look for the record. A friend offline for all 30 days of the recovery record must be invited again.
+- A removed device still knows its person's friends' finding secrets and can look up their addresses until each of them rotates theirs.
+- Anyone who knows a room passphrase can publish a host record and take the room's guests and traffic. A passphrase is as private as the people it was given to; apps should say so by the field and not suggest one for a public room.
+- Anyone who ever held one of a seat's roots can empty that seat with a rollover of their own. They can never take it.
+- A push target is a capability: anyone told it can post to it directly.
+- An always-on device is a full device of its person ([always-on.md](always-on.md)).
+
+## What others can see
+
+| Who | What they learn |
+| --- | --- |
+| Anyone on the path | QUIC Initials are readable: iroh's ClientHello carries an SNI derived from the endpoint id, ALPN `h3`, and unusual raw-public-key TLS, a clean fingerprint |
+| A relay | Which device ids talk, when and how much. n0's relays live on a few well-known domains |
+| Any dialler that completes the KEM step | The listener's device keys (queue). The listener's person only after the dialler is admitted. A room host never shows its list in the handshake |
+| DHT nodes and Nostr relays | Padded, sealed records under keys that change daily. A DHT lookup tells nodes near the key, from the reader's IP, that it wants that record: an ex-friend holding the old finding secret can run nodes there and see who looks. A new finding secret after a removal shortens that window, padding does not close it, a proxy does |
+| Anyone who can read a record | Can also overwrite it, on the DHT and on Nostr |
+| The LAN | A daily name that means nothing to them, and the LAN address they see anyway |
+| A friend asked for a pointer | That the asker looks for someone whose pointer it holds, nameable only if it is that person's friend too |
+| A seed holder | That items came from the sender, when, how many, how large; which went to the same person on the same day; once that person asks, who. So it learns the sender wrote to the recipient |
+| A friend asked for seed tags | Roughly how many friends the asker has, from the number of tags |
+| An item's routers and holders | Nothing of sender or recipients: wraps do not name their device, and only a recipient can check the signature |
+| Moment readers | Reactions of their own friends only. The audience is never shown |
+| A push service | When a device is woken and from which IPs, not by whom or why |
+| A room host | All the room's traffic |
+| Group members | Each other's person ids, device lists and device addresses, while members. A removed member reads no new entries and cannot find new address records |
+| An ex-friend holding a recovery key | That the person rolled over, the new person id and a device address, for 30 days. It can send a friend request, which the person sees and declines like any other |
