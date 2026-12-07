@@ -175,9 +175,8 @@ impl Lister {
         ];
         let unsigned = UnsignedEvent::new(self.keys.public_key(), Timestamp::from(body.created), Kind::Custom(KIND), tags, content);
         let difficulty = NonZeroU8::new(POW).expect("some work");
-        let mined = tokio::task::spawn_blocking(move || unsigned.mine(&SingleThreadPow, difficulty))
+        let Ok(mined) = tokio::task::spawn_blocking(move || unsigned.mine(&SingleThreadPow, difficulty))
             .await
-            .map_err(|e| Error::Publish(e.to_string()))?
             .map_err(|e| Error::Publish(e.to_string()))?;
         let event = mined.finalize(&self.keys).map_err(|e| Error::Publish(e.to_string()))?;
         if self.nostr.publish(&event).await { Ok(()) } else { Err(Error::Publish("no Nostr relay took the listing".into())) }
