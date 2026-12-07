@@ -98,6 +98,12 @@ pub(crate) struct Pusher {
 }
 
 impl Pusher {
+    pub(crate) fn stop(&self) {
+        if let Some(bridge) = &self._bridge {
+            bridge.stop();
+        }
+    }
+
     pub(crate) fn new(bridge: Option<crate::proxy::Bridge>) -> Self {
         let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
         let tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))

@@ -255,3 +255,18 @@ async fn the_transport_takes_a_hybrid_post_quantum_key_exchange() {
     let connected = tokio::time::timeout(Duration::from_secs(10), dialler.connect(node.addr(), ALPN)).await.unwrap();
     assert!(connected.is_ok(), "a dialler that offers only X25519MLKEM768 gets through: {:?}", connected.err());
 }
+
+#[tokio::test]
+async fn closing_stops_the_background_work_while_the_node_is_still_held() {
+    let (identity, device) = (Identity::generate(), Device::generate());
+    let list = identity.list(vec![entry(&device, "Phone")]);
+    let settings = Settings { nostr: vec!["ws://127.0.0.1:9".into()], lan: true, ..local() };
+    let node = Node::start(&device, Saved::new(Some(list), Circle::default()), &settings).await.unwrap();
+    let records = Arc::downgrade(&node.records().expect("records on Nostr"));
+    let tasks: Vec<tokio::task::AbortHandle> = node.tasks.lock().unwrap().clone();
+    assert!(tasks.len() >= 5);
+    node.close().await;
+    until("every background task ended", || tasks.iter().all(tokio::task::AbortHandle::is_finished)).await;
+    until("the boards are let go", || records.upgrade().is_none()).await;
+    assert!(!node.has_dht());
+}

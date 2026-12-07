@@ -46,7 +46,7 @@ impl Node {
     }
 
     async fn through_door(&self, invite: &Invite) -> Option<Arc<Session>> {
-        let devices = self.records.as_ref()?.find_door(&invite.ticket).await;
+        let devices = self.records()?.find_door(&invite.ticket).await;
         for device in devices.into_iter().filter(|d| *d != invite.device) {
             if let Ok(session) = self.knock(invite, device).await {
                 return Some(session);
@@ -182,14 +182,14 @@ impl Node {
         {
             return Ok(());
         }
-        if let (Some(records), Some(pair)) = (&self.records, self.circle().pair(&person)) {
+        if let (Some(records), Some(pair)) = (&self.records(), self.circle().pair(&person)) {
             let _ = records.post(&pair, &self.id(), &outbox).await;
         }
         Ok(())
     }
 
     pub async fn collect(&self) -> Vec<(PersonId, [u8; 16], Letter)> {
-        let Some(records) = &self.records else {
+        let Some(records) = &self.records() else {
             return Vec::new();
         };
         let circle = self.circle();

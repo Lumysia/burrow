@@ -54,7 +54,7 @@ impl Node {
     }
 
     pub(super) async fn announce_recoveries(&self) {
-        let Some(records) = &self.records else { return };
+        let Some(records) = &self.records() else { return };
         let now = now();
         for announce in self.circle().announcements(now) {
             let day = now / crate::records::PERIOD;
@@ -63,7 +63,7 @@ impl Node {
     }
 
     pub(super) async fn find_recovered(self: &Arc<Self>, person: PersonId) {
-        let Some(records) = &self.records else { return };
+        let Some(records) = &self.records() else { return };
         let Some(friend) = self.circle().friend(&person).cloned() else { return };
         let Some(key) = friend.recovery else { return };
         {

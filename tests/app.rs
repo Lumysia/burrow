@@ -353,3 +353,33 @@ async fn presence_sent_requests_and_forgetting_this_device() {
     assert!(haru_storage.get("v1/device".into()).unwrap().is_none());
     drop(sakura);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn profiles_open_and_close_one_after_another_in_one_process() {
+    let (a_storage, a, _) = person("Profile A").await;
+    let a_person = a.me().unwrap().person;
+    let a_addr = a.network().addr();
+    let a_invite = a.invite().unwrap();
+    a.close().await.unwrap();
+    let a_node = Arc::downgrade(a.network());
+    drop(a);
+    timeout(Duration::from_secs(5), async {
+        while a_node.upgrade().is_some() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("nothing keeps a closed profile's node alive");
+
+    let (_, b, _) = person("Profile B").await;
+    assert_ne!(b.me().unwrap().person, a_person);
+    b.network().learn(a_addr);
+    let reached = timeout(Duration::from_secs(20), b.request(&a_invite)).await;
+    assert!(!matches!(reached, Ok(Ok(_))), "a closed profile answers nothing");
+    b.close().await.unwrap();
+    drop(b);
+
+    let (Opening::Ready(again), _) = open(&a_storage, Retention::default()).await else { panic!("profile A opens again") };
+    assert_eq!(again.me().unwrap().person, a_person);
+    again.close().await.unwrap();
+}

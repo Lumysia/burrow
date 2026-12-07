@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.11.0
+
+- `close()` now stops all of a Burrow's background work, boards, proxy bridges and sockets even while the app still holds it, so profiles can be opened one after another in one process (each with its own storage service and folder).
+
 ## 0.10.0
 
 - `renameDevice` works from any of this person's devices, for any of them, at once (no keeper needed); `DeviceInfo.label` shows the newest name. Saved state from earlier versions still reads.

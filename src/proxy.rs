@@ -149,6 +149,10 @@ impl Bridge {
     pub(crate) fn url(&self) -> &Url {
         &self.url
     }
+
+    pub(crate) fn stop(&self) {
+        self.task.abort();
+    }
 }
 
 impl Drop for Bridge {
