@@ -120,6 +120,21 @@ impl Node {
         });
     }
 
+    pub fn name_device(&self, device: EndpointId, name: String) -> Result<(), Error> {
+        if name.len() > crate::identity::MAX_LABEL {
+            return Err(Error::Refused(format!("a device name is at most {} bytes", crate::identity::MAX_LABEL)));
+        }
+        let list = self.own_list().ok_or_else(|| Error::Refused("this device has no person yet".into()))?;
+        list.find(&device).ok_or_else(|| Error::Refused("not one of this person's devices".into()))?;
+        self.shared.change_if(|circle| circle.name_device(device, name, now()));
+        Ok(())
+    }
+
+    pub fn device_name(&self, device: &EndpointId) -> Option<String> {
+        let named = self.shared.circle.read().expect("circle").device_name(device).map(str::to_owned);
+        named.or_else(|| self.own_list()?.find(device).map(|e| e.label.clone()))
+    }
+
     pub fn last_seen(&self, device: &EndpointId) -> Option<u64> {
         if self.connected(device) {
             return Some(now());

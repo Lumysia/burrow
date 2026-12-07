@@ -126,11 +126,8 @@ impl App {
         self.change_list(device, |devices, target| devices.retain(|e| e.device.endpoint != target)).await
     }
 
-    pub async fn rename_device(&self, device: &str, label: String) -> Result<DeviceList, Error> {
-        self.change_list(device, |devices, target| {
-            devices.iter_mut().filter(|e| e.device.endpoint == target).for_each(|e| e.label = label.clone())
-        })
-        .await
+    pub fn rename_device(&self, device: &str, label: String) -> Result<(), Error> {
+        self.node.name_device(endpoint(device)?, label)
     }
 
     pub async fn restore_root(&self, phrase: &str) -> Result<(), Error> {

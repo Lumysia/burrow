@@ -4,6 +4,11 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.10.0
+
+- `renameDevice` works from any of this person's devices, for any of them, at once (no keeper needed); `DeviceInfo.label` shows the newest name. Saved state from earlier versions still reads.
+- The toolchain is pinned in `rust-toolchain.toml` (Rust 1.100.1).
+
 ## 0.9.0
 
 - `DeviceInfo.lastSeen`: when this device was last connected to each of the person's other devices (now while connected, 0 if never), kept across restarts.

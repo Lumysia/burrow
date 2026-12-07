@@ -281,8 +281,8 @@ impl Burrow {
     }
 
     pub async fn rename_device(&self, device: String, label: String) -> Result<(), BurrowError> {
-        self.app.rename_device(&device, label).await?;
-        Ok(())
+        let _runtime = self.enter();
+        Ok(self.app.rename_device(&device, label)?)
     }
 
     pub async fn restore_root(&self, phrase: String) -> Result<(), BurrowError> {
