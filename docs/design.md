@@ -65,6 +65,7 @@ Not goals: anonymity against a global observer (use Tor or Veilid), large public
 - **A `door` record per ticket lists all the person's devices**, so an invite shared from a phone that is off still works.
 - **Lock order `local`, then `history`, then `circle`** in the node: one order, no deadlock between a list change and readers of the circle.
 - **Secrets in 0600 files on an unsigned Mac app**, not the Keychain, which ties an item to the signature that made it and would ask for the login password on every ad-hoc update. Signed apps and iOS keep the Keychain.
+- **Device names are an overlay, not a list change**: any of the person's devices renames any of them at once, synced like blocks (newest stamp wins), since a name is a label and never trusted; the signed list keeps the name from linking. Rejected a rename request queued for the keeper: a pending state for a label.
 - **A replacing change goes out on every open session** to a device (two devices that learn each other at once hold two sessions, which are not ordered against each other).
 
 ### Messages, seeding, attachments

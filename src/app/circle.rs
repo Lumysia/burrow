@@ -84,7 +84,7 @@ impl App {
                     seen.get(&e.device.endpoint.to_z32()).copied().unwrap_or(0)
                 },
                 device: e.device.endpoint.to_z32(),
-                label: e.label.clone(),
+                label: self.node.device_name(&e.device.endpoint).unwrap_or_else(|| e.label.clone()),
                 added: e.added,
                 this: e.device.endpoint == self.node.id(),
                 keeper: list.keeper() == Some(e.device.endpoint),

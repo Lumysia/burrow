@@ -403,6 +403,15 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 shared.fill(&peer, gathered.clone());
                 None
             }
+            Wire::Names(names) => {
+                if shared.own_device(&peer)
+                    && let Some(list) = shared.local().list
+                {
+                    let names = names.into_iter().filter(|(device, _)| list.find(device).is_some()).collect();
+                    shared.change_if(|circle| circle.merge_names(names, now()));
+                }
+                None
+            }
             Wire::Bonds(bonds) => {
                 if shared.own_device(&peer) {
                     let mut wanted = Vec::new();

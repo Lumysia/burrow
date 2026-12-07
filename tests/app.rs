@@ -263,6 +263,24 @@ async fn a_profile_set_on_one_device_shows_on_the_others() {
     assert_eq!(seen.presence, hosting, "this person's other device shows what the laptop is doing");
     assert_eq!(laptop.devices().into_iter().find(|d| d.this).unwrap().presence, hosting);
     assert!(seen.last_seen > 0, "a connected device is seen now");
+
+    let phone_id = phone.network().id().to_z32();
+    laptop.rename_device(&laptop_id, "Study laptop".into()).unwrap();
+    laptop.rename_device(&phone_id, "Pocket".into()).unwrap();
+    let label = |app: &Arc<App>, device: &str| app.devices().into_iter().find(|d| d.device == device).unwrap().label;
+    assert_eq!(
+        (label(&laptop, &laptop_id), label(&laptop, &phone_id)),
+        ("Study laptop".into(), "Pocket".into()),
+        "a device that is not the keeper renames at once"
+    );
+    timeout(Duration::from_secs(20), async {
+        while label(&phone, &laptop_id) != "Study laptop" || label(&phone, &phone_id) != "Pocket" {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the keeper took both names");
+    assert!(laptop.rename_device(&laptop_id, "x".repeat(65)).is_err());
     laptop.close().await.unwrap();
     let gone = timeout(Duration::from_secs(20), async {
         loop {

@@ -7,6 +7,7 @@ use crate::{DeviceList, DevicePublic, Letter, PersonId, Rollover, items::ItemQue
 mod bonds;
 mod invites;
 mod marks;
+mod names;
 mod probation;
 mod profile;
 pub(crate) mod recovery;
@@ -18,6 +19,7 @@ pub(crate) use bonds::{Bonds, Page, Summary, digest};
 use invites::Ticket;
 pub use invites::{InviteState, invite_id};
 pub use marks::Mark;
+pub(crate) use names::Named;
 pub(crate) use profile::MAX_NAME;
 pub use profile::OwnProfile;
 
@@ -129,10 +131,13 @@ pub struct Circle {
     pub(crate) announcing: Vec<recovery::Announce>,
     profile: Option<OwnProfile>,
     marks: BTreeMap<PersonId, marks::Mark>,
+    #[serde(skip)]
+    names: BTreeMap<iroh::EndpointId, names::Named>,
     probation: Option<crate::DevicePublic>,
 }
 
-const FORMAT: u16 = 2;
+const FORMAT: u16 = 3;
+const FORMAT_WITHOUT_NAMES: u16 = 2;
 const MAX_FAREWELLS: usize = 256;
 
 pub const TICKET_LIFE: u64 = 7 * 24 * 60 * 60;
@@ -183,6 +188,7 @@ impl Circle {
             announcing: Vec::new(),
             profile: None,
             marks: BTreeMap::new(),
+            names: BTreeMap::new(),
             probation: None,
         }
     }
@@ -212,14 +218,21 @@ impl Circle {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        postcard::to_stdvec(&(FORMAT, self)).expect("encodes")
+        postcard::to_stdvec(&(FORMAT, self, &self.names)).expect("encodes")
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
-        let (format, circle): (u16, Circle) = crate::strict(bytes).ok_or(CryptoError::Malformed)?;
-        if format != FORMAT {
-            return Err(CryptoError::Malformed);
-        }
+        let circle = match crate::strict::<(u16, Circle, BTreeMap<iroh::EndpointId, names::Named>)>(bytes) {
+            Some((FORMAT, mut circle, names)) => {
+                circle.names = names;
+                circle
+            }
+            Some(_) => return Err(CryptoError::Malformed),
+            None => match crate::strict::<(u16, Circle)>(bytes) {
+                Some((FORMAT_WITHOUT_NAMES, circle)) => circle,
+                _ => return Err(CryptoError::Malformed),
+            },
+        };
         for (person, friend) in &circle.friends {
             friend.list.verify()?;
             if friend.list.person() != *person {

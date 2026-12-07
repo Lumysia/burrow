@@ -133,7 +133,7 @@ impl Daemon {
                 Ok(json!({ "removed": endpoint }))
             }
             Request::DeviceRename { endpoint, label } => {
-                app.rename_device(&endpoint, label.clone()).await.map_err(text)?;
+                app.rename_device(&endpoint, label.clone()).map_err(text)?;
                 Ok(json!({ "renamed": endpoint, "label": label }))
             }
             Request::Invite { uses: None, days: None } => Ok(json!({ "invite": app.invite().map_err(text)? })),
