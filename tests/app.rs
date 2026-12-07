@@ -51,7 +51,8 @@ async fn person(label: &str) -> (Arc<MemoryStorage>, Arc<App>, Heard) {
     let (app, phrase) = setup.create(label.into(), true).await.unwrap();
     app.set_profile(label.into(), NewAvatar::Animal { name: " Otter".into() }).await.unwrap();
     assert_eq!(app.me().unwrap().profile.unwrap().avatar, burrow::Avatar::Animal { name: "otter".into() }, "an animal is kept by its id");
-    assert!(app.set_profile(label.into(), NewAvatar::Animal { name: "cat".into() }).await.is_err(), "only the known animals");
+    assert!(app.set_profile(label.into(), NewAvatar::Animal { name: "wolf".into() }).await.is_err(), "only the known animals");
+    assert_eq!(burrow::app::ANIMALS.last(), Some(&"cat"), "new animals go at the end; apps pick by index");
     assert_eq!(phrase.split_whitespace().count(), 24);
     (storage, app, heard)
 }

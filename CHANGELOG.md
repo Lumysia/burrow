@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.16.0
+
+- `animals()` adds `cat` at the end; the order of the others stays, and new animals are only ever appended.
+
 ## 0.15.0
 
 - A connected friend or own device that never called `setPresence` now shows `.online` instead of `.offline`.
