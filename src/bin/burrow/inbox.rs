@@ -54,6 +54,9 @@ pub fn room_event(event: &BurrowRoomEvent) -> Value {
         BurrowRoomEvent::Reconnecting { reason } => json!({ "event": "reconnecting", "reason": reason }),
         BurrowRoomEvent::Reconnected { seconds } => json!({ "event": "reconnected", "after_ms": (seconds * 1000.0) as u64 }),
         BurrowRoomEvent::Ended { reason } => json!({ "event": "ended", "reason": reason }),
+        BurrowRoomEvent::Said { slot, name, text, sent } => {
+            json!({ "event": "said", "slot": slot, "name": name, "text": text, "sent": sent })
+        }
     }
 }
 
