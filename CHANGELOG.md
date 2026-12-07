@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.14.0
+
+- Room lines: `BurrowRoom.say(text:)` and `BurrowRoomEvent.said(slot:name:text:sent:)`, in the host's order on every member, the last 20 for a joiner, nothing stored. Older guests skip them.
+
 ## 0.13.0
 
 - `BurrowMember.link`: the host's measured round trip and path to each member, shown on every member's device. Older guests ignore it.

@@ -257,3 +257,40 @@ async fn a_stranger_finds_the_host_by_the_secret_alone() {
     assert!(joined.is_some(), "the stranger found the host through the room record");
     until("the host sees the stranger", || host.members().len() == 2).await;
 }
+
+async fn said(room: &Room) -> (u16, String, String) {
+    timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(RoomEvent::Said { slot, name, text, .. }) = room.next_event().await {
+                return (slot, name, text);
+            }
+        }
+    })
+    .await
+    .expect("a line")
+}
+
+#[tokio::test]
+async fn lines_reach_everyone_in_the_hosts_order_and_a_late_guest_gets_the_last_ones() {
+    let Party { host_node, host, kaito, rin } = party().await;
+    kaito.say("hi all".into()).await.unwrap();
+    for room in [&host, &kaito, &rin] {
+        assert_eq!(said(room).await, (1, "Kaito".into(), "hi all".into()), "every member, the sender too");
+    }
+    host.say("welcome".into()).await.unwrap();
+    rin.say("thanks".into()).await.unwrap();
+    for room in [&host, &kaito, &rin] {
+        assert_eq!(said(room).await.2, "welcome");
+        assert_eq!(said(room).await.2, "thanks");
+    }
+    assert!(kaito.say("x".repeat(MAX_SAY + 1)).await.is_err());
+
+    let late = Room::join(node().await, host_node.addr(), "Sora".into(), SECRET).await.unwrap();
+    for text in ["hi all", "welcome", "thanks"] {
+        assert_eq!(said(&late).await.2, text, "the backlog, in order");
+    }
+    rin.ignore(1, true).unwrap();
+    kaito.say("ignored by rin".into()).await.unwrap();
+    host.say("after".into()).await.unwrap();
+    assert_eq!(said(&rin).await.2, "after", "an ignored member's lines are not shown");
+}

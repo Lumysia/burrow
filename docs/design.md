@@ -81,7 +81,7 @@ Not goals: anonymity against a global observer (use Tor or Veilid), large public
 
 - **A room is named by a topic and passphrase** (Argon2id, salted with the topic). Friends' rooms skip the passphrase: an open room is in their presence.
 - **The host forwards everything**, so it sees the room's traffic. A guest proves the room secret bound to its session, so knowing the host's address is not enough.
-- **A room is a plain datagram and stream API with slots**; chat lines and virtual-LAN bridging are for apps.
+- **A room is a plain datagram and stream API with slots**, plus short text lines; virtual-LAN bridging is for apps. Lines are in Burrow because only the host can give everyone one order and a late joiner the last ones.
 
 ### Public rooms (`src/lobby/`)
 

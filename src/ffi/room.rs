@@ -51,6 +51,7 @@ pub enum BurrowRoomEvent {
     Reconnecting { reason: String },
     Reconnected { seconds: f64 },
     Ended { reason: String },
+    Said { slot: u16, name: String, text: String, sent: u64 },
 }
 
 impl From<RoomEvent> for BurrowRoomEvent {
@@ -64,6 +65,7 @@ impl From<RoomEvent> for BurrowRoomEvent {
             RoomEvent::Reconnecting { reason } => Self::Reconnecting { reason },
             RoomEvent::Reconnected { after } => Self::Reconnected { seconds: after.as_secs_f64() },
             RoomEvent::Ended { reason } => Self::Ended { reason },
+            RoomEvent::Said { slot, name, text, sent } => Self::Said { slot, name, text, sent },
         }
     }
 }
@@ -198,6 +200,10 @@ impl BurrowRoom {
     pub fn send_datagram(&self, to: u16, data: Vec<u8>) -> Result<(), BurrowError> {
         let _runtime = self.runtime.enter();
         Ok(self.room.send_datagram(to, &data)?)
+    }
+
+    pub async fn say(&self, text: String) -> Result<(), BurrowError> {
+        Ok(self.room.say(text).await?)
     }
 
     pub async fn next_datagram(&self) -> Option<BurrowDatagram> {
