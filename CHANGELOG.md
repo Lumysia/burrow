@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.14.1
+
+- An attachment given no type (an empty `mime`, or `application/octet-stream`) is typed from its first bytes, then its name; the CLI's `--attach` relies on it, so pictures it sends show as pictures.
+
 ## 0.14.0
 
 - Room lines: `BurrowRoom.say(text:)` and `BurrowRoomEvent.said(slot:name:text:sent:)`, in the host's order on every member, the last 20 for a joiner, nothing stored. Older guests skip them.

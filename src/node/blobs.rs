@@ -222,10 +222,14 @@ impl Blobs {
 impl Node {
     pub async fn attach(&self, bytes: Vec<u8>, name: String, mime: String) -> Result<Attachment, Error> {
         let size = bytes.len() as u64;
+        let mime = crate::guess_mime(&mime, &bytes[..bytes.len().min(crate::attachments::SNIFF)], &name);
         self.attach_from(std::io::Cursor::new(bytes), size, name, mime, None).await
     }
 
     pub async fn attach_file(&self, path: &Path, name: String, mime: String, progress: Option<Progress>) -> Result<Attachment, Error> {
+        let mut head = vec![0; crate::attachments::SNIFF];
+        let read = tokio::io::AsyncReadExt::read(&mut tokio::fs::File::open(path).await?, &mut head).await?;
+        let mime = crate::guess_mime(&mime, &head[..read], &name);
         let file = tokio::fs::File::open(path).await?;
         let size = file.metadata().await?.len();
         self.attach_from(file, size, name, mime, progress).await
