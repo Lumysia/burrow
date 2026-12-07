@@ -144,6 +144,12 @@ fn a_watch_keeps_the_newest_and_forgets_what_closed_or_expired() {
     assert_eq!(board.sweep(20 + EXPIRY), vec![Change::Gone(b)]);
 }
 
+#[test]
+fn a_listing_is_stamped_after_the_one_before() {
+    let stamps = Stamps::default();
+    assert_eq!([stamps.next(10), stamps.next(10), stamps.next(9), stamps.next(20)], [10, 11, 12, 20]);
+}
+
 #[tokio::test]
 async fn a_throwaway_node_has_no_ip_address() {
     let Net { settings, _relay, _nostr } = net().await;

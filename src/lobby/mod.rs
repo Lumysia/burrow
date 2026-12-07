@@ -1,4 +1,8 @@
-use std::{num::NonZeroU8, sync::Arc, time::Duration};
+use std::{
+    num::NonZeroU8,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use data_encoding::{BASE64, HEXLOWER};
 use iroh::{EndpointAddr, EndpointId, RelayUrl};
@@ -147,6 +151,18 @@ struct Lister {
     relay: String,
     secret: [u8; 32],
     places: u16,
+    stamps: Stamps,
+}
+
+#[derive(Default)]
+struct Stamps(Mutex<u64>);
+
+impl Stamps {
+    fn next(&self, now: u64) -> u64 {
+        let mut last = self.0.lock().expect("stamps");
+        *last = now.max(*last + 1);
+        *last
+    }
 }
 
 impl Lister {
@@ -160,7 +176,7 @@ impl Lister {
             places: self.places,
             free,
             open,
-            created: crate::now(),
+            created: self.stamps.next(crate::now()),
             payload,
         }
     }
@@ -211,6 +227,7 @@ pub async fn host(settings: &Settings, topic: &[u8], places: u16, payload: Vec<u
         relay: relay.to_string(),
         secret,
         places,
+        stamps: Stamps::default(),
     });
     let first = lister.body(free(&room, places), true, payload.clone());
     if let Err(error) = lister.publish(first).await {
