@@ -46,6 +46,7 @@ pub(crate) mod keys {
     pub const STATE: &str = "v1/state";
     pub const PROFILES: &str = "v1/profiles";
     pub const ROOM: &str = "v1/room";
+    pub const SEEN: &str = "v1/seen";
     pub const INBOX: &str = "v1/inbox/index";
     pub const GROUP_KEYS: &str = "v1/groups/keys";
     pub const GROUP_BUNDLES: &str = "v1/groups/bundles";

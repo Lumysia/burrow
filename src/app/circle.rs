@@ -50,6 +50,7 @@ pub struct DeviceInfo {
     pub this: bool,
     pub keeper: bool,
     pub presence: crate::Presence,
+    pub last_seen: u64,
 }
 
 pub(crate) fn person(text: &str) -> Result<PersonId, Error> {
@@ -73,9 +74,15 @@ impl App {
 
     pub fn devices(&self) -> Vec<DeviceInfo> {
         let Some(list) = self.node.own_list() else { return Vec::new() };
+        let seen = self.refresh_seen(&list);
         list.devices()
             .iter()
             .map(|e| DeviceInfo {
+                last_seen: if e.device.endpoint == self.node.id() {
+                    crate::now()
+                } else {
+                    seen.get(&e.device.endpoint.to_z32()).copied().unwrap_or(0)
+                },
                 device: e.device.endpoint.to_z32(),
                 label: e.label.clone(),
                 added: e.added,
@@ -117,6 +124,26 @@ impl App {
 
     pub(crate) fn heard_presence(&self, person: &str, device: &str, presence: &crate::Presence) {
         self.presences.lock().expect("presences").entry(person.to_string()).or_default().insert(device.to_string(), presence.clone());
+    }
+
+    fn refresh_seen(&self, list: &crate::DeviceList) -> std::collections::BTreeMap<String, u64> {
+        let mut seen = self.seen.lock().expect("seen");
+        let before = seen.clone();
+        seen.retain(|device, _| list.devices().iter().any(|e| e.device.endpoint.to_z32() == *device));
+        for entry in list.devices().iter().filter(|e| e.device.endpoint != self.node.id()) {
+            if let Some(at) = self.node.last_seen(&entry.device.endpoint) {
+                let kept = seen.entry(entry.device.endpoint.to_z32()).or_default();
+                *kept = (*kept).max(at);
+            }
+        }
+        if *seen != before {
+            self.ground.store.later(
+                super::storage::keys::SEEN,
+                postcard::to_stdvec(&*seen).expect("encodes"),
+                super::storage::StorageKind::State,
+            );
+        }
+        seen.clone()
     }
 
     fn device_presence(&self, device: &iroh::EndpointId) -> crate::Presence {

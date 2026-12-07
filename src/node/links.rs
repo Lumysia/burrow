@@ -198,9 +198,24 @@ pub(super) async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Messa
     }
 }
 
+struct Seen(Arc<Shared>, EndpointId);
+
+impl Seen {
+    fn mark(&self) {
+        self.0.seen.lock().expect("seen").insert(self.1, now());
+    }
+}
+
+impl Drop for Seen {
+    fn drop(&mut self) {
+        self.mark();
+    }
+}
+
 pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Message)>, shared: Arc<Shared>) {
     let peer = session.peer().clone();
     shared.serve(&session, peer.clone());
+    let _seen = Seen(shared.clone(), session.remote());
     if shared.own_person(&peer) && shared.dropped(&peer) {
         super::own::tell_removed(session, shared).await;
         return;
