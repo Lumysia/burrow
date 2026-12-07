@@ -112,13 +112,20 @@ pub struct BurrowIncomingStream {
 #[derive(uniffi::Object)]
 pub struct BurrowRoom {
     pub(crate) room: Arc<Room>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl BurrowRoom {
+    pub(crate) fn new(room: Arc<Room>) -> Arc<Self> {
+        Arc::new(Self { room, runtime: tokio::runtime::Handle::current() })
+    }
 }
 
 #[uniffi::export(async_runtime = "tokio")]
 impl BurrowRoom {
     #[uniffi::constructor]
     pub async fn host(node: Arc<BurrowNode>, name: String, secret: Vec<u8>) -> Result<Arc<Self>, BurrowError> {
-        Ok(Arc::new(Self { room: Room::host(node.node.clone(), name, self::secret(secret)?).await? }))
+        Ok(Self::new(Room::host(node.node.clone(), name, self::secret(secret)?).await?))
     }
 
     #[uniffi::constructor]
@@ -141,19 +148,21 @@ impl BurrowRoom {
                 })
             })
             .collect();
-        Ok(Arc::new(Self { room: Room::host_again(node.node.clone(), name, self::secret(secret)?, places).await? }))
+        Ok(Self::new(Room::host_again(node.node.clone(), name, self::secret(secret)?, places).await?))
     }
 
     #[uniffi::constructor]
     pub async fn join(node: Arc<BurrowNode>, host: String, name: String, secret: Vec<u8>) -> Result<Arc<Self>, BurrowError> {
-        Ok(Arc::new(Self { room: Room::join(node.node.clone(), endpoint(&host)?, name, self::secret(secret)?).await? }))
+        Ok(Self::new(Room::join(node.node.clone(), endpoint(&host)?, name, self::secret(secret)?).await?))
     }
 
     pub fn slot(&self) -> u16 {
+        let _runtime = self.runtime.enter();
         self.room.slot()
     }
 
     pub fn members(&self) -> Vec<BurrowMember> {
+        let _runtime = self.runtime.enter();
         self.room
             .members()
             .into_iter()
@@ -169,6 +178,7 @@ impl BurrowRoom {
     }
 
     pub fn send_datagram(&self, to: u16, data: Vec<u8>) -> Result<(), BurrowError> {
+        let _runtime = self.runtime.enter();
         Ok(self.room.send_datagram(to, &data)?)
     }
 
@@ -191,10 +201,12 @@ impl BurrowRoom {
     }
 
     pub fn ended(&self) -> bool {
+        let _runtime = self.runtime.enter();
         self.room.ended()
     }
 
     pub fn close(&self) {
+        let _runtime = self.runtime.enter();
         self.room.close();
     }
 }

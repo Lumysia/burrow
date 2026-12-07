@@ -118,6 +118,7 @@ pub struct Node {
     changes: Mutex<tokio::sync::watch::Receiver<u64>>,
     messages: Mutex<mpsc::Receiver<(Peer, Message)>>,
     sender: mpsc::Sender<(Peer, Message)>,
+    runtime: tokio::runtime::Handle,
 }
 
 pub(super) struct Live {
@@ -161,6 +162,10 @@ const MAX_STRANGERS: usize = 256;
 const HEARD: usize = 1024;
 
 impl Node {
+    pub fn enter(&self) -> tokio::runtime::EnterGuard<'_> {
+        self.runtime.enter()
+    }
+
     pub async fn start(device: &Device, saved: crate::Saved, settings: &Settings) -> Result<Arc<Self>, Error> {
         let crate::Saved { list, history, mut circle } = saved;
         circle.set_own(list.as_ref());
@@ -244,6 +249,7 @@ impl Node {
             changes,
             messages: Mutex::new(messages),
             sender,
+            runtime: tokio::runtime::Handle::current(),
         });
         let _ = node.shared.node.set(Arc::downgrade(&node));
         tokio::spawn(gossip::spread(Arc::downgrade(&node)));

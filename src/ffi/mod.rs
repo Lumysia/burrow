@@ -6,6 +6,8 @@ mod app;
 mod link;
 mod node;
 mod room;
+#[cfg(test)]
+mod tests;
 
 pub use app::{Burrow, BurrowConfig, BurrowOpening, BurrowSetup, BurrowSetupDone, open_burrow};
 pub use node::BurrowNode;

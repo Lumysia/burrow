@@ -8,6 +8,12 @@ pub struct BurrowNode {
     pub(crate) node: Arc<Node>,
 }
 
+impl BurrowNode {
+    fn enter(&self) -> tokio::runtime::EnterGuard<'_> {
+        self.node.enter()
+    }
+}
+
 #[derive(uniffi::Record)]
 pub struct BurrowPeer {
     pub person: String,
@@ -103,6 +109,7 @@ impl BurrowNode {
     }
 
     pub fn saved(&self) -> Vec<u8> {
+        let _runtime = self.enter();
         self.node.saved().to_bytes()
     }
 
@@ -111,6 +118,7 @@ impl BurrowNode {
     }
 
     pub fn friends(&self) -> Vec<BurrowFriend> {
+        let _runtime = self.enter();
         self.node
             .circle()
             .friends()
@@ -123,10 +131,12 @@ impl BurrowNode {
     }
 
     pub fn requests(&self) -> Vec<BurrowRequest> {
+        let _runtime = self.enter();
         self.node.circle().requests().into_iter().map(|(person, name)| BurrowRequest { person: person.to_text(), name }).collect()
     }
 
     pub fn set_circle(&self, circle: Vec<u8>) -> Result<(), BurrowError> {
+        let _runtime = self.enter();
         self.node.set_circle(Circle::from_bytes(&circle).map_err(|e| BurrowError::Key(e.to_string()))?);
         Ok(())
     }
@@ -136,22 +146,27 @@ impl BurrowNode {
     }
 
     pub fn hold_recovery_key(&self, identity: Arc<BurrowIdentity>) {
+        let _runtime = self.enter();
         self.node.hold_recovery_key(&identity.identity);
     }
 
     pub fn recovering(&self) -> bool {
+        let _runtime = self.enter();
         self.node.recovering()
     }
 
     pub fn is_keeper(&self) -> bool {
+        let _runtime = self.enter();
         self.node.is_keeper()
     }
 
     pub fn removed(&self) -> bool {
+        let _runtime = self.enter();
         self.node.removed()
     }
 
     pub fn own_list(&self) -> Option<Arc<BurrowDeviceList>> {
+        let _runtime = self.enter();
         self.node.own_list().map(|list| Arc::new(BurrowDeviceList { list }))
     }
 
@@ -166,6 +181,7 @@ impl BurrowNode {
     }
 
     pub fn invite(&self, scheme: String) -> Option<String> {
+        let _runtime = self.enter();
         self.node.invite().map(|invite| invite.link(&scheme))
     }
 
@@ -233,10 +249,12 @@ impl BurrowNode {
     }
 
     pub fn set_seeding(&self, policy: crate::SeedPolicy) {
+        let _runtime = self.enter();
         self.node.set_seeding(policy);
     }
 
     pub fn seeding(&self) -> crate::SeedPolicy {
+        let _runtime = self.enter();
         self.node.seeding()
     }
 

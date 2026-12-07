@@ -67,8 +67,14 @@ pub struct BurrowSetupDone {
     pub recovery_phrase: String,
 }
 
-fn wrap(app: Arc<App>) -> Arc<Burrow> {
+pub(super) fn wrap(app: Arc<App>) -> Arc<Burrow> {
     Arc::new(Burrow { app })
+}
+
+impl Burrow {
+    fn enter(&self) -> tokio::runtime::EnterGuard<'_> {
+        self.app.network().enter()
+    }
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -110,22 +116,27 @@ fn id16(id: &[u8]) -> Result<Vec<u8>, BurrowError> {
 #[uniffi::export(async_runtime = "tokio")]
 impl Burrow {
     pub fn me(&self) -> Result<Me, BurrowError> {
+        let _runtime = self.enter();
         Ok(self.app.me()?)
     }
 
     pub fn friends(&self) -> Vec<FriendInfo> {
+        let _runtime = self.enter();
         self.app.friends()
     }
 
     pub fn requests(&self) -> Vec<RequestInfo> {
+        let _runtime = self.enter();
         self.app.requests()
     }
 
     pub fn sent_requests(&self) -> Vec<crate::app::SentRequest> {
+        let _runtime = self.enter();
         self.app.sent_requests()
     }
 
     pub fn set_presence(&self, presence: crate::Presence) {
+        let _runtime = self.enter();
         self.app.set_presence(presence)
     }
 
@@ -134,10 +145,12 @@ impl Burrow {
     }
 
     pub fn devices(&self) -> Vec<DeviceInfo> {
+        let _runtime = self.enter();
         self.app.devices()
     }
 
     pub fn invite(&self) -> Result<String, BurrowError> {
+        let _runtime = self.enter();
         Ok(self.app.invite()?)
     }
 
@@ -146,6 +159,7 @@ impl Burrow {
     }
 
     pub fn invites(&self) -> Vec<InviteInfo> {
+        let _runtime = self.enter();
         self.app.invites()
     }
 
@@ -166,6 +180,7 @@ impl Burrow {
     }
 
     pub fn blocked(&self) -> Vec<MarkInfo> {
+        let _runtime = self.enter();
         self.app.marks()
     }
 
@@ -178,6 +193,7 @@ impl Burrow {
     }
 
     pub fn rename_friend(&self, person: String, name: String) -> Result<(), BurrowError> {
+        let _runtime = self.enter();
         Ok(self.app.rename_friend(&person, name)?)
     }
 
@@ -273,11 +289,11 @@ impl Burrow {
     }
 
     pub async fn room_host(&self, name: String, secret: Vec<u8>) -> Result<Arc<BurrowRoom>, BurrowError> {
-        Ok(Arc::new(BurrowRoom { room: self.app.host_room(name, self::secret(secret)?).await? }))
+        Ok(BurrowRoom::new(self.app.host_room(name, self::secret(secret)?).await?))
     }
 
     pub async fn room_join(&self, host: String, name: String, secret: Vec<u8>) -> Result<Arc<BurrowRoom>, BurrowError> {
-        Ok(Arc::new(BurrowRoom { room: self.app.join_room(endpoint(&host)?, name, self::secret(secret)?).await? }))
+        Ok(BurrowRoom::new(self.app.join_room(endpoint(&host)?, name, self::secret(secret)?).await?))
     }
 
     pub async fn room_leave(&self) -> bool {
@@ -285,7 +301,7 @@ impl Burrow {
     }
 
     pub async fn room(&self) -> Option<Arc<BurrowRoom>> {
-        self.app.room().await.map(|room| Arc::new(BurrowRoom { room }))
+        self.app.room().await.map(BurrowRoom::new)
     }
 
     pub async fn set_push(&self, targets: Vec<PushTarget>) -> Result<(), BurrowError> {
@@ -293,6 +309,7 @@ impl Burrow {
     }
 
     pub fn set_seeding(&self, policy: SeedPolicy) {
+        let _runtime = self.enter();
         self.app.network().set_seeding(policy);
     }
 
