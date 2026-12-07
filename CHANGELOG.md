@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.16.1
+
+- A fetch cut off midway keeps what arrived, so calling `fetch` again (after a pause or a relaunch) continues instead of starting over once a storage sweep had run; progress counts from what is already here. Partial data now counts toward the storage cap.
+
 ## 0.16.0
 
 - `animals()` adds `cat` at the end; the order of the others stays, and new animals are only ever appended.
