@@ -51,6 +51,7 @@ Calls that need a person exist only on `Burrow`, so nothing is sent before setup
 | Groups | `createGroup` throws, naming whose keys are missing, until each friend's devices have shared group keys with this one (they do when they meet). Admins add with any role, remove and change roles; inviters add friends as readers or members. Members need not be friends of each other. `.groupSeatEmptied`: two different rollovers from one person's old identity arrived, so their seat was emptied; an admin adds the right person again ([design.md](design.md#groups)) |
 | Moments | Kept 30 days. Friends' comments and likes go to the author, who passes them on; each reader sees those of people they know. Only the author deletes. `.moment` carries the whole `MomentInfo` again on each change |
 | Rooms | One at a time. A hosted room reopens by itself after a restart (`.roomOpenedAgain`). Membership comes as `Burrow` events; use the room's datagrams and streams for data, not its `nextEvent()` |
+| Public rooms | For strangers; ask the person first, their privacy drops for that room. `publicWatch(topic:)` streams `.listed` (new or changed) and `.gone` for one topic; put the app's compatibility in the topic. `publicHost` lists a room until it is closed and updates free places itself; `setPayload` changes the listing. `publicJoin(listing:)`. Each runs on its own throwaway identity, relay only: never the app's room, not reopened after a restart, membership from the room's `nextEvent()`. Host: `kick(slot)` (that device stays out). Anyone: `ignore(slot:ignored:)`. Needs relays and Nostr relays, else throws |
 | `fetch` | `person` is who wrote it (`entry.author`, a moment's `owner`) |
 
 ## Limits
@@ -66,6 +67,7 @@ Calls that need a person exist only on `Burrow`, so nothing is sent before setup
 | Seeding for friends | default 256 MiB per friend, 7 days; life at most 14 days | `seeds.rs` |
 | Node message buffer | 64 (while full, sessions stop reading peers) | `node/mod.rs` |
 | Room datagram | 64 KiB; a member's place is kept 60 s; `join` gives up after 30 s | `room/mod.rs` |
+| Public room | 2 to 64 places, host included; payload 1 KiB; a listing lasts 10 minutes after its last refresh (every 4 minutes); a watch keeps 200 | `lobby/` |
 | Link offer | ends after 10 minutes if nobody met it | `link.rs` |
 | Recovery | friends find a recovered person for 30 days | `circle/recovery.rs` |
 

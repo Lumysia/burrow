@@ -13,7 +13,7 @@ impl BurrowEvents for Quiet {
 }
 
 async fn ready() -> Arc<Burrow> {
-    let settings = Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: false, ..Settings::default() };
+    let settings = Settings { relays: Relays::None, dht: false, nostr: vec!["ws://127.0.0.1:9".into()], lan: false, ..Settings::default() };
     let config = Config { settings, ..Config::default() };
     let Opening::NeedsSetup(setup) = app::open(Arc::new(MemoryStorage::default()), Arc::new(Quiet), config).await.unwrap() else {
         panic!("a fresh storage needs setup")
@@ -63,6 +63,7 @@ fn sync_exports_run_without_a_runtime() {
         node.invite("burrow".into());
         node.set_seeding(node.seeding());
         node.stop_linking();
+        burrow.public_watch(b"puzzle:3".to_vec()).unwrap().close();
     });
     off_runtime(move || {
         let room: Arc<BurrowRoom> = room;
@@ -70,6 +71,11 @@ fn sync_exports_run_without_a_runtime() {
         room.members();
         let _ = room.send_datagram(0, vec![1]);
         room.ended();
+        room.is_public();
+        room.places();
+        let _ = room.set_payload(vec![1]);
+        let _ = room.kick(1);
+        let _ = room.ignore(1, true);
         room.close();
     });
     runtime.block_on(burrow.close()).unwrap();

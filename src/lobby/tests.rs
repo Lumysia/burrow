@@ -1,0 +1,153 @@
+use std::time::Duration;
+
+use iroh_relay::server::{RelayConfig, RelayUrls, Server, ServerConfig};
+use tokio::time::timeout;
+
+use super::*;
+use crate::{Relays, RoomEvent};
+
+struct Net {
+    _relay: Server,
+    _nostr: nostr_sdk::local_relay::LocalRelay,
+    settings: Settings,
+}
+
+async fn net() -> Net {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let mut relay = RelayConfig::from_http_listener(listener).unwrap();
+    relay.relay_urls = Some(RelayUrls::new([url.parse().unwrap()]).unwrap());
+    let mut config = ServerConfig::default();
+    config.relay = Some(relay);
+    let relay = Server::spawn(config).await.unwrap();
+    let nostr = nostr_sdk::local_relay::LocalRelay::new();
+    nostr.run().await.unwrap();
+    let settings = Settings {
+        relays: Relays::Own(vec![url]),
+        dht: false,
+        nostr: vec![nostr.url().await.to_string()],
+        lan: false,
+        ..Settings::default()
+    };
+    Net { _relay: relay, _nostr: nostr, settings }
+}
+
+async fn next(watch: &Watch) -> Change {
+    timeout(Duration::from_secs(20), watch.next()).await.expect("a change").expect("watching")
+}
+
+async fn listed(watch: &Watch) -> Listing {
+    match next(watch).await {
+        Change::Listed(listing) => listing,
+        other => panic!("expected a listing, got {other:?}"),
+    }
+}
+
+async fn until(what: &str, mut done: impl FnMut() -> bool) {
+    timeout(Duration::from_secs(20), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting: {what}"));
+}
+
+#[tokio::test]
+async fn strangers_find_a_listing_join_through_the_relay_and_see_it_go() {
+    let Net { settings, _relay, _nostr } = net().await;
+    let watch = Watch::start(&settings, b"puzzle:3").unwrap();
+    let elsewhere = Watch::start(&settings, b"puzzle:4").unwrap();
+    let host = host(&settings, b"puzzle:3", 3, b"cozy table".to_vec(), "Mio".into()).await.unwrap();
+    assert!(host.is_public());
+
+    let listing = listed(&watch).await;
+    assert_eq!(
+        (listing.id, listing.places, listing.free, listing.payload.as_slice()),
+        (host.members()[0].device, 3, 2, &b"cozy table"[..])
+    );
+    assert_eq!(listing.ticket.addr().ip_addrs().count(), 0, "a listing names no IP address");
+    let ticket = Ticket::from_bytes(&listing.ticket.to_bytes()).unwrap();
+
+    let kaito = join(&settings, &ticket, "Kaito".into()).await.unwrap();
+    until("Kaito in the roster", || host.members().len() == 2).await;
+    assert!(kaito.is_public());
+    assert_eq!(listed(&watch).await.free, 1);
+
+    host.set_payload(b"almost full".to_vec()).unwrap();
+    assert_eq!(listed(&watch).await.payload, b"almost full");
+
+    let rin = join(&settings, &ticket, "Rin".into()).await.unwrap();
+    until("Rin in the roster", || host.members().len() == 3).await;
+    assert!(join(&settings, &ticket, "Sora".into()).await.is_err(), "no place left");
+
+    host.kick(rin.slot()).unwrap();
+    let ended = timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(RoomEvent::Ended { reason }) = rin.next_event().await {
+                return reason;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(ended, "kicked by the host");
+    assert_eq!(host.members().len(), 2);
+
+    kaito.ignore(HOST_SLOT, true).unwrap();
+    host.send_datagram(crate::EVERYONE, b"quiet").unwrap();
+    assert!(timeout(Duration::from_millis(500), kaito.next_datagram()).await.is_err(), "an ignored member is not heard");
+    kaito.ignore(HOST_SLOT, false).unwrap();
+    host.send_datagram(crate::EVERYONE, b"hello").unwrap();
+    assert_eq!(timeout(Duration::from_secs(10), kaito.next_datagram()).await.unwrap().unwrap(), (HOST_SLOT, b"hello".to_vec()));
+
+    host.close();
+    loop {
+        match next(&watch).await {
+            Change::Gone(id) => break assert_eq!(id, listing.id),
+            Change::Listed(_) => {}
+        }
+    }
+    assert!(timeout(Duration::from_millis(300), elsewhere.next()).await.is_err(), "another topic hears nothing");
+}
+
+const HOST_SLOT: u16 = crate::HOST;
+
+#[tokio::test]
+async fn a_public_room_needs_relays_and_nostr_and_sane_places() {
+    let Net { settings, _relay, _nostr } = net().await;
+    let no_relays = Settings { relays: Relays::None, ..settings.clone() };
+    assert!(matches!(host(&no_relays, b"t", 4, Vec::new(), "Mio".into()).await, Err(Error::Refused(_))));
+    let no_nostr = Settings { nostr: Vec::new(), ..settings.clone() };
+    assert!(matches!(host(&no_nostr, b"t", 4, Vec::new(), "Mio".into()).await, Err(Error::Refused(_))));
+    assert!(Watch::start(&no_nostr, b"t").is_err());
+    assert!(host(&settings, b"t", 1, Vec::new(), "Mio".into()).await.is_err());
+    assert!(host(&settings, b"t", 4, vec![0; MAX_PAYLOAD + 1], "Mio".into()).await.is_err());
+}
+
+fn listing(id: EndpointId, updated: u64) -> Listing {
+    Listing { id, places: 4, free: 2, payload: Vec::new(), updated, ticket: Ticket { host: id, relay: None, secret: [0; 32] } }
+}
+
+#[test]
+fn a_watch_keeps_the_newest_and_forgets_what_closed_or_expired() {
+    let (a, b) = (Device::generate().endpoint(), Device::generate().endpoint());
+    let mut board = watch::Board::default();
+    let read = |listing: Listing, open: bool, author: u8| Read { expires: listing.updated + EXPIRY, listing, open, author: [author; 32] };
+    assert!(matches!(board.take(read(listing(a, 10), true, 1)), Some(Change::Listed(_))));
+    assert!(board.take(read(listing(a, 10), true, 1)).is_none(), "a copy from another relay");
+    assert!(board.take(read(listing(a, 9), true, 1)).is_none(), "an older one");
+    assert!(board.take(read(listing(b, 11), true, 1)).is_none(), "one listing per Nostr key");
+    assert_eq!(board.take(read(listing(a, 12), false, 1)), Some(Change::Gone(a)));
+    assert!(board.take(read(listing(a, 11), true, 1)).is_none(), "nothing older comes back after a close");
+    assert!(matches!(board.take(read(listing(b, 20), true, 2)), Some(Change::Listed(_))));
+    assert_eq!(board.sweep(20 + EXPIRY), vec![Change::Gone(b)]);
+}
+
+#[tokio::test]
+async fn a_throwaway_node_has_no_ip_address() {
+    let Net { settings, _relay, _nostr } = net().await;
+    let (node, _) = throwaway(&Settings { proxy: None, ..settings }).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(node.addr().ip_addrs().count(), 0);
+}

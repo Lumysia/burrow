@@ -82,6 +82,25 @@ Not goals: anonymity against a global observer (use Tor or Veilid), large public
 - **The host forwards everything**, so it sees the room's traffic. A guest proves the room secret bound to its session, so knowing the host's address is not enough.
 - **A room is a plain datagram and stream API with slots**; chat lines and virtual-LAN bridging are for apps.
 
+### Public rooms (`src/lobby/`)
+
+For strangers. Hosting or joining one is the person's choice, and apps ask first: their privacy drops for that room.
+
+- **A throwaway node per public room**: a fresh identity, device and endpoint, in memory only, dropped when the room closes. Strangers never see the person, their friends, their devices or another room they were in. Two public rooms in a row share nothing but the IP the relay sees.
+- **Relay only**: the throwaway node has no direct transport (no UDP, port mapping, DHT or LAN), so strangers get no IP address. Needs relays; behind a proxy it uses the proxy like the rest.
+- **Listings on Nostr**: an addressable event (kind 30078) by a throwaway Nostr key, tagged with a hash of the app's topic (`t`), a NIP-40 expiry and NIP-13 proof of work. Content: the host's endpoint id and relay URL, free and total places, the room secret (public by design, it only proves a guest read the listing) and an opaque app payload, all signed by the host's endpoint key so a listing cannot point at someone else's node.
+- **Live**: the host refreshes its listing every few minutes and whenever free places change; it expires ten minutes after its last refresh, and a closing host publishes a closed listing. Watchers keep a subscription open on every relay and see listings come, change and go.
+- **The app owns meaning**: topic (game and version, say) and payload are opaque bytes to Burrow; it reads only places and expiry.
+- **Host powers, no global ones**: the host caps places and kicks (that throwaway device is refused for the room's life); anyone ignores a slot locally. A block outlives nothing, since identities do not repeat.
+
+| Limit | Value |
+| --- | --- |
+| Proof of work | 16 leading zero bits of the event id; readers drop less |
+| Payload, title | 1024 bytes, 64 characters |
+| Listings kept per watch | 200, newest first; one per Nostr key |
+| Places | 2 to 64, host included |
+| Refresh, expiry | every 4 minutes and on change (at most every 15 s), 10 minutes |
+
 ### Groups
 
 - **Adopt p2panda's group crates, vendored**: `p2panda-auth` (membership and roles as a causal graph, concurrent changes resolved alike everywhere by "strong remove") and `p2panda-encryption` (DCGKA, after [Weidner et al.](https://eprint.iacr.org/2020/1281.pdf)), 0.8.2, MIT/Apache-2.0, under `vendor/`. Each `UPSTREAM.md` lists every change, so upstream fixes carry over by hand. `p2panda-spaces` is not vendored (tied to p2panda's Ed25519 operation headers and store); `src/groups/` follows its design on Burrow's identities. Changes to auth: the two `p2panda-core` traits defined locally, and a "may add members" condition.
@@ -130,6 +149,7 @@ Not goals: anonymity against a global observer (use Tor or Veilid), large public
 - **No network-wide bans or default block lists**: nobody to run them, and whoever did would decide who may speak.
 - **Invites** can be revoked or limited to a number of uses (counting people, the union of what all the person's devices saw), and take at most ten requests per ten minutes per device. A revocation is kept until the invite would have expired, so a device that missed it cannot bring it back.
 - **Groups**: adding is its own permission.
+- **Public rooms**: proof of work on listings, host caps and kicks, local ignore; see Public rooms.
 - **Block and mute per person**, stamped and synced across the person's devices, newest wins. A block ends the friendship, closes their request and sessions, and refuses their sessions, requests and group items. A mute keeps messages but marks them so the app does not notify.
 
 ## Threat model
@@ -152,6 +172,7 @@ Limits:
 - A removed device still knows its person's friends' finding secrets and can look up their addresses until each of them rotates theirs.
 - Anyone who knows a room passphrase can publish a host record and take the room's guests and traffic. A passphrase is as private as the people it was given to; apps should say so by the field and not suggest one for a public room.
 - Anyone who ever held one of a seat's roots can empty that seat with a rollover of their own. They can never take it.
+- A public room's relay sees the throwaway node and the person's main node come from one IP, so its operator can link the two. Strangers learn the relay, which hints at a region. Proof of work slows listing spam, it does not stop it. A kicked stranger can come back under a new throwaway identity.
 - A push target is a capability: anyone told it can post to it directly.
 - An always-on device is a full device of its person ([always-on.md](always-on.md)).
 
@@ -172,5 +193,7 @@ Limits:
 | Moment readers | Reactions of their own friends only. The audience is never shown |
 | A push service | When a device is woken and from which IPs, not by whom or why |
 | A room host | All the room's traffic |
+| Strangers in a public room | The throwaway device and person ids, the chosen name, the host's relay, what is sent in the room (the host sees all of it). No IP, nothing of the real person |
+| Nostr relays and readers of a topic | Listings: the topic hash, places, payload and when they change; the poster's and watchers' IPs unless proxied |
 | Group members | Each other's person ids, device lists and device addresses, while members. A removed member reads no new entries and cannot find new address records |
 | An ex-friend holding a recovery key | That the person rolled over, the new person id and a device address, for 30 days. It can send a friend request, which the person sees and declines like any other |

@@ -14,6 +14,10 @@ use subtle::ConstantTimeEq;
 use tokio::{sync::mpsc, task::JoinSet};
 
 mod guest;
+mod public;
+
+use guest::{pipe, send_control};
+pub(crate) use public::{Farewell, Public};
 
 use crate::{
     DeviceList, Error, Node, PersonId,
@@ -32,6 +36,7 @@ const MAX_CONTROL: usize = 64 * 1024;
 const MAX_NAME: usize = 32;
 const CLOSED: u32 = 16;
 const DENIED: u32 = 17;
+const KICKED: &[u8] = b"kicked by the host";
 
 const UNI_CONTROL: u8 = 0;
 const UNI_DATAGRAM: u8 = 1;
@@ -99,6 +104,9 @@ struct Shared {
     datagrams: mpsc::Sender<(u16, Vec<u8>)>,
     streams: mpsc::Sender<(u16, Sender, Receiver)>,
     events: mpsc::Sender<RoomEvent>,
+    places: AtomicU16,
+    kicked: Mutex<std::collections::HashSet<EndpointId>>,
+    ignored: Mutex<std::collections::HashSet<EndpointId>>,
 }
 
 pub struct Room {
@@ -108,6 +116,7 @@ pub struct Room {
     datagrams: tokio::sync::Mutex<mpsc::Receiver<(u16, Vec<u8>)>>,
     streams: tokio::sync::Mutex<mpsc::Receiver<(u16, Sender, Receiver)>>,
     events: tokio::sync::Mutex<mpsc::Receiver<RoomEvent>>,
+    public: std::sync::OnceLock<Public>,
 }
 
 fn token(secret: &[u8; 32], session: &Session) -> [u8; 32] {
@@ -222,6 +231,9 @@ impl Room {
             datagrams,
             streams,
             events,
+            places: AtomicU16::new(EVERYONE),
+            kicked: Mutex::default(),
+            ignored: Mutex::default(),
         });
         Ok(Arc::new(Self {
             shared,
@@ -230,6 +242,7 @@ impl Room {
             datagrams: tokio::sync::Mutex::new(datagrams_out),
             streams: tokio::sync::Mutex::new(streams_out),
             events: tokio::sync::Mutex::new(events_out),
+            public: std::sync::OnceLock::new(),
         }))
     }
 
@@ -307,6 +320,9 @@ impl Room {
         for session in sessions {
             session.close(CLOSED, b"room closed");
         }
+        if let Some(public) = self.public.get() {
+            public.end(&self.node);
+        }
     }
 }
 
@@ -358,7 +374,7 @@ impl Shared {
 
     fn datagram(&self, from: u16, to: u16, data: &[u8], came_from: Option<u16>) {
         let mine = self.slot.load(Ordering::Relaxed);
-        if came_from.is_some() && (to == mine || to == EVERYONE) {
+        if came_from.is_some() && (to == mine || to == EVERYONE) && !self.ignores(from) {
             let _ = self.datagrams.try_send((from, data.to_vec()));
         }
         if to == mine && came_from.is_some() {
@@ -406,10 +422,15 @@ impl Shared {
         }
         let name = clean(&name);
         let (person, device) = (session.peer().person().expect("the node only admits people"), session.remote());
+        if self.kicked.lock().expect("kicked").contains(&device) {
+            session.close(DENIED, KICKED);
+            return;
+        }
         let (slot, back) = {
             let mut guests = self.guests.lock().expect("guests");
             let kept = guests.iter().find(|(_, g)| g.device == device).map(|(s, _)| *s);
-            let Some(slot) = kept.or_else(|| (1..EVERYONE).find(|s| !guests.contains_key(s))) else {
+            let room = guests.len() + 1 < usize::from(self.places.load(Ordering::Relaxed));
+            let Some(slot) = kept.or_else(|| (1..EVERYONE).find(|s| room && !guests.contains_key(s))) else {
                 drop(guests);
                 session.close(DENIED, b"the room is full");
                 return;
@@ -472,7 +493,7 @@ impl Shared {
                 tokio::spawn(async move {
                     let Ok(Some(first)) = receive.recv().await else { return };
                     match crate::strict(&first) {
-                        Some(Control::Open { to }) if shared.hosting && to == HOST => {
+                        Some(Control::Open { to }) if shared.hosting && to == HOST && !shared.ignores(link) => {
                             let _ = shared.streams.send((link, send, receive)).await;
                         }
                         Some(Control::Open { to }) if shared.hosting => {
@@ -482,7 +503,7 @@ impl Shared {
                                 tokio::join!(pipe(receive, out), pipe(back, send));
                             }
                         }
-                        Some(Control::Opened { from }) if !shared.hosting => {
+                        Some(Control::Opened { from }) if !shared.hosting && !shared.ignores(from) => {
                             let _ = shared.streams.send((from, send, receive)).await;
                         }
                         _ => {}
@@ -515,34 +536,6 @@ impl Shared {
             self.datagram(slot, self.slot.load(Ordering::Relaxed), data, Some(HOST));
         }
     }
-}
-
-async fn pipe(mut from: Receiver, mut to: Sender) {
-    loop {
-        match from.recv().await {
-            Ok(Some(frame)) => {
-                if to.send(&frame).await.is_err() {
-                    return;
-                }
-            }
-            Ok(None) => {
-                let _ = to.finish().await;
-                return;
-            }
-            Err(_) => return,
-        }
-    }
-}
-
-fn send_control(session: Arc<Session>, control: Control) {
-    let bytes = [[UNI_CONTROL].as_slice(), &encode(&control)].concat();
-    tokio::spawn(async move {
-        if let Ok(mut stream) = session.open_uni().await
-            && stream.send(&bytes).await.is_ok()
-        {
-            let _ = stream.finish().await;
-        }
-    });
 }
 
 #[cfg(test)]

@@ -4,6 +4,8 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+- Public rooms for strangers: `publicWatch(topic:)`, `publicHost(topic:places:payload:name:)`, `publicJoin(listing:name:)`, on room `kick`, `ignore`, `setPayload`, `isPublic`, `places`. Each runs on a throwaway identity, relay only, listed on Nostr with proof of work.
+
 ## 0.5.1
 
 - Calling a non-async method (`setPresence(_:)`, `renameFriend`, room `close()` and the rest) from a thread without a Tokio runtime, such as the main thread, no longer crashes the app.
