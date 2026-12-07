@@ -1,0 +1,293 @@
+use std::{num::NonZeroU8, sync::Arc, time::Duration};
+
+use data_encoding::{BASE64, HEXLOWER};
+use iroh::{EndpointAddr, EndpointId, RelayUrl};
+use nostr::{
+    nips::nip13::SingleThreadPow,
+    prelude::{Event, FinalizeEvent, Keys, Kind, Tag, Timestamp, UnsignedEvent},
+};
+use serde::{Deserialize, Serialize};
+
+mod watch;
+
+pub use watch::{Change, Watch};
+
+use crate::{
+    Circle, Device, DeviceEntry, Error, Identity, Node, Room, Saved, Settings,
+    board::Nostr,
+    room::{Farewell, Public},
+};
+
+pub const MAX_PAYLOAD: usize = 1024;
+pub const MIN_PLACES: u16 = 2;
+pub const MAX_PLACES: u16 = 64;
+const KIND: u16 = 30078;
+const POW: u8 = if cfg!(test) { 8 } else { 16 };
+const EXPIRY: u64 = 600;
+const REFRESH: Duration = Duration::from_secs(4 * 60);
+const SOONEST: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
+const LOOK: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 2000 });
+const MAX_CONTENT: usize = 4096;
+const HOME_RELAY: Duration = Duration::from_secs(15);
+const SAY_GOODBYE: Duration = Duration::from_secs(10);
+const CONTEXT: &[u8] = b"burrow listing v1";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listing {
+    pub id: EndpointId,
+    pub places: u16,
+    pub free: u16,
+    pub payload: Vec<u8>,
+    pub updated: u64,
+    pub ticket: Ticket,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ticket {
+    host: EndpointId,
+    relay: Option<String>,
+    secret: [u8; 32],
+}
+
+impl Ticket {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        postcard::to_stdvec(self).expect("encodes")
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        crate::strict(bytes).ok_or_else(|| Error::Refused("not a public room ticket".into()))
+    }
+
+    fn addr(&self) -> EndpointAddr {
+        let relay = self.relay.as_deref().and_then(|url| url.parse::<RelayUrl>().ok());
+        relay.into_iter().fold(EndpointAddr::new(self.host), |addr, url| addr.with_relay_url(url))
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Body {
+    topic: [u8; 16],
+    author: [u8; 32],
+    host: EndpointId,
+    relay: Option<String>,
+    secret: [u8; 32],
+    places: u16,
+    free: u16,
+    open: bool,
+    created: u64,
+    payload: Vec<u8>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Signed {
+    version: u8,
+    body: Body,
+    signature: Vec<u8>,
+}
+
+fn signed_bytes(body: &Body) -> Vec<u8> {
+    [CONTEXT, &postcard::to_stdvec(body).expect("encodes")].concat()
+}
+
+pub(crate) fn topic_tag(topic: &[u8]) -> [u8; 16] {
+    let hash = blake3::derive_key("burrow lobby topic", topic);
+    hash[..16].try_into().expect("16 bytes")
+}
+
+fn check(places: u16, payload: &[u8]) -> Result<(), Error> {
+    if !(MIN_PLACES..=MAX_PLACES).contains(&places) {
+        return Err(Error::Refused(format!("a public room has {MIN_PLACES} to {MAX_PLACES} places")));
+    }
+    if payload.len() > MAX_PAYLOAD {
+        return Err(Error::Refused(format!("a listing's payload is at most {MAX_PAYLOAD} bytes")));
+    }
+    Ok(())
+}
+
+fn nostr(settings: &Settings) -> Result<Arc<Nostr>, Error> {
+    if settings.nostr.is_empty() {
+        return Err(Error::Refused("public rooms are listed on Nostr relays; choose some".into()));
+    }
+    Ok(Arc::new(Nostr::new(&settings.nostr, settings.proxy.clone())?))
+}
+
+async fn throwaway(settings: &Settings) -> Result<(Arc<Node>, Device), Error> {
+    let (identity, device) = (Identity::generate(), Device::generate());
+    let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Room".into(), added: 0 }]);
+    let settings = Settings {
+        relays: settings.relays.clone(),
+        proxy: settings.proxy.clone(),
+        dht: false,
+        bootstrap: Vec::new(),
+        nostr: Vec::new(),
+        lan: false,
+        data: None,
+        storage: None,
+    };
+    Ok((Node::start_relayed(&device, Saved::new(Some(list), Circle::default()), &settings).await?, device))
+}
+
+async fn home_relay(node: &Node) -> Option<RelayUrl> {
+    let wait = async {
+        loop {
+            if let Some(url) = node.addr().relay_urls().next() {
+                return url.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::time::timeout(HOME_RELAY, wait).await.ok()
+}
+
+struct Lister {
+    nostr: Arc<Nostr>,
+    keys: Keys,
+    host: iroh::SecretKey,
+    topic: [u8; 16],
+    relay: String,
+    secret: [u8; 32],
+    places: u16,
+}
+
+impl Lister {
+    fn body(&self, free: u16, open: bool, payload: Vec<u8>) -> Body {
+        Body {
+            topic: self.topic,
+            author: self.keys.public_key().to_bytes(),
+            host: self.host.public(),
+            relay: Some(self.relay.clone()),
+            secret: self.secret,
+            places: self.places,
+            free,
+            open,
+            created: crate::now(),
+            payload,
+        }
+    }
+
+    async fn publish(&self, body: Body) -> Result<(), Error> {
+        let signature = self.host.sign(&signed_bytes(&body)).to_bytes().to_vec();
+        let content = BASE64.encode(&postcard::to_stdvec(&Signed { version: 1, body: body.clone(), signature }).expect("encodes"));
+        let tags = vec![
+            Tag::identifier(HEXLOWER.encode(body.host.as_bytes())),
+            Tag::hashtag(HEXLOWER.encode(&body.topic)),
+            Tag::expiration(Timestamp::from(body.created + EXPIRY)),
+        ];
+        let unsigned = UnsignedEvent::new(self.keys.public_key(), Timestamp::from(body.created), Kind::Custom(KIND), tags, content);
+        let difficulty = NonZeroU8::new(POW).expect("some work");
+        let mined = tokio::task::spawn_blocking(move || unsigned.mine(&SingleThreadPow, difficulty))
+            .await
+            .map_err(|e| Error::Publish(e.to_string()))?
+            .map_err(|e| Error::Publish(e.to_string()))?;
+        let event = mined.finalize(&self.keys).map_err(|e| Error::Publish(e.to_string()))?;
+        if self.nostr.publish(&event).await { Ok(()) } else { Err(Error::Publish("no Nostr relay took the listing".into())) }
+    }
+}
+
+fn free(room: &Room, places: u16) -> u16 {
+    places.saturating_sub(u16::try_from(room.members().len()).unwrap_or(u16::MAX))
+}
+
+pub async fn host(settings: &Settings, topic: &[u8], places: u16, payload: Vec<u8>, name: String) -> Result<Arc<Room>, Error> {
+    check(places, &payload)?;
+    let nostr = nostr(settings)?;
+    let (node, device) = throwaway(settings).await?;
+    let Some(relay) = home_relay(&node).await else {
+        node.close().await;
+        return Err(Error::Refused("no relay answered; a public room needs one".into()));
+    };
+    let secret = crate::suite::random::<32>();
+    let room = match Room::host(node.clone(), name, secret).await {
+        Ok(room) => room,
+        Err(error) => {
+            node.close().await;
+            return Err(error);
+        }
+    };
+    let lister = Arc::new(Lister {
+        nostr,
+        keys: Keys::generate(),
+        host: device.endpoint_secret().clone(),
+        topic: topic_tag(topic),
+        relay: relay.to_string(),
+        secret,
+        places,
+    });
+    let first = lister.body(free(&room, places), true, payload.clone());
+    if let Err(error) = lister.publish(first).await {
+        room.close();
+        return Err(error);
+    }
+    let mut said = (free(&room, places), payload.clone());
+    let (sender, mut payloads) = tokio::sync::watch::channel(payload);
+    let leaving = lister.clone();
+    let farewell: Farewell = Box::pin(async move {
+        let body = leaving.body(0, false, Vec::new());
+        let _ = tokio::time::timeout(SAY_GOODBYE, leaving.publish(body)).await;
+    });
+    room.make_public(Public { payload: std::sync::Mutex::new(Some(sender)), farewell: std::sync::Mutex::new(Some(farewell)) }, places);
+    let weak = Arc::downgrade(&room);
+    tokio::spawn(async move {
+        let mut last = tokio::time::Instant::now();
+        loop {
+            tokio::select! {
+                changed = payloads.changed() => if changed.is_err() { return },
+                _ = tokio::time::sleep(LOOK) => {}
+            }
+            let Some(room) = weak.upgrade() else { return };
+            let now = (free(&room, places), payloads.borrow().clone());
+            drop(room);
+            if last.elapsed() >= REFRESH || (now != said && last.elapsed() >= SOONEST) {
+                let _ = lister.publish(lister.body(now.0, true, now.1.clone())).await;
+                (last, said) = (tokio::time::Instant::now(), now);
+            }
+        }
+    });
+    Ok(room)
+}
+
+pub async fn join(settings: &Settings, ticket: &Ticket, name: String) -> Result<Arc<Room>, Error> {
+    let (node, _) = throwaway(settings).await?;
+    match Room::join(node.clone(), ticket.addr(), name, ticket.secret).await {
+        Ok(room) => {
+            room.make_public(Public { payload: std::sync::Mutex::new(None), farewell: std::sync::Mutex::new(None) }, crate::EVERYONE);
+            Ok(room)
+        }
+        Err(error) => {
+            node.close().await;
+            Err(error)
+        }
+    }
+}
+
+pub(crate) struct Read {
+    pub(crate) listing: Listing,
+    pub(crate) open: bool,
+    pub(crate) author: [u8; 32],
+    pub(crate) expires: u64,
+}
+
+pub(crate) fn read(event: &Event, topic: &[u8; 16], now: u64) -> Option<Read> {
+    if event.kind != Kind::Custom(KIND) || event.content.len() > MAX_CONTENT || !event.id.check_pow(POW) {
+        return None;
+    }
+    let Signed { version: 1, body, signature } = crate::strict(&BASE64.decode(event.content.as_bytes()).ok()?)? else { return None };
+    let signature = iroh::Signature::from_bytes(&signature.try_into().ok()?);
+    let fits = body.topic == *topic
+        && body.author == event.pubkey.to_bytes()
+        && body.created == event.created_at.as_secs()
+        && body.created <= now + 60
+        && now < body.created + EXPIRY
+        && (MIN_PLACES..=MAX_PLACES).contains(&body.places)
+        && body.free <= body.places
+        && body.payload.len() <= MAX_PAYLOAD;
+    if !fits || body.host.verify(&signed_bytes(&body), &signature).is_err() || event.verify().is_err() {
+        return None;
+    }
+    let ticket = Ticket { host: body.host, relay: body.relay, secret: body.secret };
+    let listing = Listing { id: body.host, places: body.places, free: body.free, payload: body.payload, updated: body.created, ticket };
+    Some(Read { listing, open: body.open, author: body.author, expires: body.created + EXPIRY })
+}
+
+#[cfg(test)]
+mod tests;

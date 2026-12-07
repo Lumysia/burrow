@@ -10,6 +10,7 @@ mod identity;
 mod items;
 mod lan;
 mod link;
+pub mod lobby;
 mod messages;
 mod node;
 mod proxy;

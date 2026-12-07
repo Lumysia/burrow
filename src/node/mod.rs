@@ -63,6 +63,7 @@ pub(super) enum Install {
     Adopted(Vec<DeviceList>),
 }
 
+#[derive(Clone)]
 pub struct Settings {
     pub relays: Relays,
     pub proxy: Option<crate::Proxy>,
@@ -167,6 +168,17 @@ impl Node {
     }
 
     pub async fn start(device: &Device, saved: crate::Saved, settings: &Settings) -> Result<Arc<Self>, Error> {
+        Self::begin(device, saved, settings, false).await
+    }
+
+    pub(crate) async fn start_relayed(device: &Device, saved: crate::Saved, settings: &Settings) -> Result<Arc<Self>, Error> {
+        if settings.relays == Relays::None {
+            return Err(Error::Refused("a public room goes only through relays; choose relays".into()));
+        }
+        Self::begin(device, saved, settings, true).await
+    }
+
+    async fn begin(device: &Device, saved: crate::Saved, settings: &Settings, relayed: bool) -> Result<Arc<Self>, Error> {
         let crate::Saved { list, history, mut circle } = saved;
         circle.set_own(list.as_ref());
         let known = MemoryLookup::new();
@@ -188,6 +200,8 @@ impl Node {
             .address_lookup(known.clone());
         if let Some(bridge) = &bridge {
             builder = builder.clear_ip_transports().portmapper_config(PortmapperConfig::Disabled).proxy_url(bridge.url().clone());
+        } else if relayed {
+            builder = builder.clear_ip_transports().portmapper_config(PortmapperConfig::Disabled);
         }
         let mut boards: Vec<Box<dyn crate::board::Board>> = Vec::new();
         if settings.dht && bridge.is_none() {

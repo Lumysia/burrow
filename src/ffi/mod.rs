@@ -4,12 +4,14 @@ use iroh::EndpointId;
 
 mod app;
 mod link;
+mod lobby;
 mod node;
 mod room;
 #[cfg(test)]
 mod tests;
 
 pub use app::{Burrow, BurrowConfig, BurrowOpening, BurrowSetup, BurrowSetupDone, open_burrow};
+pub use lobby::{BurrowListing, BurrowLobbyChange, BurrowLobbyWatch};
 pub use node::BurrowNode;
 pub use room::{BurrowRoom, BurrowRoomEvent};
 

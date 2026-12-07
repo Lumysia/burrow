@@ -87,6 +87,35 @@ impl Nostr {
         Some(socket)
     }
 
+    pub(crate) async fn publish(&self, event: &Event) -> bool {
+        join_all(self.relays.iter().map(|url| self.publish_to(url, event))).await.contains(&true)
+    }
+
+    pub(crate) fn relays(&self) -> &[Url] {
+        &self.relays
+    }
+
+    pub(crate) async fn subscribe(&self, url: &Url, filter: &Filter, events: &tokio::sync::mpsc::Sender<Event>) -> bool {
+        let Some(mut socket) = tokio::time::timeout(WAIT, self.open(url)).await.ok().flatten() else { return false };
+        let id = SubscriptionId::new(HEXLOWER.encode(&crate::suite::random::<8>()));
+        if socket.send(Message::text(ClientMessage::req(id.clone(), vec![filter.clone()]).as_json())).await.is_err() {
+            return false;
+        }
+        while let Some(Ok(message)) = socket.next().await {
+            match message.as_text().map(RelayMessage::from_json) {
+                Some(Ok(RelayMessage::Event { subscription_id, event })) if *subscription_id == id => {
+                    if events.send(event.into_owned()).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(RelayMessage::Closed { subscription_id, .. })) if *subscription_id == id => break,
+                _ => {}
+            }
+        }
+        let _ = socket.close().await;
+        true
+    }
+
     async fn publish_to(&self, url: &Url, event: &Event) -> bool {
         let attempt = async {
             let mut socket = self.open(url).await?;

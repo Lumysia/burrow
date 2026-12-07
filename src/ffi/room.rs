@@ -209,4 +209,27 @@ impl BurrowRoom {
         let _runtime = self.runtime.enter();
         self.room.close();
     }
+
+    pub fn is_public(&self) -> bool {
+        self.room.is_public()
+    }
+
+    pub fn places(&self) -> Option<u16> {
+        self.room.places()
+    }
+
+    pub fn set_payload(&self, payload: Vec<u8>) -> Result<(), BurrowError> {
+        let _runtime = self.runtime.enter();
+        Ok(self.room.set_payload(payload)?)
+    }
+
+    pub fn kick(&self, slot: u16) -> Result<(), BurrowError> {
+        let _runtime = self.runtime.enter();
+        Ok(self.room.kick(slot)?)
+    }
+
+    pub fn ignore(&self, slot: u16, ignored: bool) -> Result<(), BurrowError> {
+        let _runtime = self.runtime.enter();
+        Ok(self.room.ignore(slot, ignored)?)
+    }
 }

@@ -89,3 +89,31 @@ impl Unproven {
         }
     }
 }
+
+pub(super) async fn pipe(mut from: Receiver, mut to: Sender) {
+    loop {
+        match from.recv().await {
+            Ok(Some(frame)) => {
+                if to.send(&frame).await.is_err() {
+                    return;
+                }
+            }
+            Ok(None) => {
+                let _ = to.finish().await;
+                return;
+            }
+            Err(_) => return,
+        }
+    }
+}
+
+pub(super) fn send_control(session: Arc<Session>, control: Control) {
+    let bytes = [[UNI_CONTROL].as_slice(), &encode(&control)].concat();
+    tokio::spawn(async move {
+        if let Ok(mut stream) = session.open_uni().await
+            && stream.send(&bytes).await.is_ok()
+        {
+            let _ = stream.finish().await;
+        }
+    });
+}

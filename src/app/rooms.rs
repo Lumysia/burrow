@@ -68,6 +68,18 @@ impl App {
         self.room.lock().await.clone()
     }
 
+    pub fn public_watch(&self, topic: &[u8]) -> Result<Arc<crate::lobby::Watch>, Error> {
+        crate::lobby::Watch::start(&self.ground.config.settings, topic)
+    }
+
+    pub async fn public_host(&self, topic: &[u8], places: u16, payload: Vec<u8>, name: String) -> Result<Arc<Room>, Error> {
+        crate::lobby::host(&self.ground.config.settings, topic, places, payload, name).await
+    }
+
+    pub async fn public_join(&self, ticket: &crate::lobby::Ticket, name: String) -> Result<Arc<Room>, Error> {
+        crate::lobby::join(&self.ground.config.settings, ticket, name).await
+    }
+
     pub(crate) async fn host_again(self: Arc<Self>) {
         let hosted = match self.ground.store.get(keys::ROOM).await {
             Ok(Some(bytes)) => crate::strict::<Hosted>(&bytes),

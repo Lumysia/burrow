@@ -47,7 +47,7 @@ impl BurrowConfig {
 
 #[derive(uniffi::Object)]
 pub struct Burrow {
-    app: Arc<App>,
+    pub(super) app: Arc<App>,
 }
 
 #[derive(uniffi::Object)]
@@ -72,7 +72,7 @@ pub(super) fn wrap(app: Arc<App>) -> Arc<Burrow> {
 }
 
 impl Burrow {
-    fn enter(&self) -> tokio::runtime::EnterGuard<'_> {
+    pub(super) fn enter(&self) -> tokio::runtime::EnterGuard<'_> {
         self.app.network().enter()
     }
 }
