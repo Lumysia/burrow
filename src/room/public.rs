@@ -24,36 +24,7 @@ impl Public {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RoomPath {
-    pub slot: u16,
-    pub rtt: Duration,
-    pub relay: Option<String>,
-}
-
-fn path(slot: u16, session: &Session) -> Option<RoomPath> {
-    let paths = session.connection().paths();
-    let chosen = paths.iter().find(|p| p.is_selected())?;
-    let relay = match chosen.remote_addr() {
-        iroh::TransportAddr::Relay(url) => Some(url.host_str().unwrap_or_default().trim_end_matches('.').to_owned()),
-        _ => None,
-    };
-    Some(RoomPath { slot, rtt: chosen.rtt(), relay })
-}
-
 impl Room {
-    pub fn paths(&self) -> Vec<RoomPath> {
-        let sessions: Vec<(u16, Arc<Session>)> = if self.shared.hosting {
-            self.shared.guests.lock().expect("guests").iter().filter_map(|(slot, g)| Some((*slot, g.session.clone()?))).collect()
-        } else {
-            self.shared.host.lock().expect("host").clone().map(|s| (HOST, s)).into_iter().collect()
-        };
-        let mut paths: Vec<RoomPath> =
-            sessions.into_iter().filter(|(_, s)| s.connection().close_reason().is_none()).filter_map(|(slot, s)| path(slot, &s)).collect();
-        paths.sort_by_key(|p| p.slot);
-        paths
-    }
-
     pub(crate) fn make_public(&self, public: Public, places: u16) {
         self.shared.places.store(places, Ordering::Relaxed);
         let _ = self.public.set(public);

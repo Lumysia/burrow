@@ -14,10 +14,11 @@ use subtle::ConstantTimeEq;
 use tokio::{sync::mpsc, task::JoinSet};
 
 mod guest;
+mod paths;
 mod public;
 
 use guest::{pipe, send_control};
-pub use public::RoomPath;
+pub use paths::RoomPath;
 pub(crate) use public::{Farewell, Public};
 
 use crate::{
@@ -70,6 +71,7 @@ enum Control {
     Roster { members: Vec<Member>, you: u16, token: [u8; 32], host: Option<Box<DeviceList>> },
     Open { to: u16 },
     Opened { from: u16 },
+    Paths(Vec<RoomPath>),
 }
 
 pub(crate) fn record_key(secret: &[u8; 32]) -> crate::RecordKey {
@@ -108,6 +110,7 @@ struct Shared {
     places: AtomicU16,
     kicked: Mutex<std::collections::HashSet<EndpointId>>,
     ignored: Mutex<std::collections::HashSet<EndpointId>>,
+    host_paths: Mutex<Vec<RoomPath>>,
 }
 
 pub struct Room {
@@ -174,6 +177,7 @@ impl Room {
                 tokio::time::sleep(crate::node::jittered(PUBLISH_EVERY)).await;
             }
         });
+        tasks.spawn(room.shared.clone().share_paths());
         let shared = room.shared.clone();
         tasks.spawn(async move {
             loop {
@@ -235,6 +239,7 @@ impl Room {
             places: AtomicU16::new(EVERYONE),
             kicked: Mutex::default(),
             ignored: Mutex::default(),
+            host_paths: Mutex::default(),
         });
         Ok(Arc::new(Self {
             shared,
@@ -476,7 +481,11 @@ impl Shared {
                     match bytes.split_first() {
                         Some((&UNI_DATAGRAM, packet)) => shared.packet(link, packet),
                         Some((&UNI_CONTROL, rest)) => {
-                            if let Some(roster) = crate::strict(rest)
+                            if let Some(Control::Paths(paths)) = crate::strict(rest) {
+                                if !shared.hosting && paths.len() < usize::from(EVERYONE) {
+                                    *shared.host_paths.lock().expect("host paths") = paths;
+                                }
+                            } else if let Some(roster) = crate::strict(rest)
                                 && !shared.hosting
                                 && let Err(unproven) = shared.take_roster(roster, &session)
                             {
