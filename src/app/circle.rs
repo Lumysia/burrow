@@ -151,13 +151,16 @@ impl App {
             return self.node.presence().unwrap_or(crate::Presence::Online);
         }
         let me = self.node.person().map(|p| p.to_text()).unwrap_or_default();
+        if !self.node.connected(device) {
+            return crate::Presence::Offline;
+        }
         let heard = self.presences.lock().expect("presences").get(&me).and_then(|d| d.get(&device.to_z32()).cloned());
-        heard.filter(|_| self.node.connected(device)).unwrap_or(crate::Presence::Offline)
+        heard.unwrap_or(crate::Presence::Online)
     }
 
     fn presence_of(&self, person: &str, list: &crate::DeviceList) -> crate::Presence {
         let presences = self.presences.lock().expect("presences");
-        let Some(heard) = presences.get(person) else { return crate::Presence::Offline };
+        let heard = presences.get(person);
         let rank = |p: &crate::Presence| match p {
             crate::Presence::Offline => 0,
             crate::Presence::Online => 1,
@@ -166,9 +169,8 @@ impl App {
         list.devices()
             .iter()
             .filter(|e| self.node.connected(&e.device.endpoint))
-            .filter_map(|e| heard.get(&e.device.endpoint.to_z32()))
-            .max_by_key(|p| rank(p))
-            .cloned()
+            .map(|e| heard.and_then(|h| h.get(&e.device.endpoint.to_z32())).cloned().unwrap_or(crate::Presence::Online))
+            .max_by_key(rank)
             .unwrap_or(crate::Presence::Offline)
     }
 

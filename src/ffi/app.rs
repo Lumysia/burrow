@@ -405,3 +405,8 @@ impl Burrow {
         Ok(self.app.close().await?)
     }
 }
+
+#[uniffi::export]
+pub fn animals() -> Vec<String> {
+    crate::app::ANIMALS.iter().map(|a| a.to_string()).collect()
+}

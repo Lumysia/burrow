@@ -176,10 +176,12 @@ impl Daemon {
                     let avatar = match app.own_profile().map(|p| p.avatar) {
                         Some(burrow::Avatar::Picture { hash }) => match app.picture(&hash).await.map_err(text)? {
                             Some(bytes) => burrow::app::NewAvatar::Picture { bytes },
-                            None => burrow::app::NewAvatar::Animal { name: "cat".into() },
+                            None => burrow::app::NewAvatar::Animal { name: burrow::app::ANIMALS[0].into() },
                         },
-                        Some(burrow::Avatar::Animal { name }) => burrow::app::NewAvatar::Animal { name },
-                        None => burrow::app::NewAvatar::Animal { name: "cat".into() },
+                        Some(burrow::Avatar::Animal { name }) => {
+                            burrow::app::NewAvatar::Animal { name: burrow::app::animal(&name).unwrap_or(burrow::app::ANIMALS[0]).into() }
+                        }
+                        None => burrow::app::NewAvatar::Animal { name: burrow::app::ANIMALS[0].into() },
                     };
                     app.set_profile(name, avatar).await.map_err(text)?;
                 }
