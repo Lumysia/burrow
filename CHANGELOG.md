@@ -7,6 +7,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 ## 0.7.0
 
 - `setPresence` also reaches this person's other devices; `DeviceInfo.presence` shows each device's current presence, and changes arrive as `.presence` with this person's own id.
+- A public room that closes right after a refresh no longer stays listed until it expires (each listing is stamped at least a second after the one before).
 
 ## 0.6.0
 
