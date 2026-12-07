@@ -68,6 +68,7 @@ pub struct App {
     moments: tokio::sync::Mutex<moments::Moments>,
     group_quiet: groups::Quiet,
     presences: Mutex<std::collections::HashMap<String, std::collections::HashMap<String, crate::Presence>>>,
+    seen: Mutex<std::collections::BTreeMap<String, u64>>,
     tasks: Mutex<JoinSet<()>>,
 }
 
@@ -185,6 +186,10 @@ impl App {
         let profiles = profiles::Profiles::load(&ground.store).await?;
         let groups = groups::Groups::load(&ground.store, &ground.device).await?;
         let moments = moments::Moments::load(&ground.store).await?;
+        let seen = match ground.store.get(keys::SEEN).await? {
+            Some(bytes) => crate::strict(&bytes).ok_or_else(|| Error::Storage("v1/seen does not read".into()))?,
+            None => std::collections::BTreeMap::new(),
+        };
         let burrow = Arc::new(Self {
             ground,
             node,
@@ -196,6 +201,7 @@ impl App {
             moments: tokio::sync::Mutex::new(moments),
             group_quiet: groups::Quiet::default(),
             presences: Mutex::default(),
+            seen: Mutex::new(seen),
             tasks: Mutex::new(JoinSet::new()),
         });
         if let Some(identity) = identity {
@@ -341,6 +347,7 @@ impl App {
     }
 
     pub async fn close(&self) -> Result<(), Error> {
+        self.devices();
         let _ = self.flush().await;
         let mut tasks = std::mem::take(&mut *self.tasks.lock().expect("tasks"));
         tasks.abort_all();

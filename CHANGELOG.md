@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.9.0
+
+- `DeviceInfo.lastSeen`: when this device was last connected to each of the person's other devices (now while connected, 0 if never), kept across restarts.
+
 ## 0.8.0
 
 - `setPresence(_:friends:)`: friends can get a different presence (say `.online`, or `.offline` to hide) while this person's own devices get the full one. `friends` defaults to the same value, so existing calls are unchanged.

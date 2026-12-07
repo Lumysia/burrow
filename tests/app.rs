@@ -262,7 +262,20 @@ async fn a_profile_set_on_one_device_shows_on_the_others() {
     let seen = phone.devices().into_iter().find(|d| d.device == laptop_id).unwrap();
     assert_eq!(seen.presence, hosting, "this person's other device shows what the laptop is doing");
     assert_eq!(laptop.devices().into_iter().find(|d| d.this).unwrap().presence, hosting);
+    assert!(seen.last_seen > 0, "a connected device is seen now");
     laptop.close().await.unwrap();
+    let gone = timeout(Duration::from_secs(20), async {
+        loop {
+            let laptop = phone.devices().into_iter().find(|d| d.device == laptop_id).unwrap();
+            if laptop.presence == burrow::Presence::Offline {
+                return laptop;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the phone noticed the laptop left");
+    assert!(gone.last_seen >= seen.last_seen, "when the laptop was last connected stays known after it left");
     phone.close().await.unwrap();
 }
 

@@ -120,6 +120,13 @@ impl Node {
         });
     }
 
+    pub fn last_seen(&self, device: &EndpointId) -> Option<u64> {
+        if self.connected(device) {
+            return Some(now());
+        }
+        self.shared.seen.lock().expect("seen").get(device).copied()
+    }
+
     pub fn presence(&self) -> Option<crate::Presence> {
         self.shared.presence.lock().expect("presence").clone().map(|(own, _)| own)
     }
