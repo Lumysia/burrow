@@ -112,7 +112,8 @@ pub struct Node {
     lan: Option<Arc<crate::lan::Heard>>,
     known: MemoryLookup,
     learned: std::sync::Mutex<HashMap<EndpointId, EndpointAddr>>,
-    records: Option<Arc<Records>>,
+    records: std::sync::RwLock<Option<Arc<Records>>>,
+    tasks: std::sync::Mutex<Vec<tokio::task::AbortHandle>>,
     shared: Arc<Shared>,
     links: Mutex<HashMap<EndpointId, Arc<Session>>>,
     dialing: Mutex<HashMap<EndpointId, Arc<Mutex<()>>>>,
@@ -164,6 +165,14 @@ const MAX_STRANGERS: usize = 256;
 const HEARD: usize = 1024;
 
 impl Node {
+    fn keep(&self, task: impl std::future::Future<Output = ()> + Send + 'static) {
+        self.tasks.lock().expect("tasks").push(tokio::spawn(task).abort_handle());
+    }
+
+    pub(crate) fn records(&self) -> Option<Arc<Records>> {
+        self.records.read().expect("records").clone()
+    }
+
     pub fn enter(&self) -> tokio::runtime::EnterGuard<'_> {
         self.runtime.enter()
     }
@@ -247,9 +256,9 @@ impl Node {
             invite_asks: std::sync::Mutex::default(),
             gossip: crate::gossip::Gossip::default(),
         });
-        tokio::spawn(accept(endpoint.clone(), sender.clone(), shared.clone()));
+        let mut tasks = vec![tokio::spawn(accept(endpoint.clone(), sender.clone(), shared.clone())).abort_handle()];
         if let Some(records) = &records {
-            tokio::spawn(publish(endpoint.clone(), records.clone(), shared.clone()));
+            tasks.push(tokio::spawn(publish(endpoint.clone(), records.clone(), shared.clone())).abort_handle());
         }
         let changes = Mutex::new(shared.changes.subscribe());
         let node = Arc::new(Self {
@@ -258,7 +267,8 @@ impl Node {
             _bridge: bridge,
             known,
             learned: std::sync::Mutex::default(),
-            records,
+            records: std::sync::RwLock::new(records),
+            tasks: std::sync::Mutex::new(tasks),
             shared,
             links: Mutex::default(),
             dialing: Mutex::default(),
@@ -268,15 +278,19 @@ impl Node {
             runtime: tokio::runtime::Handle::current(),
         });
         let _ = node.shared.node.set(Arc::downgrade(&node));
-        tokio::spawn(gossip::spread(Arc::downgrade(&node)));
+        node.keep(gossip::spread(Arc::downgrade(&node)));
         if let Some(heard) = &node.lan {
-            tokio::spawn(crate::lan::announce(Arc::downgrade(&node), heard.clone()));
+            node.keep(crate::lan::announce(Arc::downgrade(&node), heard.clone()));
         }
-        tokio::spawn(upkeep(Arc::downgrade(&node)));
-        tokio::spawn(owed(Arc::downgrade(&node)));
+        node.keep(upkeep(Arc::downgrade(&node)));
+        node.keep(owed(Arc::downgrade(&node)));
         if !node.circle().announcements(now()).is_empty() {
-            let announcing = node.clone();
-            tokio::spawn(async move { announcing.announce_recoveries().await });
+            let announcing = Arc::downgrade(&node);
+            node.keep(async move {
+                if let Some(node) = announcing.upgrade() {
+                    node.announce_recoveries().await;
+                }
+            });
         }
         Ok(node)
     }
@@ -479,12 +493,12 @@ impl Node {
     }
 
     pub async fn publish_room(&self, room: &RecordKey) -> Result<(), Error> {
-        let records = self.records.as_ref().ok_or_else(|| Error::Publish("the DHT is off".into()))?;
+        let records = self.records().ok_or_else(|| Error::Publish("the DHT is off".into()))?;
         records.open_room(room, &self.addr()).await
     }
 
     pub async fn find_room(&self, room: &RecordKey) -> Option<EndpointId> {
-        let host = self.records.as_ref()?.find_room(room).await?;
+        let host = self.records()?.find_room(room).await?;
         let id = host.id;
         self.learn(host);
         Some(id)
@@ -498,7 +512,7 @@ impl Node {
             return true;
         }
         let boards = async {
-            match &self.records {
+            match &self.records() {
                 Some(records) => records.find_address(finding, endpoint).await,
                 None => None,
             }
@@ -536,7 +550,7 @@ impl Node {
     }
 
     pub(crate) fn has_dht(&self) -> bool {
-        self.records.is_some()
+        self.records().is_some()
     }
 
     pub fn own_list(&self) -> Option<DeviceList> {
@@ -665,8 +679,17 @@ impl Node {
     }
 
     pub async fn close(&self) {
+        for task in std::mem::take(&mut *self.tasks.lock().expect("tasks")) {
+            task.abort();
+        }
+        self.records.write().expect("records").take();
+        self.take_rooms(None);
         self.endpoint.close().await;
         let _ = self.shared.blobs.store().shutdown().await;
+        if let Some(bridge) = &self._bridge {
+            bridge.stop();
+        }
+        self.shared.pusher.stop();
     }
 }
 
@@ -747,7 +770,7 @@ async fn upkeep(node: std::sync::Weak<Node>) {
         node.announce_recoveries().await;
         node.prune_seeds().await;
         let outboxes = node.shared.circle.read().expect("circle").outboxes();
-        if let Some(records) = &node.records {
+        if let Some(records) = &node.records() {
             for (_, pair, letters) in outboxes {
                 let _ = records.post(&pair, &node.id(), &letters).await;
             }
