@@ -8,7 +8,8 @@ Burrow is a friends circle with no servers: a Rust library (`burrow`) with a Swi
 - `crates/burrow-suite`: the cipher suites. `vendor/`: p2panda-auth and p2panda-encryption, changed as each `UPSTREAM.md` lists; formatted with rustfmt's defaults.
 - `tests/`: integration tests; `tests/vectors/`: test vectors, which must keep passing in every release.
 - `apple/`: the Swift package and its tests. `apple.sh` builds the xcframework and the bindings into it; `BURROW_PROFILE=ci` builds the same code faster and bigger, for tests. It needs macOS with Xcode and rustup; the devcontainer covers the Rust side only.
-- `docs/design.md`: the plan and the decisions behind it. `docs/protocol.md`: the wire format. `docs/api.md`: the Swift API. `docs/queue.md`: known gaps. `CHANGELOG.md`: every change apps must know about.
+- `docs/design.md`: the plan and the decisions behind it. `docs/protocol.md`: the wire format. `docs/api.md`: Swift API contracts the signatures don't show. `docs/cli.md`: the `burrow` command beyond `usage.txt`. `docs/queue.md`: known gaps. `CHANGELOG.md`: every change apps must know about.
+- Docs stay short: what the code says clearly gets no doc, or a pointer to the file. Tables over prose, each fact once.
 
 ## Checks
 
@@ -18,8 +19,8 @@ Burrow is a friends circle with no servers: a Rust library (`burrow`) with a Swi
 
 ## Design rules
 
-- The Swift API is what apps depend on: every change to it updates `docs/api.md` and `CHANGELOG.md` in the same pull request, breaking ones marked **Breaking** with what to do, because apps pin a release and upgrade from the changelog.
-- A wire format change updates `docs/protocol.md` in the same pull request, so another implementation can follow it.
+- The Swift API is what apps depend on: every change to it adds one line to `CHANGELOG.md` in the same pull request, breaking ones marked **Breaking** with what to do, because apps pin a release and upgrade from the changelog. `docs/api.md` changes only where a contract (ordering, durability, limits, what throws) changes.
+- A wire format change updates `docs/protocol.md` in the same pull request where a wire fact changes, so another implementation can follow it.
 - Cryptography comes from maintained crates only, behind a suite (`crates/burrow-suite`); no primitive is written here. New suites come with test vectors. Suites are what let an algorithm be replaced without breaking old data.
 - Trust never rests on one classical algorithm: what is signed is signed with both halves of a hybrid key, and what is secret is keyed through the hybrid KEM. Ed25519 ids from iroh and the DHT are addresses only.
 - Nothing about a person is readable by someone they did not let in: DHT records are sealed and published under keys only friends can derive.
@@ -60,7 +61,7 @@ Do the work yourself by default: design, code, fixes and review. A subagent star
 ## Code
 
 - No backward compatibility while there are no users of a release: when a format or name changes, change it everywhere and delete the old one. After a release, the changelog says what breaks.
-- No comments in code. Names and structure explain it; keep one only when the code cannot be understood without it, or a file header must carry it (licence, tool directive, shebang). This includes `///` and `//!` doc comments: API documentation lives in `docs/`. Never add a comment that restates a line, narrates a change or describes the setup.
+- No comments in code. Names and structure explain it; keep one only when the code cannot be understood without it, or a file header must carry it (licence, tool directive, shebang). This includes `///` and `//!` doc comments: contracts the code can't show live in `docs/`. Never add a comment that restates a line, narrates a change or describes the setup.
 - Few general mechanisms, no special cases. No matching on error text or hostnames. Define each list, limit or constant once and derive variants from it.
 - When a test needs an outside service (relay, proxy, Nostr, mDNS), run a real local one (iroh-relay server, fast-socks5, nostr-sdk LocalRelay, a raw listener) and check the test fails with the feature switched off.
 - Reproduce a bug before fixing it; if two fixes built on one assumption fail, the assumption is the bug. If a test can't pass, say why; never loosen or move an assertion to make it green.
