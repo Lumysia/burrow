@@ -69,6 +69,10 @@ async fn heard(room: &Room) -> (u16, Vec<u8>) {
 async fn datagrams_reach_one_member_or_everyone() {
     let Party { host, kaito, rin, .. } = party().await;
     assert_eq!((kaito.slot(), rin.slot()), (1, 2));
+    let slots = |room: &Room| room.paths().iter().map(|p| (p.slot, p.relay.is_none())).collect::<Vec<_>>();
+    assert_eq!(slots(&host), [(1, true), (2, true)], "the host measures each guest, directly here");
+    assert_eq!(slots(&kaito), [(HOST, true)], "a guest measures the host it goes through");
+    assert!(host.paths().iter().all(|p| p.rtt > Duration::ZERO));
 
     kaito.send_datagram(2, b"to rin").unwrap();
     assert_eq!(heard(&rin).await, (1, b"to rin".to_vec()));

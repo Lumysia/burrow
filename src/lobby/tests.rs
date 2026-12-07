@@ -72,6 +72,9 @@ async fn strangers_find_a_listing_join_through_the_relay_and_see_it_go() {
     let kaito = join(&settings, &ticket, "Kaito".into()).await.unwrap();
     until("Kaito in the roster", || host.members().len() == 2).await;
     assert!(kaito.is_public());
+    until("a measured path to the host", || !kaito.paths().is_empty()).await;
+    let relayed = kaito.paths();
+    assert_eq!(relayed[0].relay.as_deref(), Some("127.0.0.1"), "a public room is relayed, and says through which relay");
     assert_eq!(listed(&watch).await.free, 1);
 
     host.set_payload(b"almost full".to_vec()).unwrap();

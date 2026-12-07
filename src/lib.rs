@@ -33,7 +33,7 @@ pub use node::{MAX_TEXT, MomentNote, Node, NoteWhat, Progress, Relays, Settings,
 pub use proxy::Proxy;
 pub use push::{MAX_TARGETS, PushTarget};
 pub use records::{LETTERS, Letter, MAX_LETTER, PERIOD, RecordKey, Records};
-pub use room::{EVERYONE, HOST, KEEP_PLACE, MAX_DATAGRAM, Member, Room, RoomEvent};
+pub use room::{EVERYONE, HOST, KEEP_PLACE, MAX_DATAGRAM, Member, Room, RoomEvent, RoomPath};
 pub use saved::Saved;
 pub use seeds::SeedPolicy;
 
