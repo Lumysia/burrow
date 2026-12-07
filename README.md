@@ -1,80 +1,30 @@
 # Burrow
 
-A friends circle with no servers. Each person is a key made on their own device, friends find and reach each other directly, and nothing of yours sits on someone's server. Rust core, Swift bindings for macOS and iOS.
+A friends circle with no servers. Each person is a key made on their own device, with several devices per person, and friends find and reach each other directly: friend requests, presence and profiles, direct messages with attachments, groups, moments and rooms, all end to end encrypted with a post-quantum handshake on every connection. Rust core, Swift bindings for macOS and iOS, and a `burrow` command for desktops and servers.
 
-Burrow started inside [NX2Apple Online](https://github.com/Lumysia/nx2apple-online), where it lets people play together and keep a friends list without an account. It lives on its own now so any app can use it.
+Burrow started inside [NX2Apple Online](https://github.com/Lumysia/nx2apple-online), where it carries friends and online play. It lives on its own so any app can use it.
 
-**Status: early.** 0.2 brings people with several devices, a post-quantum handshake on every connection, sealed records on the DHT and rooms as a plain API. Direct messages with attachments come in 0.3, groups and posts in 0.4. The `burrow` command line client is described in [docs/cli.md](docs/cli.md). The plan is in [docs/design.md](docs/design.md), the wire format in [docs/protocol.md](docs/protocol.md). Breaking changes are listed in [CHANGELOG.md](CHANGELOG.md), and every release is a tag.
+**Status:** 0.5, before 1.0. Breaking changes are marked in [CHANGELOG.md](CHANGELOG.md), and every release is a tag.
 
-## What it does
+## What goes through other people's machines
 
-- **A person, several devices.** A person is an identity key whose root lives in a recovery phrase and on one keeper device; each device has its own keys, listed in a device list the identity signs. Friends see one person. A new device joins by QR code or a short code, with four words to compare on both screens. Removing a device sticks, even after friends restart.
-- **Post-quantum on every connection.** Right after QUIC connects, both sides run a handshake with ML-KEM-768 and X25519 (X-Wing) for the keys and ML-DSA-65 and Ed25519 signatures, over negotiated, versioned cipher suites that can't be pushed down. Messages, calls and room traffic after it are sealed again with those keys, so they stay private if elliptic curves fall. Attachments are sealed on their own and fetched over plain QUIC, where only the request (the blob's hash) is protected by QUIC's classical TLS.
-- **Connections by key**, over [iroh](https://github.com/n0-computer/iroh): QUIC with hole punching, and a relay when punching fails. Relays only see encrypted traffic. You can name your own relays, or none.
-- **Discovery that doesn't give people away.** Addresses go on the Mainline DHT, the public network BitTorrent uses, sealed and under keys that change every day and that only people with your invite or your friends can derive. Nobody walking the DHT can list who uses Burrow or read their addresses.
-- **Friends**: requests, accept, decline, remove, presence, profiles with an avatar or a picture. Sent directly; short letters can wait on the DHT for a friend who is offline, readable only by the two of you.
-- **Rooms**: a few people's devices sharing datagrams and streams through the one that hosts it, found by a topic and a passphrase or shared by link. Members prove they know the room's secret, and come back on their own after an outage.
+Burrow has no server of its own. Devices find each other through friends, the local network (mDNS under daily tags only friends can compute), the Mainline DHT and public Nostr relays, all at once.
 
-## Layout
+- **Mainline DHT nodes and Nostr relays** (by default nos.lol, relay.primal.net, nostr.mom and offchain.pub) store sealed address records under keys that change daily. They see the IP address that publishes or looks one up, but can't read the records or list who uses Burrow.
+- **iroh relays** (n0's public ones by default) carry traffic when two devices can't connect directly. They see device ids, IP addresses and how much is sent, never the content. You can run your own with a token ([docs/relays.md](docs/relays.md)), or use none.
+- **Mutual friends** may hold a sealed message until its recipient comes online. They see who wrote to whom and when, not what.
 
-| Path | What |
-| --- | --- |
-| `src/` | The Rust crate `burrow` |
-| `src/ffi/` | What the Swift bindings see (UniFFI) |
-| `src/bin/burrow.rs` | `burrow`, an always-on device for a home server or VPS, see [docs/always-on.md](docs/always-on.md) |
-| `tests/` | Tests on in-process endpoints and a local DHT testnet |
-| `apple.sh` | Builds `apple/BurrowFFI.xcframework` and the Swift bindings for macOS, iOS and the Simulator |
-| `apple/` | The Swift package `BurrowKit` |
-| `docs/` | The design note, the wire format, the API overview and the always-on device |
+Behind a firewall everything can go through an HTTP or SOCKS5 proxy, or the system's: the DHT and LAN are then off and every connection is relayed over TCP. The details are in [docs/design.md](docs/design.md).
+
+## Docs
+
+- [docs/api.md](docs/api.md): the Swift API. Apps start with `openBurrow`, which gives a ready `Burrow` or a setup step.
+- [docs/cli.md](docs/cli.md): the `burrow` command, and [docs/always-on.md](docs/always-on.md) for running it as an always-on device.
+- [docs/design.md](docs/design.md), [docs/protocol.md](docs/protocol.md) and [docs/groups.md](docs/groups.md): how it works.
 
 ## Build
 
-Rust (stable, edition 2024) for the crate:
-
-```sh
-cargo test
-```
-
-On a Mac with Xcode and rustup, for Apple platforms:
-
-```sh
-./apple.sh                         # release build; BURROW_PROFILE=ci is faster and bigger, for tests
-swift test --package-path apple
-```
-
-`apple.sh` writes `apple/BurrowFFI.xcframework` (dynamic frameworks for macOS arm64, iOS arm64 and the arm64 Simulator) and `apple/Sources/BurrowKit/burrow.swift`. Neither is committed.
-
-## Use it from Swift
-
-Add the package by path after running `apple.sh`:
-
-```swift
-.package(path: "../burrow/apple")
-// and in the target:
-.product(name: "BurrowKit", package: "BurrowKit")
-```
-
-Then:
-
-```swift
-import BurrowKit
-
-let me = BurrowIdentity.generate()                 // keep me.root() in the Keychain, on this keeper device only
-let device = BurrowDevice.generate()               // keep device.secret() in the Keychain, never synced
-let list = me.firstList(device: device, label: "iPhone")
-let node = try await BurrowNode.start(device: device, list: list, saved: nil, network: BurrowNetwork(), data: folder, storage: nil)   // a folder in Application Support
-// keep node.saved() (and each node.nextSaved()); start with saved: it and list: nil from then on
-
-// Someone's invite link (node.invite(scheme:) makes yours):
-try await node.request(invite: link, name: "Sunny Otter")
-
-// Messages from friends, and friendship messages, as they arrive:
-while let incoming = await node.nextMessage() {
-    print(incoming.from.person, incoming.message)
-}
-```
-
-The whole surface is in [docs/api.md](docs/api.md).
+`cargo test` for the crate and `cargo build --release --bin burrow` for the command. On a Mac, `./apple.sh` builds `apple/BurrowFFI.xcframework` and the Swift package `BurrowKit` in `apple/`.
 
 ## Licence
 
