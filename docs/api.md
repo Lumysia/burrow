@@ -14,7 +14,7 @@ Swift sees what UniFFI generates from `src/ffi/`; signatures, records and enums 
 
 ```swift
 let storage = try AppleStorage()                      // Keychain for secrets, Application Support for the rest
-let config = BurrowConfig(scheme: "myapp", data: attachmentsFolder)
+let config = BurrowConfig(scheme: "myapp", data: attachmentsFolder.path)
 switch try await openBurrow(storage: storage, events: myEvents, config: config) {
 case .ready(let burrow): show(burrow)
 case .needsSetup(let setup):
