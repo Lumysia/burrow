@@ -19,7 +19,7 @@ pub(crate) use bonds::{Bonds, Page, Summary, digest};
 use invites::Ticket;
 pub use invites::{InviteState, invite_id};
 pub use marks::Mark;
-pub(crate) use names::Named;
+pub(crate) use names::{Colored, MAX_COLOR, Named, color_fits};
 pub(crate) use profile::MAX_NAME;
 pub use profile::OwnProfile;
 
@@ -133,10 +133,13 @@ pub struct Circle {
     marks: BTreeMap<PersonId, marks::Mark>,
     #[serde(skip)]
     names: BTreeMap<iroh::EndpointId, names::Named>,
+    #[serde(skip)]
+    colors: BTreeMap<iroh::EndpointId, names::Colored>,
     probation: Option<crate::DevicePublic>,
 }
 
-const FORMAT: u16 = 3;
+const FORMAT: u16 = 4;
+const FORMAT_WITHOUT_COLORS: u16 = 3;
 const FORMAT_WITHOUT_NAMES: u16 = 2;
 const MAX_FAREWELLS: usize = 256;
 
@@ -189,6 +192,7 @@ impl Circle {
             profile: None,
             marks: BTreeMap::new(),
             names: BTreeMap::new(),
+            colors: BTreeMap::new(),
             probation: None,
         }
     }
@@ -218,20 +222,29 @@ impl Circle {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        postcard::to_stdvec(&(FORMAT, self, &self.names)).expect("encodes")
+        postcard::to_stdvec(&(FORMAT, self, &self.names, &self.colors)).expect("encodes")
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
-        let circle = match crate::strict::<(u16, Circle, BTreeMap<iroh::EndpointId, names::Named>)>(bytes) {
-            Some((FORMAT, mut circle, names)) => {
-                circle.names = names;
-                circle
+        type Names = BTreeMap<iroh::EndpointId, names::Named>;
+        type Colors = BTreeMap<iroh::EndpointId, names::Colored>;
+        let circle = if let Some((format, mut circle, names, colors)) = crate::strict::<(u16, Circle, Names, Colors)>(bytes) {
+            if format != FORMAT {
+                return Err(CryptoError::Malformed);
             }
-            Some(_) => return Err(CryptoError::Malformed),
-            None => match crate::strict::<(u16, Circle)>(bytes) {
+            (circle.names, circle.colors) = (names, colors);
+            circle
+        } else if let Some((format, mut circle, names)) = crate::strict::<(u16, Circle, Names)>(bytes) {
+            if format != FORMAT_WITHOUT_COLORS {
+                return Err(CryptoError::Malformed);
+            }
+            circle.names = names;
+            circle
+        } else {
+            match crate::strict::<(u16, Circle)>(bytes) {
                 Some((FORMAT_WITHOUT_NAMES, circle)) => circle,
                 _ => return Err(CryptoError::Malformed),
-            },
+            }
         };
         for (person, friend) in &circle.friends {
             friend.list.verify()?;

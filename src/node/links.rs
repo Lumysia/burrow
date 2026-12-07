@@ -412,6 +412,15 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                 }
                 None
             }
+            Wire::Colors(colors) => {
+                if shared.own_device(&peer)
+                    && let Some(list) = shared.local().list
+                {
+                    let colors = colors.into_iter().filter(|(device, _)| list.find(device).is_some()).collect();
+                    shared.change_if(|circle| circle.merge_colors(colors, now()));
+                }
+                None
+            }
             Wire::Bonds(bonds) => {
                 if shared.own_device(&peer) {
                     let mut wanted = Vec::new();

@@ -101,17 +101,20 @@ impl Shared {
 }
 
 pub(super) async fn send_bonds(session: &Session, shared: &Shared) {
-    let (parts, names) = {
+    let (parts, names, colors) = {
         let circle = shared.circle.read().expect("circle");
-        (circle.bonds_in_parts(), circle.names())
+        (circle.bonds_in_parts(), circle.names(), circle.colors())
     };
     for part in parts {
         if write(session, &Wire::Bonds(Box::new(part))).await.is_err() {
             return;
         }
     }
-    if !names.is_empty() {
-        let _ = write(session, &Wire::Names(names)).await;
+    if !names.is_empty() && write(session, &Wire::Names(names)).await.is_err() {
+        return;
+    }
+    if !colors.is_empty() {
+        let _ = write(session, &Wire::Colors(colors)).await;
     }
 }
 

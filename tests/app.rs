@@ -197,7 +197,7 @@ async fn linking_with_the_keeper_role_moves_the_root_and_saves_everything() {
     let joining = tokio::spawn(async move { setup.link_this_device(Arc::new(Link { code: Some(code), words })).await });
     let link = shown.recv().await.unwrap();
     let (words, mut keeper_words) = mpsc::unbounded_channel();
-    phone.add_device(&link, "Laptop".into(), true, Arc::new(Link { code: None, words })).await.unwrap();
+    phone.add_device(&link, "Laptop".into(), None, true, Arc::new(Link { code: None, words })).await.unwrap();
     let laptop = joining.await.unwrap().unwrap();
     assert_eq!(new_words.recv().await, keeper_words.recv().await);
 
@@ -235,7 +235,7 @@ async fn a_profile_set_on_one_device_shows_on_the_others() {
     let joining = tokio::spawn(async move { setup.link_this_device(Arc::new(Link { code: Some(code), words })).await });
     let link = shown.recv().await.unwrap();
     let (words, _keeper_words) = mpsc::unbounded_channel();
-    phone.add_device(&link, "Laptop".into(), false, Arc::new(Link { code: None, words })).await.unwrap();
+    phone.add_device(&link, "Laptop".into(), Some("#7FB3FF".into()), false, Arc::new(Link { code: None, words })).await.unwrap();
     let laptop = joining.await.unwrap().unwrap();
     introduce(&[&phone, &laptop]);
 
@@ -283,6 +283,19 @@ async fn a_profile_set_on_one_device_shows_on_the_others() {
     })
     .await
     .expect("the keeper took both names");
+    let color = |app: &Arc<App>, device: &str| app.devices().into_iter().find(|d| d.device == device).unwrap().color;
+    assert_eq!(color(&phone, &laptop_id), Some("#7FB3FF".into()), "the color given when linking");
+    laptop.set_device_color(&phone_id, Some("coral".into())).unwrap();
+    timeout(Duration::from_secs(20), async {
+        while color(&phone, &phone_id).as_deref() != Some("coral") || color(&laptop, &laptop_id).as_deref() != Some("#7FB3FF") {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("colors reach both devices");
+    assert!(laptop.set_device_color(&phone_id, Some("x".repeat(33))).is_err());
+    laptop.set_device_color(&phone_id, None).unwrap();
+    assert_eq!(color(&laptop, &phone_id), None);
     assert!(laptop.rename_device(&laptop_id, "x".repeat(65)).is_err());
     laptop.close().await.unwrap();
     let gone = timeout(Duration::from_secs(20), async {

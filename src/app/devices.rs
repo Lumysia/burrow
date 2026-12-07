@@ -90,8 +90,20 @@ impl App {
         self.identity.lock().expect("identity").is_some()
     }
 
-    pub async fn add_device(&self, code: &str, label: String, as_keeper: bool, ui: Arc<dyn BurrowLinkUi>) -> Result<DeviceList, Error> {
+    pub async fn add_device(
+        &self,
+        code: &str,
+        label: String,
+        color: Option<String>,
+        as_keeper: bool,
+        ui: Arc<dyn BurrowLinkUi>,
+    ) -> Result<DeviceList, Error> {
+        if !crate::circle::color_fits(&color) {
+            return Err(Error::Refused(format!("a device color is 1 to {} bytes", crate::circle::MAX_COLOR)));
+        }
         let identity = self.keeper()?;
+        let before: Vec<EndpointId> =
+            self.node.own_list().map(|l| l.devices().iter().map(|e| e.device.endpoint).collect()).unwrap_or_default();
         let linking = self.node.link_device(code).await?;
         if !ui.confirm_words(linking.words.clone()).await {
             return Err(Error::Refused("not linked: the words did not match".into()));
@@ -99,6 +111,11 @@ impl App {
         let linked = linking.confirm(&self.node, &identity, label, as_keeper).await;
         self.save_now().await?;
         let list = linked?;
+        if color.is_some()
+            && let Some(added) = list.devices().iter().find(|e| !before.contains(&e.device.endpoint))
+        {
+            self.node.color_device(added.device.endpoint, color)?;
+        }
         if as_keeper {
             self.ground.store.delete(keys::ROOT).await?;
             *self.identity.lock().expect("identity") = None;
@@ -124,6 +141,10 @@ impl App {
             return Err(Error::Refused("this is the keeper; hand the keeper role to another device first".into()));
         }
         self.change_list(device, |devices, target| devices.retain(|e| e.device.endpoint != target)).await
+    }
+
+    pub fn set_device_color(&self, device: &str, color: Option<String>) -> Result<(), Error> {
+        self.node.color_device(endpoint(device)?, color)
     }
 
     pub fn rename_device(&self, device: &str, label: String) -> Result<(), Error> {

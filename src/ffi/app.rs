@@ -270,14 +270,27 @@ impl Burrow {
         Ok(self.app.picture(&hash).await?)
     }
 
-    pub async fn add_device(&self, code: String, label: String, as_keeper: bool, ui: Arc<dyn BurrowLinkUi>) -> Result<(), BurrowError> {
-        self.app.add_device(&code, label, as_keeper, ui).await?;
+    #[uniffi::method(default(color = None))]
+    pub async fn add_device(
+        &self,
+        code: String,
+        label: String,
+        as_keeper: bool,
+        ui: Arc<dyn BurrowLinkUi>,
+        color: Option<String>,
+    ) -> Result<(), BurrowError> {
+        self.app.add_device(&code, label, color, as_keeper, ui).await?;
         Ok(())
     }
 
     pub async fn remove_device(&self, device: String) -> Result<(), BurrowError> {
         self.app.remove_device(&device).await?;
         Ok(())
+    }
+
+    pub fn set_device_color(&self, device: String, color: Option<String>) -> Result<(), BurrowError> {
+        let _runtime = self.enter();
+        Ok(self.app.set_device_color(&device, color)?)
     }
 
     pub async fn rename_device(&self, device: String, label: String) -> Result<(), BurrowError> {

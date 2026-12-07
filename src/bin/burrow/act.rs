@@ -96,7 +96,7 @@ impl Daemon {
         to: tokio::sync::mpsc::UnboundedSender<Vec<String>>,
     ) -> Result<Value, String> {
         let shown = Arc::new(Shown { words: std::sync::Mutex::default(), to });
-        let list = self.app.add_device(&target, label, keeper, shown.clone()).await.map_err(text)?;
+        let list = self.app.add_device(&target, label, None, keeper, shown.clone()).await.map_err(text)?;
         let words = shown.words.lock().expect("words").clone();
         Ok(json!({ "words": words, "version": list.version(), "keeper_moved": keeper }))
     }
