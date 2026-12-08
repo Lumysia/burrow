@@ -153,11 +153,7 @@ impl App {
                 }
                 Message::Letter { id, sent, body } => {
                     confirm.push(id);
-                    let text = String::from_utf8_lossy(&body).into_owned();
-                    incoming.push(Incoming {
-                        person: from.clone(),
-                        entry: entry(letter_id(&from, sent, &body), InboxEntryKind::Letter, from.clone(), false, sent, text),
-                    });
+                    incoming.push(Incoming { person: from.clone(), entry: letter_entry(&from, sent, &body) });
                     None
                 }
                 Message::Request { name } => Some(BurrowEvent::Request { person: from, name }),
@@ -246,18 +242,7 @@ impl App {
             .into_iter()
             .map(|(from, _, letter)| {
                 let from = from.to_text();
-                let text = String::from_utf8_lossy(&letter.body).into_owned();
-                Incoming {
-                    entry: entry(
-                        letter_id(&from, letter.sent, &letter.body),
-                        InboxEntryKind::Letter,
-                        from.clone(),
-                        false,
-                        letter.sent,
-                        text,
-                    ),
-                    person: from,
-                }
+                Incoming { entry: letter_entry(&from, letter.sent, &letter.body), person: from }
             })
             .collect();
         match self.inbox.add(incoming, crate::now()).await {
@@ -286,4 +271,15 @@ impl App {
 
 pub(crate) fn own_entry(id: Vec<u8>, kind: InboxEntryKind, me: String, sent: u64, text: String) -> InboxEntry {
     entry(id, kind, me, true, sent, text)
+}
+
+fn letter_entry(from: &str, sent: u64, body: &[u8]) -> InboxEntry {
+    match crate::letter_item(body) {
+        Some((id, text)) => {
+            entry(id.to_vec(), InboxEntryKind::Direct, from.into(), false, sent, String::from_utf8_lossy(text).into_owned())
+        }
+        None => {
+            entry(letter_id(from, sent, body), InboxEntryKind::Letter, from.into(), false, sent, String::from_utf8_lossy(body).into_owned())
+        }
+    }
 }

@@ -270,6 +270,8 @@ Each record is a BEP 44 mutable item. Ed25519 signer and 32-byte sealing key are
 | `room` | Argon2id output for a room (Rooms), or for a link code with topic `burrow device link` | `RoomRecord { version: 1, host, opened, signature: None }`, ignored after a day |
 | `recovery` | signed by the old recovery seed, salt = day (u64), sealed with the old recovery sealing key | `(1, new person id, derive(suite, "recovery rollover", [rollover and list]), EndpointAddr)`, daily for 30 days by each of the new person's devices. Friends look today and yesterday at most every 5 min |
 
+A letter standing in for a direct message has the body `0xB7 'D' ‖ message id (16 bytes) ‖ text`; 0xB7 never starts UTF-8 text, so plain letters cannot look like one.
+
 Letters: each sending device numbers its own and publishes them under its own key until `LettersRead`; readers read every device on the friend's list and remember numbers per device, so a letter shows once.
 
 Nostr (kind 30078, `src/board/nostr.rs`): `d` = `hex(derive_key("burrow nostr tag", signer public key [‖ len(salt) (u64 BE) ‖ salt]))`, author key `derive_key("burrow nostr author", sealing key ‖ signer public key [‖ len(salt) ‖ salt])`, content `base64(postcard(Signed { seq: i64, value, signature }))`, the signature being the record's Ed25519 over `postcard(("burrow record", salt: Option<bytes>, seq, value))`. Readers ask for that author and `d` tag (at most 16 events), drop other authors, keep the highest valid `seq` across the DHT and all relays. Successive events for a record are stamped at least a second apart (relays keep one of two same-second events at random).

@@ -43,8 +43,13 @@ impl Node {
         if attachments.len() > crate::MAX_ATTACHMENTS {
             return Err(Error::Refused(format!("too many attachments: at most {}", crate::MAX_ATTACHMENTS)));
         }
+        let attachments_empty = attachments.is_empty();
         let content = postcard::to_stdvec(&Direct { text: text.to_owned(), reply_to, attachments }).expect("a message encodes");
-        self.send_item(person, DIRECT, content, true).await
+        let id = self.send_item(person, DIRECT, content, true).await?;
+        if attachments_empty {
+            self.fall_back_to_letter(person, id, text);
+        }
+        Ok(id)
     }
 
     pub async fn send_change(self: &Arc<Self>, person: PersonId, on: [u8; 16], text: Option<String>) -> Result<[u8; 16], Error> {
@@ -308,6 +313,12 @@ impl Shared {
                 }
             });
             self.cover(with, item, blobs);
+            if let Surfaced::Direct(direct) = &surfaced
+                && direct.attachments.is_empty()
+                && let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade)
+            {
+                node.fall_back_to_letter(with, opened.id, &direct.text);
+            }
         } else if item.recipients() > own.devices().len() {
             self.pass_on(with, item, [Some(opened.device), from]);
         }

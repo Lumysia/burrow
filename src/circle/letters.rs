@@ -10,6 +10,13 @@ impl Circle {
         Some(friend.outbox.clone())
     }
 
+    pub(crate) fn withdraw_letter(&mut self, person: &PersonId, id: &[u8; 16]) -> Option<Vec<Letter>> {
+        let friend = self.friends.get_mut(person)?;
+        let before = friend.outbox.len();
+        friend.outbox.retain(|l| crate::letter_item(&l.body).is_none_or(|(item, _)| item != *id));
+        (friend.outbox.len() != before).then(|| friend.outbox.clone())
+    }
+
     pub(crate) fn outbox(&self, person: &PersonId) -> Vec<Letter> {
         self.friends.get(person).map(|f| f.outbox.clone()).unwrap_or_default()
     }

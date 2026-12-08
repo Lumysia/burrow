@@ -201,6 +201,12 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                         }
                     }
                 });
+                if !shared.own_device(&peer)
+                    && let (Some(person), Some(node)) = (peer.person(), shared.node.get().and_then(std::sync::Weak::upgrade))
+                {
+                    let ids = ids.clone();
+                    tokio::spawn(async move { node.withdraw_letters(person, &ids).await });
+                }
                 (!shared.own_device(&peer)).then(|| Message::Delivered { ids: ids.iter().map(|id| id.to_vec()).collect() })
             }
             Wire::Seeded(items) => {
