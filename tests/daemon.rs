@@ -113,6 +113,36 @@ async fn an_always_on_device_delivers_what_the_phone_could_not() {
     .await
     .expect("the always-on device took the friendships from the phone");
 
+    let cli = |args: &[&str]| -> serde_json::Value {
+        let out = Command::new(env!("CARGO_BIN_EXE_burrow")).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let friend = &cli(&["friends", dir])["friends"][0];
+    assert!(friend["online"].is_boolean() && friend["last_seen"].is_u64(), "{friend}");
+    let set = cli(&["presence", dir, "Kart", "night", "--friends", "online"]);
+    assert_eq!(set["presence"]["doing"], "Kart night", "this device shows the full presence");
+    let phone_id = phone.endpoint().to_z32();
+    cli(&["device", dir, "color", &phone_id, "#7FB3FF"]);
+    let phone_row =
+        || cli(&["devices", dir])["devices"].as_array().unwrap().iter().find(|d| d["device"] == phone_id.as_str()).unwrap().clone();
+    on_phone.catch_up().await;
+    let listed = timeout(Duration::from_secs(20), async {
+        loop {
+            let row = phone_row();
+            if row["online"] == true {
+                return row;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the phone shows online on the always-on device");
+    assert_eq!((listed["color"].as_str(), listed["online"].as_bool()), (Some("#7FB3FF"), Some(true)), "{listed}");
+    assert!(listed["last_seen"].as_u64().unwrap() > 0);
+    let profile = cli(&["profile", dir, "--name", "Home", "--animal", "Fox"]);
+    assert_eq!(profile["avatar"]["animal"], "fox");
+
     let saved = on_tablet.circle();
     on_tablet.close().await;
     on_phone.send_direct(haru.id(), "the server has it", None, Vec::new()).await.unwrap();

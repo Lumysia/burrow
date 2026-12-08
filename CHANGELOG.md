@@ -4,6 +4,12 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.18.0
+
+- A running friend or own device now shows online while it is reachable: each device keeps a link to every friend and own device (on start, every 3 minutes for any without one, and on `catchUp`), so an idle friend no longer shows offline for hours after a dropped link or a restart.
+- `FriendInfo.lastSeen`: when any of the friend's devices was last connected to this one.
+- CLI: `friends` and `devices` show online state, presence and last seen (`devices` also the color); new `presence`, `device color`, `profile --animal|--picture`, `picture`, `forget`, `seeding`, `room paths|kick|ignore|send`, `lobby list|host|join`; `room say` now sends a chat line (`room send` sends the datagram it used to); `requests` also lists sent ones.
+
 ## 0.17.0
 
 - Device colors: `setDeviceColor(device:color:)` from any of this person's devices, synced like names; `DeviceInfo.color`; `addDevice(..., color:)` sets one at linking. Saved state from earlier versions still reads.

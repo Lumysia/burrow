@@ -28,6 +28,7 @@ pub struct FriendInfo {
     pub keys_ready: bool,
     pub muted: bool,
     pub presence: crate::Presence,
+    pub last_seen: u64,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -75,7 +76,7 @@ impl App {
 
     pub fn devices(&self) -> Vec<DeviceInfo> {
         let Some(list) = self.node.own_list() else { return Vec::new() };
-        let seen = self.refresh_seen(&list);
+        let seen = self.refresh_seen();
         list.devices()
             .iter()
             .map(|e| DeviceInfo {
@@ -96,10 +97,12 @@ impl App {
     }
 
     pub fn friends(&self) -> Vec<FriendInfo> {
+        let seen = self.refresh_seen();
         self.node
             .circle()
             .friends()
             .map(|(p, f)| FriendInfo {
+                last_seen: f.list.devices().iter().filter_map(|e| seen.get(&e.device.endpoint.to_z32())).copied().max().unwrap_or(0),
                 person: p.to_text(),
                 name: f.name.clone(),
                 profile: self.profile_of(&p.to_text()),
@@ -128,13 +131,18 @@ impl App {
         self.presences.lock().expect("presences").entry(person.to_string()).or_default().insert(device.to_string(), presence.clone());
     }
 
-    fn refresh_seen(&self, list: &crate::DeviceList) -> std::collections::BTreeMap<String, u64> {
+    fn refresh_seen(&self) -> std::collections::BTreeMap<String, u64> {
+        let mut devices: Vec<iroh::EndpointId> =
+            self.node.own_list().map(|l| l.devices().iter().map(|e| e.device.endpoint).collect()).unwrap_or_default();
+        devices
+            .extend(self.node.circle().friends().flat_map(|(_, f)| f.list.devices().iter().map(|e| e.device.endpoint).collect::<Vec<_>>()));
+        devices.retain(|d| *d != self.node.id());
         let mut seen = self.seen.lock().expect("seen");
         let before = seen.clone();
-        seen.retain(|device, _| list.devices().iter().any(|e| e.device.endpoint.to_z32() == *device));
-        for entry in list.devices().iter().filter(|e| e.device.endpoint != self.node.id()) {
-            if let Some(at) = self.node.last_seen(&entry.device.endpoint) {
-                let kept = seen.entry(entry.device.endpoint.to_z32()).or_default();
+        seen.retain(|device, _| devices.iter().any(|d| d.to_z32() == *device));
+        for device in &devices {
+            if let Some(at) = self.node.last_seen(device) {
+                let kept = seen.entry(device.to_z32()).or_default();
                 *kept = (*kept).max(at);
             }
         }

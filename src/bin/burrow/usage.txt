@@ -9,9 +9,10 @@ Start a device
 
 The person's devices (keeper only for changes)
   burrow devices <folder>
-  burrow device <folder> link <code|link> [--label <name>] [--keeper]
+  burrow device <folder> link <code|link> [--label <name>] [--color <color>] [--keeper]
   burrow device <folder> remove <device>
   burrow device <folder> rename <device> <label>
+  burrow device <folder> color <device> <color|none>
 
 Friends
   burrow invite <folder> [--uses <n>] [--days <n>]
@@ -19,20 +20,23 @@ Friends
   burrow revoke <folder> <invite id>
   burrow block|unblock|mute|unmute <folder> <person>
   burrow blocked <folder>
-  burrow profile <folder> [--name <name>]             the name friends see
+  burrow profile <folder> [--name <name>] [--animal <id>|--picture <file>]
+  burrow picture <folder> <hash> <file>               a friend's profile picture
+  burrow presence <folder> [online|offline|<what you do>] [--room <link>] [--friends online|offline]
   burrow request <folder> <invite>
   burrow requests <folder>
   burrow accept <folder> <person>
   burrow name <folder> <person> <name>                what this device calls a friend
   burrow decline <folder> <person>
   burrow remove <folder> <person>
-  burrow friends <folder>
+  burrow friends <folder>                             with online, presence and last seen
 
 Messages
   burrow send <folder> <person> <text...> [--reply <id>] [--attach <file>]...
   burrow conversations <folder>
   burrow messages <folder> <person> [--before <seq>] [--limit <n>]
   burrow read <folder> <person> [--up-to <seq>]
+  burrow forget <folder> <person>                     delete a conversation here
   burrow inbox <folder> [--follow]
   burrow fetch <folder> <person> <attachment> <file>
   burrow post <folder> <person> <text...>
@@ -57,15 +61,21 @@ Moments
 Rooms
   burrow room <folder> host --secret <words> [--name <name>]
   burrow room <folder> join <host device> --secret <words> [--name <name>]
-  burrow room <folder> say <text...> [--to <slot>]
-  burrow room <folder> members
+  burrow room <folder> say <text...>                  a chat line
+  burrow room <folder> send <text...> [--to <slot>]   a datagram
+  burrow room <folder> members|paths
+  burrow room <folder> kick|ignore|unignore <slot>
   burrow room <folder> events [--follow]
   burrow room <folder> leave
+  burrow lobby <folder> list <topic>
+  burrow lobby <folder> host <topic> [--places <n>] [--payload <text>] [--name <name>]
+  burrow lobby <folder> join <topic> <listing> [--name <name>]   room commands then act on it
 
 Other
   burrow status <folder>
   burrow push <folder> set <ntfy:url|webhook:url|unifiedpush:url>...
   burrow storage <folder> [--cap <bytes>]
+  burrow seeding <folder> [--per-friend <bytes>] [--days <n>]
   burrow stop <folder>
 
 Answers are one JSON object per line. docs/cli.md has the details and a walkthrough.

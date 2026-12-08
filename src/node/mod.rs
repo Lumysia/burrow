@@ -22,6 +22,7 @@ mod fetch;
 mod friends;
 mod gossip;
 mod groups;
+mod keep;
 mod keeper;
 mod links;
 mod lists;
@@ -125,6 +126,7 @@ struct Shared {
     groups: groups::Hub,
     invite_asks: std::sync::Mutex<HashMap<[u8; 32], (std::time::Instant, u32)>>,
     gossip: crate::gossip::Gossip,
+    keep: Arc<tokio::sync::Notify>,
 }
 
 const MAX_STRANGERS: usize = 256;
@@ -221,6 +223,7 @@ impl Node {
             groups: groups::Hub::new(),
             invite_asks: std::sync::Mutex::default(),
             gossip: crate::gossip::Gossip::default(),
+            keep: Arc::default(),
         });
         let mut tasks = vec![tokio::spawn(accept(endpoint.clone(), sender.clone(), shared.clone())).abort_handle()];
         if let Some(records) = &records {
@@ -250,6 +253,7 @@ impl Node {
         }
         node.keep(upkeep(Arc::downgrade(&node)));
         node.keep(owed(Arc::downgrade(&node)));
+        node.keep(keep::keep_friends(Arc::downgrade(&node), node.shared.keep.clone()));
         if !node.circle().announcements(now()).is_empty() {
             let announcing = Arc::downgrade(&node);
             node.keep(async move {
@@ -452,6 +456,9 @@ impl Node {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod keep_tests;
 
 #[cfg(test)]
 mod recovery_tests;

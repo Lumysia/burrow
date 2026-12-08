@@ -362,6 +362,7 @@ async fn presence_sent_requests_and_forgetting_this_device() {
     sakura.set_presence(playing.clone(), Some(burrow::Presence::Online));
     haru_heard.until(|e| matches!(e, BurrowEvent::Presence { presence: burrow::Presence::Online, .. }).then_some(())).await;
     assert_eq!(haru.friends()[0].presence, burrow::Presence::Online, "friends get what was chosen for them, not the room");
+    assert!(haru.friends()[0].last_seen > 0, "a connected friend is seen now");
     assert_eq!(sakura.devices().into_iter().find(|d| d.this).unwrap().presence, playing);
 
     haru.forget_this_device().await.unwrap();
