@@ -100,7 +100,7 @@ async fn nobody_holds_anything_when_the_friend_got_it() {
     introduce(&[&sakura.node, &haru.node, &kai.node]);
     befriend(&sakura, &haru).await;
     befriend(&sakura, &kai).await;
-    let before = kai.node.circle().to_bytes().len();
+    let stored = kai.node.storage_used().await.unwrap();
     sakura.node.send_direct(haru.id(), "here", None, Vec::new()).await.unwrap();
     timeout(Duration::from_secs(10), async {
         loop {
@@ -112,5 +112,5 @@ async fn nobody_holds_anything_when_the_friend_got_it() {
     .await
     .unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(kai.node.circle().to_bytes().len() < before + 2_000, "kai was not asked to hold it");
+    assert_eq!(kai.node.storage_used().await.unwrap(), stored, "kai was not asked to hold it");
 }
