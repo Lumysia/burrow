@@ -25,3 +25,4 @@ Known gaps and rare issues, in no particular order. Limits that are by design ar
 - Recovery: a direct message sent to a friend's old identity before the sender followed their recovery stays sealed to the old devices and is never delivered; it should be sealed again for the new devices when the sender follows the rollover.
 - Linking: a keeper handover whose new device stops after the list names it keeper leaves that device in the list; the old keeper keeps the root and says so, and the device has to be removed by hand.
 - CLI: attachments this device sent stay until `forget_attachment`, which the CLI does not offer yet.
+- The CLI has no `forgetThisDevice` (delete the folder instead) and no `away` presence (the presence enum has none).

@@ -66,9 +66,9 @@ async fn answer(daemon: Arc<Daemon>, mut stream: UnixStream, stop: Arc<tokio::sy
             let kept = daemon.room_events.all();
             follow(&mut stream, kept, live.then(|| daemon.room_events.follow())).await;
         }
-        Request::DeviceLink { target, label, keeper } => {
+        Request::DeviceLink { target, label, keeper, color } => {
             let (to, mut shown) = tokio::sync::mpsc::unbounded_channel();
-            let linking = daemon.device_link(target, label, keeper, to);
+            let linking = daemon.device_link(target, label, keeper, color, to);
             tokio::pin!(linking);
             let reply = loop {
                 tokio::select! {
@@ -117,7 +117,14 @@ pub async fn run(folder: Folder, app: Arc<App>, mut wired: Wired) -> Result<(), 
     let listener = UnixListener::bind(&socket).map_err(|e| format!("{}: {e}", socket.display()))?;
     #[cfg(unix)]
     std::fs::set_permissions(&socket, std::os::unix::fs::PermissionsExt::from_mode(0o600)).map_err(|e| e.to_string())?;
-    let daemon = Arc::new(Daemon { app: app.clone(), inbox: wired.inbox, room_events: wired.room_events, listening: Mutex::new(None) });
+    let daemon = Arc::new(Daemon {
+        app: app.clone(),
+        inbox: wired.inbox,
+        room_events: wired.room_events,
+        listening: Mutex::new(None),
+        public: Mutex::new(None),
+        lobbies: Mutex::default(),
+    });
     let stop = Arc::new(tokio::sync::Notify::new());
     let stopping = Stopping::default();
     let mut tasks = tokio::task::JoinSet::new();

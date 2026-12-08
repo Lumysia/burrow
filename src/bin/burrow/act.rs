@@ -1,7 +1,7 @@
 use std::{path::Path, sync::Arc};
 
 use burrow::{
-    Attachment, EVERYONE, PushTarget, RecordKey, Room,
+    Attachment, Presence, PushTarget,
     app::{App, BurrowLinkUi},
 };
 use serde_json::{Value, json};
@@ -17,6 +17,8 @@ pub struct Daemon {
     pub inbox: Arc<Inbox>,
     pub room_events: Arc<Inbox>,
     pub listening: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    pub public: Mutex<Option<Arc<burrow::Room>>>,
+    pub lobbies: crate::rooms::Lobbies,
 }
 
 fn id16(text: &str) -> Result<Vec<u8>, String> {
@@ -42,13 +44,9 @@ fn push_target(url: &str) -> Result<PushTarget, String> {
     }
 }
 
-fn endpoint(text: &str) -> Result<iroh::EndpointId, String> {
+pub fn endpoint(text: &str) -> Result<iroh::EndpointId, String> {
     let text = text.trim();
     iroh::EndpointId::from_z32(text).or_else(|_| text.parse::<iroh::EndpointId>()).map_err(|_| format!("not a device id: {text}"))
-}
-
-fn room_secret(secret: &str) -> [u8; 32] {
-    RecordKey::room("burrow cli room", secret).secret()
 }
 
 struct Shown {
@@ -83,6 +81,23 @@ pub async fn attach_files(node: &burrow::Node, paths: Vec<String>) -> Result<Vec
     Ok(attachments)
 }
 
+fn presence(presence: &Presence) -> Value {
+    match presence {
+        Presence::Offline => json!("offline"),
+        Presence::Online => json!("online"),
+        Presence::Playing { title_id, game, room } => json!({ "doing": game, "title": title_id, "room": room }),
+    }
+}
+
+fn chosen(what: &str, room: Option<String>) -> Result<Presence, String> {
+    Ok(match what.trim() {
+        "" => return Err("which presence? online, offline or what you are doing".into()),
+        "online" => Presence::Online,
+        "offline" => Presence::Offline,
+        doing => Presence::Playing { title_id: 0, game: doing.to_owned(), room },
+    })
+}
+
 pub fn text<E: std::fmt::Display>(error: E) -> String {
     error.to_string()
 }
@@ -93,10 +108,11 @@ impl Daemon {
         target: String,
         label: String,
         keeper: bool,
+        color: Option<String>,
         to: tokio::sync::mpsc::UnboundedSender<Vec<String>>,
     ) -> Result<Value, String> {
         let shown = Arc::new(Shown { words: std::sync::Mutex::default(), to });
-        let list = self.app.add_device(&target, label, None, keeper, shown.clone()).await.map_err(text)?;
+        let list = self.app.add_device(&target, label, color, keeper, shown.clone()).await.map_err(text)?;
         let words = shown.words.lock().expect("words").clone();
         Ok(json!({ "words": words, "version": list.version(), "keeper_moved": keeper }))
     }
@@ -124,13 +140,54 @@ impl Daemon {
                 let devices: Vec<Value> = app
                     .devices()
                     .into_iter()
-                    .map(|d| json!({ "device": d.device, "label": d.label, "this": d.this, "keeper": d.keeper }))
+                    .map(|d| {
+                        json!({
+                            "device": d.device,
+                            "label": d.label,
+                            "color": d.color,
+                            "this": d.this,
+                            "keeper": d.keeper,
+                            "online": d.presence != Presence::Offline,
+                            "presence": presence(&d.presence),
+                            "last_seen": d.last_seen,
+                        })
+                    })
                     .collect();
                 Ok(json!({ "version": version, "devices": devices }))
             }
             Request::DeviceRemove { endpoint } => {
                 app.remove_device(&endpoint).await.map_err(text)?;
                 Ok(json!({ "removed": endpoint }))
+            }
+            Request::DeviceColor { endpoint, color } => {
+                app.set_device_color(&endpoint, color.clone()).map_err(text)?;
+                Ok(json!({ "device": endpoint, "color": color }))
+            }
+            Request::Presence { what, room, friends } => {
+                if let Some(what) = what {
+                    let mine = chosen(&what, room)?;
+                    let theirs = friends.map(|f| chosen(&f, None)).transpose()?;
+                    app.set_presence(mine, theirs);
+                }
+                let shown = app.devices().into_iter().find(|d| d.this).map(|d| presence(&d.presence));
+                Ok(json!({ "presence": shown }))
+            }
+            Request::Picture { hash, out } => {
+                let hash = data_encoding::HEXLOWER_PERMISSIVE.decode(hash.trim().as_bytes()).map_err(|_| "not a picture hash")?;
+                let bytes = app.picture(&hash).await.map_err(text)?.ok_or("no such picture here yet")?;
+                std::fs::write(&out, &bytes).map_err(text)?;
+                Ok(json!({ "saved": out, "size": bytes.len() }))
+            }
+            Request::Forget { person } => {
+                app.forget_conversation(&person).await.map_err(text)?;
+                Ok(json!({ "forgot": person }))
+            }
+            Request::Seeding { per_friend, days } => {
+                let mut policy = node.seeding();
+                policy.per_friend = per_friend.unwrap_or(policy.per_friend);
+                policy.life = days.map_or(policy.life, |d| d * burrow::PERIOD);
+                node.set_seeding(policy);
+                Ok(json!({ "per_friend": policy.per_friend, "days": policy.life / burrow::PERIOD }))
             }
             Request::DeviceRename { endpoint, label } => {
                 app.rename_device(&endpoint, label.clone()).map_err(text)?;
@@ -171,34 +228,15 @@ impl Daemon {
                 Ok(json!({ "people": marks }))
             }
             Request::Ask { invite } => Ok(json!({ "asked": app.request(&invite).await.map_err(text)? })),
-            Request::Profile { name } => {
-                if let Some(name) = name {
-                    let avatar = match app.own_profile().map(|p| p.avatar) {
-                        Some(burrow::Avatar::Picture { hash }) => match app.picture(&hash).await.map_err(text)? {
-                            Some(bytes) => burrow::app::NewAvatar::Picture { bytes },
-                            None => burrow::app::NewAvatar::Animal { name: burrow::app::ANIMALS[0].into() },
-                        },
-                        Some(burrow::Avatar::Animal { name }) => {
-                            burrow::app::NewAvatar::Animal { name: burrow::app::animal(&name).unwrap_or(burrow::app::ANIMALS[0]).into() }
-                        }
-                        None => burrow::app::NewAvatar::Animal { name: burrow::app::ANIMALS[0].into() },
-                    };
-                    app.set_profile(name, avatar).await.map_err(text)?;
-                }
-                let profile = app.own_profile();
-                let avatar = profile.as_ref().map(|p| match &p.avatar {
-                    burrow::Avatar::Animal { name } => json!({ "animal": name }),
-                    burrow::Avatar::Picture { hash } => json!({ "picture": data_encoding::HEXLOWER.encode(hash) }),
-                });
-                Ok(json!({ "name": profile.map(|p| p.name), "avatar": avatar }))
-            }
+            Request::Profile { name, animal, picture } => self.profile(name, animal, picture).await,
             Request::Name { person, name } => {
                 app.rename_friend(&person, name.clone()).map_err(text)?;
                 Ok(json!({ "person": person, "name": name }))
             }
             Request::Requests => {
                 let open: Vec<Value> = app.requests().into_iter().map(|r| json!({ "from": r.person, "name": r.name })).collect();
-                Ok(json!({ "requests": open }))
+                let sent: Vec<Value> = app.sent_requests().into_iter().map(|r| json!({ "to": r.person, "sent": r.sent })).collect();
+                Ok(json!({ "requests": open, "sent": sent }))
             }
             Request::Accept { person } => {
                 app.accept(&person).await.map_err(text)?;
@@ -224,6 +262,9 @@ impl Daemon {
                             "devices": f.devices,
                             "keys_ready": f.keys_ready,
                             "muted": f.muted,
+                            "online": f.presence != Presence::Offline,
+                            "presence": presence(&f.presence),
+                            "last_seen": f.last_seen,
                         })
                     })
                     .collect();
@@ -252,6 +293,18 @@ impl Daemon {
             | Request::MomentComment { .. }
             | Request::MomentLike { .. }
             | Request::MomentDelete { .. } => self.act_groups(request).await,
+            Request::RoomHost { .. }
+            | Request::RoomJoin { .. }
+            | Request::RoomSay { .. }
+            | Request::RoomSend { .. }
+            | Request::RoomMembers
+            | Request::RoomPaths
+            | Request::RoomKick { .. }
+            | Request::RoomIgnore { .. }
+            | Request::RoomLeave
+            | Request::LobbyList { .. }
+            | Request::LobbyHost { .. }
+            | Request::LobbyJoin { .. } => self.act_rooms(request).await,
             Request::Inbox { .. } | Request::RoomEvents { .. } | Request::Stop | Request::DeviceLink { .. } => {
                 Err("handled by the connection".into())
             }
@@ -295,37 +348,6 @@ impl Daemon {
                 app.post(&person, words).await.map_err(text)?;
                 Ok(json!({ "posted": person }))
             }
-            Request::RoomHost { name, secret } => {
-                let room = app.host_room(name, room_secret(&secret)).await.map_err(text)?;
-                self.listen(room).await;
-                Ok(json!({ "hosting": node.id().to_z32() }))
-            }
-            Request::RoomJoin { host, name, secret } => {
-                let room = app.join_room(endpoint(&host)?, name, room_secret(&secret)).await.map_err(text)?;
-                let slot = room.slot();
-                self.listen(room).await;
-                Ok(json!({ "joined": host, "slot": slot }))
-            }
-            Request::RoomSay { to, text: words } => {
-                let room = app.room().await.ok_or("not in a room")?;
-                room.send_datagram(to.unwrap_or(EVERYONE), words.as_bytes()).map_err(text)?;
-                Ok(json!({ "said": words }))
-            }
-            Request::RoomMembers => {
-                let room = app.room().await.ok_or("not in a room")?;
-                let members: Vec<Value> = room
-                    .members()
-                    .into_iter()
-                    .map(|m| json!({ "slot": m.slot, "name": m.name, "person": m.person.to_text(), "host": m.host, "connected": m.connected }))
-                    .collect();
-                Ok(json!({ "you": room.slot(), "members": members }))
-            }
-            Request::RoomLeave => {
-                if !app.leave_room().await {
-                    return Err("not in a room".into());
-                }
-                Ok(json!({ "left": true }))
-            }
             Request::PushSet { urls } => {
                 let targets = urls.iter().map(|u| push_target(u)).collect::<Result<Vec<_>, _>>()?;
                 node.set_push(targets).await.map_err(text)?;
@@ -341,15 +363,33 @@ impl Daemon {
         }
     }
 
-    pub async fn listen(&self, room: Arc<Room>) {
-        let events = self.room_events.clone();
-        let task = tokio::spawn(async move {
-            while let Some((from, data)) = room.next_datagram().await {
-                events.push(json!({ "event": "said", "from": from, "text": String::from_utf8_lossy(&data) }));
-            }
-        });
-        if let Some(old) = self.listening.lock().await.replace(task) {
-            old.abort();
+    async fn profile(&self, name: Option<String>, animal: Option<String>, picture: Option<String>) -> Result<Value, String> {
+        let app = &self.app;
+        let own = app.own_profile();
+        if name.is_some() || animal.is_some() || picture.is_some() {
+            let name = name.or_else(|| own.as_ref().map(|p| p.name.clone())).ok_or("--name: the name friends see")?;
+            let avatar = match (animal, picture, own.map(|p| p.avatar)) {
+                (Some(_), Some(_), _) => return Err("an animal or a picture, not both".into()),
+                (Some(animal), None, _) => burrow::app::NewAvatar::Animal { name: animal },
+                (None, Some(path), _) => {
+                    burrow::app::NewAvatar::Picture { bytes: std::fs::read(&path).map_err(|e| format!("{path}: {e}"))? }
+                }
+                (None, None, Some(burrow::Avatar::Picture { hash })) => match app.picture(&hash).await.map_err(text)? {
+                    Some(bytes) => burrow::app::NewAvatar::Picture { bytes },
+                    None => burrow::app::NewAvatar::Animal { name: burrow::app::ANIMALS[0].into() },
+                },
+                (None, None, Some(burrow::Avatar::Animal { name })) => {
+                    burrow::app::NewAvatar::Animal { name: burrow::app::animal(&name).unwrap_or(burrow::app::ANIMALS[0]).into() }
+                }
+                (None, None, None) => burrow::app::NewAvatar::Animal { name: burrow::app::ANIMALS[0].into() },
+            };
+            app.set_profile(name, avatar).await.map_err(text)?;
         }
+        let profile = app.own_profile();
+        let avatar = profile.as_ref().map(|p| match &p.avatar {
+            burrow::Avatar::Animal { name } => json!({ "animal": name }),
+            burrow::Avatar::Picture { hash } => json!({ "picture": data_encoding::HEXLOWER.encode(hash) }),
+        });
+        Ok(json!({ "name": profile.map(|p| p.name), "avatar": avatar, "animals": burrow::app::ANIMALS }))
     }
 }

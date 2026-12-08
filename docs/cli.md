@@ -39,13 +39,15 @@ The `v1/` files are the app layer's storage (`FolderStorage`, `src/app/storage.r
 | `link` / `device link` | Type `yes` on the new device when the four words match; running `device link` is the keeper's confirmation. `device link` prints `{"words",...,"confirm":"on the new device"}` first, then the result once the new device is ready; if it fails the device is dropped from the list. With `--keeper`, the keeper's `v1/root` is deleted after the new device took the role; if that step fails it keeps the root (`status` shows `keeper` and `holds_root`) |
 | `device remove` | The keeper can't remove itself. Every friend gets new keys at once; the removed device learns it from a sibling (`"removed":true`, sends fail) |
 | `profile --name` | Needed before `request` or `accept` |
-| `friends` | `keys_ready` is false until both sides' keys arrived; letters wait until then |
+| `friends`, `devices` | `keys_ready` is false until both sides' keys arrived; letters wait until then. `online` is reachable now; `presence` is what they set (`"online"`, `"offline"` or `{"doing","title","room"}`); `last_seen` is unix seconds (0: never) |
+| `presence` | Without a value, shows this device's own. Text other than `online`/`offline` becomes what you are doing; `--friends` is what friends see instead (own devices always see the full one) |
 | `send` | Text after `--` is text. An away friend's message is handed to connected mutual friends to hold; keep `run` up a moment after sending |
 | `messages` | 50 per page by default |
 | `inbox` | Events since `run` started (last thousand), then exits; `--follow` keeps going |
 | `fetch` | `<person>` is the message's `with`, or the `author` for group messages (friend or not). Replaces the file; release builds decrypt much faster than debug |
 | `group` | Readers can't post. After a removal or leave, the next message uses a secret the removed person never gets |
-| `room` | Anyone with the host's device id and secret joins, friend or not. `say` to an empty slot or while the host is away fails. One room per device; `host`/`join` leaves the current one |
+| `room` | Anyone with the host's device id and secret joins, friend or not. `say` sends a chat line to everyone; `send` a datagram, failing to an empty slot or while the host is away. `events` shows both. One friends' room per device; `host`/`join` leaves the current one |
+| `lobby` | Public rooms for strangers, on a throwaway identity and relays only (needs relays and Nostr relays). `list` starts watching a topic and shows what is listed so far, so run it again after a few seconds. While a public room is open, `room` commands act on it; `room leave` closes it |
 | `storage --cap` | Drops what is over at once; disk space returns within a minute. This device's own sent attachments stay, so `used` can exceed the cap |
 | device ids | The 52-character form shown everywhere; 64-character hex also accepted |
 
