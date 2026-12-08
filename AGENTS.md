@@ -7,7 +7,7 @@ Burrow is a friends circle with no servers: a Rust library (`burrow`) with a Swi
 - `src/`: the crate. `groups/` (groups on the vendored crates), `identity.rs` (people, devices, device lists), `session.rs` (the handshake and sealed traffic), `node.rs` (a device online), `messages.rs`, `records.rs` and `mailbox.rs` (DHT records), `room/` (rooms), and `ffi/`, the only place the Swift API is defined.
 - `crates/burrow-suite`: the cipher suites. `vendor/`: p2panda-auth and p2panda-encryption, changed as each `UPSTREAM.md` lists; formatted with rustfmt's defaults.
 - `tests/`: integration tests; `tests/vectors/`: test vectors, which must keep passing in every release.
-- `apple/`: the Swift package and its tests. `apple.sh` builds the xcframework and the bindings into it; `BURROW_PROFILE=ci` builds the same code faster and bigger, for tests. It needs macOS with Xcode and rustup; the devcontainer covers the Rust side only.
+- `apple/`: the Swift package and its tests. `apple.sh` builds the xcframework and the bindings into it; `BURROW_PROFILE=ci` builds the same code faster and bigger, for tests; `APPLE_PLATFORMS` (e.g. `"macos ios"`) builds only those slices, all three (`macos ios ios-sim`) when unset. It needs macOS with Xcode and rustup; the devcontainer covers the Rust side only.
 - `docs/design.md`: the plan and the decisions behind it. `docs/protocol.md`: the wire format. `docs/api.md`: Swift API contracts the signatures don't show. `docs/cli.md`: the `burrow` command beyond `usage.txt`. `docs/queue.md`: known gaps. `CHANGELOG.md`: every change apps must know about.
 - Docs stay short: what the code says clearly gets no doc, or a pointer to the file. Tables over prose, each fact once.
 

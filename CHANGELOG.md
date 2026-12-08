@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.33.1
+
+- `apple.sh` builds only the slices named in `APPLE_PLATFORMS` (`macos`, `ios`, `ios-sim`, space-separated; an unknown name fails); unset or empty builds all three as before. No library change.
+
 ## 0.33.0
 
 - **Breaking**: Burrow no longer knows app concepts. A profile is `Profile { name, picture, fields }`: a name, an optional picture (hash) and the app's own fields, `[String: String]` with keys `<app>.<name>` (at most 32, keys up to 64 bytes, 1 KiB in all). Burrow signs, delivers and syncs them without reading them. `setProfile(name:fields:)` replaces name and fields; `setPicture(bytes:)` sets or clears the picture; `animals()`, `NewAvatar` and `Avatar` are gone, and `CodeMatch` carries `fields` instead of `animal`. Apps keep an animal, a colour or anything else in their fields (e.g. `nx2a.animal`, `nx2a.color`) and draw their own fallback when a field is missing. Friends on 0.32 or older still show the name and picture; their old animal reads as no fields.
