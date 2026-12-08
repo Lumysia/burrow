@@ -29,6 +29,7 @@ mod links;
 mod lists;
 mod moments;
 mod own;
+mod receive;
 mod recovery;
 mod seed;
 mod serve;
@@ -261,6 +262,7 @@ impl Node {
             node.keep(crate::lan::announce(Arc::downgrade(&node), heard.clone()));
         }
         node.keep(upkeep(Arc::downgrade(&node)));
+        node.rotate_receive_key().await;
         node.keep(owed(Arc::downgrade(&node)));
         node.keep(keep::keep_friends(Arc::downgrade(&node), node.shared.keep.clone()));
         if !node.circle().announcements(now()).is_empty() {

@@ -306,6 +306,12 @@ impl Shared {
                 Some(Message::Accept { name })
             }
             Wire::Rejoin { .. } | Wire::Group(_) | Wire::Pointers(_) | Wire::PointersWanted(_) => None,
+            Wire::ReceiveKey(key) => {
+                if self.member(peer) {
+                    self.change_if(|circle| circle.receive.learn(*key, &peer.device, now()));
+                }
+                None
+            }
             Wire::Keys { finding, half, recovery } => {
                 if self.circle.read().expect("circle").knows(&person, &peer.device) {
                     self.change_if(|circle| {

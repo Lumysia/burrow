@@ -137,10 +137,13 @@ pub struct Circle {
     names: BTreeMap<iroh::EndpointId, names::Named>,
     #[serde(skip)]
     colors: BTreeMap<iroh::EndpointId, names::Colored>,
+    #[serde(skip)]
+    pub(crate) receive: crate::receive::ReceiveKeys,
     probation: Option<crate::DevicePublic>,
 }
 
-const FORMAT: u16 = 4;
+const FORMAT: u16 = 5;
+const FORMAT_WITHOUT_RECEIVE: u16 = 4;
 const FORMAT_WITHOUT_COLORS: u16 = 3;
 const FORMAT_WITHOUT_NAMES: u16 = 2;
 const MAX_FAREWELLS: usize = 256;
@@ -195,6 +198,7 @@ impl Circle {
             marks: BTreeMap::new(),
             names: BTreeMap::new(),
             colors: BTreeMap::new(),
+            receive: crate::receive::ReceiveKeys::default(),
             probation: None,
         }
     }
@@ -224,30 +228,38 @@ impl Circle {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        postcard::to_stdvec(&(FORMAT, self, &self.names, &self.colors)).expect("encodes")
+        postcard::to_stdvec(&(FORMAT, self, &self.names, &self.colors, &self.receive)).expect("encodes")
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
         type Names = BTreeMap<iroh::EndpointId, names::Named>;
         type Colors = BTreeMap<iroh::EndpointId, names::Colored>;
-        let circle = if let Some((format, mut circle, names, colors)) = crate::strict::<(u16, Circle, Names, Colors)>(bytes) {
-            if format != FORMAT {
-                return Err(CryptoError::Malformed);
-            }
-            (circle.names, circle.colors) = (names, colors);
-            circle
-        } else if let Some((format, mut circle, names)) = crate::strict::<(u16, Circle, Names)>(bytes) {
-            if format != FORMAT_WITHOUT_COLORS {
-                return Err(CryptoError::Malformed);
-            }
-            circle.names = names;
-            circle
-        } else {
-            match crate::strict::<(u16, Circle)>(bytes) {
-                Some((FORMAT_WITHOUT_NAMES, circle)) => circle,
-                _ => return Err(CryptoError::Malformed),
-            }
-        };
+        type Receive = crate::receive::ReceiveKeys;
+        let circle =
+            if let Some((format, mut circle, names, colors, receive)) = crate::strict::<(u16, Circle, Names, Colors, Receive)>(bytes) {
+                if format != FORMAT {
+                    return Err(CryptoError::Malformed);
+                }
+                (circle.names, circle.colors, circle.receive) = (names, colors, receive);
+                circle
+            } else if let Some((format, mut circle, names, colors)) = crate::strict::<(u16, Circle, Names, Colors)>(bytes) {
+                if format != FORMAT_WITHOUT_RECEIVE {
+                    return Err(CryptoError::Malformed);
+                }
+                (circle.names, circle.colors) = (names, colors);
+                circle
+            } else if let Some((format, mut circle, names)) = crate::strict::<(u16, Circle, Names)>(bytes) {
+                if format != FORMAT_WITHOUT_COLORS {
+                    return Err(CryptoError::Malformed);
+                }
+                circle.names = names;
+                circle
+            } else {
+                match crate::strict::<(u16, Circle)>(bytes) {
+                    Some((FORMAT_WITHOUT_NAMES, circle)) => circle,
+                    _ => return Err(CryptoError::Malformed),
+                }
+            };
         for (person, friend) in &circle.friends {
             friend.list.verify()?;
             if friend.list.person() != *person {

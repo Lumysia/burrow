@@ -15,6 +15,7 @@ mod messages;
 mod node;
 mod proxy;
 mod push;
+mod receive;
 mod records;
 mod room;
 mod saved;
