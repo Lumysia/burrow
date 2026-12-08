@@ -6,14 +6,23 @@ profile=${BURROW_PROFILE:-release}
 targets=${CARGO_TARGET_DIR:-target}
 export MACOSX_DEPLOYMENT_TARGET=13.0 IPHONEOS_DEPLOYMENT_TARGET=17.0
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-builds="aarch64-apple-darwin:macos aarch64-apple-ios:ios aarch64-apple-ios-sim:ios-sim"
+all="aarch64-apple-darwin:macos aarch64-apple-ios:ios aarch64-apple-ios-sim:ios-sim"
+wanted=${APPLE_PLATFORMS:-$(for build in $all; do printf '%s ' "${build##*:}"; done)}
+builds=""
+for platform in $wanted; do
+  match=""
+  for build in $all; do [ "${build##*:}" = "$platform" ] && match=$build; done
+  [ -n "$match" ] || { echo "APPLE_PLATFORMS: unknown platform $platform (one of: macos ios ios-sim)" >&2; exit 1; }
+  builds="$builds $match"
+done
+first=$(set -- $builds; echo "${1%%:*}")
 for build in $builds; do
   rustup target add "${build%%:*}" >/dev/null
   cargo build --locked --profile "$profile" --lib --target "${build%%:*}"
 done
 rm -rf "$out/BurrowFFI.xcframework" "$out/Sources/BurrowKit/burrow.swift" "$out/build"
 cargo run --locked --features bindgen --bin uniffi-bindgen -- generate \
-  --library "$targets/aarch64-apple-darwin/$profile/libburrow.dylib" --language swift --out-dir "$out/build/bindings"
+  --library "$targets/$first/$profile/libburrow.dylib" --language swift --out-dir "$out/build/bindings"
 mkdir -p "$out/Sources/BurrowKit"
 mv "$out/build/bindings/BurrowKit.swift" "$out/Sources/BurrowKit/burrow.swift"
 
