@@ -25,7 +25,7 @@ pub use groups::{GroupInfo, GroupMemberInfo};
 pub use inbox::{Conversation, InboxEntry, InboxEntryKind, ReadMark, Retention};
 pub use moments::{MomentAudience, MomentComment, MomentInfo};
 pub use profiles::{ANIMALS, NewAvatar, Profile, animal};
-pub use spam::{InviteInfo, MarkInfo};
+pub use spam::{CodeMatch, InviteInfo, MarkInfo};
 pub use storage::{BurrowStorage, FolderStorage, MemoryStorage, StorageError, StorageKind};
 
 use storage::{Store, keys};

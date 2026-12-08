@@ -35,12 +35,6 @@ impl PersonId {
     pub fn from_text(text: &str) -> Option<Self> {
         Self::from_bytes(&data_encoding::BASE32_NOPAD.decode(text.trim().to_uppercase().as_bytes()).ok()?)
     }
-
-    pub fn friend_code(&self) -> String {
-        let bits = u64::from_le_bytes(self.0.bytes[..8].try_into().expect("eight bytes")) >> 25;
-        let digits = format!("{bits:012}");
-        format!("{}-{}-{}", &digits[..4], &digits[4..8], &digits[8..])
-    }
 }
 
 impl fmt::Debug for PersonId {
@@ -411,6 +405,10 @@ impl Invite {
         parts.next().is_none().then_some(Self { person, device, ticket })
     }
 }
+
+mod code;
+
+pub use code::{FriendCode, read_code};
 
 #[cfg(test)]
 mod tests;

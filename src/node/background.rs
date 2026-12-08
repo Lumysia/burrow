@@ -1,5 +1,7 @@
 use super::*;
 
+type Published = (EndpointAddr, Vec<[u8; 32]>, Vec<EndpointId>, super::code::Shown);
+
 pub(super) async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>) {
     let siblings = shared.local().list.is_some_and(|list| list.devices().len() > 1);
     let away = shared.circle.read().expect("circle").away_long(now());
@@ -10,7 +12,7 @@ pub(super) async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: A
     let mut addresses = endpoint.watch_addr().stream();
     let mut circle = shared.changes.subscribe();
     let mut grouped = shared.groups.subscribe();
-    let mut last: Option<(EndpointAddr, Vec<[u8; 32]>, Vec<EndpointId>)> = None;
+    let mut last: Option<Published> = None;
     let mut refresh = tokio::time::Instant::now() + jittered(REPUBLISH);
     loop {
         if tokio::time::Instant::now() >= refresh {
@@ -30,7 +32,8 @@ pub(super) async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: A
         };
         let devices: Vec<EndpointId> =
             shared.local().list.map(|list| list.devices().iter().map(|e| e.device.endpoint).collect()).unwrap_or_default();
-        let current = (addr.clone(), secrets.clone(), devices.clone());
+        let shown = super::code::shown(&shared);
+        let current = (addr.clone(), secrets.clone(), devices.clone(), shown.clone());
         let joining = shared.circle.read().expect("circle").is_joining();
         if !joining && !addr.addrs.is_empty() && last.as_ref() != Some(&current) {
             let mut published = true;
@@ -40,6 +43,7 @@ pub(super) async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: A
             for ticket in &tickets {
                 published &= records.publish_door(ticket, &devices).await.is_ok();
             }
+            published &= super::code::publish_card(&endpoint, &records, &shared, &shown).await;
             if published {
                 last = Some(current);
             }

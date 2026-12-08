@@ -46,11 +46,15 @@ impl Circle {
         self.tickets.truncate(MAX_TICKETS);
     }
 
+    pub(crate) fn live_ticket(&self, now: u64) -> Option<[u8; 32]> {
+        let fresh = |t: &&Ticket| t.limit.is_none() && t.open(now) && t.expires > now.saturating_add(TICKET_LIFE / 2);
+        self.tickets.iter().find(fresh).map(|t| t.secret)
+    }
+
     pub(crate) fn ticket(&mut self, now: u64) -> [u8; 32] {
         self.keep_tickets(now);
-        let fresh = |t: &&Ticket| t.limit.is_none() && t.open(now) && t.expires > now.saturating_add(TICKET_LIFE / 2);
-        match self.tickets.iter().find(fresh) {
-            Some(ticket) => ticket.secret,
+        match self.live_ticket(now) {
+            Some(secret) => secret,
             None => self.new_ticket(None, TICKET_LIFE, now),
         }
     }

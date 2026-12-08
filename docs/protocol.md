@@ -266,6 +266,7 @@ Each record is a BEP 44 mutable item. Ed25519 signer and 32-byte sealing key are
 | `address` | finding secret, live ticket, open request's reply secret, or group address key ‖ day ‖ endpoint id | `EndpointAddr`, addresses dropped until it fits |
 | `door` | live ticket ‖ day | endpoint ids of the person's current devices, at most 16 |
 | `letter` | pair secret ‖ day ‖ sending endpoint id | the sender's last three unread `Letter { number, sent, body }` to that friend, body at most 240 bytes. Readers drop letters over 30 days old |
+| `code` | friend code (10 bytes) ‖ day | `Card { version: 1, person, device, ticket, name, animal, signature }`, signed by `device` over `("burrow friend card", code, day, person, device, ticket, name, animal)`; readers check today and yesterday |
 | `room` | Argon2id output for a room (Rooms), or for a link code with topic `burrow device link` | `RoomRecord { version: 1, host, opened, signature: None }`, ignored after a day |
 | `recovery` | signed by the old recovery seed, salt = day (u64), sealed with the old recovery sealing key | `(1, new person id, derive(suite, "recovery rollover", [rollover and list]), EndpointAddr)`, daily for 30 days by each of the new person's devices. Friends look today and yesterday at most every 5 min |
 

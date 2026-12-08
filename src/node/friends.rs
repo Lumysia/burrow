@@ -45,6 +45,13 @@ impl Node {
         session
     }
 
+    pub(super) async fn check_card(&self, invite: &Invite) -> Result<(), Error> {
+        self.knock(invite, invite.device)
+            .await
+            .map(|_| ())
+            .map_err(|_| Error::Refused("found that code, but the device that published it did not answer; try again later".into()))
+    }
+
     async fn through_door(&self, invite: &Invite) -> Option<Arc<Session>> {
         let devices = self.records()?.find_door(&invite.ticket).await;
         for device in devices.into_iter().filter(|d| *d != invite.device) {
@@ -84,6 +91,7 @@ impl Node {
             let Some(wire) = self.shared.welcome(&person) else { continue };
             if self.deliver(&person, &wire).await.is_ok() {
                 self.shared.change_if(|circle| circle.welcomed(&person));
+                self.shared.tell_presence(|peer| peer.person() == Some(person)).await;
             }
         }
     }
@@ -98,26 +106,8 @@ impl Node {
 
     pub fn set_presence(&self, own: crate::Presence, friends: crate::Presence) {
         *self.shared.presence.lock().expect("presence") = Some((own, friends));
-        let sessions: Vec<Arc<Session>> = {
-            let sessions = self.shared.sessions.lock().expect("sessions");
-            sessions
-                .values()
-                .filter_map(|live| live.session.upgrade())
-                .filter(|s| s.connection().close_reason().is_none())
-                .filter(|s| {
-                    self.shared.own_device(s.peer())
-                        || s.peer().person().is_some_and(|p| self.shared.circle.read().expect("circle").knows(&p, &s.peer().device))
-                })
-                .collect()
-        };
         let shared = self.shared.clone();
-        tokio::spawn(async move {
-            for session in sessions {
-                if let Some(wire) = shared.presence_for(session.peer()) {
-                    let _ = write(&session, &wire).await;
-                }
-            }
-        });
+        tokio::spawn(async move { shared.tell_presence(|_| true).await });
     }
 
     pub fn name_device(&self, device: EndpointId, name: String) -> Result<(), Error> {
