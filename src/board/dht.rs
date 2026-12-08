@@ -10,10 +10,12 @@ pub(crate) struct Dht {
 
 impl Dht {
     pub(crate) fn start(bootstrap: &[String]) -> Result<Self, Error> {
-        let dht =
-            if bootstrap.is_empty() { n0_mainline::Dht::client()? } else { n0_mainline::Dht::builder().bootstrap(bootstrap).build()? };
-        Ok(Self { dht })
+        Ok(Self { dht: mainline(bootstrap)? })
     }
+}
+
+pub(crate) fn mainline(bootstrap: &[String]) -> Result<n0_mainline::Dht, Error> {
+    Ok(if bootstrap.is_empty() { n0_mainline::Dht::client()? } else { n0_mainline::Dht::builder().bootstrap(bootstrap).build()? })
 }
 
 impl Board for Dht {

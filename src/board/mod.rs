@@ -9,7 +9,7 @@ use crate::Error;
 mod dht;
 mod nostr;
 
-pub(crate) use dht::Dht;
+pub(crate) use dht::{Dht, mainline};
 pub use nostr::NOSTR_RELAYS;
 pub(crate) use nostr::Nostr;
 
