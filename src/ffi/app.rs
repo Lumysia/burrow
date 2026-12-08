@@ -373,6 +373,25 @@ impl Burrow {
         Ok(self.app.network().set_network(relays, nostr).await?)
     }
 
+    pub fn set_nickname(&self, person: String, nickname: Option<String>) -> Result<(), BurrowError> {
+        let _runtime = self.enter();
+        Ok(self.app.set_nickname(&person, nickname)?)
+    }
+
+    pub fn set_favorite(&self, person: String, favorite: bool) -> Result<(), BurrowError> {
+        let _runtime = self.enter();
+        Ok(self.app.set_favorite(&person, favorite)?)
+    }
+
+    pub fn set_setting(&self, key: String, value: Option<String>) -> Result<(), BurrowError> {
+        let _runtime = self.enter();
+        Ok(self.app.set_setting(&key, value)?)
+    }
+
+    pub fn setting(&self, key: String) -> Option<String> {
+        self.app.setting(&key)
+    }
+
     pub async fn volunteer_mailbox(&self, limits: crate::MailboxLimits) -> Result<String, BurrowError> {
         Ok(self.app.network().volunteer_mailbox(limits).await?)
     }

@@ -329,6 +329,10 @@ impl Shared {
                 Some(Message::Accept { name })
             }
             Wire::Rejoin { .. } | Wire::Group(_) | Wire::Pointers(_) | Wire::PointersWanted(_) => None,
+            Wire::Notes(notes) => {
+                let merged = self.own_device(peer) && self.change_if(|circle| circle.merge_notes(*notes, now()));
+                merged.then_some(Message::Synced)
+            }
             Wire::Mailboxes(offers) => {
                 if self.circle.read().expect("circle").knows(&person, &peer.device) && offers.len() <= crate::mailbox::MAX_OFFERS {
                     self.change(|circle| {

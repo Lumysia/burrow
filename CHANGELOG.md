@@ -4,6 +4,12 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.33.0
+
+- A friend's new name or picture now reaches all of a person's devices: it is told to each device (and remembered per device, so one that was away gets it when it is back), and every device passes the friends' profiles it hears on to its own other devices.
+- Synced across a person's devices, newest change wins: nickname and favourite per friend (`setNickname(person:nickname:)`, `setFavorite(person:on:)`), the read-receipt switch, and app settings (`setSetting(key:value:)`, `setting(key:)`, e.g. what friends see).
+- **Breaking**: `FriendInfo` gains `nickname` and `favorite`; `BurrowEvent` gains `.synced` (another own device changed nicknames, favourites or settings; refresh them).
+
 ## 0.32.0
 
 - Blind mailboxes, opt-in on both sides and off by default. A device can volunteer as a mailbox with its own limits (`volunteerMailbox(limits:)`, `defaultMailboxLimits()`; total, per sender, largest item, days kept; bigger items refused) and gives out a link; a person adds mailboxes they trust (`addMailbox(link:)`, `mailboxes()`, `removeMailbox(link:)`), and their friends then leave messages that cannot reach them there, to be fetched on the next catch-up. The holder sees daily-rotating box ids, padded sizes and times, never person ids, IPs or contents; only the person's friends can deposit, only the person can fetch. See design.md, Mailboxes, and the threat table.

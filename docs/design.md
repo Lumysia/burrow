@@ -148,6 +148,8 @@ For strangers. Hosting or joining one is the person's choice, and apps ask first
 - **Rooms**: datagrams and streams stay on the room, since a game owns that channel.
 - **Sync exports enter the node's Tokio runtime** (held by the node, the room keeps one too): apps call them from threads with no runtime, and a panic in a non-throwing export is a `try!` trap in Swift. `src/ffi/tests.rs` calls each one from a plain thread.
 
+- **Notes follow the person, not the device**: nicknames, favourites, friends' profiles as heard and the app's person-level settings live in the circle with a stamp per entry and go to own devices on every session and change (wire 36), newest stamp wins; a profile is told to each of a friend's devices and remembered per device, so a device that was away still gets it.
+
 ### Mailboxes (`src/mailbox/`)
 
 - **Opt-in on both sides**: nothing is held for strangers unless a device volunteers (`volunteerMailbox` with its own limits: total bytes, per-sender bytes, largest item, days kept; anything bigger is refused), and nobody's messages go to a mailbox unless the recipient added it themselves (their own server's link, or one a volunteer gave them). Off by default.

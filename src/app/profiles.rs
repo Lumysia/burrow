@@ -66,8 +66,8 @@ impl Profiles {
         own.into_iter().chain(self.friends.values()).any(|p| hash_of(p) == Some(hash))
     }
 
-    fn due(&self, own: &Profile, person: &str) -> bool {
-        self.told.get(person) != Some(&digest(own)) && !self.telling.contains(person)
+    fn due(&self, own: &Profile, device: &str) -> bool {
+        self.told.get(device) != Some(&digest(own)) && !self.telling.contains(device)
     }
 }
 
@@ -165,6 +165,7 @@ impl App {
         let person = PersonId::from_text(from)?;
         self.node.circle().friend(&person)?;
         let profile = Profile { name, avatar };
+        self.node.note_profile(person, profile.name.clone(), profile.avatar.clone());
         let old = self.profiles.lock().expect("profiles").friends.insert(from.to_string(), profile.clone());
         if old.as_ref() == Some(&profile) {
             return None;
@@ -206,45 +207,72 @@ impl App {
     pub(crate) fn forget_profile(&self, person: &str) {
         let mut profiles = self.profiles.lock().expect("profiles");
         let gone = profiles.friends.remove(person);
-        profiles.told.remove(person);
+        if let Some(id) = PersonId::from_text(person) {
+            for device in self.devices_of(&id) {
+                profiles.told.remove(&device.to_z32());
+            }
+        }
         drop(profiles);
         self.drop_picture_unless_used(gone.as_ref().and_then(hash_of).map(<[u8]>::to_vec));
         self.save_profiles();
     }
 
+    fn devices_of(&self, person: &PersonId) -> Vec<iroh::EndpointId> {
+        self.node.circle().friend(person).map(|f| f.list.devices().iter().map(|e| e.device.endpoint).collect()).unwrap_or_default()
+    }
+
     pub(crate) fn tell_profile_if_due(self: &Arc<Self>, person: &str) {
-        let Some(own) = self.own_profile() else { return };
-        if !self.profiles.lock().expect("profiles").due(&own, person) {
-            return;
+        let (Some(own), Some(id)) = (self.own_profile(), PersonId::from_text(person)) else { return };
+        let due = {
+            let profiles = self.profiles.lock().expect("profiles");
+            self.devices_of(&id).iter().any(|d| profiles.due(&own, &d.to_z32()))
+        };
+        if due {
+            let (me, person) = (self.clone(), person.to_string());
+            tokio::spawn(async move { me.tell_profile(&person).await });
         }
-        let (me, person) = (self.clone(), person.to_string());
-        tokio::spawn(async move { me.tell_profile(&person).await });
     }
 
     async fn tell_profile(&self, person: &str) {
         let Some(id) = PersonId::from_text(person) else { return };
-        loop {
-            let Some(own) = self.own_profile() else { return };
-            if self.node.circle().friend(&id).is_none() {
-                return;
-            }
-            {
-                let mut profiles = self.profiles.lock().expect("profiles");
-                if !profiles.due(&own, person) {
-                    return;
+        for device in self.devices_of(&id) {
+            let key = device.to_z32();
+            loop {
+                let Some(own) = self.own_profile() else { return };
+                {
+                    let mut profiles = self.profiles.lock().expect("profiles");
+                    if !profiles.due(&own, &key) {
+                        break;
+                    }
+                    profiles.telling.insert(key.clone());
                 }
-                profiles.telling.insert(person.to_string());
+                let message = Message::Profile { name: own.name.clone(), avatar: own.avatar.clone() };
+                let told = self.node.send_device(id, device, &message).await.is_ok();
+                let mut profiles = self.profiles.lock().expect("profiles");
+                profiles.telling.remove(&key);
+                if !told {
+                    break;
+                }
+                profiles.told.insert(key.clone(), digest(&own));
+                drop(profiles);
+                self.save_profiles();
             }
-            let told = self.node.send(id, &Message::Profile { name: own.name.clone(), avatar: own.avatar.clone() }).await.is_ok();
-            let mut profiles = self.profiles.lock().expect("profiles");
-            profiles.telling.remove(person);
-            if !told {
-                return;
-            }
-            profiles.told.insert(person.to_string(), digest(&own));
-            drop(profiles);
-            self.save_profiles();
         }
+    }
+
+    pub(crate) async fn take_synced(&self) -> Vec<BurrowEvent> {
+        let mut events = Vec::new();
+        for (person, name, avatar) in self.node.heard_profiles() {
+            let text = person.to_text();
+            let profile = Profile { name: name.clone(), avatar: avatar.clone() };
+            if self.profile_of(&text).as_ref() != Some(&profile)
+                && let Some(event) = self.heard_profile(&text, name, avatar).await
+            {
+                events.push(event);
+            }
+        }
+        events.push(BurrowEvent::Synced);
+        events
     }
 
     pub(crate) async fn tell_profiles(&self) {

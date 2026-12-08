@@ -32,6 +32,7 @@ mod lists;
 mod mailbox;
 mod moments;
 mod network;
+mod notes;
 mod own;
 mod receive;
 mod recovery;
@@ -422,6 +423,11 @@ impl Node {
             | Message::Moment { .. } => Err(Error::Stream("friendship has its own calls".into())),
             _ => self.deliver(&person, &Wire::Message(message.clone())).await,
         }
+    }
+
+    pub(crate) async fn send_device(&self, person: PersonId, device: EndpointId, message: &Message) -> Result<(), Error> {
+        let session = self.link(device.into(), Some(person)).await?;
+        write(&session, &Wire::Message(message.clone())).await
     }
 
     pub async fn next_message(&self) -> Option<(Peer, Message)> {

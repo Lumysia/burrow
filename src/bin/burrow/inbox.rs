@@ -69,6 +69,7 @@ fn describe(event: &BurrowEvent) -> Value {
             value["muted"] = (*muted).into();
             value
         }
+        BurrowEvent::Synced => json!({ "event": "synced" }),
         BurrowEvent::Request { person, name } => json!({ "event": "request", "from": person, "name": name }),
         BurrowEvent::Accepted { person, name } => json!({ "event": "accepted", "from": person, "name": name }),
         BurrowEvent::Declined { person } => json!({ "event": "declined", "from": person }),

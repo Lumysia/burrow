@@ -27,6 +27,8 @@ pub struct FriendInfo {
     pub devices: Vec<String>,
     pub keys_ready: bool,
     pub muted: bool,
+    pub nickname: Option<String>,
+    pub favorite: bool,
     pub presence: crate::Presence,
     pub last_seen: u64,
 }
@@ -109,6 +111,8 @@ impl App {
                 devices: f.list.devices().iter().map(|e| e.device.endpoint.to_z32()).collect(),
                 keys_ready: self.node.pair_with(p).is_some(),
                 muted: self.node.circle().muted(p),
+                nickname: self.node.nickname(p),
+                favorite: self.node.favorite(p),
                 presence: self.presence_of(&p.to_text(), &f.list),
             })
             .collect()
