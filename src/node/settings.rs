@@ -4,6 +4,7 @@ use super::*;
 pub enum Relays {
     #[default]
     Public,
+    Also(Vec<String>),
     Own(Vec<String>),
     None,
 }
@@ -49,6 +50,11 @@ pub(crate) fn relay_mode(relays: &Relays) -> Result<RelayMode, Error> {
         Relays::Public => RelayMode::Default,
         Relays::None => RelayMode::Disabled,
         Relays::Own(urls) => RelayMode::Custom(urls.iter().map(|url| relay(url)).collect::<Result<RelayMap, _>>()?),
+        Relays::Also(urls) => {
+            let map = RelayMode::Default.relay_map();
+            map.extend(&urls.iter().map(|url| relay(url)).collect::<Result<RelayMap, _>>()?);
+            RelayMode::Custom(map)
+        }
     })
 }
 
@@ -61,4 +67,14 @@ fn relay(text: &str) -> Result<RelayConfig, Error> {
         Some(token) => config.with_auth_token(token),
         None => config,
     })
+}
+
+#[cfg(test)]
+#[test]
+fn extra_relays_come_on_top_of_the_public_ones() {
+    let public = relay_mode(&Relays::Public).unwrap().relay_map();
+    let mode = relay_mode(&Relays::Also(vec!["https://relay.example.org/?token=t".into()])).unwrap();
+    let urls: Vec<String> = mode.relay_map().urls::<Vec<_>>().iter().map(ToString::to_string).collect();
+    assert_eq!(urls.len(), public.len() + 1);
+    assert!(urls.contains(&"https://relay.example.org/".to_string()));
 }

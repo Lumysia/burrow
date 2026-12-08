@@ -210,6 +210,19 @@ impl Board for Nostr {
         })
     }
 
+    fn probe(&self) -> Pending<'_, Vec<super::Probe>> {
+        Box::pin(async move {
+            join_all(self.relays.iter().map(|url| async move {
+                let started = std::time::Instant::now();
+                let opened = tokio::time::timeout(WAIT, self.open(url)).await.ok().flatten().is_some();
+                let ms = started.elapsed().as_millis() as u64;
+                let note = if opened { String::new() } else { "no websocket within 8 s".into() };
+                super::Probe { target: url.to_string(), reached: opened, ms, note }
+            }))
+            .await
+        })
+    }
+
     fn get<'a>(&'a self, slot: &'a Slot<'a>) -> Pending<'a, Vec<Found>> {
         Box::pin(async move {
             let Ok(author) = author(slot) else { return Vec::new() };

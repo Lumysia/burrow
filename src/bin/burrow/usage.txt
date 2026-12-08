@@ -4,7 +4,7 @@ Start a device
   burrow init <folder> [--label <name>] [--no-root]   a new person; this device is the keeper
   burrow recover <folder> [--label <name>]            the person from their recovery phrase
   burrow link <folder>                                become a device of an existing person
-  burrow run <folder> [--prefetch] [--keep-days <n>] [--storage <bytes>] [--relay <url>|none]... [--proxy <url>|system] [--nostr <url>|none]... [--no-dht] [--no-lan]
+  burrow run <folder> [--prefetch] [--keep-days <n>] [--storage <bytes>] [--relay <url>|none]... [--extra-relay <url>]... [--proxy <url>|system] [--nostr <url>|none]... [--no-dht] [--no-lan]
                                                       stay online; every command below talks to it
 
 The person's devices (keeper only for changes)
@@ -77,6 +77,7 @@ Rooms
 
 Other
   burrow status <folder>
+  burrow diagnose <folder>                            which relays, boards and devices this device reaches
   burrow push <folder> set <ntfy:url|webhook:url|unifiedpush:url>...
   burrow storage <folder> [--cap <bytes>]
   burrow seeding <folder> [--per-friend <bytes>] [--days <n>]

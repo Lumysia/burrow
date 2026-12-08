@@ -38,7 +38,8 @@ impl Node {
             let session = self.link(endpoint.into(), Some(list.person())).await;
             let sent = match session {
                 Ok(session) => match send(&session, bytes.as_deref()).await {
-                    Err(_) => {
+                    Err(error) => {
+                        tracing::debug!(target: "burrow", remote = %endpoint, %error, "dropping a session: a send failed");
                         self.forget(&endpoint, &session).await;
                         match self.link(endpoint.into(), Some(list.person())).await {
                             Ok(fresh) => send(&fresh, bytes.as_deref()).await,
@@ -100,7 +101,14 @@ impl Node {
     }
 
     pub(super) async fn dial_friend(&self, to: EndpointAddr, person: Option<PersonId>) -> Result<Arc<Session>, Error> {
-        let session = self.dial(to.clone(), Purpose::Friends).await?;
+        let session = match self.dial(to.clone(), Purpose::Friends).await {
+            Ok(session) => session,
+            Err(error) => {
+                tracing::debug!(target: "burrow", remote = %to.id, %error, "could not dial a friend's device");
+                return Err(error);
+            }
+        };
+        tracing::debug!(target: "burrow", remote = %to.id, "dialled a friend's device");
         if person.is_some_and(|p| session.peer().person() != Some(p)) {
             session.close(0, b"not who was asked for");
             return Err(Error::Handshake("the device belongs to someone else".into()));
@@ -148,6 +156,7 @@ pub(super) async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Messa
                 return;
             };
             let Ok(Ok(connection)) = tokio::time::timeout(STRANGER_TIME, accepting).await else {
+                tracing::debug!(target: "burrow", "an incoming connection did not finish its QUIC handshake");
                 return;
             };
             let remote = connection.remote_id();
@@ -180,9 +189,14 @@ pub(super) async fn accept(endpoint: Endpoint, sender: mpsc::Sender<(Peer, Messa
             let tickets = shared.circle.read().expect("circle").tickets(now());
             let session = Session::accept(connection, &Local { tickets, ..shared.local() }, time, admit).await;
             drop(permit);
-            let Ok(session) = session else {
-                return;
+            let session = match session {
+                Ok(session) => session,
+                Err(error) => {
+                    tracing::debug!(target: "burrow", %remote, %error, "refused or failed an incoming session");
+                    return;
+                }
             };
+            tracing::debug!(target: "burrow", %remote, purpose = ?session.peer().purpose, "accepted a session");
             match (session.peer().purpose, room, linking) {
                 (Purpose::Room, Some(room), _) => {
                     let _ = room.send(session).await;

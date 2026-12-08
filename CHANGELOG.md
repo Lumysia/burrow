@@ -4,6 +4,13 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.22.0
+
+- Fix: hearing an old or differently mapped address for a connected device no longer drops the session (sessions to a phone behind carrier NAT, or after a restart left old address records, flapped every few seconds).
+- `diagnose() -> Diagnosis`: relays, home relay, boards, addresses and each device's path, for a network check screen.
+- `BurrowNetwork.extraRelays`: relays on top of the public ones, for a self-hosted relay.
+- CLI: `diagnose`, `--extra-relay`, `BURROW_LOG` for logs.
+
 ## 0.21.0
 
 - Read state: `markRead` syncs the read position across this person's devices; read receipts to the friend or group members (`Conversation.readBy`, event `.read(person:reader:upTo:)`), sent only when the position advances; `readReceipts()` / `setReadReceipts(on:)`, on by default and reciprocal. **Breaking**: `Conversation` gains `readBy: [ReadMark]`; handle `.read`.

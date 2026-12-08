@@ -51,6 +51,8 @@ pub struct BurrowFriend {
 pub struct BurrowNetwork {
     #[uniffi(default = None)]
     pub relays: Option<Vec<String>>,
+    #[uniffi(default = [])]
+    pub extra_relays: Vec<String>,
     #[uniffi(default = None)]
     pub proxy: Option<String>,
     #[uniffi(default = None)]
@@ -62,7 +64,8 @@ pub struct BurrowNetwork {
 impl BurrowNetwork {
     pub(crate) fn apply(&self, settings: &mut Settings) -> Result<(), BurrowError> {
         settings.relays = match &self.relays {
-            None => Relays::Public,
+            None if self.extra_relays.is_empty() => Relays::Public,
+            None => Relays::Also(self.extra_relays.clone()),
             Some(urls) if urls.is_empty() => Relays::None,
             Some(urls) => Relays::Own(urls.clone()),
         };

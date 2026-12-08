@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "do", rename_all = "kebab-case")]
 pub enum Request {
     Status,
+    Diagnose,
     Devices,
     DeviceLink { target: String, label: String, keeper: bool, color: Option<String> },
     DeviceRemove { endpoint: String },

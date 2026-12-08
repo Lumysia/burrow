@@ -125,6 +125,27 @@ impl Daemon {
         let app = &self.app;
         let node = app.network();
         match request {
+            Request::Diagnose => {
+                let found = node.diagnose().await;
+                let probes = |probes: &[burrow::Probe]| {
+                    probes
+                        .iter()
+                        .map(|p| json!({ "target": p.target, "reached": p.reached, "ms": p.ms, "note": p.note }))
+                        .collect::<Vec<_>>()
+                };
+                let devices: Vec<Value> = found
+                    .devices
+                    .iter()
+                    .map(|d| json!({ "person": d.person, "device": d.device, "connected": d.connected, "relay": d.relay, "rtt_ms": d.rtt_ms }))
+                    .collect();
+                Ok(json!({
+                    "home_relays": probes(&found.home_relays),
+                    "relays": probes(&found.relays),
+                    "boards": probes(&found.boards),
+                    "addresses": found.addresses,
+                    "devices": devices,
+                }))
+            }
             Request::Status => {
                 let me = app.me().map_err(text)?;
                 let address = data_encoding::BASE32_NOPAD.encode(&postcard::to_stdvec(&node.addr()).expect("encodes")).to_lowercase();

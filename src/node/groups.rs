@@ -85,6 +85,7 @@ pub(super) async fn answer(session: Session, shared: Arc<Shared>) {
     let GroupWire::Hello { group, token } = *hello else { return };
     let device = session.remote();
     if !shared.groups.door.read().expect("door").admits(&device, &group, &token, &session.binding()) {
+        tracing::debug!(target: "burrow", remote = %device, "refused a group session for a group not held here");
         session.close(REVOKED, b"not a member of this group");
         return;
     }

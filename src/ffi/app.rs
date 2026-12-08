@@ -363,6 +363,10 @@ impl Burrow {
         self.app.catch_up().await;
     }
 
+    pub async fn diagnose(&self) -> crate::node::Diagnosis {
+        self.app.network().diagnose().await
+    }
+
     pub fn node(&self) -> Arc<BurrowNode> {
         Arc::new(BurrowNode { node: self.app.network().clone() })
     }

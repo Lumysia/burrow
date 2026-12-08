@@ -12,6 +12,7 @@ pub fn request(command: &str, options: &Options) -> Result<Request, String> {
     let o = options;
     Ok(match command {
         "devices" => Request::Devices,
+        "diagnose" => Request::Diagnose,
         "device" => match o.word(0, "device command (link, remove, rename, color)")?.as_str() {
             "link" => Request::DeviceLink {
                 target: o.word(1, "code or link")?,

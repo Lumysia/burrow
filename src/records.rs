@@ -140,6 +140,10 @@ fn cipher(key: &[u8; 32]) -> XChaCha20Poly1305 {
 }
 
 impl Records {
+    pub(crate) async fn probe(&self) -> Vec<crate::board::Probe> {
+        join_all(self.boards.iter().map(|board| board.probe())).await.into_iter().flatten().collect()
+    }
+
     pub fn start() -> Result<Self, Error> {
         Self::with_bootstrap(&[])
     }

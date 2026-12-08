@@ -82,10 +82,12 @@ impl Options {
 
     fn settings(&self) -> Result<Settings, String> {
         let relays = self.values("--relay");
+        let extra = self.values("--extra-relay");
         let relays = match relays.as_slice() {
-            [] => Relays::Public,
+            [] if extra.is_empty() => Relays::Public,
+            [] => Relays::Also(extra),
             [none] if none == "none" => Relays::None,
-            _ => Relays::Own(relays),
+            _ => Relays::Own(relays.into_iter().chain(extra).collect()),
         };
         let storage = self.value("--storage").map(|s| s.parse().map_err(|_| "--storage takes a number of bytes")).transpose()?;
         let proxy = self.value("--proxy").map(|text| burrow::Proxy::choose(&text).map_err(|e| e.to_string())).transpose()?.flatten();
@@ -286,6 +288,10 @@ async fn dispatch(args: &[String]) -> Result<(), String> {
 
 #[tokio::main]
 async fn main() {
+    if let Ok(filter) = std::env::var("BURROW_LOG") {
+        let _ =
+            tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::new(filter)).with_writer(std::io::stderr).try_init();
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Err(error) = dispatch(&args).await {
         eprintln!("{error}");
