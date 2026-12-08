@@ -148,6 +148,14 @@ For strangers. Hosting or joining one is the person's choice, and apps ask first
 - **Rooms**: datagrams and streams stay on the room, since a game owns that channel.
 - **Sync exports enter the node's Tokio runtime** (held by the node, the room keeps one too): apps call them from threads with no runtime, and a panic in a non-throwing export is a `try!` trap in Swift. `src/ffi/tests.rs` calls each one from a plain thread.
 
+### Mailboxes (`src/mailbox/`)
+
+- **Opt-in on both sides**: nothing is held for strangers unless a device volunteers (`volunteerMailbox` with its own limits: total bytes, per-sender bytes, largest item, days kept; anything bigger is refused), and nobody's messages go to a mailbox unless the recipient added it themselves (their own server's link, or one a volunteer gave them). Off by default.
+- **Blind boxes**: the recipient makes a seed per mailbox. Each day has its own owner key (from seed and day) and box id (a hash of that key), so the holder sees a fresh, unrelated id every day and never a person id; only the owner key can fetch a box. The recipient registers the next 8 days at once with a hashed token per friend; each friend gets, sealed in a session, the box ids for 30 days and a token key of their own, so only the recipient's friends can deposit and a friend cannot register or fetch.
+- **Deposits only of what already waits**: when a direct message, edit or read mark cannot reach a friend, the sender (or the own device covering it) also deposits the already sealed item in each mailbox the friend offered, padded to 1, 4, 16, 64 or 256 KiB or 1 MiB. The recipient fetches on every catch-up and every 45 minutes and takes the items like any others (deduplicated by id).
+- **Relay only, throwaway keys**: the mailbox runs on its own endpoint key, not the volunteer's device, with no IP transport; every register, deposit and fetch comes from a fresh throwaway endpoint over a relay, so the holder sees no IP address and no device id of either side.
+- Rejected: a holder who knows the recipient (seeding by mutual friends already covers that), and storing on the DHT or Nostr (no size limits or refusal by the holder, and public).
+
 ### Notifications
 
 - **No server of ours.** Planned events get local notifications each device schedules, the Mac app keeps the node up in a login item, and iOS uses background refresh while allowed.
@@ -195,6 +203,7 @@ Limits:
 | --- | --- |
 | Anyone on the path | QUIC Initials are readable: iroh's ClientHello carries an SNI derived from the endpoint id, ALPN `h3`, and unusual raw-public-key TLS, a clean fingerprint |
 | A relay | Which device ids talk, when and how much. n0's relays live on a few well-known domains |
+| A mailbox holder | Per day: a box id, how many token hashes it accepts (about the number of the recipient's friends), how many padded items of which bucket sizes arrive and when, and when the box is fetched. The 8 days registered in one go, and the days fetched in one go, are linkable to each other by that timing; a token hash repeats within a day, so one sender's deposits in a day are linkable. The relay each side uses. Not: person or device ids, IP addresses, the contents, or who the depositors are |
 | Any dialler that completes the KEM step | The listener's device keys (queue). The listener's person only after the dialler is admitted. A room host never shows its list in the handshake |
 | DHT nodes and Nostr relays | Padded, sealed records under keys that change daily. A DHT lookup tells nodes near the key, from the reader's IP, that it wants that record: an ex-friend holding the old finding secret can run nodes there and see who looks. A new finding secret after a removal shortens that window, padding does not close it, a proxy does |
 | Anyone who can read a record | Can also overwrite it, on the DHT and on Nostr |
