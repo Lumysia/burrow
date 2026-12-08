@@ -84,6 +84,7 @@ pub enum Payload {
     Delete { on: DataId },
     Retract { on: DataId },
     Edit { on: DataId, text: String },
+    Read { up_to: DataId },
 }
 
 impl Entry {

@@ -6,6 +6,7 @@ use crate::{DevicePublic, Draft, Item};
 pub const MAX_TEXT: usize = 16 * 1024;
 const DIRECT: u16 = 1;
 const CHANGE: u16 = 3;
+const READ: u16 = 4;
 
 #[derive(Serialize, Deserialize)]
 struct Direct {
@@ -23,6 +24,7 @@ struct Change {
 enum Surfaced {
     Direct(Direct),
     Change(Change),
+    Read([u8; 16]),
     Moment(Vec<super::moments::MomentNote>),
 }
 
@@ -51,6 +53,10 @@ impl Node {
         }
         let content = postcard::to_stdvec(&Change { on, text }).expect("a change encodes");
         self.send_item(person, CHANGE, content, true).await
+    }
+
+    pub async fn send_read(self: &Arc<Self>, person: PersonId, up_to: [u8; 16]) -> Result<[u8; 16], Error> {
+        self.send_item(person, READ, postcard::to_stdvec(&up_to).expect("an id encodes"), false).await
     }
 
     pub(super) async fn send_item(self: &Arc<Self>, person: PersonId, kind: u16, content: Vec<u8>, own: bool) -> Result<[u8; 16], Error> {
@@ -268,6 +274,7 @@ impl Shared {
         self.circle.read().expect("circle").friend(&with)?;
         let surfaced = match opened.kind {
             DIRECT => Surfaced::Direct(crate::strict(&opened.content)?),
+            READ if !mine => Surfaced::Read(crate::strict(&opened.content)?),
             CHANGE => {
                 Surfaced::Change(crate::strict::<Change>(&opened.content).filter(|c| c.text.as_ref().is_none_or(|t| t.len() <= MAX_TEXT))?)
             }
@@ -310,6 +317,7 @@ impl Shared {
                 attachments: direct.attachments,
             },
             Surfaced::Moment(notes) => Message::Moment { id: opened.id.to_vec(), with: with.to_text(), mine, notes },
+            Surfaced::Read(up_to) => Message::Read { id: opened.id.to_vec(), with: with.to_text(), up_to: up_to.to_vec() },
             Surfaced::Change(change) => Message::Changed {
                 id: opened.id.to_vec(),
                 with: with.to_text(),

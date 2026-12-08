@@ -4,6 +4,11 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.21.0
+
+- Read state: `markRead` syncs the read position across this person's devices; read receipts to the friend or group members (`Conversation.readBy`, event `.read(person:reader:upTo:)`), sent only when the position advances; `readReceipts()` / `setReadReceipts(on:)`, on by default and reciprocal. **Breaking**: `Conversation` gains `readBy: [ReadMark]`; handle `.read`.
+- CLI: `read` sends receipts and syncs; `receipts [on|off]`; `conversations` shows `read_by`.
+
 ## 0.20.0
 
 - Edit and delete messages, direct and group: `editMessage(conversation:id:text:)` and `deleteForEveryone(conversation:id:)` for one's own messages (events `.edited(person:entry:)` and `.retracted(person:id:)`, also for members who were away), `deleteForMe(conversation:ids:)` and `clearConversation(conversation:)` on all of this person's devices. **Breaking**: `InboxEntry` gains `edited: UInt64?` and `retracted: Bool`; show "message deleted" for a retracted entry and "edited" when `edited` is set. Stored conversations read as before.

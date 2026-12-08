@@ -22,6 +22,7 @@ enum History {
     Ids { person: String, ids: Vec<State>, last: bool },
     Entries { person: String, entries: Vec<InboxEntry> },
     Forgotten { person: String, forgotten: Forgotten },
+    Reads(Vec<(String, Vec<u8>)>),
 }
 
 type Ids = Vec<State>;
@@ -56,7 +57,15 @@ impl App {
         Ok(())
     }
 
+    pub(crate) async fn tell_reads(&self, device: EndpointId, reads: Vec<(String, Vec<u8>)>) -> Result<(), Error> {
+        for part in reads.chunks(IDS_PER_PART / 8) {
+            self.tell_history(device, History::Reads(part.to_vec())).await?;
+        }
+        Ok(())
+    }
+
     async fn offer_history(&self, device: EndpointId, answer: bool) -> Result<(), Error> {
+        self.tell_reads(device, self.inbox.read_ids().await?).await?;
         for (person, forgotten) in self.inbox.forgotten().await? {
             self.tell_forgotten(device, person, forgotten).await?;
         }
@@ -121,6 +130,12 @@ impl App {
                     gathering.remove(&(device, person.clone())).unwrap_or_default()
                 };
                 self.answer(device, person, have.into_iter().collect()).await
+            }
+            History::Reads(reads) => {
+                for (person, id) in reads.into_iter().filter(|(_, id)| id.len() <= 48) {
+                    self.take_own_read(&person, &id).await;
+                }
+                Ok(())
             }
             History::Forgotten { person, forgotten } => self.take_forgotten(person, forgotten).await,
             History::Entries { person, entries } => {

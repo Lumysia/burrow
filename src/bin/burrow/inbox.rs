@@ -99,6 +99,7 @@ fn describe(event: &BurrowEvent) -> Value {
             json!({ "event": "not_kept", "with": person, "id": hex(id), "attachment": attachment, "reason": reason })
         }
         BurrowEvent::Trouble { reason } => json!({ "event": "trouble", "reason": reason }),
+        BurrowEvent::Read { person, reader, up_to } => json!({ "event": "read", "with": person, "reader": reader, "up_to": up_to }),
         BurrowEvent::Retracted { person, id } => json!({ "event": "deleted", "with": person, "id": hex(id) }),
         BurrowEvent::Edited { person, entry: edited } => {
             let mut shown = entry(person, edited);

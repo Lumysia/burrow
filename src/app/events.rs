@@ -36,6 +36,7 @@ pub enum BurrowEvent {
     History { person: String, added: u64 },
     Retracted { person: String, id: Vec<u8> },
     Edited { person: String, entry: InboxEntry },
+    Read { person: String, reader: String, up_to: u64 },
 }
 
 #[uniffi::export(with_foreign)]
@@ -135,6 +136,11 @@ impl App {
                     confirm.push(id);
                     let author = if mine { self.me_text() } else { with.clone() };
                     self.take_change(&with, super::inbox::Change { on, author, text, at: sent }).await;
+                    None
+                }
+                Message::Read { id, with, up_to } => {
+                    confirm.push(id);
+                    self.take_read(&with, with.clone(), up_to).await;
                     None
                 }
                 Message::History { bytes } => {

@@ -86,11 +86,15 @@ pub async fn befriend(a: &Arc<App>, b: &Arc<App>, b_heard: &mut Heard, a_heard: 
     b.accept(&asking).await.unwrap();
     a_heard.until(|e| matches!(e, BurrowEvent::Accepted { .. }).then_some(())).await;
     let name = |app: &Arc<App>| app.own_profile().unwrap().name;
-    assert_eq!(a.friends()[0].name, name(b), "the asker knows the friend by the friend's own name");
-    assert_eq!(b.friends()[0].name, name(a), "and the friend knows the asker by the asker's");
+    let named = |app: &Arc<App>, other: &Arc<App>| {
+        let id = other.me().unwrap().person;
+        app.friends().into_iter().find(|f| f.person == id).unwrap().name
+    };
+    assert_eq!(named(a, b), name(b), "the asker knows the friend by the friend's own name");
+    assert_eq!(named(b, a), name(a), "and the friend knows the asker by the asker's");
     a.rename_friend(&b.me().unwrap().person, "Best friend".into()).unwrap();
-    assert_eq!(a.friends()[0].name, "Best friend", "a local name stays local");
-    assert_eq!(b.friends()[0].name, name(a));
+    assert_eq!(named(a, b), "Best friend", "a local name stays local");
+    assert_eq!(named(b, a), name(a));
 }
 
 pub struct Link {

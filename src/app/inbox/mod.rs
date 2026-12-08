@@ -6,9 +6,11 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 mod changes;
+mod reads;
 mod sync;
 
 pub(crate) use changes::{Applied, Change, Forgotten};
+pub use reads::ReadMark;
 
 use super::storage::{StorageKind, Store, keys};
 use crate::{Attachment, Error};
@@ -101,6 +103,7 @@ pub struct Conversation {
     pub unread: u64,
     pub last: Option<InboxEntry>,
     pub muted: bool,
+    pub read_by: Vec<ReadMark>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -129,6 +132,7 @@ struct Loaded {
     seen: HashMap<String, VecDeque<Vec<u8>>>,
     pending: HashMap<String, Vec<changes::Change>>,
     forgotten: HashMap<String, changes::Forgotten>,
+    reads: HashMap<String, BTreeMap<String, Vec<u8>>>,
 }
 
 pub(crate) struct Inbox {
@@ -304,7 +308,14 @@ impl Inbox {
                 Some(last) => loaded.page(&self.store, &person, last / PAGE).await?.last().cloned(),
                 None => None,
             };
-            conversations.push(Conversation { person, count: meta.next - meta.first, unread: meta.unread, last, muted: false });
+            conversations.push(Conversation {
+                person,
+                count: meta.next - meta.first,
+                unread: meta.unread,
+                last,
+                muted: false,
+                read_by: Vec::new(),
+            });
         }
         conversations.sort_by_key(|c| std::cmp::Reverse(c.last.as_ref().map_or(0, |e| e.received)));
         Ok(conversations)
@@ -332,18 +343,6 @@ impl Inbox {
             all.extend(loaded.page(&self.store, person, page).await?.iter().cloned());
         }
         Ok(all)
-    }
-
-    pub async fn mark_read(&self, person: &str, up_to: u64) {
-        let mut loaded = self.loaded.lock().await;
-        let Some(meta) = loaded.index.get_mut(person) else { return };
-        let read = up_to.saturating_add(1).min(meta.next);
-        if read <= meta.read {
-            return;
-        }
-        meta.unread = meta.unread.saturating_sub(read - meta.read).min(meta.next - read);
-        meta.read = read;
-        self.store.later(keys::INBOX, encode(&loaded.index), StorageKind::State);
     }
 
     pub async fn delivered(&self, person: &str, ids: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, Error> {

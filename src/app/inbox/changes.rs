@@ -196,6 +196,8 @@ impl Inbox {
     pub(super) fn drop_marks(&self, loaded: &mut Loaded, person: &str) {
         loaded.pending.remove(person);
         loaded.forgotten.remove(person);
+        loaded.reads.remove(person);
+        self.store.later_delete(&keys::reads(person));
         self.store.later_delete(&keys::pending(person));
         self.store.later_delete(&keys::forgotten(person));
     }

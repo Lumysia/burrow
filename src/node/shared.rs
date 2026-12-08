@@ -387,6 +387,7 @@ impl Shared {
                 | Message::Letter { .. }
                 | Message::Direct { .. }
                 | Message::Changed { .. }
+                | Message::Read { .. }
                 | Message::Moment { .. },
             ) => None,
             Wire::Message(own @ (Message::Presence(_) | Message::History { .. })) if self.own_device(peer) => Some(own),

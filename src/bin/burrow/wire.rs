@@ -36,6 +36,7 @@ pub enum Request {
     Unsend { person: String, id: String },
     DeleteForMe { person: String, ids: Vec<String> },
     Clear { person: String },
+    Receipts { on: Option<bool> },
     Fetch { person: String, attachment: String, out: String },
     Post { person: String, text: String },
     RoomHost { name: String, secret: String },
