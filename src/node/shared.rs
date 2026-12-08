@@ -308,7 +308,7 @@ impl Shared {
             Wire::Rejoin { .. } | Wire::Group(_) | Wire::Pointers(_) | Wire::PointersWanted(_) => None,
             Wire::Reach(urls) => {
                 if self.member(peer) && urls.len() <= super::home::MAX_REACH {
-                    let urls = urls.iter().filter_map(|u| u.parse().ok()).collect();
+                    let urls = urls.iter().filter_map(|(u, ms)| Some((u.parse().ok()?, *ms))).collect();
                     self.home.lock().expect("home").heard(peer.device.endpoint, urls);
                 }
                 None

@@ -1,6 +1,6 @@
 [package]
 name = "burrow"
-version = "0.25.1"
+version = "0.26.0"
 edition = "2024"
 license = "MPL-2.0"
 description = "A friends circle with no servers: identity, connections and records on the Mainline DHT"

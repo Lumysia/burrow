@@ -4,6 +4,12 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.26.0
+
+- Group messages you send now turn delivered: a member that takes new entries answers with what it holds, and your device marks your own messages it holds as delivered and emits `Delivered` for the group conversation, as for direct messages. Before, they stayed undelivered forever.
+- Home relay also by latency: the Reach message (kind 34) now carries the milliseconds of each reached relay, and among the relays reached by the most friends a device takes the one with the lowest sum of its own time and the friends' median time, keeping the current home unless another is more than 20% quicker. Devices on 0.25 cannot read the new Reach and simply ignore it. No API change.
+- Network check: the home relay shows the time measured by the relay check instead of 0 ms.
+
 ## 0.25.1
 
 - Test fix only: the seeding test now checks that a friend holds nothing in its blob store, instead of measuring the circle's size, which a friend's weekly receive key (about 4.6 KB) can grow during the test. No change to the library.

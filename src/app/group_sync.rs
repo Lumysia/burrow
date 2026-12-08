@@ -174,6 +174,9 @@ impl App {
                 let wires = GroupWire::batches(group.wanted(&have));
                 drop(groups);
                 self.send_out(Outgoing { to: vec![device], wires, dial: false });
+                if !own {
+                    self.delivered_in_group(&have).await;
+                }
             }
             Some(GroupWire::Entries(entries)) => {
                 let Some(id) = entries.first().map(Entry::group) else { return };
@@ -215,6 +218,7 @@ impl App {
                 drop(groups);
                 let others: Vec<EndpointId> = devices.iter().copied().filter(|d| *d != device).collect();
                 if member && !received.fresh.is_empty() {
+                    self.send_out(Outgoing { to: vec![device], wires: vec![GroupWire::Have(have.clone())], dial: false });
                     self.send_out(Outgoing { to: others.clone(), wires: GroupWire::batches(received.fresh), dial: false });
                 }
                 if joined {
@@ -284,3 +288,25 @@ impl App {
         }
     }
 }
+
+impl App {
+    async fn delivered_in_group(&self, have: &Have) {
+        let mine = crate::groups::DeviceId::from(self.node.id());
+        let ids: Vec<Vec<u8>> = have
+            .held_data(&mine, DELIVERY_WINDOW)
+            .into_iter()
+            .map(|number| data_id(crate::groups::DataId { device: mine, number }))
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let person = conversation(have.group);
+        match self.inbox.delivered(&person, &ids).await {
+            Ok(marked) if !marked.is_empty() => self.emit(BurrowEvent::Delivered { person, ids: marked }),
+            Ok(_) => {}
+            Err(error) => self.trouble(error),
+        }
+    }
+}
+
+const DELIVERY_WINDOW: u64 = 256;
