@@ -90,7 +90,7 @@ impl Options {
             _ => Relays::Own(relays.into_iter().chain(extra).collect()),
         };
         let storage = self.value("--storage").map(|s| s.parse().map_err(|_| "--storage takes a number of bytes")).transpose()?;
-        let proxy = self.value("--proxy").map(|text| burrow::Proxy::choose(&text).map_err(|e| e.to_string())).transpose()?.flatten();
+        let (proxy, direct_too) = burrow::Proxy::pick(self.value("--proxy").as_deref()).map_err(|e| e.to_string())?;
         let nostr = match self.values("--nostr").as_slice() {
             [] => burrow::NOSTR_RELAYS.iter().map(|url| url.to_string()).collect(),
             [none] if none == "none" => Vec::new(),
@@ -99,6 +99,7 @@ impl Options {
         Ok(Settings {
             relays,
             proxy,
+            direct_too,
             dht: !self.has("--no-dht"),
             bootstrap: Vec::new(),
             nostr,

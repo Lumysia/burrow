@@ -22,6 +22,7 @@ pub(crate) enum Install {
 pub struct Settings {
     pub relays: Relays,
     pub proxy: Option<crate::Proxy>,
+    pub direct_too: bool,
     pub dht: bool,
     pub bootstrap: Vec<String>,
     pub nostr: Vec<String>,
@@ -35,6 +36,7 @@ impl Default for Settings {
         Self {
             relays: Relays::Public,
             proxy: None,
+            direct_too: false,
             dht: true,
             bootstrap: Vec::new(),
             nostr: crate::NOSTR_RELAYS.iter().map(|url| url.to_string()).collect(),

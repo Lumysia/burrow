@@ -166,7 +166,8 @@ impl Node {
         let crate::Saved { list, history, mut circle } = saved;
         circle.set_own(list.as_ref());
         let known = MemoryLookup::new();
-        let (bridge, push_bridge) = match &settings.proxy {
+        let proxy = settings.proxy.as_ref().filter(|_| !(settings.direct_too && settings.relays == Relays::None));
+        let (bridge, push_bridge) = match proxy {
             Some(_) if settings.relays == Relays::None => {
                 return Err(Error::Refused("behind a proxy every connection goes through a relay; choose relays".into()));
             }
@@ -184,17 +185,19 @@ impl Node {
             .alpns(vec![ALPN.to_vec()])
             .relay_mode(mode)
             .address_lookup(known.clone());
+        let direct = bridge.is_none() || settings.direct_too;
         if let Some(bridge) = &bridge {
-            builder = builder.clear_ip_transports().portmapper_config(PortmapperConfig::Disabled).proxy_url(bridge.url().clone());
-        } else if relayed {
+            builder = builder.proxy_url(bridge.url().clone());
+        }
+        if !direct || relayed {
             builder = builder.clear_ip_transports().portmapper_config(PortmapperConfig::Disabled);
         }
         let mut boards: Vec<Box<dyn crate::board::Board>> = Vec::new();
-        if settings.dht && bridge.is_none() {
+        if settings.dht && direct {
             boards.push(Box::new(crate::board::Dht::start(&settings.bootstrap)?));
         }
         if !settings.nostr.is_empty() {
-            boards.push(Box::new(crate::board::Nostr::new(&settings.nostr, settings.proxy.clone())?));
+            boards.push(Box::new(crate::board::Nostr::new(&settings.nostr, proxy.cloned())?));
         }
         let records = (!boards.is_empty()).then(|| Arc::new(Records::on(boards)));
         let endpoint = builder.bind().await?;
@@ -242,7 +245,7 @@ impl Node {
         let node = Arc::new(Self {
             relay_map,
             endpoint,
-            lan: (settings.lan && bridge.is_none()).then(Arc::default),
+            lan: (settings.lan && direct).then(Arc::default),
             _bridge: bridge,
             known,
             learned: std::sync::Mutex::default(),

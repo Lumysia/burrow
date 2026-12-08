@@ -7,6 +7,7 @@ fn local() -> Settings {
     Settings {
         relays: Relays::None,
         proxy: None,
+        direct_too: false,
         dht: false,
         bootstrap: Vec::new(),
         nostr: Vec::new(),
@@ -167,6 +168,7 @@ async fn a_removed_device_cannot_read_letters_left_under_the_pair_that_followed(
     let dht = Settings {
         relays: Relays::None,
         proxy: None,
+        direct_too: false,
         dht: true,
         bootstrap: testnet.bootstrap.clone(),
         nostr: Vec::new(),
@@ -209,6 +211,7 @@ async fn a_letter_kept_for_later_is_a_success_and_arrives_once() {
     let dht = Settings {
         relays: Relays::None,
         proxy: None,
+        direct_too: false,
         dht: true,
         bootstrap: testnet.bootstrap.clone(),
         nostr: Vec::new(),

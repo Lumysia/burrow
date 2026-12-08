@@ -8,6 +8,7 @@ fn dht(bootstrap: &[String]) -> Settings {
     Settings {
         relays: Relays::None,
         proxy: None,
+        direct_too: false,
         dht: true,
         bootstrap: bootstrap.to_vec(),
         nostr: Vec::new(),

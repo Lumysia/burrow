@@ -58,6 +58,71 @@ example.org {
 
 Devices then use `https://example.org/hidden/path/`; they add `relay` and `ping` to that path. A CDN must have WebSockets enabled (Cloudflare does by default).
 
+## Option 3: Docker Compose, ready to deploy
+
+Everything in one folder: `Dockerfile`, `compose.yaml`, `relay.toml`. Replace `relay.example.org`, the contact address and the token; point the domain's A/AAAA record at the server; open TCP 80 and 443 (and UDP 7842 if you keep address discovery). Let's Encrypt needs port 80 reachable for its HTTP challenge on the first start and at every renewal.
+
+`Dockerfile`:
+
+```dockerfile
+FROM rust:1-slim AS build
+RUN cargo install iroh-relay --version 1.6.0 --locked --features server
+FROM debian:stable-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=build /usr/local/cargo/bin/iroh-relay /usr/local/bin/iroh-relay
+ENTRYPOINT ["iroh-relay", "--config-path", "/etc/iroh-relay/relay.toml"]
+```
+
+`compose.yaml`:
+
+```yaml
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "7842:7842/udp"
+    volumes:
+      - ./relay.toml:/etc/iroh-relay/relay.toml:ro
+      - certs:/var/lib/iroh-relay/certs
+volumes:
+  certs:
+```
+
+`relay.toml`:
+
+```toml
+http_bind_addr = "[::]:80"
+enable_quic_addr_discovery = true
+relay_urls = ["https://relay.example.org/"]
+access.shared_token = ["a-long-random-secret"]
+
+[tls]
+https_bind_addr = "[::]:443"
+hostname = ["relay.example.org"]
+cert_mode = "LetsEncrypt"
+cert_dir = "/var/lib/iroh-relay/certs"
+prod_tls = true
+contact = "admin@example.org"
+```
+
+Start it with `docker compose up -d --build`, then check `https://relay.example.org/ping` answers. Keep the `--version` in the Dockerfile on the iroh version in Burrow's `Cargo.lock`.
+
+## For people in mainland China
+
+What is known about the paths, without a measurement from inside (Burrow's `diagnose()` gives one):
+
+| Path | From the mainland without a VPN |
+| --- | --- |
+| n0's public relays (`*.relay.n0.iroh.link`, TCP 443) | Not known to be blocked; cross-border TCP is often slow and lossy |
+| Direct UDP and hole punching | Often lossy, and carrier NAT on phones frequently defeats it; since April 2024 the firewall decrypts QUIC Initials and blocks listed names, which Burrow's do not match |
+| Nostr relays | Many are blocked or have poisoned DNS |
+| Mainline DHT | Usually works; BitTorrent is widely used there |
+
+A relay of your own is the dependable answer. Host it where mainland networks reach well (Hong Kong, Japan or Singapore with good routes to Chinese carriers, or a mainland server where that is allowed), on a plain-looking domain, TCP 443 only. A device is reachable only through its home relay, and relays do not pass traffic between them, so the devices that must be reached from the mainland need this relay among theirs: give everyone in the circle the same URL as an extra relay (`extraRelays` in Swift, `--extra-relay` on the command line).
+
 ## Keeping strangers off
 
 A relay accepts anyone by default. To keep it to your circle, give it a token, as a top-level line (before any `[tls]` table):
@@ -72,5 +137,6 @@ and add the token to the URL the devices use: `https://relay.example.org/?token=
 
 - Swift: `BurrowNetwork(relays: ["https://relay.example.org/"])`. An empty list means no relays at all (direct connections only), nil means n0's.
 - CLI: `burrow run <folder> --relay https://relay.example.org/` (repeatable).
+- On top of n0's: `BurrowNetwork(extraRelays: ["https://relay.example.org/"])`, `--extra-relay https://relay.example.org/`.
 
-Several relays can be listed; each device picks the nearest as its home relay and tells its friends. Behind a proxy (`proxy` in `BurrowNetwork`, `--proxy` on the command line) every connection goes through a relay over TCP, so a relay the proxy can reach is required.
+Several relays can be listed; each device picks the nearest as its home relay and tells its friends. A proxy set in the system or in `HTTPS_PROXY`/`ALL_PROXY` is picked up by default for relay, Nostr and push connections, and direct paths stay open (`proxy: "auto"`). `"system"` or an explicit URL sends everything through it: every connection goes through a relay over TCP, so a relay the proxy can reach is required. `"none"` uses no proxy.

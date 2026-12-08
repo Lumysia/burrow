@@ -69,7 +69,7 @@ impl BurrowNetwork {
             Some(urls) if urls.is_empty() => Relays::None,
             Some(urls) => Relays::Own(urls.clone()),
         };
-        settings.proxy = self.proxy.as_deref().map(crate::Proxy::choose).transpose()?.flatten();
+        (settings.proxy, settings.direct_too) = crate::Proxy::pick(self.proxy.as_deref())?;
         settings.nostr = match &self.nostr {
             None => crate::NOSTR_RELAYS.iter().map(|url| url.to_string()).collect(),
             Some(urls) => urls.clone(),
