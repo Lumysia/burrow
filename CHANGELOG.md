@@ -7,6 +7,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 ## 0.32.0
 
 - Blind mailboxes, opt-in on both sides and off by default. A device can volunteer as a mailbox with its own limits (`volunteerMailbox(limits:)`, `defaultMailboxLimits()`; total, per sender, largest item, days kept; bigger items refused) and gives out a link; a person adds mailboxes they trust (`addMailbox(link:)`, `mailboxes()`, `removeMailbox(link:)`), and their friends then leave messages that cannot reach them there, to be fetched on the next catch-up. The holder sees daily-rotating box ids, padded sizes and times, never person ids, IPs or contents; only the person's friends can deposit, only the person can fetch. See design.md, Mailboxes, and the threat table.
+- A short message is no longer also posted as a letter while the friend is connected (0.31 did so for messages another own device had already delivered, which made idle devices busy).
 - Wire kind 35 (`Mailboxes`) carries a person's mailboxes to each friend.
 
 ## 0.31.0
