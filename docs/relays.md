@@ -112,14 +112,14 @@ Start it with `docker compose up -d --build`, then check `https://relay.example.
 
 ## For people in mainland China
 
-What is known about the paths, without a measurement from inside (Burrow's `diagnose()` gives one):
+What is known about the paths, with one measurement from Beijing on a mobile network without a VPN (December 2026, Burrow's `diagnose()`):
 
 | Path | From the mainland without a VPN |
 | --- | --- |
-| n0's public relays (`*.relay.n0.iroh.link`, TCP 443) | Not known to be blocked; cross-border TCP is often slow and lossy |
+| n0's public relays (`*.relay.n0.iroh.link`, TCP 443) | All four reached, slowly: an HTTPS ping took 1.2 s (Singapore) to 3.9 s (US west); relayed round trips to a friend abroad 0.9 to 1.7 s |
 | Direct UDP and hole punching | Often lossy, and carrier NAT on phones frequently defeats it; since April 2024 the firewall decrypts QUIC Initials and blocks listed names, which Burrow's do not match |
-| Nostr relays | Many are blocked or have poisoned DNS |
-| Mainline DHT | Usually works; BitTorrent is widely used there |
+| Nostr relays | All four defaults blocked |
+| Mainline DHT | Works (159 nodes known); records, friend codes and public room listings use it |
 
 A relay of your own is the dependable answer. Host it where mainland networks reach well (Hong Kong, Japan or Singapore with good routes to Chinese carriers, or a mainland server where that is allowed), on a plain-looking domain, TCP 443 only. A device is reachable only through its home relay, and relays do not pass traffic between them, so give everyone in the circle the same URL as an extra relay (`extraRelays` in Swift, `--extra-relay` on the command line). Devices then home on the relay the most of their friends and own devices report reaching, so a relay only the mainland devices reach becomes the home of those who talk with them, and a device whose home relay stops answering moves to another within about a minute.
 
