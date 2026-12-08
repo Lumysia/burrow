@@ -77,7 +77,7 @@ Calls that need a person exist only on `Burrow`, so nothing is sent before setup
 | Seeding for friends | default 256 MiB per friend, 7 days; life at most 14 days | `seeds.rs` |
 | Node message buffer | 64 (while full, sessions stop reading peers) | `node/mod.rs` |
 | Room datagram | 64 KiB; a member's place is kept 60 s; `join` gives up after 30 s | `room/mod.rs` |
-| Public room | 2 to 64 places, host included; payload 1 KiB; a listing lasts 10 minutes after its last refresh (every 4 minutes); a watch keeps 200 | `lobby/` |
+| Public room | 2 to 64 places, host included; payload 1 KiB (about 750 bytes to be listed on the DHT too); a listing lasts 10 minutes after its last refresh (every 4 minutes); a watch keeps 200 | `lobby/` |
 | Link offer | ends after 10 minutes if nobody met it | `link.rs` |
 | Recovery | friends find a recovered person for 30 days | `circle/recovery.rs` |
 

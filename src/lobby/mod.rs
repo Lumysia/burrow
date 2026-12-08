@@ -12,6 +12,7 @@ use nostr::{
 };
 use serde::{Deserialize, Serialize};
 
+mod dht;
 mod watch;
 
 pub use watch::{Change, Watch};
@@ -109,11 +110,15 @@ fn check(places: u16, payload: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-fn nostr(settings: &Settings) -> Result<Arc<Nostr>, Error> {
-    if settings.nostr.is_empty() {
-        return Err(Error::Refused("public rooms are listed on Nostr relays; choose some".into()));
+type Boards = (Option<Arc<Nostr>>, Option<Arc<n0_mainline::Dht>>);
+
+fn boards(settings: &Settings) -> Result<Boards, Error> {
+    let nostr = if settings.nostr.is_empty() { None } else { Some(Arc::new(Nostr::new(&settings.nostr, settings.proxy.clone())?)) };
+    let dht = dht::start(settings);
+    if nostr.is_none() && dht.is_none() {
+        return Err(Error::Refused("public rooms are listed on the DHT or Nostr relays; turn one on".into()));
     }
-    Ok(Arc::new(Nostr::new(&settings.nostr, settings.proxy.clone())?))
+    Ok((nostr, dht))
 }
 
 pub(crate) fn near(main: &Node) -> Option<String> {
@@ -161,7 +166,8 @@ async fn home_relay(node: &Node) -> Option<RelayUrl> {
 }
 
 struct Lister {
-    nostr: Arc<Nostr>,
+    nostr: Option<Arc<Nostr>>,
+    dht: Option<Arc<n0_mainline::Dht>>,
     keys: Keys,
     host: iroh::SecretKey,
     topic: [u8; 16],
@@ -198,9 +204,43 @@ impl Lister {
         }
     }
 
-    async fn publish(&self, body: Body) -> Result<(), Error> {
+    fn signed(&self, body: Body) -> Signed {
         let signature = self.host.sign(&signed_bytes(&body)).to_bytes().to_vec();
-        let content = BASE64.encode(&postcard::to_stdvec(&Signed { version: 1, body: body.clone(), signature }).expect("encodes"));
+        Signed { version: 1, body, signature }
+    }
+
+    async fn publish(self: &Arc<Self>, body: Body) -> Result<(), Error> {
+        let (said, mut heard) = tokio::sync::mpsc::channel(2);
+        if let Some(dht) = self.dht.clone() {
+            let (said, body) = (said.clone(), Body { author: *body.host.as_bytes(), ..body.clone() });
+            let signed = self.signed(body.clone());
+            tokio::spawn(async move {
+                let put = match dht::fits(&signed) {
+                    Some(value) => dht::publish(&dht, &body, &value, crate::now()).await,
+                    None => false,
+                };
+                let _ = said.send(if put { Ok(()) } else { Err(Error::Publish("the DHT did not take the listing".into())) }).await;
+            });
+        }
+        if let Some(nostr) = self.nostr.clone() {
+            let (said, lister) = (said.clone(), self.clone());
+            tokio::spawn(async move {
+                let _ = said.send(lister.to_nostr(&nostr, body).await).await;
+            });
+        }
+        drop(said);
+        let mut last = Err(Error::Publish("no board to list on".into()));
+        while let Some(result) = heard.recv().await {
+            if result.is_ok() {
+                return result;
+            }
+            last = result;
+        }
+        last
+    }
+
+    async fn to_nostr(&self, nostr: &Nostr, body: Body) -> Result<(), Error> {
+        let content = BASE64.encode(&postcard::to_stdvec(&self.signed(body.clone())).expect("encodes"));
         let tags = vec![
             Tag::identifier(HEXLOWER.encode(body.host.as_bytes())),
             Tag::hashtag(HEXLOWER.encode(&body.topic)),
@@ -212,7 +252,7 @@ impl Lister {
             .await
             .map_err(|e| Error::Publish(e.to_string()))?;
         let event = mined.finalize(&self.keys).map_err(|e| Error::Publish(e.to_string()))?;
-        if self.nostr.publish(&event).await { Ok(()) } else { Err(Error::Publish("no Nostr relay took the listing".into())) }
+        if nostr.publish(&event).await { Ok(()) } else { Err(Error::Publish("no Nostr relay took the listing".into())) }
     }
 }
 
@@ -229,7 +269,7 @@ pub async fn host(
     name: String,
 ) -> Result<Arc<Room>, Error> {
     check(places, &payload)?;
-    let nostr = nostr(settings)?;
+    let (nostr, dht) = boards(settings)?;
     let (node, device) = throwaway(settings, near).await?;
     let Some(relay) = home_relay(&node).await else {
         node.close().await;
@@ -245,6 +285,7 @@ pub async fn host(
     };
     let lister = Arc::new(Lister {
         nostr,
+        dht,
         keys: Keys::generate(),
         host: device.endpoint_secret().clone(),
         topic: topic_tag(topic),
@@ -312,16 +353,21 @@ pub(crate) fn read(event: &Event, topic: &[u8; 16], now: u64) -> Option<Read> {
         return None;
     }
     let Signed { version: 1, body, signature } = crate::strict(&BASE64.decode(event.content.as_bytes()).ok()?)? else { return None };
+    if body.author != event.pubkey.to_bytes() || body.created != event.created_at.as_secs() || event.verify().is_err() {
+        return None;
+    }
+    accept(body, &signature, topic, now)
+}
+
+fn accept(body: Body, signature: &[u8], topic: &[u8; 16], now: u64) -> Option<Read> {
     let signature = iroh::Signature::from_bytes(&signature.try_into().ok()?);
     let fits = body.topic == *topic
-        && body.author == event.pubkey.to_bytes()
-        && body.created == event.created_at.as_secs()
         && body.created <= now + 60
         && now < body.created + EXPIRY
         && (MIN_PLACES..=MAX_PLACES).contains(&body.places)
         && body.free <= body.places
         && body.payload.len() <= MAX_PAYLOAD;
-    if !fits || body.host.verify(&signed_bytes(&body), &signature).is_err() || event.verify().is_err() {
+    if !fits || body.host.verify(&signed_bytes(&body), &signature).is_err() {
         return None;
     }
     let ticket = Ticket { host: body.host, relay: body.relay, secret: body.secret };

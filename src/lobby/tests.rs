@@ -173,3 +173,23 @@ async fn a_room_host_starts_on_the_relay_its_own_node_is_home_on() {
     let urls: Vec<RelayUrl> = node.relays().urls();
     assert_eq!(urls, vec![home]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn without_nostr_a_room_is_listed_on_the_dht_and_found_there() {
+    let Net { settings, _relay, _nostr } = net().await;
+    let testnet = n0_mainline::Testnet::new(5).await.unwrap();
+    let settings = Settings { dht: true, bootstrap: testnet.bootstrap.clone(), nostr: Vec::new(), ..settings };
+    let watch = Watch::start(&settings, b"chess").unwrap();
+    let host = host(&settings, None, b"chess", 2, b"blitz".to_vec(), "Mio".into()).await.unwrap();
+    let listing = listed(&watch).await;
+    assert_eq!((listing.id, listing.payload.as_slice()), (host.members()[0].device, &b"blitz"[..]));
+    let kaito = join(&settings, &listing.ticket, "Kaito".into()).await.unwrap();
+    until("Kaito in the roster", || host.members().len() == 2).await;
+    host.close();
+    loop {
+        if next(&watch).await == Change::Gone(listing.id) {
+            break;
+        }
+    }
+    kaito.close();
+}
