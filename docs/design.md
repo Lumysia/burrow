@@ -35,6 +35,7 @@ Not goals: anonymity against a global observer (use Tor or Veilid), large public
 
 ### Discovery
 
+- **Two boards, either alone is enough**: every record kind (address, door, letter, room, recovery, friend code) and every public room listing is written to the mainline DHT and to Nostr and read from both, and each feature works with only one of them reachable: Nostr alone behind a proxy that carries no UDP, the DHT alone in mainland China where the Nostr relays are blocked. `tests/boards.rs` and the lobby tests run each with one board. Up to 0.26, public room listings were on Nostr only.
 - **Sealed pointers under daily blinded keys** (as Tor v3 onion services): a device's addresses are sealed so only people who know the person can read them, under a key only they can derive, changing daily. Watchers cannot list users, link records across days or read addresses. iroh's own Mainline publishing (plain addresses under the endpoint id) is not used.
 - **Several sources at once, first that works wins**: friends, the LAN, the Mainline DHT, Nostr relays. A result counts when it opens and the device passes the handshake. Invite links also carry the last known address.
 - **One board seam** (`src/board/`): put a signed record under a public key and salt, read the newest by sequence number. Every record goes to every board, a put counts when one board took it, a read keeps the newest that checks out. Addresses, letters, room records, link codes and recovery records all use it.

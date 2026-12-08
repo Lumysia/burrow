@@ -7,6 +7,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 ## 0.28.0
 
 - **Breaking**: the friend code is now 16 letters and digits (Crockford base32, `XXXX-XXXX-XXXX-XXXX`, 80 bits of the person id) instead of 12 digits. Apps that show or lay out `friendCode` need room for the new form; there is no compatibility with the old codes.
+- Every board record and public room listing works with only the DHT or only Nostr reachable, now checked by tests that run friend requests, friend codes and public rooms with one board each.
 - Add a friend by code: `findByCode(code:)` finds the person through a daily record their devices publish (DHT and Nostr), checks the publishing device belongs to them, and returns their name, animal and an invite to pass to `request`. Input ignores case, dashes and spaces and reads I/L as 1 and O as 0.
 
 ## 0.27.0
