@@ -611,7 +611,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "burrow"
-version = "0.26.0"
+version = "0.26.1"
 dependencies = [
  "argon2",
  "async-trait",
@@ -2292,8 +2292,6 @@ checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 [[package]]
 name = "iroh"
 version = "1.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b47ccc5094758ea037a2b87086a36f8f1964b64a0088b3e7e01533f290f7b6ad"
 dependencies = [
  "backon",
  "blake3",

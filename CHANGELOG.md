@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.26.1
+
+- Public rooms open on slow or proxied links again: the room's node starts on the relay the main node is home on and checks again every 15 s for up to a minute, and relay checks get 10 s instead of iroh's fixed 3 s, through a vendored iroh 1.6.0 (`vendor/iroh`). Before, through a proxy or from mainland China, hosting said "no relay answered". The main node's home relay also settles faster on such links. No API change.
+
 ## 0.26.0
 
 - Group messages you send now turn delivered: a member that takes new entries answers with what it holds, and your device marks your own messages it holds as delivered and emits `Delivered` for the group conversation, as for direct messages. Before, they stayed undelivered forever.

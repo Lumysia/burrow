@@ -58,7 +58,7 @@ async fn strangers_find_a_listing_join_through_the_relay_and_see_it_go() {
     let Net { settings, _relay, _nostr } = net().await;
     let watch = Watch::start(&settings, b"puzzle:3").unwrap();
     let elsewhere = Watch::start(&settings, b"puzzle:4").unwrap();
-    let host = host(&settings, b"puzzle:3", 3, b"cozy table".to_vec(), "Mio".into()).await.unwrap();
+    let host = host(&settings, None, b"puzzle:3", 3, b"cozy table".to_vec(), "Mio".into()).await.unwrap();
     assert!(host.is_public());
 
     let listing = listed(&watch).await;
@@ -120,12 +120,12 @@ const HOST_SLOT: u16 = crate::HOST;
 async fn a_public_room_needs_relays_and_nostr_and_sane_places() {
     let Net { settings, _relay, _nostr } = net().await;
     let no_relays = Settings { relays: Relays::None, ..settings.clone() };
-    assert!(matches!(host(&no_relays, b"t", 4, Vec::new(), "Mio".into()).await, Err(Error::Refused(_))));
+    assert!(matches!(host(&no_relays, None, b"t", 4, Vec::new(), "Mio".into()).await, Err(Error::Refused(_))));
     let no_nostr = Settings { nostr: Vec::new(), ..settings.clone() };
-    assert!(matches!(host(&no_nostr, b"t", 4, Vec::new(), "Mio".into()).await, Err(Error::Refused(_))));
+    assert!(matches!(host(&no_nostr, None, b"t", 4, Vec::new(), "Mio".into()).await, Err(Error::Refused(_))));
     assert!(Watch::start(&no_nostr, b"t").is_err());
-    assert!(host(&settings, b"t", 1, Vec::new(), "Mio".into()).await.is_err());
-    assert!(host(&settings, b"t", 4, vec![0; MAX_PAYLOAD + 1], "Mio".into()).await.is_err());
+    assert!(host(&settings, None, b"t", 1, Vec::new(), "Mio".into()).await.is_err());
+    assert!(host(&settings, None, b"t", 4, vec![0; MAX_PAYLOAD + 1], "Mio".into()).await.is_err());
 }
 
 fn listing(id: EndpointId, updated: u64) -> Listing {
@@ -156,7 +156,20 @@ fn a_listing_is_stamped_after_the_one_before() {
 #[tokio::test]
 async fn a_throwaway_node_has_no_ip_address() {
     let Net { settings, _relay, _nostr } = net().await;
-    let (node, _) = throwaway(&Settings { proxy: None, ..settings }).await.unwrap();
+    let (node, _) = throwaway(&Settings { proxy: None, ..settings }, None).await.unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(node.addr().ip_addrs().count(), 0);
+}
+
+#[tokio::test]
+async fn a_room_host_starts_on_the_relay_its_own_node_is_home_on() {
+    let Net { settings, _relay, _nostr } = net().await;
+    let Relays::Own(ours) = settings.relays.clone() else { unreachable!() };
+    let main = throwaway(&settings, None).await.unwrap().0;
+    let home = home_relay(&main).await.expect("a home relay");
+    until("connected", || near(&main).is_some()).await;
+    let both = Settings { relays: Relays::Own(vec![ours[0].clone(), "https://relay.example.org/".into()]), ..settings };
+    let (node, _) = throwaway(&both, near(&main)).await.unwrap();
+    let urls: Vec<RelayUrl> = node.relays().urls();
+    assert_eq!(urls, vec![home]);
 }

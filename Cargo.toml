@@ -1,6 +1,6 @@
 [package]
 name = "burrow"
-version = "0.26.0"
+version = "0.26.1"
 edition = "2024"
 license = "MPL-2.0"
 description = "A friends circle with no servers: identity, connections and records on the Mainline DHT"
@@ -8,6 +8,7 @@ publish = false
 
 [workspace]
 members = [".", "crates/burrow-suite", "vendor/p2panda-auth", "vendor/p2panda-encryption"]
+exclude = ["vendor/iroh"]
 
 [lib]
 crate-type = ["lib", "cdylib"]
@@ -86,3 +87,6 @@ inherits = "release"
 lto = false
 codegen-units = 16
 opt-level = 1
+
+[patch.crates-io]
+iroh = { path = "vendor/iroh" }
