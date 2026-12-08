@@ -4,6 +4,13 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.33.0
+
+- **Breaking**: Burrow no longer knows app concepts. A profile is `Profile { name, picture, fields }`: a name, an optional picture (hash) and the app's own fields, `[String: String]` with keys `<app>.<name>` (at most 32, keys up to 64 bytes, 1 KiB in all). Burrow signs, delivers and syncs them without reading them. `setProfile(name:fields:)` replaces name and fields; `setPicture(bytes:)` sets or clears the picture; `animals()`, `NewAvatar` and `Avatar` are gone, and `CodeMatch` carries `fields` instead of `animal`. Apps keep an animal, a colour or anything else in their fields (e.g. `nx2a.animal`, `nx2a.color`) and draw their own fallback when a field is missing. Friends on 0.32 or older still show the name and picture; their old animal reads as no fields.
+- A friend's profile now reaches all of a person's devices: it is told to each device (remembered per device, so one that was away gets it when back), and every device passes the friends' profiles it hears on to its own other devices.
+- Synced across a person's devices, newest change wins: own profile fields, notes per friend (`setFriendNote(person:key:value:)`, `FriendInfo.notes: [String: String]`, e.g. a nickname or favourite), app settings (`setSetting(key:value:)`, `setting(key:)`, e.g. what friends see) and the read-receipt switch. **Breaking**: `BurrowEvent` gains `.synced` (another own device changed notes or settings; refresh them).
+- Friend code cards carry the profile fields (card version 2); cards from 0.28 to 0.32 are not read.
+
 ## 0.32.0
 
 - Blind mailboxes, opt-in on both sides and off by default. A device can volunteer as a mailbox with its own limits (`volunteerMailbox(limits:)`, `defaultMailboxLimits()`; total, per sender, largest item, days kept; bigger items refused) and gives out a link; a person adds mailboxes they trust (`addMailbox(link:)`, `mailboxes()`, `removeMailbox(link:)`), and their friends then leave messages that cannot reach them there, to be fetched on the next catch-up. The holder sees daily-rotating box ids, padded sizes and times, never person ids, IPs or contents; only the person's friends can deposit, only the person can fetch. See design.md, Mailboxes, and the threat table.

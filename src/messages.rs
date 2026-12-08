@@ -15,7 +15,8 @@ pub enum Message {
     Presence(Presence),
     Profile {
         name: String,
-        avatar: Avatar,
+        picture: Option<Vec<u8>>,
+        fields: std::collections::HashMap<String, String>,
     },
     PictureAsk {
         hash: Vec<u8>,
@@ -51,6 +52,7 @@ pub enum Message {
     Delivered {
         ids: Vec<Vec<u8>>,
     },
+    Synced,
     History {
         bytes: Vec<u8>,
     },
@@ -69,10 +71,43 @@ pub enum Message {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
-pub enum Avatar {
-    Animal { name: String },
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Look {
+    Plain { legacy: String },
     Picture { hash: Vec<u8> },
+}
+
+impl Look {
+    pub(crate) fn of(picture: Option<Vec<u8>>) -> Self {
+        picture.map_or(Look::Plain { legacy: String::new() }, |hash| Look::Picture { hash })
+    }
+
+    pub(crate) fn picture(&self) -> Option<Vec<u8>> {
+        match self {
+            Look::Picture { hash } => Some(hash.clone()),
+            Look::Plain { .. } => None,
+        }
+    }
+}
+
+pub type Fields = std::collections::BTreeMap<String, String>;
+pub const MAX_FIELDS: usize = 32;
+pub const MAX_FIELD_KEY: usize = 64;
+pub const MAX_FIELDS_BYTES: usize = 1024;
+
+pub fn check_fields<'a>(fields: impl IntoIterator<Item = (&'a String, &'a String)>) -> Result<(), crate::Error> {
+    let (mut count, mut bytes) = (0, 0);
+    for (key, value) in fields {
+        let named = key.len() <= MAX_FIELD_KEY && key.split_once('.').is_some_and(|(app, rest)| !app.is_empty() && !rest.is_empty());
+        if !named {
+            return Err(crate::Error::Refused(format!("a field key is <app>.<name>, at most {MAX_FIELD_KEY} bytes: {key}")));
+        }
+        (count, bytes) = (count + 1, bytes + key.len() + value.len());
+    }
+    if count > MAX_FIELDS || bytes > MAX_FIELDS_BYTES {
+        return Err(crate::Error::Refused(format!("at most {MAX_FIELDS} fields and {MAX_FIELDS_BYTES} bytes in all")));
+    }
+    Ok(())
 }
 
 pub const MAX_PICTURE: usize = 64 * 1024;
@@ -133,6 +168,7 @@ pub(crate) enum Wire {
     Pointers(Vec<crate::gossip::Pointer>),
     PointersWanted(Vec<[u8; 32]>),
     Mailboxes(Vec<crate::mailbox::Offer>),
+    Notes(Box<crate::circle::notes::Notes>),
 }
 
 pub(crate) fn batches<T: Serialize>(items: Vec<T>) -> Vec<Vec<T>> {
@@ -187,6 +223,7 @@ impl Wire {
             Wire::Pointers(pointers) => (28, encoded(pointers)),
             Wire::PointersWanted(signers) => (29, encoded(signers)),
             Wire::Mailboxes(offers) => (35, encoded(offers)),
+            Wire::Notes(notes) => (36, encoded(notes.as_ref())),
         };
         let version = if [15, 26].contains(&kind) {
             2
@@ -280,6 +317,9 @@ impl Wire {
         if version == 1 && kind == 28 {
             return Some(Wire::Pointers(crate::strict(&body)?));
         }
+        if version == 1 && kind == 36 {
+            return Some(Wire::Notes(Box::new(crate::strict(&body)?)));
+        }
         if version == 1 && kind == 35 {
             return Some(Wire::Mailboxes(crate::strict(&body)?));
         }
@@ -312,6 +352,7 @@ impl Message {
             | Message::Direct { .. }
             | Message::Moment { .. }
             | Message::Delivered { .. }
+            | Message::Synced
             | Message::Changed { .. }
             | Message::Read { .. } => {
                 return None;
@@ -319,7 +360,9 @@ impl Message {
             Message::Decline => (3, Vec::new()),
             Message::Remove => (4, Vec::new()),
             Message::Presence(presence) => (5, encoded(presence)),
-            Message::Profile { name, avatar } => (6, encoded(&(name, avatar))),
+            Message::Profile { name, picture, fields } => {
+                (37, encoded(&(name, picture, fields.iter().map(|(k, v)| (k.clone(), v.clone())).collect::<Fields>())))
+            }
             Message::PictureAsk { hash } => (7, encoded(hash)),
             Message::Picture { hash, bytes } => (8, encoded(&(hash, bytes))),
             Message::History { bytes } => (32, encoded(bytes)),
@@ -338,8 +381,13 @@ impl Message {
             4 => Message::Remove,
             5 => Message::Presence(crate::strict(body)?),
             6 => {
-                let (name, avatar) = crate::strict(body)?;
-                Message::Profile { name, avatar }
+                let (name, look): (String, Look) = crate::strict(body)?;
+                Message::Profile { name, picture: look.picture(), fields: Default::default() }
+            }
+            37 => {
+                let (name, picture, fields): (String, Option<Vec<u8>>, Fields) = crate::strict(body)?;
+                check_fields(&fields).ok()?;
+                Message::Profile { name, picture, fields: fields.into_iter().collect() }
             }
             7 => Message::PictureAsk { hash: crate::strict(body)? },
             32 => Message::History { bytes: crate::strict(body)? },
@@ -360,8 +408,8 @@ mod tests {
     fn profiles_and_pictures_go_through_postcard() {
         let picture = vec![7u8; MAX_PICTURE];
         for message in [
-            Message::Profile { name: "Sunny Otter".into(), avatar: Avatar::Animal { name: "Otter".into() } },
-            Message::Profile { name: "Ana".into(), avatar: Avatar::Picture { hash: picture_hash(&picture) } },
+            Message::Profile { name: "Sunny Otter".into(), picture: None, fields: [("app.animal".into(), "otter".into())].into() },
+            Message::Profile { name: "Ana".into(), picture: Some(picture_hash(&picture)), fields: Default::default() },
             Message::PictureAsk { hash: picture_hash(&picture) },
             Message::Picture { hash: picture_hash(&picture), bytes: picture.clone() },
         ] {

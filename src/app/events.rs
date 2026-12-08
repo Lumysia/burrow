@@ -12,6 +12,7 @@ const BATCH: usize = 256;
 
 #[derive(Clone, Debug, uniffi::Enum)]
 pub enum BurrowEvent {
+    Synced,
     Message { person: String, entry: InboxEntry, muted: bool },
     Request { person: String, name: String },
     Accepted { person: String, name: String },
@@ -181,7 +182,13 @@ impl App {
                     self.heard_presence(&from, &peer.device.endpoint.to_z32(), &presence);
                     Some(BurrowEvent::Presence { person: from, device: peer.device.endpoint.to_z32(), presence })
                 }
-                Message::Profile { name, avatar } => self.heard_profile(&from, name, avatar).await,
+                Message::Profile { name, picture, fields } => self.heard_profile(&from, Profile { name, picture, fields }).await,
+                Message::Synced => {
+                    for event in self.take_synced().await {
+                        self.emit(event);
+                    }
+                    None
+                }
                 Message::PictureAsk { hash } => {
                     self.answer_picture(&from, hash);
                     None

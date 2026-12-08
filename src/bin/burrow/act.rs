@@ -276,7 +276,7 @@ impl Daemon {
                 Ok(json!({ "people": marks }))
             }
             Request::Ask { invite } => Ok(json!({ "asked": app.request(&invite).await.map_err(text)? })),
-            Request::Profile { name, animal, picture } => self.profile(name, animal, picture).await,
+            Request::Profile { name, field, picture } => self.profile(name, field, picture).await,
             Request::Name { person, name } => {
                 app.rename_friend(&person, name.clone()).map_err(text)?;
                 Ok(json!({ "person": person, "name": name }))
@@ -412,33 +412,28 @@ impl Daemon {
         }
     }
 
-    async fn profile(&self, name: Option<String>, animal: Option<String>, picture: Option<String>) -> Result<Value, String> {
+    async fn profile(&self, name: Option<String>, field: Option<String>, picture: Option<String>) -> Result<Value, String> {
         let app = &self.app;
         let own = app.own_profile();
-        if name.is_some() || animal.is_some() || picture.is_some() {
+        if name.is_some() || field.is_some() {
             let name = name.or_else(|| own.as_ref().map(|p| p.name.clone())).ok_or("--name: the name friends see")?;
-            let avatar = match (animal, picture, own.map(|p| p.avatar)) {
-                (Some(_), Some(_), _) => return Err("an animal or a picture, not both".into()),
-                (Some(animal), None, _) => burrow::app::NewAvatar::Animal { name: animal },
-                (None, Some(path), _) => {
-                    burrow::app::NewAvatar::Picture { bytes: std::fs::read(&path).map_err(|e| format!("{path}: {e}"))? }
+            let mut fields = own.as_ref().map(|p| p.fields.clone()).unwrap_or_default();
+            if let Some(field) = field {
+                let (key, value) = field.split_once('=').ok_or("--field <app.key>=<value>")?;
+                if value.is_empty() {
+                    fields.remove(key);
+                } else {
+                    fields.insert(key.into(), value.into());
                 }
-                (None, None, Some(burrow::Avatar::Picture { hash })) => match app.picture(&hash).await.map_err(text)? {
-                    Some(bytes) => burrow::app::NewAvatar::Picture { bytes },
-                    None => burrow::app::NewAvatar::Animal { name: burrow::app::ANIMALS[0].into() },
-                },
-                (None, None, Some(burrow::Avatar::Animal { name })) => {
-                    burrow::app::NewAvatar::Animal { name: burrow::app::animal(&name).unwrap_or(burrow::app::ANIMALS[0]).into() }
-                }
-                (None, None, None) => burrow::app::NewAvatar::Animal { name: burrow::app::ANIMALS[0].into() },
-            };
-            app.set_profile(name, avatar).await.map_err(text)?;
+            }
+            app.set_profile(name, fields).await.map_err(text)?;
+        }
+        if let Some(path) = picture {
+            let bytes = if path == "none" { None } else { Some(std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?) };
+            app.set_picture(bytes).await.map_err(text)?;
         }
         let profile = app.own_profile();
-        let avatar = profile.as_ref().map(|p| match &p.avatar {
-            burrow::Avatar::Animal { name } => json!({ "animal": name }),
-            burrow::Avatar::Picture { hash } => json!({ "picture": data_encoding::HEXLOWER.encode(hash) }),
-        });
-        Ok(json!({ "name": profile.map(|p| p.name), "avatar": avatar, "animals": burrow::app::ANIMALS }))
+        let picture = profile.as_ref().and_then(|p| p.picture.as_ref()).map(|hash| data_encoding::HEXLOWER.encode(hash));
+        Ok(json!({ "name": profile.as_ref().map(|p| p.name.clone()), "picture": picture, "fields": profile.map(|p| p.fields) }))
     }
 }

@@ -17,14 +17,35 @@ const SETTLE: Duration = Duration::from_secs(1);
 #[derive(Default)]
 pub(crate) struct Reading(Mutex<HashMap<String, Vec<u8>>>);
 
+const READ_RECEIPTS: &str = "burrow.readReceipts";
+
 impl App {
     pub async fn read_receipts(&self) -> bool {
-        !matches!(self.ground.store.get(keys::READ_RECEIPTS).await.ok().flatten().as_deref(), Some([0]))
+        match self.node.setting(READ_RECEIPTS) {
+            Some(value) => value != "off",
+            None => !matches!(self.ground.store.get(keys::READ_RECEIPTS).await.ok().flatten().as_deref(), Some([0])),
+        }
     }
 
     pub async fn set_read_receipts(&self, on: bool) -> Result<(), Error> {
+        self.node.set_setting(READ_RECEIPTS, Some(if on { "on" } else { "off" }.into()))?;
         self.ground.store.later(keys::READ_RECEIPTS, vec![u8::from(on)], StorageKind::State);
         self.ground.store.flush().await
+    }
+
+    pub fn set_friend_note(&self, who: &str, key: &str, value: Option<String>) -> Result<(), Error> {
+        self.node.set_friend_note(super::circle::person(who)?, key, value)
+    }
+
+    pub fn set_setting(&self, key: &str, value: Option<String>) -> Result<(), Error> {
+        if key.starts_with("burrow.") {
+            return Err(Error::Refused("keys starting with burrow. are Burrow's own".into()));
+        }
+        self.node.set_setting(key, value)
+    }
+
+    pub fn setting(&self, key: &str) -> Option<String> {
+        self.node.setting(key)
     }
 
     pub async fn mark_read(self: &Arc<Self>, who: &str, up_to: u64) {

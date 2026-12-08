@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::*;
-use crate::{Avatar, FriendCode, records::PERIOD};
+use crate::{Fields, FriendCode, records::PERIOD};
 
 #[derive(Serialize, Deserialize)]
 struct Card {
@@ -10,7 +10,7 @@ struct Card {
     device: EndpointId,
     ticket: [u8; 32],
     name: String,
-    animal: Option<String>,
+    fields: Fields,
     signature: Vec<u8>,
 }
 
@@ -18,27 +18,24 @@ struct Card {
 pub struct FoundByCode {
     pub invite: Invite,
     pub name: String,
-    pub animal: Option<String>,
+    pub fields: Fields,
 }
 
-pub(super) type Shown = Option<(String, Option<String>)>;
+pub(super) type Shown = Option<(String, Fields)>;
 
 fn signed(code: &FriendCode, period: u64, card: &Card) -> Vec<u8> {
-    postcard::to_stdvec(&("burrow friend card", code, period, &card.person, &card.device, &card.ticket, &card.name, &card.animal))
+    postcard::to_stdvec(&("burrow friend card", code, period, &card.person, &card.device, &card.ticket, &card.name, &card.fields))
         .expect("encodes")
 }
 
 pub(super) fn shown(shared: &Shared) -> Shown {
     let profile = shared.circle.read().expect("circle").own_profile().cloned()?;
-    let animal = match profile.avatar {
-        Avatar::Animal { name } => Some(name),
-        Avatar::Picture { .. } => None,
-    };
-    (!profile.name.is_empty()).then_some((profile.name, animal))
+    let fields = shared.circle.read().expect("circle").notes().fields.clone().map(|(_, f)| f).unwrap_or_default();
+    (!profile.name.is_empty()).then_some((profile.name, fields))
 }
 
 pub(super) async fn publish_card(endpoint: &Endpoint, records: &Records, shared: &Shared, shown: &Shown) -> bool {
-    let (Some((name, animal)), Some(person)) = (shown.clone(), shared.local().list.as_ref().map(DeviceList::person)) else {
+    let (Some((name, fields)), Some(person)) = (shown.clone(), shared.local().list.as_ref().map(DeviceList::person)) else {
         return true;
     };
     let live = shared.circle.read().expect("circle").live_ticket(now());
@@ -47,7 +44,7 @@ pub(super) async fn publish_card(endpoint: &Endpoint, records: &Records, shared:
         None => shared.change(|circle| circle.ticket(now())),
     };
     let (code, period) = (person.code(), now() / PERIOD);
-    let mut card = Card { version: 1, person: person.to_bytes(), device: endpoint.id(), ticket, name, animal, signature: Vec::new() };
+    let mut card = Card { version: 2, person: person.to_bytes(), device: endpoint.id(), ticket, name, fields, signature: Vec::new() };
     card.signature = endpoint.secret_key().sign(&signed(&code, period, &card)).to_bytes().to_vec();
     let value = postcard::to_stdvec(&card).expect("encodes");
     records.publish(&RecordKey::code(&code, period), &value).await.is_ok()
@@ -57,11 +54,15 @@ fn read(code: &FriendCode, period: u64, value: &[u8]) -> Option<FoundByCode> {
     let card: Card = crate::strict(value)?;
     let person = PersonId::from_bytes(&card.person)?;
     let signature = iroh::Signature::from_bytes(card.signature.as_slice().try_into().ok()?);
-    if card.version != 1 || person.code() != *code || card.device.verify(&signed(code, period, &card), &signature).is_err() {
+    if card.version != 2
+        || crate::check_fields(&card.fields).is_err()
+        || person.code() != *code
+        || card.device.verify(&signed(code, period, &card), &signature).is_err()
+    {
         return None;
     }
     let invite = Invite { person, device: card.device, ticket: card.ticket };
-    Some(FoundByCode { invite, name: card.name, animal: card.animal })
+    Some(FoundByCode { invite, name: card.name, fields: card.fields })
 }
 
 impl Node {

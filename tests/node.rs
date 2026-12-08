@@ -1,8 +1,8 @@
 use std::{sync::Arc, time::Duration};
 
 use burrow::{
-    Avatar, Circle, Device, DeviceEntry, DeviceList, Identity, Invite, MAX_PICTURE, Message, Node, PersonId, Presence, Relays, Saved,
-    Settings, picture_hash,
+    Circle, Device, DeviceEntry, DeviceList, Identity, Invite, MAX_PICTURE, Message, Node, PersonId, Presence, Relays, Saved, Settings,
+    picture_hash,
 };
 use tokio::time::timeout;
 
@@ -113,7 +113,7 @@ async fn a_friend_asks_for_a_picture_and_gets_it() {
     let picture: Vec<u8> = (0..MAX_PICTURE).map(|i| (i % 251) as u8).collect();
     let hash = picture_hash(&picture);
 
-    let profile = Message::Profile { name: "Sakura".into(), avatar: Avatar::Picture { hash: hash.clone() } };
+    let profile = Message::Profile { name: "Sakura".into(), picture: Some(hash.clone()), fields: Default::default() };
     sakura.node.send(haru.identity.id(), &profile).await.unwrap();
     assert_eq!(next(&haru.node).await.1, profile);
     haru.node.send(sakura.identity.id(), &Message::PictureAsk { hash: hash.clone() }).await.unwrap();

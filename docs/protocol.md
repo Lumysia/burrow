@@ -132,7 +132,7 @@ One message per unidirectional stream, one frame: `Envelope { id: u64, kind: u16
 | 3 | Decline | 1 | empty |
 | 4 | Remove | 1 | empty |
 | 5 | Presence | 1 | `Offline`, `Online`, `Playing { title_id, game, room }` |
-| 6 | Profile | 1 | `(name, Avatar)`, avatar `Animal { name }` or `Picture { hash }` |
+| 6 | Profile | 1 | `(name, Avatar)`, avatar `Animal { name }` or `Picture { hash }`; read only, as no fields (sent by 0.32 and older) |
 | 7 | PictureAsk | 1 | BLAKE3 hash |
 | 8 | Picture | 1 | `(hash, bytes)`, at most 64 KiB |
 | 32 | History | 1 | app bytes between one person's own devices, taken only from an own device: `Digests { (conversation, count, digest)…, answer }`, `Ids { conversation, ids, last }` (each id with its retracted flag and edit time), `Entries { conversation, entries }`, `Forgotten { conversation, cleared, ids }`, `Reads [(conversation, id)…]` (this device's read position, sent on meeting and after reading) (deleted for this person: entries sent before `cleared` and these ids, kept 4,096 per conversation and never taken again). A digest is the first 16 bytes of BLAKE3 (derive key "burrow conversation digest") over the sorted (id, retracted, edited) states, each id prefixed by its length. On meeting, each side sends `Digests` (`answer`: send yours back); for each conversation whose digest differs, the other side sends all its ids (2,048 per part) and gets back the entries whose state it lacks (about 48 KiB per part); a retraction or a later edit replaces an older state. Each side also sends its `Forgotten` marks on meeting |
@@ -161,6 +161,8 @@ One message per unidirectional stream, one frame: `Envelope { id: u64, kind: u16
 | 33 | ReceiveKey | 1 | `ReceiveKey { device, made, kem, signature }`: this week's X-Wing key for items to this device, signed by the device under `"burrow receive key"` over `(device, made, kem)`. Sent on every session with a friend's or own device and when it changes; taken only from that device, newest `made` wins, at most a day ahead |
 | 34 | Reach | 1 | the relay URLs this device reached on its last check (HTTPS `/ping`), each with its time in milliseconds, as `(url, ms)` pairs, fastest first, at most 32 (before 0.26: URLs only). Sent on every session with a friend's or own device and when it changes; kept only from them |
 | 35 | Mailboxes | 1 | the sender's mailboxes for this friend, at most 8: `{ link, boxes: [(day, box id)] for 30 days, token key }`; an empty list withdraws them. Sent to friends on every session and when the list changes |
+| 36 | Notes | 1 | to own devices only, on every session and on each change: own profile fields `(stamp, fields)`, per friend and key `(stamp, value?)`, each friend's profile as last heard `{ stamp, name, picture?, fields }`, and app settings `key -> (stamp, value?)` (at most 64, 4 KiB each); newest stamp wins per entry |
+| 37 | Profile | 1 | `(name, picture hash?, fields)`; fields are `<app>.<name>` keys, at most 32, 1 KiB in all. Replaces kind 6 `(name, Avatar)`, which is still read (as no fields) |
 | 29 | PointersWanted | 1 | record keys, at most 32, answered with `Pointers`. A device that cannot reach someone asks connected friends for today's and yesterday's keys and waits 2 s while also asking the boards |
 
 Recover purpose: a friend that finds a `recovery` record dials with `Recover`, which shows no list. A device with an announcement, or recovering, admits it, sends its rollover chain (kind 9, oldest first, at most four) and waits for the dialler to close. The dialler follows only if the chain starts at the old person's list as it holds it, each link verifies, the last names the record's person and the chain hashes to the record's hash. Lookups happen at most every 5 minutes per person (`src/node/recovery.rs`).
@@ -267,7 +269,7 @@ Each record is a BEP 44 mutable item. Ed25519 signer and 32-byte sealing key are
 | `address` | finding secret, live ticket, open request's reply secret, or group address key ‖ day ‖ endpoint id | `EndpointAddr`, addresses dropped until it fits |
 | `door` | live ticket ‖ day | endpoint ids of the person's current devices, at most 16 |
 | `letter` | pair secret ‖ day ‖ sending endpoint id | the sender's last three unread `Letter { number, sent, body }` to that friend, body at most 240 bytes. Readers drop letters over 30 days old |
-| `code` | friend code (10 bytes) ‖ day | `Card { version: 1, person, device, ticket, name, animal, signature }`, signed by `device` over `("burrow friend card", code, day, person, device, ticket, name, animal)`; readers check today and yesterday |
+| `code` | friend code (10 bytes) ‖ day | `Card { version: 2, person, device, ticket, name, fields, signature }`, signed by `device` over `("burrow friend card", code, day, person, device, ticket, name, fields)`; readers check today and yesterday |
 | `room` | Argon2id output for a room (Rooms), or for a link code with topic `burrow device link` | `RoomRecord { version: 1, host, opened, signature: None }`, ignored after a day |
 | `recovery` | signed by the old recovery seed, salt = day (u64), sealed with the old recovery sealing key | `(1, new person id, derive(suite, "recovery rollover", [rollover and list]), EndpointAddr)`, daily for 30 days by each of the new person's devices. Friends look today and yesterday at most every 5 min |
 

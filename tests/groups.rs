@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use burrow::{
     Relays, Settings,
-    app::{self, App, BurrowEvent, BurrowEvents, Config, MemoryStorage, MomentAudience, MomentInfo, NewAvatar, Opening, Retention},
+    app::{self, App, BurrowEvent, BurrowEvents, Config, MemoryStorage, MomentAudience, MomentInfo, Opening, Retention},
     groups::Role,
 };
 use tokio::{sync::mpsc, time::timeout};
@@ -59,7 +59,7 @@ async fn person(label: &str) -> (Arc<MemoryStorage>, Arc<App>, Heard) {
     let storage = Arc::new(MemoryStorage::default());
     let (Opening::NeedsSetup(setup), heard) = open(&storage).await else { panic!("a fresh storage needs setup") };
     let (app, _) = setup.create(label.into(), true).await.unwrap();
-    app.set_profile(label.into(), NewAvatar::Animal { name: "fox".into() }).await.unwrap();
+    app.set_profile(label.into(), [("test.animal".to_string(), "fox".to_string())].into()).await.unwrap();
     (storage, app, heard)
 }
 

@@ -9,6 +9,7 @@ mod invites;
 mod letters;
 mod marks;
 mod names;
+pub(crate) mod notes;
 mod probation;
 mod profile;
 pub(crate) mod recovery;
@@ -141,10 +142,13 @@ pub struct Circle {
     pub(crate) receive: crate::receive::ReceiveKeys,
     #[serde(skip)]
     pub(crate) mailboxes: crate::mailbox::Mailboxes,
+    #[serde(skip)]
+    notes: notes::Notes,
     probation: Option<crate::DevicePublic>,
 }
 
-const FORMAT: u16 = 6;
+const FORMAT: u16 = 7;
+const FORMAT_WITHOUT_NOTES: u16 = 6;
 const FORMAT_WITHOUT_MAILBOXES: u16 = 5;
 const FORMAT_WITHOUT_RECEIVE: u16 = 4;
 const FORMAT_WITHOUT_COLORS: u16 = 3;
@@ -203,6 +207,7 @@ impl Circle {
             colors: BTreeMap::new(),
             receive: crate::receive::ReceiveKeys::default(),
             mailboxes: crate::mailbox::Mailboxes::default(),
+            notes: notes::Notes::default(),
             probation: None,
         }
     }
@@ -232,7 +237,7 @@ impl Circle {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        postcard::to_stdvec(&(FORMAT, self, &self.names, &self.colors, &self.receive, &self.mailboxes)).expect("encodes")
+        postcard::to_stdvec(&(FORMAT, self, &self.names, &self.colors, &self.receive, &self.mailboxes, &self.notes)).expect("encodes")
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
@@ -240,10 +245,18 @@ impl Circle {
         type Colors = BTreeMap<iroh::EndpointId, names::Colored>;
         type Receive = crate::receive::ReceiveKeys;
         type Mailboxes = crate::mailbox::Mailboxes;
-        let circle = if let Some((format, mut circle, names, colors, receive, mailboxes)) =
-            crate::strict::<(u16, Circle, Names, Colors, Receive, Mailboxes)>(bytes)
+        let circle = if let Some((format, mut circle, names, colors, receive, mailboxes, notes)) =
+            crate::strict::<(u16, Circle, Names, Colors, Receive, Mailboxes, notes::Notes)>(bytes)
         {
             if format != FORMAT {
+                return Err(CryptoError::Malformed);
+            }
+            (circle.names, circle.colors, circle.receive, circle.mailboxes, circle.notes) = (names, colors, receive, mailboxes, notes);
+            circle
+        } else if let Some((format, mut circle, names, colors, receive, mailboxes)) =
+            crate::strict::<(u16, Circle, Names, Colors, Receive, Mailboxes)>(bytes)
+        {
+            if format != FORMAT_WITHOUT_NOTES {
                 return Err(CryptoError::Malformed);
             }
             (circle.names, circle.colors, circle.receive, circle.mailboxes) = (names, colors, receive, mailboxes);
@@ -397,6 +410,7 @@ impl Circle {
         let Some(friend) = self.forget(person) else {
             return false;
         };
+        self.forget_notes(person);
         if self.farewells.len() >= MAX_FAREWELLS {
             self.farewells.pop_first();
         }

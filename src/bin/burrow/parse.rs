@@ -37,7 +37,7 @@ pub fn request(command: &str, options: &Options) -> Result<Request, String> {
         "unmute" => Request::Mute { person: o.word(0, "person")?, muted: false },
         "blocked" => Request::Blocked,
         "request" => Request::Ask { invite: o.word(0, "invite link")? },
-        "profile" => Request::Profile { name: o.value("--name"), animal: o.value("--animal"), picture: o.value("--picture") },
+        "profile" => Request::Profile { name: o.value("--name"), field: o.value("--field"), picture: o.value("--picture") },
         "picture" => Request::Picture { hash: o.word(0, "picture")?, out: o.word(1, "file to write")? },
         "presence" => Request::Presence {
             what: o.words.get(0..).map(|w| w.join(" ")).filter(|w| !w.is_empty()),

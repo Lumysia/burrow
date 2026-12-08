@@ -4,12 +4,12 @@ use crate::{Device, Identity};
 fn card(person: PersonId, device: &Device, code: &FriendCode, period: u64, name: &str) -> Card {
     let secret = device.endpoint_secret();
     let mut card = Card {
-        version: 1,
+        version: 2,
         person: person.to_bytes(),
         device: secret.public(),
         ticket: [7; 32],
         name: name.into(),
-        animal: Some("fox".into()),
+        fields: [("test.animal".to_string(), "fox".to_string())].into(),
         signature: Vec::new(),
     };
     card.signature = secret.sign(&signed(code, period, &card)).to_bytes().to_vec();

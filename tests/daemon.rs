@@ -141,8 +141,8 @@ async fn an_always_on_device_delivers_what_the_phone_could_not() {
     .expect("the phone shows online on the always-on device");
     assert_eq!((listed["color"].as_str(), listed["online"].as_bool()), (Some("#7FB3FF"), Some(true)), "{listed}");
     assert!(listed["last_seen"].as_u64().unwrap() > 0);
-    let profile = cli(&["profile", dir, "--name", "Home", "--animal", "Fox"]);
-    assert_eq!(profile["avatar"]["animal"], "fox");
+    let profile = cli(&["profile", dir, "--name", "Home", "--field", "test.animal=fox"]);
+    assert_eq!(profile["fields"]["test.animal"], "fox");
 
     let saved = on_tablet.circle();
     on_tablet.close().await;
