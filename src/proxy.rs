@@ -44,6 +44,14 @@ impl Proxy {
             .or_else(|| platform().and_then(|value| Self::parse(&value).ok()))
     }
 
+    pub fn pick(text: Option<&str>) -> Result<(Option<Self>, bool), Error> {
+        match text.map(str::trim) {
+            None | Some("auto") => Ok((Self::system(), true)),
+            Some("none") => Ok((None, false)),
+            Some(text) => Ok((Self::choose(text)?, false)),
+        }
+    }
+
     pub fn choose(text: &str) -> Result<Option<Self>, Error> {
         if text.trim() == "system" { Ok(Self::system()) } else { Self::parse(text).map(Some) }
     }

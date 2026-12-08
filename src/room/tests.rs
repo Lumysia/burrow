@@ -16,6 +16,7 @@ async fn node() -> Arc<Node> {
         &Settings {
             relays: Relays::None,
             proxy: None,
+            direct_too: false,
             dht: false,
             bootstrap: Vec::new(),
             nostr: Vec::new(),
@@ -195,6 +196,7 @@ async fn a_restarted_host_keeps_the_slots_and_its_guests_come_back() {
     let settings = Settings {
         relays: Relays::None,
         proxy: None,
+        direct_too: false,
         dht: false,
         bootstrap: Vec::new(),
         nostr: Vec::new(),
@@ -232,6 +234,7 @@ async fn a_stranger_finds_the_host_by_the_secret_alone() {
     let settings = Settings {
         relays: Relays::None,
         proxy: None,
+        direct_too: false,
         dht: true,
         bootstrap: testnet.bootstrap.clone(),
         nostr: Vec::new(),

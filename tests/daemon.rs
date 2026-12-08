@@ -13,6 +13,7 @@ fn local() -> Settings {
     Settings {
         relays: Relays::None,
         proxy: None,
+        direct_too: false,
         dht: false,
         bootstrap: Vec::new(),
         nostr: Vec::new(),

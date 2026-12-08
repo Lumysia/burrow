@@ -95,6 +95,7 @@ async fn friends_behind_a_socks5_proxy_talk_through_a_relay_and_nothing_else() {
     let stranger = Settings {
         relays: Relays::Own(vec![format!("{url}/?token=guess")]),
         proxy: proxy.clone(),
+        direct_too: false,
         nostr: Vec::new(),
         lan: false,
         ..Settings::default()
@@ -129,10 +130,39 @@ async fn friends_behind_a_socks5_proxy_talk_through_a_relay_and_nothing_else() {
 }
 
 #[tokio::test]
+async fn a_picked_up_proxy_carries_the_relay_and_leaves_direct_paths_open() {
+    let (_relay, url) = relay().await;
+    let (proxy, tunnels) = socks().await;
+    let settings = Settings {
+        relays: Relays::Own(vec![format!("{url}/?token={TOKEN}")]),
+        proxy: Some(Proxy::parse(&proxy).unwrap()),
+        direct_too: true,
+        dht: false,
+        nostr: Vec::new(),
+        lan: false,
+        ..Settings::default()
+    };
+    let (sakura, haru) = (person(&settings).await, person(&settings).await);
+    let (sakura_addr, haru_addr) = (relayed(&sakura.node).await, relayed(&haru.node).await);
+    assert!(sakura_addr.ip_addrs().count() > 0 && haru_addr.ip_addrs().count() > 0, "direct addresses stay");
+    assert!(tunnels.load(Ordering::SeqCst) >= 2, "the relay connections went through the proxy");
+    sakura.node.learn(haru_addr);
+    haru.node.learn(sakura_addr);
+    sakura.node.request(&haru.node.invite().unwrap(), "Sakura".into()).await.unwrap();
+    assert_eq!(next(&haru.node).await, (Some(sakura.identity.id()), Message::Request { name: "Sakura".into() }));
+    let none = Settings { relays: Relays::None, ..settings };
+    assert!(
+        Node::start(&Device::generate(), Saved::new(None, Circle::default()), &none).await.is_ok(),
+        "no relays: the proxy is simply not used"
+    );
+}
+
+#[tokio::test]
 async fn a_proxy_without_relays_is_refused() {
     let settings = Settings {
         relays: Relays::None,
         proxy: Some(Proxy::parse("socks5h://127.0.0.1:9").unwrap()),
+        direct_too: false,
         nostr: Vec::new(),
         lan: false,
         ..Settings::default()

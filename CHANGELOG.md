@@ -4,6 +4,12 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.24.0
+
+- A system proxy (iOS/macOS settings, or `HTTPS_PROXY`/`ALL_PROXY`) is now picked up by default for relay, Nostr and push connections while direct paths stay open: `BurrowNetwork.proxy` nil or `"auto"`. `"none"` turns it off; `"system"` or a URL still sends everything through the proxy. The proxy is read when the device starts.
+- docs/relays.md: a Docker Compose recipe for a self-hosted relay and notes for the mainland.
+- CLI: `--proxy auto|system|none|<url>`, auto by default.
+
 ## 0.23.0
 
 - Direct messages get coarse forward secrecy: each device makes a new receive key every week, friends and own devices seal items to it, and its secret is deleted after 70 days, so a device taken later opens only items recorded in the last 70 days or so. No API change; stored state from earlier versions reads.

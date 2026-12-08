@@ -121,6 +121,7 @@ async fn throwaway(settings: &Settings) -> Result<(Arc<Node>, Device), Error> {
     let settings = Settings {
         relays: settings.relays.clone(),
         proxy: settings.proxy.clone(),
+        direct_too: false,
         dht: false,
         bootstrap: Vec::new(),
         nostr: Vec::new(),

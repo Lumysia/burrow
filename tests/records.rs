@@ -10,6 +10,7 @@ async fn person(bootstrap: &[String]) -> (Identity, Device, Arc<Node>) {
     let settings = Settings {
         relays: Relays::None,
         proxy: None,
+        direct_too: false,
         dht: true,
         bootstrap: bootstrap.to_vec(),
         nostr: Vec::new(),
@@ -76,6 +77,7 @@ async fn friends_find_each_other_and_leave_letters_through_the_dht() {
     let settings = Settings {
         relays: Relays::None,
         proxy: None,
+        direct_too: false,
         dht: true,
         bootstrap: testnet.bootstrap.clone(),
         nostr: Vec::new(),
@@ -108,6 +110,7 @@ async fn devices_started_cold_find_each_other_and_a_new_invite_is_found_at_once(
     let settings = Settings {
         relays: Relays::None,
         proxy: None,
+        direct_too: false,
         dht: true,
         bootstrap: testnet.bootstrap.clone(),
         nostr: Vec::new(),
