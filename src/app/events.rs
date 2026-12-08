@@ -33,6 +33,7 @@ pub enum BurrowEvent {
     MomentDeleted { moment: Vec<u8> },
     NotKept { person: String, id: Vec<u8>, attachment: String, reason: String },
     Trouble { reason: String },
+    History { person: String, added: u64 },
 }
 
 #[uniffi::export(with_foreign)]
@@ -112,6 +113,10 @@ impl App {
                     entry.reply_to = reply_to;
                     entry.attachments = attachments;
                     incoming.push(Incoming { person: with, entry });
+                    None
+                }
+                Message::History { bytes } => {
+                    self.take_history(peer.device.endpoint, bytes).await;
                     None
                 }
                 Message::Moment { id, notes, .. } => {

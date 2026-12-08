@@ -7,6 +7,19 @@ const KEEP_MOST: Duration = if cfg!(test) { Duration::from_secs(8) } else { Dura
 const AT_ONCE: usize = 4;
 
 impl Node {
+    pub fn own_devices_met(&self) -> tokio::sync::broadcast::Receiver<EndpointId> {
+        self.shared.met.subscribe()
+    }
+
+    pub async fn send_history(&self, device: EndpointId, bytes: Vec<u8>) -> Result<(), Error> {
+        let me = self.person().ok_or_else(|| Error::Refused("this device has no person yet".into()))?;
+        if !self.own_list().is_some_and(|list| list.find(&device).is_some()) || device == self.id() {
+            return Err(Error::Refused("history goes only to this person's other devices".into()));
+        }
+        let session = self.link(device.into(), Some(me)).await?;
+        super::links::send(&session, Wire::Message(Message::History { bytes }).encode().as_deref()).await
+    }
+
     pub fn reconnect(&self) {
         self.shared.keep.notify_one();
     }

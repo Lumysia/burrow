@@ -1,87 +1,22 @@
 use std::{sync::Arc, time::Duration};
 
-use burrow::{
-    Relays, Settings,
-    app::{self, App, BurrowEvent, BurrowEvents, BurrowLinkUi, BurrowStorage, Config, MemoryStorage, NewAvatar, Opening, Retention},
-};
+use burrow::app::{self, App, BurrowEvent, BurrowStorage, MemoryStorage, NewAvatar, Opening, Retention};
 use tokio::{sync::mpsc, time::timeout};
 
-struct Collect(mpsc::UnboundedSender<BurrowEvent>);
+mod common;
 
-impl BurrowEvents for Collect {
-    fn event(&self, event: BurrowEvent) {
-        let _ = self.0.send(event);
-    }
-}
-
-struct Heard(mpsc::UnboundedReceiver<BurrowEvent>);
-
-impl Heard {
-    async fn until<T>(&mut self, mut wanted: impl FnMut(&BurrowEvent) -> Option<T>) -> T {
-        timeout(Duration::from_secs(20), async {
-            loop {
-                let event = self.0.recv().await.expect("events go on");
-                if let Some(found) = wanted(&event) {
-                    return found;
-                }
-            }
-        })
-        .await
-        .expect("the event came")
-    }
-}
-
-fn config(retention: Retention) -> Config {
-    Config {
-        settings: Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: false, ..Settings::default() },
-        retention,
-        ..Config::default()
-    }
-}
-
-async fn open(storage: &Arc<MemoryStorage>, retention: Retention) -> (Opening, Heard) {
-    let (sender, heard) = mpsc::unbounded_channel();
-    let opening = app::open(storage.clone(), Arc::new(Collect(sender)), config(retention)).await.unwrap();
-    (opening, Heard(heard))
-}
-
-async fn person(label: &str) -> (Arc<MemoryStorage>, Arc<App>, Heard) {
-    let storage = Arc::new(MemoryStorage::default());
-    let (Opening::NeedsSetup(setup), heard) = open(&storage, Retention::default()).await else { panic!("a fresh storage needs setup") };
-    let (app, phrase) = setup.create(label.into(), true).await.unwrap();
-    app.set_profile(label.into(), NewAvatar::Animal { name: " Otter".into() }).await.unwrap();
-    assert_eq!(app.me().unwrap().profile.unwrap().avatar, burrow::Avatar::Animal { name: "otter".into() }, "an animal is kept by its id");
-    assert!(app.set_profile(label.into(), NewAvatar::Animal { name: "wolf".into() }).await.is_err(), "only the known animals");
-    assert_eq!(burrow::app::ANIMALS.last(), Some(&"cat"), "new animals go at the end; apps pick by index");
-    assert_eq!(phrase.split_whitespace().count(), 24);
-    (storage, app, heard)
-}
-
-fn introduce(apps: &[&Arc<App>]) {
-    for a in apps {
-        for b in apps {
-            if !Arc::ptr_eq(a, b) {
-                a.network().learn(b.network().addr());
-            }
-        }
-    }
-}
-
-async fn befriend(a: &Arc<App>, b: &Arc<App>, b_heard: &mut Heard, a_heard: &mut Heard) {
-    a.request(&b.invite().unwrap()).await.unwrap();
-    let asking = b_heard.until(|e| matches!(e, BurrowEvent::Request { .. }).then(|| a.me().unwrap().person)).await;
-    b.accept(&asking).await.unwrap();
-    a_heard.until(|e| matches!(e, BurrowEvent::Accepted { .. }).then_some(())).await;
-    let name = |app: &Arc<App>| app.own_profile().unwrap().name;
-    assert_eq!(a.friends()[0].name, name(b), "the asker knows the friend by the friend's own name");
-    assert_eq!(b.friends()[0].name, name(a), "and the friend knows the asker by the asker's");
-    a.rename_friend(&b.me().unwrap().person, "Best friend".into()).unwrap();
-    assert_eq!(a.friends()[0].name, "Best friend", "a local name stays local");
-    assert_eq!(b.friends()[0].name, name(a));
-}
+use common::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn friends_talk_and_see_each_others_profiles_through_the_app_layer() {
+    let (_, checking, _) = person("Checking").await;
+    assert_eq!(
+        checking.me().unwrap().profile.unwrap().avatar,
+        burrow::Avatar::Animal { name: "otter".into() },
+        "an animal is kept by its id"
+    );
+    assert!(checking.set_profile("Checking".into(), NewAvatar::Animal { name: "wolf".into() }).await.is_err(), "only the known animals");
+    assert_eq!(burrow::app::ANIMALS.last(), Some(&"cat"), "new animals go at the end; apps pick by index");
     let (_, sakura, mut sakura_heard) = person("Phone").await;
     let (haru_storage, haru, mut haru_heard) = person("Tablet").await;
     introduce(&[&sakura, &haru]);
@@ -168,23 +103,6 @@ async fn the_inbox_keeps_what_the_retention_allows_and_pages_newest_first() {
     assert!(sakura.messages(&haru_id, None, 1).await.unwrap()[0].delivered, "the sender sees its message arrived");
     haru.close().await.unwrap();
     sakura.close().await.unwrap();
-}
-
-struct Link {
-    code: Option<mpsc::UnboundedSender<String>>,
-    words: mpsc::UnboundedSender<Vec<String>>,
-}
-
-#[async_trait::async_trait]
-impl BurrowLinkUi for Link {
-    fn show_code(&self, _code: String, link: String) {
-        let _ = self.code.as_ref().expect("only the new device shows a code").send(link);
-    }
-
-    async fn confirm_words(&self, words: Vec<String>) -> bool {
-        let _ = self.words.send(words);
-        true
-    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -261,6 +261,95 @@ impl Inbox {
         Ok(found)
     }
 
+    async fn all(&self, loaded: &mut Loaded, person: &str) -> Result<Vec<InboxEntry>, Error> {
+        let Some(meta) = loaded.index.get(person).copied() else { return Ok(Vec::new()) };
+        let mut all = Vec::new();
+        for page in meta.first / PAGE..meta.next.div_ceil(PAGE) {
+            all.extend(loaded.page(&self.store, person, page).await?.iter().cloned());
+        }
+        Ok(all)
+    }
+
+    pub async fn digests(&self) -> Result<Vec<(String, u64, [u8; 16])>, Error> {
+        let mut loaded = self.loaded.lock().await;
+        loaded.trim();
+        let people: Vec<String> = loaded.index.keys().cloned().collect();
+        let mut digests = Vec::new();
+        for person in people {
+            let mut ids: Vec<Vec<u8>> = self.all(&mut loaded, &person).await?.into_iter().map(|e| e.id).collect();
+            ids.sort();
+            let mut hasher = blake3::Hasher::new_derive_key("burrow conversation digest");
+            for id in &ids {
+                hasher.update(&(id.len() as u64).to_le_bytes());
+                hasher.update(id);
+            }
+            digests.push((person, ids.len() as u64, hasher.finalize().as_bytes()[..16].try_into().expect("16 bytes")));
+        }
+        Ok(digests)
+    }
+
+    pub async fn ids(&self, person: &str) -> Result<Vec<Vec<u8>>, Error> {
+        let mut loaded = self.loaded.lock().await;
+        Ok(self.all(&mut loaded, person).await?.into_iter().map(|e| e.id).collect())
+    }
+
+    pub async fn missing_from(&self, person: &str, have: &std::collections::HashSet<Vec<u8>>) -> Result<Vec<InboxEntry>, Error> {
+        let mut loaded = self.loaded.lock().await;
+        Ok(self.all(&mut loaded, person).await?.into_iter().filter(|e| !have.contains(&e.id)).collect())
+    }
+
+    pub async fn merge(&self, person: &str, entries: Vec<InboxEntry>, now: u64) -> Result<(usize, Vec<Attachment>), Error> {
+        let mut loaded = self.loaded.lock().await;
+        loaded.trim();
+        let mut all = self.all(&mut loaded, person).await?;
+        let mut known: std::collections::HashSet<Vec<u8>> = all.iter().map(|e| e.id.clone()).collect();
+        let fresh: Vec<InboxEntry> = entries.into_iter().filter(|e| known.insert(e.id.clone())).collect();
+        if fresh.is_empty() {
+            return Ok((0, Vec::new()));
+        }
+        let mut meta = loaded.index.get(person).copied().unwrap_or_default();
+        let unread: std::collections::HashSet<Vec<u8>> =
+            all.iter().filter(|e| e.seq >= meta.read && !e.mine).map(|e| e.id.clone()).collect();
+        let old_pages = meta.first / PAGE..meta.next.div_ceil(PAGE);
+        let seen = loaded.seen(&self.store, person).await?;
+        for entry in &fresh {
+            seen.push_back(entry.id.clone());
+        }
+        while seen.len() > SEEN {
+            seen.pop_front();
+        }
+        let added = fresh.len();
+        all.extend(fresh);
+        all.sort_by_key(|e| e.sent);
+        for (at, entry) in all.iter_mut().enumerate() {
+            entry.seq = meta.first + at as u64;
+        }
+        meta.next = meta.first + all.len() as u64;
+        meta.read = all.iter().find(|e| unread.contains(&e.id)).map_or(meta.next, |e| e.seq);
+        meta.unread = unread.len() as u64;
+        let mut touched: Vec<(String, u64)> = old_pages.map(|page| (person.to_string(), page)).collect();
+        for page in touched.iter().map(|(_, page)| *page).collect::<Vec<_>>() {
+            loaded.pages.insert((person.to_string(), page), Vec::new());
+        }
+        for entry in all {
+            let page = entry.seq / PAGE;
+            loaded.pages.entry((person.to_string(), page)).or_default().push(entry);
+            touched.push((person.to_string(), page));
+        }
+        loaded.index.insert(person.to_string(), meta);
+        let dropped = self.prune(&mut loaded, person, now, &mut touched).await?;
+        touched.sort();
+        touched.dedup();
+        for (person, page) in &touched {
+            self.write_page(&loaded, person, *page);
+        }
+        if let Some(seen) = loaded.seen.get(person) {
+            self.store.later(&keys::seen(person), encode(seen), StorageKind::State);
+        }
+        self.store.later(keys::INBOX, encode(&loaded.index), StorageKind::State);
+        Ok((added, dropped))
+    }
+
     pub async fn mark_read(&self, person: &str, up_to: u64) {
         let mut loaded = self.loaded.lock().await;
         let Some(meta) = loaded.index.get_mut(person) else { return };

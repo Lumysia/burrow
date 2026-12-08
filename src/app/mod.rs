@@ -7,6 +7,7 @@ mod devices;
 mod events;
 mod group_sync;
 mod groups;
+mod history;
 mod inbox;
 mod moments;
 mod profiles;
@@ -69,6 +70,7 @@ pub struct App {
     moments: tokio::sync::Mutex<moments::Moments>,
     group_quiet: groups::Quiet,
     presences: Mutex<std::collections::HashMap<String, std::collections::HashMap<String, crate::Presence>>>,
+    history: history::Gathering,
     seen: Mutex<std::collections::BTreeMap<String, u64>>,
     tasks: Mutex<JoinSet<()>>,
 }
@@ -202,6 +204,7 @@ impl App {
             moments: tokio::sync::Mutex::new(moments),
             group_quiet: groups::Quiet::default(),
             presences: Mutex::default(),
+            history: history::Gathering::default(),
             seen: Mutex::new(seen),
             tasks: Mutex::new(JoinSet::new()),
         });
@@ -234,6 +237,7 @@ impl App {
         self.spawn(Self::upkeep(me.clone()));
         self.spawn(events::pump(me.clone(), self.node.clone()));
         self.spawn(group_sync::pump(me.clone(), self.node.clone()));
+        self.spawn(history::meet_own_devices(me.clone(), self.node.clone()));
         let rehost = self.clone();
         tokio::spawn(async move { rehost.host_again().await });
     }

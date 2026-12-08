@@ -8,7 +8,7 @@ Known gaps and rare issues, in no particular order. Limits that are by design ar
 - Room records signed by the host's device key, and guests that stick to the first host they met, so a member who knows the passphrase cannot take a room over.
 - `cargo audit` flags heapless 0.7 (RUSTSEC-2026-0575 to 0581, fixed in 0.9.4). postcard 1.x needs heapless 0.7 and iroh uses postcard 1, so it goes away with postcard 2. postcard uses only `heapless::Vec` and `String`, none of the affected types.
 - Networking must not wait on the app reading `nextMessage`: the app layer drains it all the time, but a program on the node alone that stops reading still fills the 64-message buffer and stalls every session that has a message to hand over. Bound the buffer per message type and push back per type, so keys, lists and receipts always get through.
-- The app layer's inbox is per device too: a message sent before a device was linked is not on it, and read marks do not sync.
+- Read marks do not sync between one person's devices, and a forgotten conversation comes back from another device that still has it.
 - Opt-in following of a friend's block list, for people who want to share the work.
 - Two devices that dial each other at once keep two sessions: close the one dialled by the device with the higher endpoint id once both exist. Until then `Push`, which has no stamp, goes out on every open session; stamp it with the next wire change.
 - Direct UDP behind a SOCKS5 proxy (UDP ASSOCIATE) as an iroh custom transport, once iroh's custom transports are stable; until then a proxied node relays everything over TCP.
@@ -26,3 +26,4 @@ Known gaps and rare issues, in no particular order. Limits that are by design ar
 - Linking: a keeper handover whose new device stops after the list names it keeper leaves that device in the list; the old keeper keeps the root and says so, and the device has to be removed by hand.
 - CLI: attachments this device sent stay until `forget_attachment`, which the CLI does not offer yet.
 - The CLI has no `forgetThisDevice` (delete the folder instead) and no `away` presence (the presence enum has none).
+- DMs onto group logs, for forward secrecy: a conversation as a two-person group (stored DM items have none today; group secrets rotate daily and drop after 30 days). Needs first: group entries carried by the mailbox (letters) and held by mutual friends like items, and per-entry delivery receipts. Cost per friend pair: one DCGKA state (about 6 KB of prekeys per device, about 10 KB first 2SM message) and a sync round per meeting. About 3 to 5 days plus moving stored conversations.

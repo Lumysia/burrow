@@ -277,6 +277,8 @@ impl Shared {
                 }
             });
             self.cover(with, item);
+        } else if item.recipients() > own.devices().len() {
+            self.pass_on(with, item, [Some(opened.device), from]);
         }
         Some(match surfaced {
             Surfaced::Direct(direct) => Message::Direct {
@@ -295,10 +297,14 @@ impl Shared {
 
 impl Shared {
     fn cover(&self, friend: PersonId, item: &Item) {
+        self.pass_on(friend, item, [None, None]);
+    }
+
+    fn pass_on(&self, friend: PersonId, item: &Item, skip: [Option<EndpointId>; 2]) {
         let endpoints: Vec<EndpointId> = {
             let circle = self.circle.read().expect("circle");
             let Some(found) = circle.friend(&friend) else { return };
-            found.list.devices().iter().map(|e| e.device.endpoint).collect()
+            found.list.devices().iter().map(|e| e.device.endpoint).filter(|e| !skip.contains(&Some(*e))).collect()
         };
         self.change(|circle| {
             for endpoint in &endpoints {

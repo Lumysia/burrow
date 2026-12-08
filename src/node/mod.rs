@@ -127,6 +127,7 @@ struct Shared {
     invite_asks: std::sync::Mutex<HashMap<[u8; 32], (std::time::Instant, u32)>>,
     gossip: crate::gossip::Gossip,
     keep: Arc<tokio::sync::Notify>,
+    met: tokio::sync::broadcast::Sender<EndpointId>,
 }
 
 const MAX_STRANGERS: usize = 256;
@@ -224,6 +225,7 @@ impl Node {
             invite_asks: std::sync::Mutex::default(),
             gossip: crate::gossip::Gossip::default(),
             keep: Arc::default(),
+            met: tokio::sync::broadcast::channel(64).0,
         });
         let mut tasks = vec![tokio::spawn(accept(endpoint.clone(), sender.clone(), shared.clone())).abort_handle()];
         if let Some(records) = &records {

@@ -135,6 +135,7 @@ One message per unidirectional stream, one frame: `Envelope { id: u64, kind: u16
 | 6 | Profile | 1 | `(name, Avatar)`, avatar `Animal { name }` or `Picture { hash }` |
 | 7 | PictureAsk | 1 | BLAKE3 hash |
 | 8 | Picture | 1 | `(hash, bytes)`, at most 64 KiB |
+| 32 | History | 1 | app bytes between one person's own devices, taken only from an own device: `Digests { (conversation, count, digest)…, answer }`, `Ids { conversation, ids, last }`, `Entries { conversation, entries }`. A digest is the first 16 bytes of BLAKE3 (derive key "burrow conversation digest") over the sorted ids, each prefixed by its length. On meeting, each side sends `Digests` (`answer`: send yours back); for each conversation whose digest differs, the other side sends all its ids (2,048 per part) and gets back the entries it lacks (about 48 KiB per part) |
 | 9 | Rollover | 1 | `(Rollover, DeviceList)`. Sent to every friend and again on meeting one who lacks it, oldest first. Delivered only on `Followed` |
 | 10 | Item | 1 | an `Item` (Items), from a friend's or own device |
 | 11 | Lists | 1 | own person's lists, oldest first |

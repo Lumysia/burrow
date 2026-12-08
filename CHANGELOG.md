@@ -4,6 +4,11 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.19.0
+
+- A message sent from one device reaches the person's other devices even when they were away at the time and the sending device is gone by then: the friend passes it on.
+- One person's devices fill in each other's conversations (direct and group) when they meet, so a device linked later or away for long gets the history. **Breaking**: handle the new `BurrowEvent.history(person:added:)` by reloading that conversation; its `seq` numbers changed.
+
 ## 0.18.0
 
 - A running friend or own device now shows online while it is reachable: each device keeps a link to every friend and own device (on start, every 3 minutes for any without one, and on `catchUp`), so an idle friend no longer shows offline for hours after a dropped link or a restart.
