@@ -196,6 +196,16 @@ pub fn hash_picture(bytes: Vec<u8>) -> Vec<u8> {
 }
 
 #[uniffi::export]
+pub fn default_relays() -> Vec<String> {
+    crate::default_relays()
+}
+
+#[uniffi::export]
+pub fn default_boards() -> Vec<String> {
+    crate::default_boards()
+}
+
+#[uniffi::export]
 pub fn max_picture() -> u64 {
     crate::MAX_PICTURE as u64
 }

@@ -60,7 +60,7 @@ impl Home {
 impl Node {
     async fn probe_relays(&self) -> Reached {
         let urls: Vec<RelayUrl> = self.relay_map.urls();
-        let Some(client) = super::diagnose::client() else { return Vec::new() };
+        let Some(client) = self.probe_client() else { return Vec::new() };
         let mut probes = futures_util::future::join_all(urls.into_iter().map(|url| {
             let client = client.clone();
             async move { (super::diagnose::probe_relay(&client, url.clone()).await, url) }

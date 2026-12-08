@@ -2,7 +2,10 @@ use super::*;
 
 type Published = (EndpointAddr, Vec<[u8; 32]>, Vec<EndpointId>, super::code::Shown);
 
-pub(super) async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: Arc<Shared>) {
+pub(super) async fn publish(endpoint: Endpoint, shared: Arc<Shared>) {
+    while shared.node.get().is_none() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let siblings = shared.local().list.is_some_and(|list| list.devices().len() > 1);
     let away = shared.circle.read().expect("circle").away_long(now());
     if siblings && away {
@@ -19,6 +22,7 @@ pub(super) async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: A
             last = None;
             refresh = tokio::time::Instant::now() + jittered(REPUBLISH);
         }
+        let records = shared.node.get().and_then(std::sync::Weak::upgrade).and_then(|node| node.records());
         let addr = endpoint.addr();
         let (secrets, tickets) = {
             let circle = shared.circle.read().expect("circle");
@@ -35,7 +39,11 @@ pub(super) async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: A
         let shown = super::code::shown(&shared);
         let current = (addr.clone(), secrets.clone(), devices.clone(), shown.clone());
         let joining = shared.circle.read().expect("circle").is_joining();
-        if !joining && !addr.addrs.is_empty() && last.as_ref() != Some(&current) {
+        if let Some(records) = &records
+            && !joining
+            && !addr.addrs.is_empty()
+            && last.as_ref() != Some(&current)
+        {
             let mut published = true;
             for secret in &secrets {
                 published &= records.publish_address(secret, &addr).await.is_ok();
@@ -43,7 +51,7 @@ pub(super) async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: A
             for ticket in &tickets {
                 published &= records.publish_door(ticket, &devices).await.is_ok();
             }
-            published &= super::code::publish_card(&endpoint, &records, &shared, &shown).await;
+            published &= super::code::publish_card(&endpoint, records, &shared, &shown).await;
             if published {
                 last = Some(current);
             }
@@ -65,6 +73,7 @@ pub(super) async fn publish(endpoint: Endpoint, records: Arc<Records>, shared: A
                 }
             }
             _ = tokio::time::sleep_until(refresh) => {}
+            _ = shared.reboard.notified() => last = None,
         }
     }
 }

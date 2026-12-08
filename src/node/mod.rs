@@ -30,6 +30,7 @@ mod keeper;
 mod links;
 mod lists;
 mod moments;
+mod network;
 mod own;
 mod receive;
 mod recovery;
@@ -47,6 +48,7 @@ pub use diagnose::Diagnosis;
 pub use direct::MAX_TEXT;
 pub use groups::GroupIn;
 pub use moments::{MomentNote, NoteWhat};
+pub use network::{default_boards, default_relays};
 pub use recovery::recovered;
 pub(crate) use settings::{Install, relay_mode};
 pub use settings::{Relays, Settings};
@@ -81,6 +83,7 @@ const REVOKED: u32 = 3;
 const SETTLE_TIME: Duration = Duration::from_secs(20);
 
 pub struct Node {
+    settings: std::sync::RwLock<Settings>,
     endpoint: Endpoint,
     relay_map: RelayMap,
     _bridge: Option<crate::proxy::Bridge>,
@@ -137,6 +140,7 @@ struct Shared {
     keep: Arc<tokio::sync::Notify>,
     met: tokio::sync::broadcast::Sender<EndpointId>,
     home: std::sync::Mutex<home::Home>,
+    reboard: tokio::sync::Notify,
 }
 
 const MAX_STRANGERS: usize = 256;
@@ -196,14 +200,7 @@ impl Node {
         if !direct || relayed {
             builder = builder.clear_ip_transports().portmapper_config(PortmapperConfig::Disabled);
         }
-        let mut boards: Vec<Box<dyn crate::board::Board>> = Vec::new();
-        if settings.dht && direct {
-            boards.push(Box::new(crate::board::Dht::start(&settings.bootstrap)?));
-        }
-        if !settings.nostr.is_empty() {
-            boards.push(Box::new(crate::board::Nostr::new(&settings.nostr, proxy.cloned())?));
-        }
-        let records = (!boards.is_empty()).then(|| Arc::new(Records::on(boards)));
+        let records = boards(settings, proxy, direct)?;
         let endpoint = builder.bind().await?;
         let (sender, messages) = mpsc::channel(64);
         let blobs = blobs::Blobs::open(settings.data.as_deref(), settings.storage).await?;
@@ -241,13 +238,15 @@ impl Node {
             keep: Arc::default(),
             met: tokio::sync::broadcast::channel(64).0,
             home: std::sync::Mutex::default(),
+            reboard: tokio::sync::Notify::new(),
         });
-        let mut tasks = vec![tokio::spawn(accept(endpoint.clone(), sender.clone(), shared.clone())).abort_handle()];
-        if let Some(records) = &records {
-            tasks.push(tokio::spawn(publish(endpoint.clone(), records.clone(), shared.clone())).abort_handle());
-        }
+        let tasks = vec![
+            tokio::spawn(accept(endpoint.clone(), sender.clone(), shared.clone())).abort_handle(),
+            tokio::spawn(publish(endpoint.clone(), shared.clone())).abort_handle(),
+        ];
         let changes = Mutex::new(shared.changes.subscribe());
         let node = Arc::new(Self {
+            settings: std::sync::RwLock::new(Settings { proxy: proxy.cloned(), direct_too: direct, ..settings.clone() }),
             relay_map,
             endpoint,
             lan: (settings.lan && direct).then(Arc::default),
@@ -490,3 +489,14 @@ mod home_tests;
 
 #[cfg(test)]
 mod recovery_tests;
+
+fn boards(settings: &Settings, proxy: Option<&crate::Proxy>, direct: bool) -> Result<Option<Arc<Records>>, Error> {
+    let mut boards: Vec<Box<dyn crate::board::Board>> = Vec::new();
+    if settings.dht && direct {
+        boards.push(Box::new(crate::board::Dht::start(&settings.bootstrap)?));
+    }
+    if !settings.nostr.is_empty() {
+        boards.push(Box::new(crate::board::Nostr::new(&settings.nostr, proxy.cloned())?));
+    }
+    Ok((!boards.is_empty()).then(|| Arc::new(Records::on(boards))))
+}
