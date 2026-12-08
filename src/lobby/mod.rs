@@ -33,7 +33,7 @@ const SOONEST: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
 const LOOK: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 2000 });
 const MAX_CONTENT: usize = 4096;
 const HOME_RELAY: Duration = Duration::from_secs(60);
-const PROBE_AGAIN: Duration = Duration::from_secs(4);
+const PROBE_AGAIN: Duration = Duration::from_secs(15);
 const SAY_GOODBYE: Duration = Duration::from_secs(10);
 const CONTEXT: &[u8] = b"burrow listing v1";
 
