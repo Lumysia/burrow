@@ -58,6 +58,26 @@ impl Shared {
         self.standing(peer) == Some(true)
     }
 
+    pub(super) async fn tell_presence(&self, to: impl Fn(&Peer) -> bool) {
+        let sessions: Vec<Arc<Session>> = {
+            let sessions = self.sessions.lock().expect("sessions");
+            sessions
+                .values()
+                .filter_map(|live| live.session.upgrade())
+                .filter(|s| s.connection().close_reason().is_none() && to(s.peer()))
+                .filter(|s| {
+                    self.own_device(s.peer())
+                        || s.peer().person().is_some_and(|p| self.circle.read().expect("circle").knows(&p, &s.peer().device))
+                })
+                .collect()
+        };
+        for session in sessions {
+            if let Some(wire) = self.presence_for(session.peer()) {
+                let _ = write(&session, &wire).await;
+            }
+        }
+    }
+
     pub(super) fn presence_for(&self, peer: &Peer) -> Option<Wire> {
         let (own, friends) = self.presence.lock().expect("presence").clone()?;
         Some(Wire::Message(Message::Presence(if self.own_device(peer) { own } else { friends })))
@@ -303,6 +323,9 @@ impl Shared {
                     circle.friend_recovery(&person, recovery);
                     circle.shown_as(&person, shown_as);
                 });
+                if let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade) {
+                    tokio::spawn(async move { node.shared.tell_presence(|peer| peer.person() == Some(person)).await });
+                }
                 Some(Message::Accept { name })
             }
             Wire::Rejoin { .. } | Wire::Group(_) | Wire::Pointers(_) | Wire::PointersWanted(_) => None,
