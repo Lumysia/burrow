@@ -29,7 +29,7 @@ fn relay_host(url: &RelayUrl) -> String {
     url.host_str().unwrap_or_default().trim_end_matches('.').to_owned()
 }
 
-async fn probe_relay(client: &reqwest::Client, url: RelayUrl) -> Probe {
+pub(super) async fn probe_relay(client: &reqwest::Client, url: RelayUrl) -> Probe {
     let started = Instant::now();
     let target = relay_host(&url);
     let ping = url.join("ping").map(|u| u.to_string()).unwrap_or_default();
@@ -42,7 +42,7 @@ async fn probe_relay(client: &reqwest::Client, url: RelayUrl) -> Probe {
     }
 }
 
-fn client() -> Option<reqwest::Client> {
+pub(super) fn client() -> Option<reqwest::Client> {
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     let tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()

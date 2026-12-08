@@ -121,7 +121,7 @@ What is known about the paths, without a measurement from inside (Burrow's `diag
 | Nostr relays | Many are blocked or have poisoned DNS |
 | Mainline DHT | Usually works; BitTorrent is widely used there |
 
-A relay of your own is the dependable answer. Host it where mainland networks reach well (Hong Kong, Japan or Singapore with good routes to Chinese carriers, or a mainland server where that is allowed), on a plain-looking domain, TCP 443 only. A device is reachable only through its home relay, and relays do not pass traffic between them, so the devices that must be reached from the mainland need this relay among theirs: give everyone in the circle the same URL as an extra relay (`extraRelays` in Swift, `--extra-relay` on the command line).
+A relay of your own is the dependable answer. Host it where mainland networks reach well (Hong Kong, Japan or Singapore with good routes to Chinese carriers, or a mainland server where that is allowed), on a plain-looking domain, TCP 443 only. A device is reachable only through its home relay, and relays do not pass traffic between them, so give everyone in the circle the same URL as an extra relay (`extraRelays` in Swift, `--extra-relay` on the command line). Devices then home on the relay the most of their friends and own devices report reaching, so a relay only the mainland devices reach becomes the home of those who talk with them, and a device whose home relay stops answering moves to another within about a minute.
 
 ## Keeping strangers off
 

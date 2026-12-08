@@ -23,6 +23,7 @@ mod fetch;
 mod friends;
 mod gossip;
 mod groups;
+mod home;
 mod keep;
 mod keeper;
 mod links;
@@ -133,6 +134,7 @@ struct Shared {
     gossip: crate::gossip::Gossip,
     keep: Arc<tokio::sync::Notify>,
     met: tokio::sync::broadcast::Sender<EndpointId>,
+    home: std::sync::Mutex<home::Home>,
 }
 
 const MAX_STRANGERS: usize = 256;
@@ -178,7 +180,7 @@ impl Node {
             None => (None, None),
         };
         let mode = relay_mode(&settings.relays)?;
-        let relay_map = mode.relay_map();
+        let relay_map: RelayMap = mode.relay_map().relays::<Vec<Arc<RelayConfig>>>().into_iter().collect();
         let mut builder = Endpoint::builder(presets::Minimal)
             .crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .secret_key(device.endpoint_secret().clone())
@@ -236,6 +238,7 @@ impl Node {
             gossip: crate::gossip::Gossip::default(),
             keep: Arc::default(),
             met: tokio::sync::broadcast::channel(64).0,
+            home: std::sync::Mutex::default(),
         });
         let mut tasks = vec![tokio::spawn(accept(endpoint.clone(), sender.clone(), shared.clone())).abort_handle()];
         if let Some(records) = &records {
@@ -267,6 +270,7 @@ impl Node {
         node.keep(upkeep(Arc::downgrade(&node)));
         node.rotate_receive_key().await;
         node.keep(owed(Arc::downgrade(&node)));
+        node.keep(home::choose_home(Arc::downgrade(&node)));
         node.keep(keep::keep_friends(Arc::downgrade(&node), node.shared.keep.clone()));
         if !node.circle().announcements(now()).is_empty() {
             let announcing = Arc::downgrade(&node);
@@ -474,6 +478,9 @@ mod tests;
 
 #[cfg(test)]
 mod keep_tests;
+
+#[cfg(test)]
+mod home_tests;
 
 #[cfg(test)]
 mod recovery_tests;
