@@ -47,6 +47,7 @@ The `v1/` files are the app layer's storage (`FolderStorage`, `src/app/storage.r
 | `fetch` | `<person>` is the message's `with`, or the `author` for group messages (friend or not). Replaces the file; release builds decrypt much faster than debug |
 | `group` | Readers can't post. After a removal or leave, the next message uses a secret the removed person never gets |
 | `room` | Anyone with the host's device id and secret joins, friend or not. `say` sends a chat line to everyone; `send` a datagram, failing to an empty slot or while the host is away. `events` shows both. One friends' room per device; `host`/`join` leaves the current one |
+| `edit`, `unsend`, `delete`, `clear` | `<conversation>` is a person or `group-<group>`; ids are the hex `id` from `messages`. `edit`/`unsend` only for your own messages |
 | `lobby` | Public rooms for strangers, on a throwaway identity and relays only (needs relays and Nostr relays). `list` starts watching a topic and shows what is listed so far, so run it again after a few seconds. While a public room is open, `room` commands act on it; `room leave` closes it |
 | `storage --cap` | Drops what is over at once; disk space returns within a minute. This device's own sent attachments stay, so `used` can exceed the cap |
 | device ids | The 52-character form shown everywhere; 64-character hex also accepted |

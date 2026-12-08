@@ -249,6 +249,14 @@ impl App {
                         entry.attachments = attachments;
                         incoming.push(Incoming { person: conversation(id), entry });
                     }
+                    Payload::Retract { on } => {
+                        let change = super::inbox::Change { on: data_id(on), author: author.to_text(), text: None, at: sent };
+                        self.take_change(&conversation(id), change).await;
+                    }
+                    Payload::Edit { on, text } => {
+                        let change = super::inbox::Change { on: data_id(on), author: author.to_text(), text: Some(text), at: sent };
+                        self.take_change(&conversation(id), change).await;
+                    }
                     payload => self.take_group_moment(id, data, author, sent, payload).await,
                 },
             }

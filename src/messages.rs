@@ -54,6 +54,14 @@ pub enum Message {
     History {
         bytes: Vec<u8>,
     },
+    Changed {
+        id: Vec<u8>,
+        with: String,
+        mine: bool,
+        sent: u64,
+        on: Vec<u8>,
+        text: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -283,7 +291,8 @@ impl Message {
             | Message::Letter { .. }
             | Message::Direct { .. }
             | Message::Moment { .. }
-            | Message::Delivered { .. } => {
+            | Message::Delivered { .. }
+            | Message::Changed { .. } => {
                 return None;
             }
             Message::Decline => (3, Vec::new()),

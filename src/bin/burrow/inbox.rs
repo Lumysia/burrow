@@ -34,6 +34,8 @@ pub fn entry(person: &str, entry: &InboxEntry) -> Value {
         "delivered": entry.delivered,
         "sent": entry.sent,
         "text": entry.text,
+        "edited": entry.edited,
+        "deleted": entry.retracted,
         "reply_to": entry.reply_to.as_deref().map(hex),
         "attachments": entry.attachments.iter().map(|a| json!({
             "id": attachment_id(a),
@@ -97,6 +99,12 @@ fn describe(event: &BurrowEvent) -> Value {
             json!({ "event": "not_kept", "with": person, "id": hex(id), "attachment": attachment, "reason": reason })
         }
         BurrowEvent::Trouble { reason } => json!({ "event": "trouble", "reason": reason }),
+        BurrowEvent::Retracted { person, id } => json!({ "event": "deleted", "with": person, "id": hex(id) }),
+        BurrowEvent::Edited { person, entry: edited } => {
+            let mut shown = entry(person, edited);
+            shown["event"] = json!("edited");
+            shown
+        }
         BurrowEvent::History { person, added } => json!({ "event": "history", "person": person, "added": added }),
     }
 }

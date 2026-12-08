@@ -37,6 +37,9 @@ Messages
   burrow messages <folder> <person> [--before <seq>] [--limit <n>]
   burrow read <folder> <person> [--up-to <seq>]
   burrow forget <folder> <person>                     delete a conversation here
+  burrow edit|unsend <folder> <conversation> <id> [<text...>]   your own message, for everyone
+  burrow delete <folder> <conversation> <id>...       for you, on all your devices
+  burrow clear <folder> <conversation>                for you, on all your devices
   burrow inbox <folder> [--follow]
   burrow fetch <folder> <person> <attachment> <file>
   burrow post <folder> <person> <text...>

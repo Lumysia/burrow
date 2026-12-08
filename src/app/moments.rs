@@ -361,7 +361,7 @@ impl App {
                         gone.push(key);
                     }
                 }
-                Payload::Info { .. } | Payload::Message { .. } => {}
+                Payload::Info { .. } | Payload::Message { .. } | Payload::Retract { .. } | Payload::Edit { .. } => {}
             }
         }
         self.settle_moments(changed, gone).await;

@@ -81,6 +81,10 @@ pub async fn attach_files(node: &burrow::Node, paths: Vec<String>) -> Result<Vec
     Ok(attachments)
 }
 
+fn message_bytes(text: &str) -> Result<Vec<u8>, String> {
+    data_encoding::HEXLOWER_PERMISSIVE.decode(text.trim().as_bytes()).map_err(|_| format!("not a message id: {text}"))
+}
+
 fn presence(presence: &Presence) -> Value {
     match presence {
         Presence::Offline => json!("offline"),
@@ -177,6 +181,23 @@ impl Daemon {
                 let bytes = app.picture(&hash).await.map_err(text)?.ok_or("no such picture here yet")?;
                 std::fs::write(&out, &bytes).map_err(text)?;
                 Ok(json!({ "saved": out, "size": bytes.len() }))
+            }
+            Request::Edit { person, id, text: words } => {
+                let edited = app.edit_message(&person, &message_bytes(&id)?, words).await.map_err(text)?;
+                Ok(crate::inbox::entry(&person, &edited))
+            }
+            Request::Unsend { person, id } => {
+                app.delete_for_everyone(&person, &message_bytes(&id)?).await.map_err(text)?;
+                Ok(json!({ "deleted": id, "for": "everyone" }))
+            }
+            Request::DeleteForMe { person, ids } => {
+                let bytes = ids.iter().map(|id| message_bytes(id)).collect::<Result<Vec<_>, _>>()?;
+                app.delete_for_me(&person, bytes).await.map_err(text)?;
+                Ok(json!({ "deleted": ids, "for": "me" }))
+            }
+            Request::Clear { person } => {
+                app.clear_conversation(&person).await.map_err(text)?;
+                Ok(json!({ "cleared": person }))
             }
             Request::Forget { person } => {
                 app.forget_conversation(&person).await.map_err(text)?;

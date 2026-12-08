@@ -75,7 +75,7 @@ pub(crate) fn group_id(text: &str) -> Result<GroupId, Error> {
     GroupId::from_text(text.trim().trim_start_matches("group-")).ok_or_else(|| Error::Refused(format!("not a group: {text}")))
 }
 
-fn refused(error: GroupError) -> Error {
+pub(crate) fn refused(error: GroupError) -> Error {
     Error::Refused(error.to_string())
 }
 
@@ -98,7 +98,7 @@ pub(super) struct Outgoing {
 }
 
 impl App {
-    fn me_text(&self) -> String {
+    pub(super) fn me_text(&self) -> String {
         self.node.person().map(|p| p.to_text()).unwrap_or_default()
     }
 
@@ -202,7 +202,7 @@ impl App {
         Ok(sent.expect("sent"))
     }
 
-    async fn act(
+    pub(super) async fn act(
         &self,
         id: &str,
         act: impl FnOnce(&mut Group, &Device, &GroupKeys, &Self, &Groups) -> Result<Vec<Entry>, Error>,

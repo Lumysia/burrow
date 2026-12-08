@@ -284,3 +284,39 @@ async fn a_member_who_is_not_a_friend_is_reached_once_its_address_is_known() {
         app.close().await.unwrap();
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn group_messages_are_edited_and_deleted_by_their_author_also_for_a_member_who_was_away() {
+    let (_, ada, mut ada_heard) = person("Phone").await;
+    let (bo_storage, bo, mut bo_heard) = person("Phone").await;
+    introduce(&[&ada, &bo]);
+    befriend(&ada, &bo, &mut ada_heard, &mut bo_heard).await;
+    let group = create(&ada, "Book club", vec![bo.me().unwrap().person]).await;
+    assert_eq!(joined(&mut bo_heard).await, group);
+    let conversation = format!("group-{group}");
+    let typo = ada.send_to_group(&group, "chapter 3 by fridya".into(), None, Vec::new()).await.unwrap();
+    let oops = ada.send_to_group(&group, "not for this group".into(), None, Vec::new()).await.unwrap();
+    assert_eq!(bo_heard.group_line(&group).await.1, "chapter 3 by fridya");
+    assert_eq!(bo_heard.group_line(&group).await.1, "not for this group");
+    assert!(bo.delete_for_everyone(&conversation, &oops.id).await.is_err(), "only the author");
+
+    bo.close().await.unwrap();
+    drop(bo);
+    ada.edit_message(&conversation, &typo.id, "chapter 3 by friday".into()).await.unwrap();
+    ada.delete_for_everyone(&conversation, &oops.id).await.unwrap();
+    let (Opening::Ready(bo), mut bo_heard) = open(&bo_storage).await else { panic!("a set-up storage is ready") };
+    introduce(&[&ada, &bo]);
+    let edited = bo_heard
+        .until(|e| match e {
+            BurrowEvent::Edited { entry, .. } => Some(entry.clone()),
+            _ => None,
+        })
+        .await;
+    bo_heard.until(|e| matches!(e, BurrowEvent::Retracted { id, .. } if *id == oops.id).then_some(())).await;
+    assert_eq!((edited.text.as_str(), edited.edited.is_some()), ("chapter 3 by friday", true));
+    let shown: Vec<(String, bool)> =
+        bo.messages(&conversation, None, 10).await.unwrap().into_iter().rev().map(|e| (e.text, e.retracted)).collect();
+    assert_eq!(shown, [("chapter 3 by friday".to_string(), false), (String::new(), true)]);
+    ada.close().await.unwrap();
+    bo.close().await.unwrap();
+}

@@ -82,6 +82,8 @@ pub enum Payload {
     Like { on: DataId },
     Unlike { on: DataId },
     Delete { on: DataId },
+    Retract { on: DataId },
+    Edit { on: DataId, text: String },
 }
 
 impl Entry {

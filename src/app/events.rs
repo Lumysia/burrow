@@ -34,6 +34,8 @@ pub enum BurrowEvent {
     NotKept { person: String, id: Vec<u8>, attachment: String, reason: String },
     Trouble { reason: String },
     History { person: String, added: u64 },
+    Retracted { person: String, id: Vec<u8> },
+    Edited { person: String, entry: InboxEntry },
 }
 
 #[uniffi::export(with_foreign)]
@@ -90,7 +92,21 @@ pub(crate) async fn pump(me: Weak<App>, node: Arc<Node>) {
 }
 
 pub(crate) fn entry(id: Vec<u8>, kind: InboxEntryKind, author: String, mine: bool, sent: u64, text: String) -> InboxEntry {
-    InboxEntry { seq: 0, id, kind, author, mine, sent, received: 0, text, reply_to: None, attachments: Vec::new(), delivered: !mine }
+    InboxEntry {
+        seq: 0,
+        id,
+        kind,
+        author,
+        mine,
+        sent,
+        received: 0,
+        text,
+        reply_to: None,
+        attachments: Vec::new(),
+        delivered: !mine,
+        edited: None,
+        retracted: false,
+    }
 }
 
 impl App {
@@ -113,6 +129,12 @@ impl App {
                     entry.reply_to = reply_to;
                     entry.attachments = attachments;
                     incoming.push(Incoming { person: with, entry });
+                    None
+                }
+                Message::Changed { id, with, mine, sent, on, text } => {
+                    confirm.push(id);
+                    let author = if mine { self.me_text() } else { with.clone() };
+                    self.take_change(&with, super::inbox::Change { on, author, text, at: sent }).await;
                     None
                 }
                 Message::History { bytes } => {

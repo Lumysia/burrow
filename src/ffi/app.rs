@@ -258,6 +258,22 @@ impl Burrow {
         self.app.mark_read(&person, up_to).await;
     }
 
+    pub async fn edit_message(&self, conversation: String, id: Vec<u8>, text: String) -> Result<InboxEntry, BurrowError> {
+        Ok(self.app.edit_message(&conversation, &id, text).await?)
+    }
+
+    pub async fn delete_for_everyone(&self, conversation: String, id: Vec<u8>) -> Result<(), BurrowError> {
+        Ok(self.app.delete_for_everyone(&conversation, &id).await?)
+    }
+
+    pub async fn delete_for_me(&self, conversation: String, ids: Vec<Vec<u8>>) -> Result<(), BurrowError> {
+        Ok(self.app.delete_for_me(&conversation, ids).await?)
+    }
+
+    pub async fn clear_conversation(&self, conversation: String) -> Result<(), BurrowError> {
+        Ok(self.app.clear_conversation(&conversation).await?)
+    }
+
     pub async fn forget_conversation(&self, person: String) -> Result<(), BurrowError> {
         Ok(self.app.forget_conversation(&person).await?)
     }
