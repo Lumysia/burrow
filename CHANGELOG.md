@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.25.0
+
+- Home relay by what friends reach: devices check every relay they know every 10 minutes, tell friends and own devices which they reached, and home on the one most of them reach (re-advertised as their address), falling back to the nearest when it stops answering. No API change.
+
 ## 0.24.0
 
 - A system proxy (iOS/macOS settings, or `HTTPS_PROXY`/`ALL_PROXY`) is now picked up by default for relay, Nostr and push connections while direct paths stay open: `BurrowNetwork.proxy` nil or `"auto"`. `"none"` turns it off; `"system"` or a URL still sends everything through the proxy. The proxy is read when the device starts.

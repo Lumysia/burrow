@@ -113,6 +113,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
     let mut keyed = shared.member(&peer);
     if keyed {
         super::receive::send_receive_key(&session, &shared).await;
+        super::home::send_reach(&session, &shared).await;
     }
     while let Ok(mut stream) = session.accept_uni().await {
         let Ok(bytes) = stream.read_all(crate::groups::MAX_GROUP_MESSAGE).await else {
@@ -321,6 +322,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
         if !keyed && shared.member(&peer) {
             keyed = true;
             super::receive::send_receive_key(&session, &shared).await;
+            super::home::send_reach(&session, &shared).await;
         }
         if let Some(message) = message
             && sender.send((peer.clone(), message)).await.is_err()

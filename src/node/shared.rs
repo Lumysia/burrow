@@ -306,6 +306,13 @@ impl Shared {
                 Some(Message::Accept { name })
             }
             Wire::Rejoin { .. } | Wire::Group(_) | Wire::Pointers(_) | Wire::PointersWanted(_) => None,
+            Wire::Reach(urls) => {
+                if self.member(peer) && urls.len() <= super::home::MAX_REACH {
+                    let urls = urls.iter().filter_map(|u| u.parse().ok()).collect();
+                    self.home.lock().expect("home").heard(peer.device.endpoint, urls);
+                }
+                None
+            }
             Wire::ReceiveKey(key) => {
                 if self.member(peer) {
                     self.change_if(|circle| circle.receive.learn(*key, &peer.device, now()));
