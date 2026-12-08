@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.23.0
+
+- Direct messages get coarse forward secrecy: each device makes a new receive key every week, friends and own devices seal items to it, and its secret is deleted after 70 days, so a device taken later opens only items recorded in the last 70 days or so. No API change; stored state from earlier versions reads.
+
 ## 0.22.0
 
 - Fix: hearing an old or differently mapped address for a connected device no longer drops the session (sessions to a phone behind carrier NAT, or after a restart left old address records, flapped every few seconds).

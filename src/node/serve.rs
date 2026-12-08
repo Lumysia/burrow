@@ -95,9 +95,6 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             let _ = write(&session, &Wire::Push(push)).await;
             super::own::send_bonds(&session, &shared).await;
         }
-        if shared.member(&peer) {
-            super::receive::send_receive_key(&session, &shared).await;
-        }
         let waiting = shared.circle.read().expect("circle").items.waiting_for(&session.remote(), now());
         super::direct::hand_over(&session, &shared, waiting).await;
         super::direct::send_receipts(&session, &shared).await;
@@ -113,6 +110,10 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
         }
     }
     let mut gathered: Vec<DeviceList> = Vec::new();
+    let mut keyed = shared.member(&peer);
+    if keyed {
+        super::receive::send_receive_key(&session, &shared).await;
+    }
     while let Ok(mut stream) = session.accept_uni().await {
         let Ok(bytes) = stream.read_all(crate::groups::MAX_GROUP_MESSAGE).await else {
             continue;
@@ -316,6 +317,10 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
         };
         if let Some(person) = peer.person() {
             tell(&session, &shared, &person).await;
+        }
+        if !keyed && shared.member(&peer) {
+            keyed = true;
+            super::receive::send_receive_key(&session, &shared).await;
         }
         if let Some(message) = message
             && sender.send((peer.clone(), message)).await.is_err()
