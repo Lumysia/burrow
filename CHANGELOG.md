@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.25.1
+
+- Test fix only: the seeding test now checks that a friend holds nothing in its blob store, instead of measuring the circle's size, which a friend's weekly receive key (about 4.6 KB) can grow during the test. No change to the library.
+
 ## 0.25.0
 
 - Home relay by what friends reach: devices check every relay they know every 10 minutes, tell friends and own devices which they reached, and home on the one most of them reach (re-advertised as their address), falling back to the nearest when it stops answering. No API change.
