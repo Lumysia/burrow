@@ -162,6 +162,10 @@ impl Seeds {
         self.handed.entry(id).or_insert_with(|| Handed { tag, to, at: now, holders: BTreeSet::new() }).holders.insert(holder);
     }
 
+    pub(crate) fn held_by(&self, id: &[u8; 16], holder: &PersonId) -> bool {
+        self.handed.get(id).is_some_and(|handed| handed.holders.contains(holder))
+    }
+
     pub(crate) fn delivered(&mut self, id: &[u8; 16]) {
         if let Some(handed) = self.handed.remove(id) {
             for holder in handed.holders {

@@ -103,6 +103,9 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             let _ = write(&session, &Wire::Push(push)).await;
             super::seed::send_drops(&session, &shared, &person).await;
             super::seed::ask(&session, &shared, &person).await;
+            if let Some(node) = shared.node.get().and_then(std::sync::Weak::upgrade) {
+                node.hand_waiting(person, &session).await;
+            }
         }
         shared.groups.met(&session, shared.member(&peer)).await;
         if shared.member(&peer) {

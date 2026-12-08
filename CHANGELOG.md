@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.29.0
+
+- A direct message sent from a phone that then goes offline still reaches a friend who is away: another device of the sender that got its copy (a laptop left open) delivers it, and if it cannot, hands it to a mutual friend, also one who comes online later. Before, only the sending device handed messages to mutual friends, and only to those online at that moment. No API change.
+
 ## 0.28.0
 
 - **Breaking**: the friend code is now 16 letters and digits (Crockford base32, `XXXX-XXXX-XXXX-XXXX`, 80 bits of the person id) instead of 12 digits. Apps that show or lay out `friendCode` need room for the new form; there is no compatibility with the old codes.
