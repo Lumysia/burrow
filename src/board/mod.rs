@@ -53,4 +53,14 @@ pub(crate) trait Board: Send + Sync {
     fn put<'a>(&'a self, slot: &'a Slot<'a>, key: &'a SigningKey, seq: i64, value: &'a [u8]) -> Pending<'a, Result<(), Error>>;
 
     fn get<'a>(&'a self, slot: &'a Slot<'a>) -> Pending<'a, Vec<Found>>;
+
+    fn probe(&self) -> Pending<'_, Vec<Probe>>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct Probe {
+    pub target: String,
+    pub reached: bool,
+    pub ms: u64,
+    pub note: String,
 }

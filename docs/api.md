@@ -40,6 +40,8 @@ Calls that need a person exist only on `Burrow`, so nothing is sent before setup
 | `BurrowConfig` | `data` nil keeps attachments in memory. `keepDays` / `keepPerConversation` are inbox retention, nil keeps everything. `prefetch` fetches attachments up to that many bytes on arrival, 0 for none |
 | Paging | `messages` and `moments` are newest first; pass the last `seq` (moments: `sent`) as `before` |
 | Delivery | `send` returns the `mine` entry with `delivered` false until a device of the friend takes it (`.delivered`); entries from others have `delivered` true |
+| Network check | `diagnose()` probes each relay (HTTPS `/ping`), shows the home relay's state, each board (Mainline DHT nodes known, each Nostr relay's websocket), this device's addresses, and for every friend and own device whether it is connected and over which relay or directly, with round-trip time. Takes up to 8 s. Meant for a support screen people can copy from |
+| Extra relays | `BurrowNetwork.extraRelays` adds relays on top of the public ones (a self-hosted `iroh-relay`, `?token=` for one that needs it); `relays` still replaces them |
 | Wake-ups | Call `catchUp()` when a push arrives or the app comes to the foreground; it also dials every friend and own device again at once |
 | Linking | `BurrowLinkUi`: the new device shows the code and link (QR); both sides ask whether the four words match. The keeper names the new device. `addDevice(asKeeper: true)` returns after the new device took the keeper role and then deletes the root here. After a cut-short handover, `me().keeper` (list names this device) and `me().holdsRoot` say where things stand; `restoreRoot(phrase:)` fixes a keeper that lost its root |
 | Keeper-only | `addDevice`, `removeDevice` |

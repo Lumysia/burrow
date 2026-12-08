@@ -23,7 +23,7 @@ pub mod session;
 pub use burrow_suite as suite;
 
 pub use attachments::{Attachment, MAX_ATTACHMENTS, guess_mime};
-pub use board::NOSTR_RELAYS;
+pub use board::{NOSTR_RELAYS, Probe};
 pub use circle::{Circle, Friend, InviteState, Mark, OwnProfile, invite_id};
 pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, Invite, PersonId, RecoveryKey, RecoverySecret, Rollover};
 pub use items::{Draft, Item, Opened};

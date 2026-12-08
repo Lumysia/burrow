@@ -58,3 +58,37 @@ async fn idle_friends_link_again_after_a_restart_and_after_a_dropped_link() {
     a.close().await;
     b.close().await;
 }
+
+#[tokio::test]
+async fn an_old_address_heard_for_a_friend_does_not_drop_a_working_session() {
+    let settings = Settings {
+        relays: Relays::None,
+        proxy: None,
+        dht: false,
+        bootstrap: Vec::new(),
+        nostr: Vec::new(),
+        lan: false,
+        data: None,
+        storage: None,
+    };
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let a = Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone)])), Circle::default()), &settings).await.unwrap();
+    let b = Node::start(&tablet, Saved::new(Some(haru.list(vec![entry(&tablet)])), Circle::default()), &settings).await.unwrap();
+    a.learn(b.addr());
+    b.learn(a.addr());
+    a.request(&b.invite().unwrap(), "Sakura".into()).await.unwrap();
+    b.next_message().await.unwrap();
+    b.accept(sakura.id(), "Haru".into()).await.unwrap();
+    a.next_message().await.unwrap();
+    until("friends linked", || both(&a, &b)).await;
+    let working = a.cached(&b.id(), None).await.expect("a session");
+
+    let stale: std::net::SocketAddr = "192.0.2.7:4100".parse().unwrap();
+    a.learn(EndpointAddr::from_parts(b.id(), [iroh::TransportAddr::Ip(stale)]));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let now = a.cached(&b.id(), None).await.expect("still a session");
+    assert!(Arc::ptr_eq(&working, &now) && working.connection().close_reason().is_none(), "the working session stays");
+    a.close().await;
+    b.close().await;
+}

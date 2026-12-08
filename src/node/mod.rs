@@ -16,6 +16,7 @@ use tokio::sync::{Mutex, mpsc};
 
 mod background;
 mod blobs;
+mod diagnose;
 mod dialing;
 mod direct;
 mod fetch;
@@ -38,6 +39,7 @@ mod spam;
 pub(crate) use background::jittered;
 use background::{owed, publish, upkeep};
 pub use blobs::Progress;
+pub use diagnose::Diagnosis;
 pub use direct::MAX_TEXT;
 pub use groups::GroupIn;
 pub use moments::{MomentNote, NoteWhat};
@@ -66,6 +68,7 @@ const RATE_WINDOW: Duration = Duration::from_secs(60);
 const CONNECT_TIME: Duration = Duration::from_secs(10);
 const GATE_TIME: Duration = Duration::from_secs(2);
 
+const STILL_THERE: Duration = Duration::from_secs(16);
 const SUPERSEDED_GRACE: Duration = Duration::from_secs(5);
 const REPUBLISH: Duration = Duration::from_secs(45 * 60);
 const OWED_RETRY: Duration = Duration::from_secs(60);
@@ -75,6 +78,7 @@ const SETTLE_TIME: Duration = Duration::from_secs(20);
 
 pub struct Node {
     endpoint: Endpoint,
+    relay_map: RelayMap,
     _bridge: Option<crate::proxy::Bridge>,
     lan: Option<Arc<crate::lan::Heard>>,
     known: MemoryLookup,
@@ -171,11 +175,13 @@ impl Node {
             ),
             None => (None, None),
         };
+        let mode = relay_mode(&settings.relays)?;
+        let relay_map = mode.relay_map();
         let mut builder = Endpoint::builder(presets::Minimal)
             .crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .secret_key(device.endpoint_secret().clone())
             .alpns(vec![ALPN.to_vec()])
-            .relay_mode(relay_mode(&settings.relays)?)
+            .relay_mode(mode)
             .address_lookup(known.clone());
         if let Some(bridge) = &bridge {
             builder = builder.clear_ip_transports().portmapper_config(PortmapperConfig::Disabled).proxy_url(bridge.url().clone());
@@ -233,6 +239,7 @@ impl Node {
         }
         let changes = Mutex::new(shared.changes.subscribe());
         let node = Arc::new(Self {
+            relay_map,
             endpoint,
             lan: (settings.lan && bridge.is_none()).then(Arc::default),
             _bridge: bridge,
@@ -302,9 +309,10 @@ impl Node {
         let Some(node) = self.shared.node.get().and_then(std::sync::Weak::upgrade) else { return };
         tokio::spawn(async move {
             if let Some(stale) = node.cached(&endpoint, None).await {
-                if !moved {
+                if !moved || tokio::time::timeout(STILL_THERE, stale.connection().closed()).await.is_err() {
                     return;
                 }
+                tracing::debug!(target: "burrow", remote = %endpoint, "the device moved and its old session ended");
                 node.forget(&endpoint, &stale).await;
             }
             let _ = node.link(endpoint.into(), Some(owner)).await;

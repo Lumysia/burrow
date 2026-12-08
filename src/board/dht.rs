@@ -25,6 +25,15 @@ impl Board for Dht {
         })
     }
 
+    fn probe(&self) -> Pending<'_, Vec<super::Probe>> {
+        Box::pin(async move {
+            let started = std::time::Instant::now();
+            let nodes = self.dht.info().await.map(|info| info.routing_table_size()).unwrap_or(0);
+            let ms = started.elapsed().as_millis() as u64;
+            vec![super::Probe { target: "mainline dht".into(), reached: nodes > 0, ms, note: format!("{nodes} nodes known") }]
+        })
+    }
+
     fn get<'a>(&'a self, slot: &'a Slot<'a>) -> Pending<'a, Vec<Found>> {
         Box::pin(async move {
             let Ok(mut items) = self.dht.get_mutable(&slot.signer, slot.salt, None).await else { return Vec::new() };

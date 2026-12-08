@@ -1,6 +1,14 @@
 use super::links::*;
 use super::*;
 
+struct Ended(Arc<Session>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        tracing::debug!(target: "burrow", remote = %self.0.remote(), reason = ?self.0.connection().close_reason(), "a friend session ended");
+    }
+}
+
 struct Seen(Arc<Shared>, EndpointId);
 
 impl Seen {
@@ -17,6 +25,7 @@ impl Drop for Seen {
 
 pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Message)>, shared: Arc<Shared>) {
     let peer = session.peer().clone();
+    let _ended = Ended(session.clone());
     shared.serve(&session, peer.clone());
     let _seen = Seen(shared.clone(), session.remote());
     if shared.own_person(&peer) && shared.dropped(&peer) {

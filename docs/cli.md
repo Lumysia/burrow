@@ -50,6 +50,8 @@ The `v1/` files are the app layer's storage (`FolderStorage`, `src/app/storage.r
 | `edit`, `unsend`, `delete`, `clear` | `<conversation>` is a person or `group-<group>`; ids are the hex `id` from `messages`. `edit`/`unsend` only for your own messages |
 | `lobby` | Public rooms for strangers, on a throwaway identity and relays only (needs relays and Nostr relays). `list` starts watching a topic and shows what is listed so far, so run it again after a few seconds. While a public room is open, `room` commands act on it; `room leave` closes it |
 | `storage --cap` | Drops what is over at once; disk space returns within a minute. This device's own sent attachments stay, so `used` can exceed the cap |
+| `BURROW_LOG` | Set on `run` for logs on stderr, as a tracing filter: `BURROW_LOG=burrow=debug,iroh=info` shows sessions opened, refused and ended and why |
+| `diagnose` | What `diagnose()` returns: relays, boards, addresses, and each friend and own device's path |
 | device ids | The 52-character form shown everywhere; 64-character hex also accepted |
 
 ## Walkthrough
