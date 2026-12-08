@@ -97,6 +97,7 @@ fn describe(event: &BurrowEvent) -> Value {
             json!({ "event": "not_kept", "with": person, "id": hex(id), "attachment": attachment, "reason": reason })
         }
         BurrowEvent::Trouble { reason } => json!({ "event": "trouble", "reason": reason }),
+        BurrowEvent::History { person, added } => json!({ "event": "history", "person": person, "added": added }),
     }
 }
 

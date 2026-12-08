@@ -81,6 +81,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             }
         }
         if shared.own_device(&peer) {
+            let _ = shared.met.send(session.remote());
             let push = shared.circle.read().expect("circle").push.clone();
             let _ = write(&session, &Wire::Push(push)).await;
             super::own::send_bonds(&session, &shared).await;

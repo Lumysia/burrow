@@ -51,6 +51,9 @@ pub enum Message {
     Delivered {
         ids: Vec<Vec<u8>>,
     },
+    History {
+        bytes: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -289,6 +292,7 @@ impl Message {
             Message::Profile { name, avatar } => (6, encoded(&(name, avatar))),
             Message::PictureAsk { hash } => (7, encoded(hash)),
             Message::Picture { hash, bytes } => (8, encoded(&(hash, bytes))),
+            Message::History { bytes } => (32, encoded(bytes)),
         };
         Some(encoded(&Envelope { id: u64::from_le_bytes(crate::suite::random()), kind, version: 1, body }))
     }
@@ -308,6 +312,7 @@ impl Message {
                 Message::Profile { name, avatar }
             }
             7 => Message::PictureAsk { hash: crate::strict(body)? },
+            32 => Message::History { bytes: crate::strict(body)? },
             8 => {
                 let (hash, bytes) = crate::strict(body)?;
                 Message::Picture { hash, bytes }
@@ -333,6 +338,14 @@ mod tests {
             let bytes = message.encode().unwrap();
             assert!(bytes.len() <= MAX_MESSAGE, "the largest picture fits a message");
             assert_eq!(Message::decode(&bytes), Some(message));
+        }
+    }
+
+    #[test]
+    fn every_message_kind_comes_back_as_itself_through_the_wire() {
+        for message in [Message::Decline, Message::Remove, Message::Presence(Presence::Online), Message::History { bytes: vec![1, 2, 3] }] {
+            let bytes = Wire::Message(message.clone()).encode().unwrap();
+            assert!(matches!(Wire::decode(&bytes), Some(Wire::Message(back)) if back == message), "{message:?}");
         }
     }
 
