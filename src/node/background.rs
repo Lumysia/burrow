@@ -88,6 +88,7 @@ pub(super) async fn upkeep(node: std::sync::Weak<Node>) {
             let _ = node.reach(&person).await;
         }
         node.flush_all().await;
+        node.tend_mailboxes().await;
         node.announce_recoveries().await;
         node.prune_seeds().await;
         let outboxes = node.shared.circle.read().expect("circle").outboxes();

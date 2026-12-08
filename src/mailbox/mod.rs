@@ -19,6 +19,7 @@ pub(crate) const OFFERED: u64 = 30;
 const BUCKETS: [usize; 6] = [1 << 10, 4 << 10, 16 << 10, 64 << 10, 256 << 10, 1 << 20];
 pub(crate) const MAX_FRAME: usize = (1 << 20) + 64 * 1024;
 pub(crate) const MAX_BATCH: usize = 64;
+pub(crate) const MAX_OFFERS: usize = 8;
 const SCHEME: &str = "burrow-mailbox:";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
@@ -35,7 +36,7 @@ impl Default for MailboxLimits {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Volunteer {
     pub(crate) secret: [u8; 32],
     pub(crate) limits: MailboxLimits,
@@ -45,6 +46,9 @@ pub(crate) struct Volunteer {
 pub(crate) struct Used {
     pub(crate) link: String,
     pub(crate) seed: [u8; 32],
+    pub(crate) registered: u64,
+    pub(crate) friends: u64,
+    pub(crate) fetched: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

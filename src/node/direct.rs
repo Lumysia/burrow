@@ -133,6 +133,12 @@ impl Node {
         let Ok(session) = self.link(endpoint.into(), Some(owner)).await else {
             let ids: Vec<[u8; 16]> = waiting.iter().map(|item| item.id).collect();
             self.shared.circle.write().expect("circle").items.unreach(&endpoint, &ids);
+            if self.circle().mailboxes.offered.contains_key(&owner)
+                && let Some(node) = self.shared.node.get().and_then(std::sync::Weak::upgrade)
+            {
+                let items = waiting.clone();
+                tokio::spawn(async move { node.deposit_for(owner, &items).await });
+            }
             if self.circle().friend(&owner).is_some()
                 && let Some(node) = self.shared.node.get().and_then(std::sync::Weak::upgrade)
             {
@@ -212,6 +218,7 @@ impl Node {
         self.reach_own();
         self.flush_all().await;
         self.say_owed().await;
+        self.tend_mailboxes().await;
     }
 
     pub(super) async fn flush_all(&self) {

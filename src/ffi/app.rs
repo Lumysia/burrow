@@ -373,6 +373,36 @@ impl Burrow {
         Ok(self.app.network().set_network(relays, nostr).await?)
     }
 
+    pub async fn volunteer_mailbox(&self, limits: crate::MailboxLimits) -> Result<String, BurrowError> {
+        Ok(self.app.network().volunteer_mailbox(limits).await?)
+    }
+
+    pub async fn volunteer_link(&self) -> Option<String> {
+        self.app.network().volunteer_link().await
+    }
+
+    pub fn volunteering(&self) -> Option<crate::MailboxLimits> {
+        let _runtime = self.enter();
+        self.app.network().volunteering()
+    }
+
+    pub async fn stop_volunteering(&self) {
+        self.app.network().stop_volunteering().await;
+    }
+
+    pub async fn add_mailbox(&self, link: String) -> Result<(), BurrowError> {
+        Ok(self.app.network().add_mailbox(&link).await?)
+    }
+
+    pub async fn remove_mailbox(&self, link: String) -> Result<(), BurrowError> {
+        Ok(self.app.network().remove_mailbox(&link).await?)
+    }
+
+    pub fn mailboxes(&self) -> Vec<String> {
+        let _runtime = self.enter();
+        self.app.network().mailboxes()
+    }
+
     pub async fn probe_relay(&self, url: String) -> crate::Probe {
         self.app.network().probe_relay(&url).await
     }
