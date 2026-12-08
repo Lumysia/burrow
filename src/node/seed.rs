@@ -24,7 +24,12 @@ impl Node {
         let Some(pair) = circle.pair(&to) else { return };
         let tag = tag(&pair, now() / PERIOD);
         let holders: Vec<PersonId> = circle.friends().map(|(p, _)| *p).filter(|p| *p != to).collect();
-        let live: Vec<(PersonId, Arc<Session>)> = holders.into_iter().filter_map(|p| Some((p, self.live(&p)?))).take(HOLDERS).collect();
+        let live: Vec<(PersonId, Arc<Session>)> = holders
+            .into_iter()
+            .filter(|p| !circle.seeds.held_by(&item.id, p))
+            .filter_map(|p| Some((p, self.live(&p)?)))
+            .take(HOLDERS)
+            .collect();
         for (holder, session) in live {
             let hold = Wire::Hold { tag, item: Box::new(item.clone()), blobs: blobs.clone() };
             if write(&session, &hold).await.is_ok() {
@@ -35,6 +40,35 @@ impl Node {
                     }
                 });
             }
+        }
+    }
+
+    pub(super) async fn hand_waiting(&self, holder: PersonId, session: &Session) {
+        let waiting: Vec<(PersonId, Item)> = {
+            let circle = self.shared.circle.read().expect("circle");
+            let me = self.person();
+            let mut seen = std::collections::BTreeSet::new();
+            let mut waiting = Vec::new();
+            for endpoint in circle.items.endpoints() {
+                let Some(to) = self.shared.owner(&endpoint) else { continue };
+                if Some(to) == me || to == holder || circle.friend(&to).is_none() {
+                    continue;
+                }
+                for item in circle.items.unreached_for(&endpoint, now()) {
+                    if !circle.seeds.held_by(&item.id, &holder) && seen.insert(item.id) {
+                        waiting.push((to, item));
+                    }
+                }
+            }
+            waiting
+        };
+        for (to, item) in waiting {
+            let Some(pair) = self.circle().pair(&to) else { continue };
+            let tag = tag(&pair, now() / PERIOD);
+            if write(session, &Wire::Hold { tag, item: Box::new(item.clone()), blobs: Vec::new() }).await.is_err() {
+                return;
+            }
+            self.shared.change(|circle| circle.seeds.handed(item.id, tag, to, holder, now()));
         }
     }
 

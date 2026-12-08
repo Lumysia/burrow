@@ -301,12 +301,13 @@ impl Shared {
             return None;
         }
         if mine {
+            let blobs = attachments_of(opened.kind, &opened.content);
             self.change(|circle| {
-                for (blob, _) in attachments_of(opened.kind, &opened.content) {
-                    circle.access.allow(blob, with);
+                for (blob, _) in &blobs {
+                    circle.access.allow(*blob, with);
                 }
             });
-            self.cover(with, item);
+            self.cover(with, item, blobs);
         } else if item.recipients() > own.devices().len() {
             self.pass_on(with, item, [Some(opened.device), from]);
         }
@@ -335,21 +336,21 @@ impl Shared {
 }
 
 impl Shared {
-    fn cover(&self, friend: PersonId, item: &Item) {
-        self.pass_on(friend, item, [None, None]);
+    fn cover(&self, friend: PersonId, item: &Item, blobs: Vec<crate::seeds::BlobRef>) {
+        let endpoints = self.queue_for(friend, item, [None, None]);
+        if let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade) {
+            let item = item.clone();
+            tokio::spawn(async move {
+                for endpoint in endpoints {
+                    node.flush(endpoint, friend, false).await;
+                }
+                node.seed_out(friend, item, blobs).await;
+            });
+        }
     }
 
     fn pass_on(&self, friend: PersonId, item: &Item, skip: [Option<EndpointId>; 2]) {
-        let endpoints: Vec<EndpointId> = {
-            let circle = self.circle.read().expect("circle");
-            let Some(found) = circle.friend(&friend) else { return };
-            found.list.devices().iter().map(|e| e.device.endpoint).filter(|e| !skip.contains(&Some(*e))).collect()
-        };
-        self.change(|circle| {
-            for endpoint in &endpoints {
-                circle.items.put(*endpoint, item.clone(), now());
-            }
-        });
+        let endpoints = self.queue_for(friend, item, skip);
         if let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade) {
             tokio::spawn(async move {
                 for endpoint in endpoints {
@@ -357,6 +358,20 @@ impl Shared {
                 }
             });
         }
+    }
+
+    fn queue_for(&self, friend: PersonId, item: &Item, skip: [Option<EndpointId>; 2]) -> Vec<EndpointId> {
+        let endpoints: Vec<EndpointId> = {
+            let circle = self.circle.read().expect("circle");
+            let Some(found) = circle.friend(&friend) else { return Vec::new() };
+            found.list.devices().iter().map(|e| e.device.endpoint).filter(|e| !skip.contains(&Some(*e))).collect()
+        };
+        self.change(|circle| {
+            for endpoint in &endpoints {
+                circle.items.put(*endpoint, item.clone(), now());
+            }
+        });
+        endpoints
     }
 }
 
