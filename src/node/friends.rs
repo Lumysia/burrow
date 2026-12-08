@@ -187,6 +187,9 @@ impl Node {
     }
 
     fn still_waiting(&self, person: &PersonId, id: &[u8; 16]) -> bool {
+        if self.live(person).is_some() {
+            return false;
+        }
         let circle = self.circle();
         circle.friend(person).is_some_and(|friend| friend.list.devices().iter().any(|e| circle.items.holds(&e.device.endpoint, id)))
     }

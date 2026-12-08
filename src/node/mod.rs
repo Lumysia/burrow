@@ -29,6 +29,7 @@ mod keep;
 mod keeper;
 mod links;
 mod lists;
+mod mailbox;
 mod moments;
 mod network;
 mod own;
@@ -85,6 +86,8 @@ const LETTER_AFTER: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30
 
 pub struct Node {
     settings: std::sync::RwLock<Settings>,
+    mailbox_host: Mutex<Option<crate::mailbox::Host>>,
+    deposited: std::sync::Mutex<std::collections::HashSet<([u8; 16], String)>>,
     endpoint: Endpoint,
     relay_map: RelayMap,
     _bridge: Option<crate::proxy::Bridge>,
@@ -247,6 +250,8 @@ impl Node {
         ];
         let changes = Mutex::new(shared.changes.subscribe());
         let node = Arc::new(Self {
+            mailbox_host: Mutex::default(),
+            deposited: std::sync::Mutex::default(),
             settings: std::sync::RwLock::new(Settings { proxy: proxy.cloned(), direct_too: direct, ..settings.clone() }),
             relay_map,
             endpoint,
@@ -270,6 +275,12 @@ impl Node {
             node.keep(crate::lan::announce(Arc::downgrade(&node), heard.clone()));
         }
         node.keep(upkeep(Arc::downgrade(&node)));
+        let hosting = Arc::downgrade(&node);
+        node.keep(async move {
+            if let Some(node) = hosting.upgrade() {
+                node.resume_hosting().await;
+            }
+        });
         node.rotate_receive_key().await;
         node.keep(owed(Arc::downgrade(&node)));
         node.keep(home::choose_home(Arc::downgrade(&node)));
@@ -470,6 +481,7 @@ impl Node {
         }
         self.records.write().expect("records").take();
         self.take_rooms(None);
+        self.stop_hosting().await;
         self.endpoint.close().await;
         let _ = self.shared.blobs.store().shutdown().await;
         if let Some(bridge) = &self._bridge {

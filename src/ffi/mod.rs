@@ -201,6 +201,11 @@ pub fn default_relays() -> Vec<String> {
 }
 
 #[uniffi::export]
+pub fn default_mailbox_limits() -> crate::MailboxLimits {
+    crate::MailboxLimits::default()
+}
+
+#[uniffi::export]
 pub fn default_boards() -> Vec<String> {
     crate::default_boards()
 }

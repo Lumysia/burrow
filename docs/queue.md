@@ -32,3 +32,4 @@ Known gaps and rare issues, in no particular order. Limits that are by design ar
 - Drop `vendor/iroh` once iroh lets a caller set the net report's probe and report timeouts (https://github.com/n0-computer/iroh/issues/4759); until then each iroh upgrade means carrying the patch over by hand.
 - Friend code: no switch to stop being findable by code yet (a person with a name always publishes the card), and anyone who knows a code can overwrite that day's `code` record and hide the person until their next republish (45 minutes).
 - A self-hosted relay for the mainland (Hong Kong or Japan, CN2 routes) was considered and declined on 2026-12-08 for now; the public relays and the DHT are to be made to work better there instead, direct IPv6 first.
+- Mailboxes: no public list of volunteers yet (people pass links by hand); each device adds its own mailboxes (not synced across a person's devices); a volunteer without a data folder keeps held items in memory only.

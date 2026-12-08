@@ -329,6 +329,18 @@ impl Shared {
                 Some(Message::Accept { name })
             }
             Wire::Rejoin { .. } | Wire::Group(_) | Wire::Pointers(_) | Wire::PointersWanted(_) => None,
+            Wire::Mailboxes(offers) => {
+                if self.circle.read().expect("circle").knows(&person, &peer.device) && offers.len() <= crate::mailbox::MAX_OFFERS {
+                    self.change(|circle| {
+                        if offers.is_empty() {
+                            circle.mailboxes.offered.remove(&person);
+                        } else {
+                            circle.mailboxes.offered.insert(person, offers.clone());
+                        }
+                    });
+                }
+                None
+            }
             Wire::Reach(urls) => {
                 if self.member(peer) && urls.len() <= super::home::MAX_REACH {
                     let urls = urls.iter().filter_map(|(u, ms)| Some((u.parse().ok()?, *ms))).collect();
