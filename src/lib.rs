@@ -35,7 +35,7 @@ pub use messages::{Avatar, MAX_PICTURE, Message, Presence, picture_hash};
 pub use node::{FoundByCode, MAX_TEXT, MomentNote, Node, NoteWhat, Progress, Relays, Settings, default_boards, default_relays, recovered};
 pub use proxy::Proxy;
 pub use push::{MAX_TARGETS, PushTarget};
-pub use records::{LETTERS, Letter, MAX_LETTER, PERIOD, RecordKey, Records};
+pub use records::{LETTERS, Letter, MAX_LETTER, PERIOD, RecordKey, Records, letter_item};
 pub use room::{EVERYONE, HOST, KEEP_PLACE, MAX_DATAGRAM, MAX_SAY, Member, Room, RoomEvent, RoomPath};
 pub use saved::Saved;
 pub use seeds::SeedPolicy;

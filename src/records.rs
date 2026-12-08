@@ -19,6 +19,17 @@ use crate::{
 const ROOM_AGE: u64 = 24 * 60 * 60;
 pub const PERIOD: u64 = 24 * 60 * 60;
 pub const MAX_LETTER: usize = 240;
+const FALLBACK: [u8; 2] = [0xB7, b'D'];
+
+pub(crate) fn fallback_letter(id: &[u8; 16], text: &str) -> Option<Vec<u8>> {
+    let body = [FALLBACK.as_slice(), id, text.as_bytes()].concat();
+    (body.len() <= MAX_LETTER).then_some(body)
+}
+
+pub fn letter_item(body: &[u8]) -> Option<([u8; 16], &[u8])> {
+    let (id, text) = body.strip_prefix(FALLBACK.as_slice())?.split_first_chunk::<16>()?;
+    Some((*id, text))
+}
 pub const LETTERS: usize = 3;
 const PADDED: usize = 930;
 const FORMAT: u8 = 1;

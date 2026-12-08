@@ -174,6 +174,38 @@ impl Node {
         Ok(())
     }
 
+    pub(super) fn fall_back_to_letter(self: &Arc<Self>, person: PersonId, id: [u8; 16], text: &str) {
+        let Some(body) = crate::records::fallback_letter(&id, text) else { return };
+        let node = Arc::downgrade(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(LETTER_AFTER).await;
+            let Some(node) = node.upgrade() else { return };
+            if node.still_waiting(&person, &id) {
+                let _ = node.post(person, &body).await;
+            }
+        });
+    }
+
+    fn still_waiting(&self, person: &PersonId, id: &[u8; 16]) -> bool {
+        let circle = self.circle();
+        circle.friend(person).is_some_and(|friend| friend.list.devices().iter().any(|e| circle.items.holds(&e.device.endpoint, id)))
+    }
+
+    pub(super) async fn withdraw_letters(&self, person: PersonId, ids: &[[u8; 16]]) {
+        let mut outbox = None;
+        for id in ids {
+            let mut withdrawn = None;
+            self.shared.change_if(|circle| {
+                withdrawn = circle.withdraw_letter(&person, id);
+                withdrawn.is_some()
+            });
+            outbox = withdrawn.or(outbox);
+        }
+        if let (Some(outbox), Some(records), Some(pair)) = (outbox, self.records(), self.circle().pair(&person)) {
+            let _ = records.post(&pair, &self.id(), &outbox).await;
+        }
+    }
+
     pub async fn post(&self, person: PersonId, body: &[u8]) -> Result<(), Error> {
         self.usable()?;
         if body.len() > MAX_LETTER {

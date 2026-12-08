@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.31.0
+
+- A short direct message (no attachments, text up to 222 bytes) still undelivered 30 s after sending is also posted as a letter on the DHT and Nostr, by the sender and by any own device covering it, so a friend gets it even when no device of the sender is online at the same time. The recipient shows it as the message (same id, kind `direct`), once, whichever arrives first; the letter is withdrawn when the message is delivered. A device on 0.30 or older shows such a letter as a letter, with a short binary prefix.
+
 ## 0.30.0
 
 - Relays and boards can change while running: `setNetwork(relays:nostr:)` swaps the iroh relay map and the Nostr boards without a restart and republishes this device's records to the new boards. `defaultRelays()` and `defaultBoards()` give the built-in lists, and `probeRelay(url:)` / `probeBoard(url:)` check a URL before it is added.
