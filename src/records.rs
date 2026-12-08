@@ -61,6 +61,10 @@ impl RecordKey {
         Self::derive("door", &[ticket.as_slice(), &period.to_be_bytes()].concat())
     }
 
+    pub(crate) fn code(code: &crate::FriendCode, period: u64) -> Self {
+        Self::derive("friend code", &[code.as_slice(), &period.to_be_bytes()].concat())
+    }
+
     pub(crate) fn address(finding: &[u8; 32], period: u64, endpoint: &EndpointId) -> Self {
         Self::derive("address", &[finding.as_slice(), &period.to_be_bytes(), endpoint.as_bytes()].concat())
     }

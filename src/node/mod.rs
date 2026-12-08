@@ -16,6 +16,7 @@ use tokio::sync::{Mutex, mpsc};
 
 mod background;
 mod blobs;
+mod code;
 mod diagnose;
 mod dialing;
 mod direct;
@@ -41,6 +42,7 @@ mod spam;
 pub(crate) use background::jittered;
 use background::{owed, publish, upkeep};
 pub use blobs::Progress;
+pub use code::FoundByCode;
 pub use diagnose::Diagnosis;
 pub use direct::MAX_TEXT;
 pub use groups::GroupIn;

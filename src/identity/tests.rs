@@ -86,5 +86,11 @@ fn an_invite_gives_back_the_person_device_and_secret() {
     assert_eq!(Invite::read("burrow-test://friend/nope/nope/nope"), None);
     assert_eq!(PersonId::from_text(&identity.id().to_text()), Some(identity.id()));
     let code = identity.id().friend_code();
-    assert!(code.len() == 14 && code.split('-').all(|g| g.len() == 4 && g.bytes().all(|b| b.is_ascii_digit())), "{code}");
+    assert!(code.len() == 19 && code.split('-').all(|g| g.len() == 4 && g.bytes().all(|b| b.is_ascii_alphanumeric())), "{code}");
+    assert_eq!(crate::read_code(&code), Some(identity.id().code()));
+    let typed = code.to_lowercase().replace('-', " ").replace('1', "l").replace('0', "o");
+    assert_eq!(crate::read_code(&typed), Some(identity.id().code()), "{typed}");
+    assert_eq!(crate::read_code(&code[..18]), None);
+    assert_eq!(crate::read_code(&format!("{code}0")), None);
+    assert_eq!(crate::read_code(&code.replace(|c: char| c.is_ascii_alphanumeric(), "U")), None);
 }

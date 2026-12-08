@@ -45,6 +45,13 @@ impl Node {
         session
     }
 
+    pub(super) async fn check_card(&self, invite: &Invite) -> Result<(), Error> {
+        self.knock(invite, invite.device)
+            .await
+            .map(|_| ())
+            .map_err(|_| Error::Refused("found that code, but the device that published it did not answer; try again later".into()))
+    }
+
     async fn through_door(&self, invite: &Invite) -> Option<Arc<Session>> {
         let devices = self.records()?.find_door(&invite.ticket).await;
         for device in devices.into_iter().filter(|d| *d != invite.device) {

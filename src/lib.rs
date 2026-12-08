@@ -26,11 +26,13 @@ pub use burrow_suite as suite;
 pub use attachments::{Attachment, MAX_ATTACHMENTS, guess_mime};
 pub use board::{NOSTR_RELAYS, Probe};
 pub use circle::{Circle, Friend, InviteState, Mark, OwnProfile, invite_id};
-pub use identity::{Device, DeviceEntry, DeviceList, DevicePublic, Identity, Invite, PersonId, RecoveryKey, RecoverySecret, Rollover};
+pub use identity::{
+    Device, DeviceEntry, DeviceList, DevicePublic, FriendCode, Identity, Invite, PersonId, RecoveryKey, RecoverySecret, Rollover, read_code,
+};
 pub use items::{Draft, Item, Opened};
 pub use link::{Handover, Joined, Joining, Linking, Meeting, Offer};
 pub use messages::{Avatar, MAX_PICTURE, Message, Presence, picture_hash};
-pub use node::{MAX_TEXT, MomentNote, Node, NoteWhat, Progress, Relays, Settings, recovered};
+pub use node::{FoundByCode, MAX_TEXT, MomentNote, Node, NoteWhat, Progress, Relays, Settings, recovered};
 pub use proxy::Proxy;
 pub use push::{MAX_TARGETS, PushTarget};
 pub use records::{LETTERS, Letter, MAX_LETTER, PERIOD, RecordKey, Records};

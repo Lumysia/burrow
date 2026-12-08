@@ -17,6 +17,14 @@ pub struct InviteInfo {
     pub expires: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct CodeMatch {
+    pub person: String,
+    pub name: String,
+    pub animal: Option<String>,
+    pub invite: String,
+}
+
 const DAY: u64 = 24 * 60 * 60;
 
 impl App {
@@ -55,6 +63,16 @@ impl App {
         self.save_now().await?;
         let id = crate::invite_id(&invite.ticket);
         self.invites().into_iter().find(|i| i.id == id).ok_or_else(|| Error::Refused("the invite closed at once".into()))
+    }
+
+    pub async fn find_by_code(&self, code: &str) -> Result<CodeMatch, Error> {
+        let found = self.node.find_by_code(code).await?;
+        Ok(CodeMatch {
+            person: found.invite.person.to_text(),
+            name: found.name,
+            animal: found.animal,
+            invite: found.invite.link(self.scheme()),
+        })
     }
 
     pub fn invites(&self) -> Vec<InviteInfo> {

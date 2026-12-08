@@ -8,8 +8,9 @@ use super::{
 use crate::{
     Attachment, PushTarget, SeedPolicy, Settings,
     app::{
-        self, App, BurrowEvents, BurrowLinkUi, BurrowStorage, Config, Conversation, DeviceInfo, FriendInfo, GroupInfo, GroupMemberInfo,
-        InboxEntry, InviteInfo, MarkInfo, Me, MomentAudience, MomentInfo, NewAvatar, Profile, RequestInfo, Retention, Setup,
+        self, App, BurrowEvents, BurrowLinkUi, BurrowStorage, CodeMatch, Config, Conversation, DeviceInfo, FriendInfo, GroupInfo,
+        GroupMemberInfo, InboxEntry, InviteInfo, MarkInfo, Me, MomentAudience, MomentInfo, NewAvatar, Profile, RequestInfo, Retention,
+        Setup,
     },
     groups::Role,
 };
@@ -183,6 +184,10 @@ impl Burrow {
     pub fn blocked(&self) -> Vec<MarkInfo> {
         let _runtime = self.enter();
         self.app.marks()
+    }
+
+    pub async fn find_by_code(&self, code: String) -> Result<CodeMatch, BurrowError> {
+        Ok(self.app.find_by_code(&code).await?)
     }
 
     pub async fn request(&self, invite: String) -> Result<String, BurrowError> {
