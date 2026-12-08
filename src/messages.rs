@@ -54,6 +54,11 @@ pub enum Message {
     History {
         bytes: Vec<u8>,
     },
+    Read {
+        id: Vec<u8>,
+        with: String,
+        up_to: Vec<u8>,
+    },
     Changed {
         id: Vec<u8>,
         with: String,
@@ -292,7 +297,8 @@ impl Message {
             | Message::Direct { .. }
             | Message::Moment { .. }
             | Message::Delivered { .. }
-            | Message::Changed { .. } => {
+            | Message::Changed { .. }
+            | Message::Read { .. } => {
                 return None;
             }
             Message::Decline => (3, Vec::new()),

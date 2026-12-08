@@ -8,7 +8,8 @@ Known gaps and rare issues, in no particular order. Limits that are by design ar
 - Room records signed by the host's device key, and guests that stick to the first host they met, so a member who knows the passphrase cannot take a room over.
 - `cargo audit` flags heapless 0.7 (RUSTSEC-2026-0575 to 0581, fixed in 0.9.4). postcard 1.x needs heapless 0.7 and iroh uses postcard 1, so it goes away with postcard 2. postcard uses only `heapless::Vec` and `String`, none of the affected types.
 - Networking must not wait on the app reading `nextMessage`: the app layer drains it all the time, but a program on the node alone that stops reading still fills the 64-message buffer and stalls every session that has a message to hand over. Bound the buffer per message type and push back per type, so keys, lists and receipts always get through.
-- Read marks do not sync between one person's devices, and a forgotten conversation comes back from another device that still has it.
+- A forgotten conversation (`forgetConversation`) comes back from another own device that still has it; `clearConversation` does not.
+- The read receipts setting is per device.
 - Opt-in following of a friend's block list, for people who want to share the work.
 - Two devices that dial each other at once keep two sessions: close the one dialled by the device with the higher endpoint id once both exist. Until then `Push`, which has no stamp, goes out on every open session; stamp it with the next wire change.
 - Direct UDP behind a SOCKS5 proxy (UDP ASSOCIATE) as an iroh custom transport, once iroh's custom transports are stable; until then a proxied node relays everything over TCP.

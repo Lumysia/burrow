@@ -259,16 +259,13 @@ impl App {
         let mut conversations = self.inbox.conversations().await?;
         for conversation in &mut conversations {
             conversation.muted = self.is_muted(&conversation.person);
+            conversation.read_by = self.inbox.read_marks(&conversation.person).await?;
         }
         Ok(conversations)
     }
 
     pub async fn messages(&self, who: &str, before: Option<u64>, limit: u32) -> Result<Vec<InboxEntry>, Error> {
         self.inbox.messages(who, before, limit).await
-    }
-
-    pub async fn mark_read(&self, who: &str, up_to: u64) {
-        self.inbox.mark_read(who, up_to).await;
     }
 
     pub async fn forget_conversation(&self, who: &str) -> Result<(), Error> {

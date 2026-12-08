@@ -35,7 +35,8 @@ Messages
   burrow send <folder> <person> <text...> [--reply <id>] [--attach <file>]...
   burrow conversations <folder>
   burrow messages <folder> <person> [--before <seq>] [--limit <n>]
-  burrow read <folder> <person> [--up-to <seq>]
+  burrow read <folder> <person> [--up-to <seq>]       also tells your other devices and, with receipts on, the sender
+  burrow receipts <folder> [on|off]                   read receipts, both ways
   burrow forget <folder> <person>                     delete a conversation here
   burrow edit|unsend <folder> <conversation> <id> [<text...>]   your own message, for everyone
   burrow delete <folder> <conversation> <id>...       for you, on all your devices

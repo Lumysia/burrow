@@ -78,6 +78,14 @@ pub fn request(command: &str, options: &Options) -> Result<Request, String> {
             person: o.word(0, "person or group conversation")?,
             ids: o.words.get(1..).filter(|w| !w.is_empty()).ok_or("which message ids?")?.to_vec(),
         },
+        "receipts" => Request::Receipts {
+            on: match o.words.first().map(String::as_str) {
+                None => None,
+                Some("on") => Some(true),
+                Some("off") => Some(false),
+                Some(other) => return Err(format!("receipts takes on or off, not {other}")),
+            },
+        },
         "clear" => Request::Clear { person: o.word(0, "person or group conversation")? },
         "post" => Request::Post { person: o.word(0, "person")?, text: o.rest(1, "text")? },
         "room" => match o.word(0, "room command (host, join, say, send, members, paths, kick, ignore, events, leave)")?.as_str() {

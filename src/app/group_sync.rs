@@ -249,6 +249,7 @@ impl App {
                         entry.attachments = attachments;
                         incoming.push(Incoming { person: conversation(id), entry });
                     }
+                    Payload::Read { up_to } => self.take_group_read(id, author.to_text(), up_to).await,
                     Payload::Retract { on } => {
                         let change = super::inbox::Change { on: data_id(on), author: author.to_text(), text: None, at: sent };
                         self.take_change(&conversation(id), change).await;

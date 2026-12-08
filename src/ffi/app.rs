@@ -270,6 +270,14 @@ impl Burrow {
         Ok(self.app.delete_for_me(&conversation, ids).await?)
     }
 
+    pub async fn read_receipts(&self) -> bool {
+        self.app.read_receipts().await
+    }
+
+    pub async fn set_read_receipts(&self, on: bool) -> Result<(), BurrowError> {
+        Ok(self.app.set_read_receipts(on).await?)
+    }
+
     pub async fn clear_conversation(&self, conversation: String) -> Result<(), BurrowError> {
         Ok(self.app.clear_conversation(&conversation).await?)
     }

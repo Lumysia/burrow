@@ -12,6 +12,7 @@ mod history;
 mod inbox;
 mod moments;
 mod profiles;
+mod reads;
 mod rooms;
 mod spam;
 mod storage;
@@ -21,7 +22,7 @@ pub use circle::{DeviceInfo, FriendInfo, Me, RequestInfo, SentRequest};
 pub use devices::BurrowLinkUi;
 pub use events::{BurrowEvent, BurrowEvents};
 pub use groups::{GroupInfo, GroupMemberInfo};
-pub use inbox::{Conversation, InboxEntry, InboxEntryKind, Retention};
+pub use inbox::{Conversation, InboxEntry, InboxEntryKind, ReadMark, Retention};
 pub use moments::{MomentAudience, MomentComment, MomentInfo};
 pub use profiles::{ANIMALS, NewAvatar, Profile, animal};
 pub use spam::{InviteInfo, MarkInfo};
@@ -72,6 +73,7 @@ pub struct App {
     group_quiet: groups::Quiet,
     presences: Mutex<std::collections::HashMap<String, std::collections::HashMap<String, crate::Presence>>>,
     history: history::Gathering,
+    reading: reads::Reading,
     seen: Mutex<std::collections::BTreeMap<String, u64>>,
     tasks: Mutex<JoinSet<()>>,
 }
@@ -206,6 +208,7 @@ impl App {
             group_quiet: groups::Quiet::default(),
             presences: Mutex::default(),
             history: history::Gathering::default(),
+            reading: reads::Reading::default(),
             seen: Mutex::new(seen),
             tasks: Mutex::new(JoinSet::new()),
         });

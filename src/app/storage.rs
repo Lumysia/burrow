@@ -77,6 +77,12 @@ pub(crate) mod keys {
         format!("v1/inbox/{conversation}/pending")
     }
 
+    pub fn reads(conversation: &str) -> String {
+        format!("v1/inbox/{conversation}/reads")
+    }
+
+    pub const READ_RECEIPTS: &str = "v1/settings/read-receipts";
+
     pub fn forgotten(conversation: &str) -> String {
         format!("v1/inbox/{conversation}/forgotten")
     }

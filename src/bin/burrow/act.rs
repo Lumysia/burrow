@@ -195,6 +195,12 @@ impl Daemon {
                 app.delete_for_me(&person, bytes).await.map_err(text)?;
                 Ok(json!({ "deleted": ids, "for": "me" }))
             }
+            Request::Receipts { on } => {
+                if let Some(on) = on {
+                    app.set_read_receipts(on).await.map_err(text)?;
+                }
+                Ok(json!({ "read_receipts": app.read_receipts().await }))
+            }
             Request::Clear { person } => {
                 app.clear_conversation(&person).await.map_err(text)?;
                 Ok(json!({ "cleared": person }))
@@ -341,6 +347,7 @@ impl Daemon {
                             "count": c.count,
                             "unread": c.unread,
                             "muted": c.muted,
+                            "read_by": c.read_by.iter().map(|r| json!({ "person": r.person, "up_to": r.up_to })).collect::<Vec<_>>(),
                             "last": c.last.as_ref().map(|e| entry(&c.person, e)),
                         })
                     })
