@@ -41,7 +41,11 @@ pub(super) async fn publish_card(endpoint: &Endpoint, records: &Records, shared:
     let (Some((name, animal)), Some(person)) = (shown.clone(), shared.local().list.as_ref().map(DeviceList::person)) else {
         return true;
     };
-    let ticket = shared.change(|circle| circle.ticket(now()));
+    let live = shared.circle.read().expect("circle").live_ticket(now());
+    let ticket = match live {
+        Some(ticket) => ticket,
+        None => shared.change(|circle| circle.ticket(now())),
+    };
     let (code, period) = (person.code(), now() / PERIOD);
     let mut card = Card { version: 1, person: person.to_bytes(), device: endpoint.id(), ticket, name, animal, signature: Vec::new() };
     card.signature = endpoint.secret_key().sign(&signed(&code, period, &card)).to_bytes().to_vec();
