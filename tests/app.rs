@@ -33,7 +33,11 @@ async fn friends_talk_and_see_each_others_profiles_through_the_app_layer() {
     let profile = haru_heard
         .until(|e| match e {
             BurrowEvent::Profile { person, profile }
-                if person == &sakura_id && profile.name == "Sakura" && profile.picture.is_some() && haru.profile_of(person).is_some() =>
+                if person == &sakura_id
+                    && profile.name == "Sakura"
+                    && profile.picture.is_some()
+                    && profile.fields.get("test.color").map(String::as_str) == Some("coral")
+                    && haru.profile_of(person).is_some() =>
             {
                 Some(profile.clone())
             }
