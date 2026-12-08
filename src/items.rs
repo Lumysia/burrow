@@ -78,6 +78,10 @@ pub struct Draft<'a> {
 }
 
 impl Item {
+    pub(crate) fn recipients(&self) -> usize {
+        self.wraps.len()
+    }
+
     pub fn seal(device: &Device, draft: Draft, recipients: &[DevicePublic]) -> Result<Self, CryptoError> {
         let Draft { from, to, sent, kind, content } = draft;
         if recipients.is_empty() || recipients.len() > MAX_WRAPS || content.len() > MAX_CONTENT {
