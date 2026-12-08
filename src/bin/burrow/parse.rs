@@ -70,6 +70,15 @@ pub fn request(command: &str, options: &Options) -> Result<Request, String> {
             Request::Fetch { person: o.word(0, "person")?, attachment: o.word(1, "attachment id")?, out: o.word(2, "file to write")? }
         }
         "forget" => Request::Forget { person: o.word(0, "person")? },
+        "edit" => {
+            Request::Edit { person: o.word(0, "person or group conversation")?, id: o.word(1, "message id")?, text: o.rest(2, "text")? }
+        }
+        "unsend" => Request::Unsend { person: o.word(0, "person or group conversation")?, id: o.word(1, "message id")? },
+        "delete" => Request::DeleteForMe {
+            person: o.word(0, "person or group conversation")?,
+            ids: o.words.get(1..).filter(|w| !w.is_empty()).ok_or("which message ids?")?.to_vec(),
+        },
+        "clear" => Request::Clear { person: o.word(0, "person or group conversation")? },
         "post" => Request::Post { person: o.word(0, "person")?, text: o.rest(1, "text")? },
         "room" => match o.word(0, "room command (host, join, say, send, members, paths, kick, ignore, events, leave)")?.as_str() {
             "host" => Request::RoomHost {

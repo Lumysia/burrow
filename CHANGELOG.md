@@ -4,6 +4,11 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.20.0
+
+- Edit and delete messages, direct and group: `editMessage(conversation:id:text:)` and `deleteForEveryone(conversation:id:)` for one's own messages (events `.edited(person:entry:)` and `.retracted(person:id:)`, also for members who were away), `deleteForMe(conversation:ids:)` and `clearConversation(conversation:)` on all of this person's devices. **Breaking**: `InboxEntry` gains `edited: UInt64?` and `retracted: Bool`; show "message deleted" for a retracted entry and "edited" when `edited` is set. Stored conversations read as before.
+- CLI: `edit`, `unsend`, `delete`, `clear`; messages show `edited` and `deleted`.
+
 ## 0.19.0
 
 - A message sent from one device reaches the person's other devices even when they were away at the time and the sending device is gone by then: the friend passes it on.

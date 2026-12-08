@@ -5,6 +5,7 @@ use crate::{DevicePublic, Draft, Item};
 
 pub const MAX_TEXT: usize = 16 * 1024;
 const DIRECT: u16 = 1;
+const CHANGE: u16 = 3;
 
 #[derive(Serialize, Deserialize)]
 struct Direct {
@@ -13,8 +14,15 @@ struct Direct {
     attachments: Vec<crate::Attachment>,
 }
 
+#[derive(Serialize, Deserialize)]
+struct Change {
+    on: [u8; 16],
+    text: Option<String>,
+}
+
 enum Surfaced {
     Direct(Direct),
+    Change(Change),
     Moment(Vec<super::moments::MomentNote>),
 }
 
@@ -35,6 +43,14 @@ impl Node {
         }
         let content = postcard::to_stdvec(&Direct { text: text.to_owned(), reply_to, attachments }).expect("a message encodes");
         self.send_item(person, DIRECT, content, true).await
+    }
+
+    pub async fn send_change(self: &Arc<Self>, person: PersonId, on: [u8; 16], text: Option<String>) -> Result<[u8; 16], Error> {
+        if text.as_ref().is_some_and(|t| t.len() > MAX_TEXT) {
+            return Err(Error::Refused(format!("a text over {} KiB goes as an attachment", MAX_TEXT / 1024)));
+        }
+        let content = postcard::to_stdvec(&Change { on, text }).expect("a change encodes");
+        self.send_item(person, CHANGE, content, true).await
     }
 
     pub(super) async fn send_item(self: &Arc<Self>, person: PersonId, kind: u16, content: Vec<u8>, own: bool) -> Result<[u8; 16], Error> {
@@ -252,6 +268,9 @@ impl Shared {
         self.circle.read().expect("circle").friend(&with)?;
         let surfaced = match opened.kind {
             DIRECT => Surfaced::Direct(crate::strict(&opened.content)?),
+            CHANGE => {
+                Surfaced::Change(crate::strict::<Change>(&opened.content).filter(|c| c.text.as_ref().is_none_or(|t| t.len() <= MAX_TEXT))?)
+            }
             super::moments::MOMENTS => Surfaced::Moment(self.moment_notes(&opened)?),
             _ => return None,
         };
@@ -291,6 +310,14 @@ impl Shared {
                 attachments: direct.attachments,
             },
             Surfaced::Moment(notes) => Message::Moment { id: opened.id.to_vec(), with: with.to_text(), mine, notes },
+            Surfaced::Change(change) => Message::Changed {
+                id: opened.id.to_vec(),
+                with: with.to_text(),
+                mine,
+                sent: opened.sent,
+                on: change.on.to_vec(),
+                text: change.text,
+            },
         })
     }
 }

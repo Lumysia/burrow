@@ -4,6 +4,7 @@ use tokio::task::JoinSet;
 
 mod circle;
 mod devices;
+mod edits;
 mod events;
 mod group_sync;
 mod groups;

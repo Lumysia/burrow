@@ -72,6 +72,14 @@ pub(crate) mod keys {
     pub fn seen(conversation: &str) -> String {
         format!("v1/inbox/{conversation}/seen")
     }
+
+    pub fn pending(conversation: &str) -> String {
+        format!("v1/inbox/{conversation}/pending")
+    }
+
+    pub fn forgotten(conversation: &str) -> String {
+        format!("v1/inbox/{conversation}/forgotten")
+    }
 }
 
 pub struct FolderStorage {

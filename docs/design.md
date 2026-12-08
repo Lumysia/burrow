@@ -75,6 +75,7 @@ Not goals: anonymity against a global observer (use Tor or Veilid), large public
 - **Items wrap their key to each recipient device's long-lived X-Wing key**, so they can wait for a device that is offline. The price is no forward secrecy for stored items (threat model).
 - **Delivered means the recipient's app kept it** (`Took`): stored, then confirmed, then told. A crash in between means the item is handed over again and dropped by id.
 - **The recipient passes the sender's own copies on**: an item carries wraps for the sender's other devices too, so a friend that got one with more wraps than it has devices queues it for each of the sender's other devices (it cannot tell which wrap is whose). One that already has it answers `Took` at once; one that cannot open it drops it. So an own device that was away gets the message even when the sending device is gone by then.
+- **Edits and deletions are signed changes, not rewrites**: a DM change is an item (kind 3) and a group one a data payload, so both travel every path a message does and the sender's signature names the author. Recipients keep the entry as a tombstone with no text, so a late copy from history or a holder cannot bring the message back; deletions for oneself are remembered per conversation for the same reason.
 - **Own devices fill in each other's conversations when they meet**: per-conversation digests first, ids only where they differ, then the missing entries, merged in sent order and counted as read. Rejected replaying stored items: they expire after 30 days and a device linked later has no wrap in them.
 - **Only mutual friends seed**, at most three, after three seconds without delivery. Rejected holders who are not the recipient's friend (friends of the sender only, friends of friends with a voucher): they would learn the recipient's IP and make every node a service for strangers, for little gain.
 - **No split by size**: a per-friend cap and expiry are the only seeding limits, data the app sets (`SeedPolicy`).
@@ -169,6 +170,7 @@ Limits:
 
 - A state that blocks or throttles UDP, blocks IP ranges or whitelists traffic: only the proxy helps, and only as well as the proxy.
 - A global observer: no anonymity.
+- Deleting for everyone and editing are requests: recipients who already got the message, a holder, or a modified app can keep the original.
 - Stored items have no forward secrecy: whoever later takes a device's keys opens every item wrapped to it that they recorded, until the device is removed. Live sessions use fresh keys.
 - Groups have only coarse forward secrecy: a device taken later opens at most the last 30 days it recorded. A member who copies what they read, and a device compromised while a member, are out of scope.
 - The keeper rule binds honest devices only: verifiers accept any list the root signed, so whoever steals the root signs what they like. The answer is a rollover to new identity keys, from the phrase if need be.

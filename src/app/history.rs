@@ -6,7 +6,10 @@ use std::{
 use iroh::EndpointId;
 use serde::{Deserialize, Serialize};
 
-use super::{App, BurrowEvent, inbox::InboxEntry};
+use super::{
+    App, BurrowEvent,
+    inbox::{Forgotten, InboxEntry, State},
+};
 use crate::{Error, Node};
 
 const IDS_PER_PART: usize = 2048;
@@ -16,11 +19,12 @@ const MAX_IDS: usize = 1 << 20;
 #[derive(Serialize, Deserialize)]
 enum History {
     Digests { digests: Vec<(String, u64, [u8; 16])>, answer: bool },
-    Ids { person: String, ids: Vec<Vec<u8>>, last: bool },
+    Ids { person: String, ids: Vec<State>, last: bool },
     Entries { person: String, entries: Vec<InboxEntry> },
+    Forgotten { person: String, forgotten: Forgotten },
 }
 
-type Ids = Vec<Vec<u8>>;
+type Ids = Vec<State>;
 
 #[derive(Default)]
 pub(crate) struct Gathering(std::sync::Mutex<HashMap<(EndpointId, String), Ids>>);
@@ -30,7 +34,7 @@ fn encode(history: &History) -> Vec<u8> {
 }
 
 fn fits(entry: &InboxEntry) -> bool {
-    entry.id.len() <= 32 && entry.text.len() <= crate::MAX_TEXT && entry.attachments.len() <= crate::MAX_ATTACHMENTS
+    entry.id.len() <= 48 && entry.text.len() <= crate::MAX_TEXT && entry.attachments.len() <= crate::MAX_ATTACHMENTS
 }
 
 impl App {
@@ -38,14 +42,31 @@ impl App {
         self.node.send_history(device, encode(&history)).await
     }
 
+    pub(crate) async fn tell_forgotten(&self, device: EndpointId, person: String, forgotten: Forgotten) -> Result<(), Error> {
+        let mut forgotten = forgotten;
+        let ids: Vec<Vec<u8>> = forgotten.ids.drain(..).collect();
+        let mut parts: Vec<Vec<Vec<u8>>> = ids.chunks(IDS_PER_PART).map(<[Vec<u8>]>::to_vec).collect();
+        if parts.is_empty() {
+            parts.push(Vec::new());
+        }
+        for ids in parts {
+            let part = Forgotten { cleared: forgotten.cleared, ids: ids.into() };
+            self.tell_history(device, History::Forgotten { person: person.clone(), forgotten: part }).await?;
+        }
+        Ok(())
+    }
+
     async fn offer_history(&self, device: EndpointId, answer: bool) -> Result<(), Error> {
+        for (person, forgotten) in self.inbox.forgotten().await? {
+            self.tell_forgotten(device, person, forgotten).await?;
+        }
         let digests = self.inbox.digests().await?;
         self.tell_history(device, History::Digests { digests, answer }).await
     }
 
     async fn ask_for(&self, device: EndpointId, person: String) -> Result<(), Error> {
-        let ids = self.inbox.ids(&person).await?;
-        let mut parts: Vec<Vec<Vec<u8>>> = ids.chunks(IDS_PER_PART).map(<[Vec<u8>]>::to_vec).collect();
+        let ids = self.inbox.states(&person).await?;
+        let mut parts: Vec<Vec<State>> = ids.chunks(IDS_PER_PART).map(<[State]>::to_vec).collect();
         if parts.is_empty() {
             parts.push(Vec::new());
         }
@@ -56,7 +77,7 @@ impl App {
         Ok(())
     }
 
-    async fn answer(&self, device: EndpointId, person: String, have: HashSet<Vec<u8>>) -> Result<(), Error> {
+    async fn answer(&self, device: EndpointId, person: String, have: HashSet<State>) -> Result<(), Error> {
         let missing = self.inbox.missing_from(&person, &have).await?;
         let mut part: Vec<InboxEntry> = Vec::new();
         let mut size = 0;
@@ -101,6 +122,7 @@ impl App {
                 };
                 self.answer(device, person, have.into_iter().collect()).await
             }
+            History::Forgotten { person, forgotten } => self.take_forgotten(person, forgotten).await,
             History::Entries { person, entries } => {
                 let entries: Vec<InboxEntry> = entries.into_iter().filter(fits).collect();
                 match self.inbox.merge(&person, entries, crate::now()).await {
