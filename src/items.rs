@@ -120,6 +120,7 @@ impl Item {
     pub fn open(
         &self,
         device: &Device,
+        received: &[crate::suite::KemSecret],
         sender: impl FnOnce(&PersonId, &EndpointId) -> Option<DevicePublic>,
     ) -> Result<Opened, CryptoError> {
         if self.version != VERSION || self.suite != SUITE_1 || self.wraps.len() > MAX_WRAPS {
@@ -130,10 +131,13 @@ impl Item {
             .iter()
             .filter(|wrap| wrap.ciphertext.suite == self.suite)
             .find_map(|wrap| {
-                let shared = device.decapsulate(&wrap.ciphertext).ok()?;
-                let opening = wrap_key(self.suite, &shared, &self.id, &wrap.ciphertext, &device.endpoint());
-                let key = aead_open(&opening, 0, &self.id, &wrap.key).ok()?;
-                <[u8; 32]>::try_from(key.as_slice()).ok()
+                let shared =
+                    received.iter().map(|secret| secret.decapsulate(&wrap.ciphertext)).chain([device.decapsulate(&wrap.ciphertext)]);
+                shared.filter_map(Result::ok).find_map(|shared| {
+                    let opening = wrap_key(self.suite, &shared, &self.id, &wrap.ciphertext, &device.endpoint());
+                    let key = aead_open(&opening, 0, &self.id, &wrap.key).ok()?;
+                    <[u8; 32]>::try_from(key.as_slice()).ok()
+                })
             })
             .ok_or(CryptoError::Open)?;
         if !bool::from(subtle::ConstantTimeEq::ct_eq(commitment(self.suite, &key).as_slice(), self.commit.as_slice())) {

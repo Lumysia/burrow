@@ -92,3 +92,41 @@ async fn an_old_address_heard_for_a_friend_does_not_drop_a_working_session() {
     a.close().await;
     b.close().await;
 }
+
+#[tokio::test]
+async fn friends_learn_each_others_receive_keys_and_messages_use_them() {
+    let settings = Settings {
+        relays: Relays::None,
+        proxy: None,
+        dht: false,
+        bootstrap: Vec::new(),
+        nostr: Vec::new(),
+        lan: false,
+        data: None,
+        storage: None,
+    };
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let a = Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone)])), Circle::default()), &settings).await.unwrap();
+    let b = Node::start(&tablet, Saved::new(Some(haru.list(vec![entry(&tablet)])), Circle::default()), &settings).await.unwrap();
+    a.learn(b.addr());
+    b.learn(a.addr());
+    a.request(&b.invite().unwrap(), "Sakura".into()).await.unwrap();
+    b.next_message().await.unwrap();
+    b.accept(sakura.id(), "Haru".into()).await.unwrap();
+    a.next_message().await.unwrap();
+    until("a knows the tablet's receive key", || a.circle().receive.sealing_to(&tablet.public(), now()).kem != tablet.public().kem).await;
+    a.send_direct(haru.id(), "sealed to this week's key", None, Vec::new()).await.unwrap();
+    let got = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some((_, Message::Direct { text, .. })) = b.next_message().await {
+                return text;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(got, "sealed to this week's key");
+    a.close().await;
+    b.close().await;
+}

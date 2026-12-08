@@ -125,6 +125,7 @@ pub(crate) enum Wire {
     Bonds(Box<crate::circle::Bonds>),
     Names(Vec<(iroh::EndpointId, crate::circle::Named)>),
     Colors(Vec<(iroh::EndpointId, crate::circle::Colored)>),
+    ReceiveKey(Box<crate::receive::ReceiveKey>),
     BondsWanted(Vec<crate::PersonId>),
     Bonded(Vec<(crate::circle::Summary, DeviceList)>),
     Group(Box<crate::groups::GroupWire>),
@@ -176,6 +177,7 @@ impl Wire {
             Wire::Bonds(bonds) => (23, encoded(bonds.as_ref())),
             Wire::Names(names) => (30, encoded(names)),
             Wire::Colors(colors) => (31, encoded(colors)),
+            Wire::ReceiveKey(key) => (33, encoded(key)),
             Wire::BondsWanted(persons) => (24, encoded(persons)),
             Wire::Bonded(entries) => (25, encoded(entries)),
             Wire::Group(wire) => (27, encoded(wire.as_ref())),
@@ -252,6 +254,9 @@ impl Wire {
         }
         if version == 3 && kind == 23 {
             return Some(Wire::Bonds(Box::new(crate::strict(&body)?)));
+        }
+        if version == 1 && kind == 33 {
+            return Some(Wire::ReceiveKey(Box::new(crate::strict(&body)?)));
         }
         if version == 1 && kind == 31 {
             return Some(Wire::Colors(crate::strict(&body)?));

@@ -229,10 +229,9 @@ async fn an_item_stays_queued_until_the_friend_says_it_took_it() {
     on_tablet.close().await;
     let empty = Node::start(&tablet, Saved::new(Some(haru_list.clone()), Circle::default()), &local()).await.unwrap();
     introduce(&[&on_phone, &empty]);
-    let before = on_phone.circle().to_bytes().len();
-    on_phone.send_direct(haru.id(), "did you get it", None, Vec::new()).await.unwrap();
+    let id = on_phone.send_direct(haru.id(), "did you get it", None, Vec::new()).await.unwrap();
     tokio::time::sleep(Duration::from_secs(1)).await;
-    assert!(on_phone.circle().to_bytes().len() > before + 2_000, "not taken, so still queued");
+    assert!(!on_phone.taken_by(&haru.id(), &id), "not taken, so still queued");
     empty.close().await;
 
     let back = Node::start(&tablet, Saved::new(Some(haru_list), saved), &local()).await.unwrap();
@@ -241,7 +240,7 @@ async fn an_item_stays_queued_until_the_friend_says_it_took_it() {
     let (_, _, text, _, _) = direct(&back).await;
     assert_eq!(text, "did you get it");
     timeout(Duration::from_secs(5), async {
-        while on_phone.circle().to_bytes().len() > before + 2_000 {
+        while !on_phone.taken_by(&haru.id(), &id) {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     })

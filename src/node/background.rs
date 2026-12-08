@@ -69,6 +69,7 @@ pub(super) async fn upkeep(node: std::sync::Weak<Node>) {
     loop {
         tokio::time::sleep(jittered(REPUBLISH)).await;
         let Some(node) = node.upgrade() else { return };
+        node.rotate_receive_key().await;
         let waiting = node.shared.circle.read().expect("circle").waiting_for_rollover();
         for person in waiting {
             let _ = node.reach(&person).await;

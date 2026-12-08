@@ -18,14 +18,14 @@ fn only_the_named_devices_open_an_item_and_the_sender_is_checked() {
     let item: Item = crate::strict(&bytes).unwrap();
 
     let known = |p: &PersonId, e: &EndpointId| (*p == sakura.id() && *e == phone.endpoint()).then(|| phone.public());
-    let opened = item.open(&tablet, known).unwrap();
+    let opened = item.open(&tablet, &[], known).unwrap();
     assert_eq!(
         (opened.from, opened.to, opened.sent, opened.kind, opened.content.as_slice()),
         (sakura.id(), haru.id(), 7, 1, &b"hello"[..])
     );
-    assert_eq!(item.open(&phone, known).unwrap().id, item.id, "the sender's own devices read it too");
-    assert_eq!(item.open(&stranger, known), Err(CryptoError::Open));
-    assert_eq!(item.open(&tablet, |_, _| Some(stranger.public())), Err(CryptoError::Signature), "a forged sender fails");
+    assert_eq!(item.open(&phone, &[], known).unwrap().id, item.id, "the sender's own devices read it too");
+    assert_eq!(item.open(&stranger, &[], known), Err(CryptoError::Open));
+    assert_eq!(item.open(&tablet, &[], |_, _| Some(stranger.public())), Err(CryptoError::Signature), "a forged sender fails");
 }
 
 #[test]
@@ -98,10 +98,10 @@ fn a_changed_audience_or_body_does_not_open() {
     let mut widened = item.clone();
     let extra = Item::seal(&phone, Draft { from: sakura.id(), to: haru.id(), sent: 1, kind: 1, content: b"x" }, &[other.public()]).unwrap();
     widened.wraps.extend(extra.wraps);
-    assert!(widened.open(&tablet, known).is_err(), "wraps cannot be added after signing");
+    assert!(widened.open(&tablet, &[], known).is_err(), "wraps cannot be added after signing");
     let mut cut = item.clone();
     cut.body.pop();
-    assert!(cut.open(&tablet, known).is_err());
+    assert!(cut.open(&tablet, &[], known).is_err());
     assert!(Item::seal(&phone, Draft { from: sakura.id(), to: haru.id(), sent: 1, kind: 1, content: b"x" }, &[]).is_err());
 }
 
@@ -113,7 +113,7 @@ fn a_wrap_with_another_key_than_the_commitment_is_refused() {
     let (ciphertext, shared) = other.public().kem.encapsulate();
     let sealing = wrap_key(item.suite, &shared, &item.id, &ciphertext, &other.endpoint());
     item.wraps[1] = Wrap { key: aead_seal(&sealing, 0, &item.id, &random::<32>()), ciphertext };
-    assert_eq!(item.open(&other, |_, _| Some(phone.public())), Err(CryptoError::Open), "the other key does not match the commitment");
+    assert_eq!(item.open(&other, &[], |_, _| Some(phone.public())), Err(CryptoError::Open), "the other key does not match the commitment");
 }
 
 #[test]

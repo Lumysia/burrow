@@ -74,7 +74,10 @@ impl Node {
             .chain(own.devices().iter().filter(|e| copies && e.device.endpoint != mine).map(|e| (me, e.device.clone())))
             .collect();
         let draft = Draft { from: me, to: person, sent: now(), kind, content: &content };
-        let devices: Vec<DevicePublic> = recipients.iter().map(|(_, d)| d.clone()).collect();
+        let devices: Vec<DevicePublic> = {
+            let circle = self.shared.circle.read().expect("circle");
+            recipients.iter().map(|(_, d)| circle.receive.sealing_to(d, now())).collect()
+        };
         let item =
             Item::seal(&self.shared.local().device, draft, &devices).map_err(|_| Error::Stream("too many devices or too long".into()))?;
         let id = item.id;
@@ -265,7 +268,8 @@ impl Shared {
         let local = self.local();
         let own = local.list.as_ref()?;
         let me = own.person();
-        let opened = item.open(&local.device, |p, e| self.sender_device(own, p, e)).ok()?;
+        let received = self.circle.read().expect("circle").receive.secrets(&local.device.endpoint());
+        let opened = item.open(&local.device, &received, |p, e| self.sender_device(own, p, e)).ok()?;
         let mine = opened.from == me;
         if !mine && opened.to != me {
             return None;

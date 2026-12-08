@@ -158,6 +158,7 @@ One message per unidirectional stream, one frame: `Envelope { id: u64, kind: u16
 | 28 | Pointers | 1 | `(record public key, Signed)` pairs, at most 32: `address` records under a finding secret. A device sends its own on every session with a friend or own device and when its address changes. Taken only from those, signature checked, highest `seq` per key kept 2 days, at most 1024 |
 | 30 | Names | 1 | `(device endpoint, name, stamp)` for this person's devices, sent with `Bonds` to own devices. Taken only from an own device, only for devices on the current list, names up to 64 bytes, newest stamp wins |
 | 31 | Colors | 1 | `(device endpoint, color or none, stamp)`, as `Names`: own devices only, current list only, colors 1 to 32 bytes, newest stamp wins |
+| 33 | ReceiveKey | 1 | `ReceiveKey { device, made, kem, signature }`: this week's X-Wing key for items to this device, signed by the device under `"burrow receive key"` over `(device, made, kem)`. Sent on every session with a friend's or own device and when it changes; taken only from that device, newest `made` wins, at most a day ahead |
 | 29 | PointersWanted | 1 | record keys, at most 32, answered with `Pointers`. A device that cannot reach someone asks connected friends for today's and yesterday's keys and waits 2 s while also asking the boards |
 
 Recover purpose: a friend that finds a `recovery` record dials with `Recover`, which shows no list. A device with an announcement, or recovering, admits it, sends its rollover chain (kind 9, oldest first, at most four) and waits for the dialler to close. The dialler follows only if the chain starts at the old person's list as it holds it, each link verifies, the last names the record's person and the chain hashes to the record's hash. Lookups happen at most every 5 minutes per person (`src/node/recovery.rs`).
@@ -171,7 +172,7 @@ Code: `src/items.rs`, `src/node/direct.rs`, `src/node/moments.rs`.
 | Part | Definition |
 | --- | --- |
 | `id` | 16 random bytes |
-| `Wrap { ciphertext, key }` | per recipient device, at most 64: X-Wing encapsulation to the device KEM key, content key sealed under `derive(suite, "item key", [shared, id, BLAKE3(ciphertext), recipient endpoint])`, counter 0, `id` as associated data. Wraps do not name their device; a device tries each |
+| `Wrap { ciphertext, key }` | per recipient device, at most 64: X-Wing encapsulation to the device's receive key when the sender holds one at most 10 days old, else to its device KEM key, content key sealed under `derive(suite, "item key", [shared, id, BLAKE3(ciphertext), recipient endpoint])`, counter 0, `id` as associated data. Wraps do not name their device; a device tries each |
 | `commit` | `derive(suite, "item commit", [content key])`, checked after unwrapping |
 | `body` | `Signed { from, device, to, sent, kind, content, signature }` sealed under `derive(suite, "item body", [content key])`, counter 0, associated data `derive(suite, "item wraps", [id, commit, wraps])`. Signature by the sending device under `"burrow item"` over `(id, wraps digest, from, device, to, sent, kind, content)` |
 

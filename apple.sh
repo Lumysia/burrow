@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 out=apple
 profile=${BURROW_PROFILE:-release}
+targets=${CARGO_TARGET_DIR:-target}
 export MACOSX_DEPLOYMENT_TARGET=13.0 IPHONEOS_DEPLOYMENT_TARGET=17.0
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 builds="aarch64-apple-darwin:macos aarch64-apple-ios:ios aarch64-apple-ios-sim:ios-sim"
@@ -12,7 +13,7 @@ for build in $builds; do
 done
 rm -rf "$out/BurrowFFI.xcframework" "$out/Sources/BurrowKit/burrow.swift" "$out/build"
 cargo run --locked --features bindgen --bin uniffi-bindgen -- generate \
-  --library "target/aarch64-apple-darwin/$profile/libburrow.dylib" --language swift --out-dir "$out/build/bindings"
+  --library "$targets/aarch64-apple-darwin/$profile/libburrow.dylib" --language swift --out-dir "$out/build/bindings"
 mkdir -p "$out/Sources/BurrowKit"
 mv "$out/build/bindings/BurrowKit.swift" "$out/Sources/BurrowKit/burrow.swift"
 
@@ -49,7 +50,7 @@ for build in $builds; do
     plist MinimumOSVersion "$IPHONEOS_DEPLOYMENT_TARGET" > "$root/Info.plist"
     install=@rpath/BurrowFFI.framework/BurrowFFI
   fi
-  cp "target/$target/$profile/libburrow.dylib" "$root/BurrowFFI"
+  cp "$targets/$target/$profile/libburrow.dylib" "$root/BurrowFFI"
   install_name_tool -id "$install" "$root/BurrowFFI"
   cp "$out/build/bindings/BurrowFFI.h" "$root/Headers/"
   printf 'framework module BurrowFFI {\n    umbrella header "BurrowFFI.h"\n    export *\n}\n' > "$root/Modules/module.modulemap"
