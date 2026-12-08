@@ -54,7 +54,7 @@ pub(super) fn client() -> Option<reqwest::Client> {
 
 impl Node {
     pub async fn diagnose(&self) -> Diagnosis {
-        let home_relays = self
+        let home_relays: Vec<Probe> = self
             .endpoint
             .home_relay_status()
             .get()
@@ -71,6 +71,13 @@ impl Node {
             Some(client) => join_all(urls.into_iter().map(|url| probe_relay(&client, url))).await,
             None => Vec::new(),
         };
+        let home_relays: Vec<Probe> = home_relays
+            .into_iter()
+            .map(|home: Probe| {
+                let ms = relays.iter().find(|r| r.target == home.target).map_or(0, |r| r.ms);
+                Probe { ms, ..home }
+            })
+            .collect();
         let boards = match self.records() {
             Some(records) => records.probe().await,
             None => Vec::new(),

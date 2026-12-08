@@ -126,7 +126,7 @@ pub(crate) enum Wire {
     Names(Vec<(iroh::EndpointId, crate::circle::Named)>),
     Colors(Vec<(iroh::EndpointId, crate::circle::Colored)>),
     ReceiveKey(Box<crate::receive::ReceiveKey>),
-    Reach(Vec<String>),
+    Reach(Vec<(String, u32)>),
     BondsWanted(Vec<crate::PersonId>),
     Bonded(Vec<(crate::circle::Summary, DeviceList)>),
     Group(Box<crate::groups::GroupWire>),
