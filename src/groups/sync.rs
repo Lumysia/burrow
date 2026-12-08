@@ -57,6 +57,11 @@ impl Have {
     pub fn new(group: GroupId) -> Self {
         Self { group, ops: Vec::new(), data: Vec::new() }
     }
+
+    pub fn held_data(&self, device: &DeviceId, last: u64) -> Vec<u64> {
+        let Some((_, high, gaps)) = self.data.iter().find(|(d, _, _)| d == device) else { return Vec::new() };
+        (high.saturating_sub(last.saturating_sub(1)).max(1)..=*high).filter(|n| !gaps.contains(n)).collect()
+    }
 }
 
 impl Group {

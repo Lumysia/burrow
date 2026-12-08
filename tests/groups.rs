@@ -320,3 +320,24 @@ async fn group_messages_are_edited_and_deleted_by_their_author_also_for_a_member
     ada.close().await.unwrap();
     bo.close().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_group_message_shows_delivered_once_a_member_holds_it() {
+    let (_, ada, mut ada_heard) = person("Phone").await;
+    let (_, bo, mut bo_heard) = person("Phone").await;
+    introduce(&[&ada, &bo]);
+    befriend(&ada, &bo, &mut ada_heard, &mut bo_heard).await;
+    let group = create(&ada, "Tea", vec![bo.me().unwrap().person]).await;
+    assert_eq!(joined(&mut bo_heard).await, group);
+    let conversation = format!("group-{group}");
+    let sent = ada.send_to_group(&group, "kettle is on".into(), None, Vec::new()).await.unwrap();
+    assert!(!sent.delivered);
+    assert_eq!(bo_heard.group_line(&group).await.1, "kettle is on");
+    ada_heard
+        .until(|e| matches!(e, BurrowEvent::Delivered { person, ids } if *person == conversation && ids.contains(&sent.id)).then_some(()))
+        .await;
+    let shown = ada.messages(&conversation, None, 10).await.unwrap();
+    assert!(shown.iter().any(|e| e.id == sent.id && e.delivered));
+    ada.close().await.unwrap();
+    bo.close().await.unwrap();
+}
