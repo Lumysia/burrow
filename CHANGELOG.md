@@ -4,6 +4,11 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.30.0
+
+- Relays and boards can change while running: `setNetwork(relays:nostr:)` swaps the iroh relay map and the Nostr boards without a restart and republishes this device's records to the new boards. `defaultRelays()` and `defaultBoards()` give the built-in lists, and `probeRelay(url:)` / `probeBoard(url:)` check a URL before it is added.
+- The network check and the home relay choice now probe relays through the proxy when there is one, as the connections themselves go.
+
 ## 0.29.0
 
 - A direct message sent from a phone that then goes offline still reaches a friend who is away: another device of the sender that got its copy (a laptop left open) delivers it, and if it cannot, hands it to a mutual friend, also one who comes online later. Before, only the sending device handed messages to mutual friends, and only to those online at that moment. No API change.

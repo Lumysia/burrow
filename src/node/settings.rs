@@ -60,7 +60,7 @@ pub(crate) fn relay_mode(relays: &Relays) -> Result<RelayMode, Error> {
     })
 }
 
-fn relay(text: &str) -> Result<RelayConfig, Error> {
+pub(crate) fn relay(text: &str) -> Result<RelayConfig, Error> {
     let mut url = url::Url::parse(text).map_err(|_| Error::Relay(text.into()))?;
     let token = url.query_pairs().find(|(name, _)| name == "token").map(|(_, value)| value.into_owned());
     url.set_query(None);
