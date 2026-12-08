@@ -9,8 +9,7 @@ use crate::{
     Attachment, PushTarget, SeedPolicy, Settings,
     app::{
         self, App, BurrowEvents, BurrowLinkUi, BurrowStorage, CodeMatch, Config, Conversation, DeviceInfo, FriendInfo, GroupInfo,
-        GroupMemberInfo, InboxEntry, InviteInfo, MarkInfo, Me, MomentAudience, MomentInfo, NewAvatar, Profile, RequestInfo, Retention,
-        Setup,
+        GroupMemberInfo, InboxEntry, InviteInfo, MarkInfo, Me, MomentAudience, MomentInfo, Profile, RequestInfo, Retention, Setup,
     },
     groups::Role,
 };
@@ -291,8 +290,17 @@ impl Burrow {
         Ok(self.app.forget_conversation(&person).await?)
     }
 
-    pub async fn set_profile(&self, name: String, avatar: NewAvatar) -> Result<Profile, BurrowError> {
-        Ok(self.app.set_profile(name, avatar).await?)
+    pub async fn set_profile(&self, name: String, fields: std::collections::HashMap<String, String>) -> Result<Profile, BurrowError> {
+        Ok(self.app.set_profile(name, fields).await?)
+    }
+
+    pub async fn set_picture(&self, bytes: Option<Vec<u8>>) -> Result<Profile, BurrowError> {
+        Ok(self.app.set_picture(bytes).await?)
+    }
+
+    pub fn set_friend_note(&self, person: String, key: String, value: Option<String>) -> Result<(), BurrowError> {
+        let _runtime = self.enter();
+        Ok(self.app.set_friend_note(&person, &key, value)?)
     }
 
     pub async fn picture(&self, hash: Vec<u8>) -> Result<Option<Vec<u8>>, BurrowError> {
@@ -371,16 +379,6 @@ impl Burrow {
     pub async fn set_network(&self, relays: Vec<String>, nostr: Vec<String>) -> Result<(), BurrowError> {
         let relays = if relays.is_empty() { crate::Relays::None } else { crate::Relays::Own(relays) };
         Ok(self.app.network().set_network(relays, nostr).await?)
-    }
-
-    pub fn set_nickname(&self, person: String, nickname: Option<String>) -> Result<(), BurrowError> {
-        let _runtime = self.enter();
-        Ok(self.app.set_nickname(&person, nickname)?)
-    }
-
-    pub fn set_favorite(&self, person: String, favorite: bool) -> Result<(), BurrowError> {
-        let _runtime = self.enter();
-        Ok(self.app.set_favorite(&person, favorite)?)
     }
 
     pub fn set_setting(&self, key: String, value: Option<String>) -> Result<(), BurrowError> {
@@ -512,9 +510,4 @@ impl Burrow {
     pub async fn close(&self) -> Result<(), BurrowError> {
         Ok(self.app.close().await?)
     }
-}
-
-#[uniffi::export]
-pub fn animals() -> Vec<String> {
-    crate::app::ANIMALS.iter().map(|a| a.to_string()).collect()
 }

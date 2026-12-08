@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use burrow::app::{App, MemoryStorage, NewAvatar, Opening, Retention};
+use burrow::app::{App, MemoryStorage, Opening, Retention};
 use tokio::time::timeout;
 
 mod common;
@@ -27,7 +27,7 @@ fn friend_name(app: &App) -> Option<String> {
 }
 
 async fn rename(app: &Arc<App>, name: &str) {
-    app.set_profile(name.into(), NewAvatar::Animal { name: "owl".into() }).await.unwrap();
+    app.set_profile(name.into(), [("test.animal".to_string(), "owl".to_string())].into()).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -69,7 +69,7 @@ async fn a_friends_new_name_reaches_every_device_also_one_that_was_away() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn nicknames_favourites_and_settings_are_the_same_on_every_device() {
+async fn notes_on_friends_profile_fields_and_settings_are_the_same_on_every_device() {
     let (_, phone, mut phone_heard) = person("Sakura").await;
     let (laptop_storage, laptop, _) = second_device(&phone).await;
     let (_, haru, mut haru_heard) = person("Haru").await;
@@ -80,8 +80,9 @@ async fn nicknames_favourites_and_settings_are_the_same_on_every_device() {
     laptop.close().await.unwrap();
     drop(laptop);
 
-    phone.set_nickname(&haru_id, Some("Bun".into())).unwrap();
-    phone.set_favorite(&haru_id, true).unwrap();
+    phone.set_friend_note(&haru_id, "test.nickname", Some("Bun".into())).unwrap();
+    phone.set_friend_note(&haru_id, "test.favorite", Some("yes".into())).unwrap();
+    phone.set_profile("Sakura".into(), [("test.color".to_string(), "coral".to_string())].into()).await.unwrap();
     phone.set_setting("visibility", Some("online".into())).unwrap();
     phone.set_read_receipts(false).await.unwrap();
     assert!(phone.set_setting("burrow.readReceipts", None).is_err());
@@ -91,14 +92,19 @@ async fn nicknames_favourites_and_settings_are_the_same_on_every_device() {
     laptop.catch_up().await;
     eventually("the laptop has the same marks and settings", async || {
         let friend = laptop.friends().into_iter().next().unwrap();
-        friend.nickname.as_deref() == Some("Bun")
-            && friend.favorite
+        friend.notes.get("test.nickname").map(String::as_str) == Some("Bun")
+            && friend.notes.contains_key("test.favorite")
+            && laptop.own_profile().and_then(|p| p.fields.get("test.color").cloned()).as_deref() == Some("coral")
             && laptop.setting("visibility").as_deref() == Some("online")
             && !laptop.read_receipts().await
     })
     .await;
-    laptop.set_nickname(&haru_id, None).unwrap();
-    eventually("and back", async || phone.friends()[0].nickname.is_none()).await;
+    laptop.set_friend_note(&haru_id, "test.nickname", None).unwrap();
+    eventually("and back", async || !phone.friends()[0].notes.contains_key("test.nickname")).await;
+    eventually("haru sees the new field", async || {
+        haru.profile_of(&phone.me().unwrap().person).is_some_and(|p| p.fields.get("test.color").map(String::as_str) == Some("coral"))
+    })
+    .await;
     laptop.close().await.unwrap();
     phone.close().await.unwrap();
     haru.close().await.unwrap();

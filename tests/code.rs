@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use burrow::{
     PersonId, Relays, Settings,
-    app::{self, App, BurrowEvent, BurrowEvents, Config, MemoryStorage, NewAvatar, Opening, Retention},
+    app::{self, App, BurrowEvent, BurrowEvents, Config, MemoryStorage, Opening, Retention},
 };
 use n0_mainline::Testnet;
 use tokio::{sync::mpsc, time::timeout};
@@ -23,7 +23,7 @@ async fn person(name: &str, animal: &str, bootstrap: &[String]) -> (Arc<App>, mp
     let opening = app::open(Arc::new(MemoryStorage::default()), Arc::new(Collect(sender)), config).await.unwrap();
     let Opening::NeedsSetup(setup) = opening else { panic!("a fresh storage needs setup") };
     let (app, _) = setup.create("Phone".into(), true).await.unwrap();
-    app.set_profile(name.into(), NewAvatar::Animal { name: animal.into() }).await.unwrap();
+    app.set_profile(name.into(), [("test.animal".to_string(), animal.to_string())].into()).await.unwrap();
     (app, heard)
 }
 
@@ -50,7 +50,7 @@ async fn a_friend_code_finds_the_person_and_a_request_follows() {
     .await
     .expect("the card was published");
     assert_eq!(
-        (found.person.as_str(), found.name.as_str(), found.animal.as_deref()),
+        (found.person.as_str(), found.name.as_str(), found.fields.get("test.animal").map(String::as_str)),
         (bo.me().unwrap().person.as_str(), "Bo", Some("fox"))
     );
     assert!(ada.find_by_code(&code_of(&ada)).await.is_err(), "not oneself");

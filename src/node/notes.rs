@@ -1,28 +1,38 @@
 use super::*;
-use crate::circle::notes::{MAX_NICKNAME, MAX_SETTING};
+use crate::circle::notes::MAX_SETTING;
 
 impl Node {
-    pub fn set_nickname(&self, person: PersonId, nickname: Option<String>) -> Result<(), Error> {
-        let nickname = nickname.map(|n| n.trim().to_string()).filter(|n| !n.is_empty());
-        if nickname.as_ref().is_some_and(|n| n.len() > MAX_NICKNAME) {
-            return Err(Error::Refused(format!("a nickname is at most {MAX_NICKNAME} bytes")));
+    pub fn set_friend_note(&self, person: PersonId, key: &str, value: Option<String>) -> Result<(), Error> {
+        if key.is_empty() || key.len() + value.as_ref().map_or(0, String::len) > MAX_SETTING {
+            return Err(Error::Refused(format!("a note is a non-empty key and value of at most {MAX_SETTING} bytes")));
         }
-        let favorite = self.favorite(&person);
-        self.note(|circle| circle.note_friend(person, nickname, favorite, now()));
+        let notes = self.circle().notes().friends.keys().filter(|(p, _)| *p == person).count();
+        if notes >= crate::circle::notes::MAX_SETTINGS && !self.circle().notes().friends.contains_key(&(person, key.to_string())) {
+            return Err(Error::Refused("too many notes on this friend".into()));
+        }
+        self.note(|circle| circle.note_friend(person, key.to_string(), value, now()));
         Ok(())
     }
 
-    pub fn set_favorite(&self, person: PersonId, favorite: bool) {
-        let nickname = self.nickname(&person);
-        self.note(|circle| circle.note_friend(person, nickname, favorite, now()));
+    pub fn friend_notes(&self, person: &PersonId) -> std::collections::HashMap<String, String> {
+        let circle = self.circle();
+        circle
+            .notes()
+            .friends
+            .iter()
+            .filter(|((p, _), _)| p == person)
+            .filter_map(|((_, k), (_, v))| Some((k.clone(), v.clone()?)))
+            .collect()
     }
 
-    pub fn nickname(&self, person: &PersonId) -> Option<String> {
-        self.circle().notes().friends.get(person).and_then(|n| n.nickname.clone())
+    pub fn set_own_fields(&self, fields: crate::Fields) -> Result<(), Error> {
+        crate::check_fields(&fields)?;
+        self.note(|circle| circle.note_fields(fields, now()));
+        Ok(())
     }
 
-    pub fn favorite(&self, person: &PersonId) -> bool {
-        self.circle().notes().friends.get(person).is_some_and(|n| n.favorite)
+    pub fn own_fields(&self) -> crate::Fields {
+        self.circle().notes().fields.clone().map(|(_, f)| f).unwrap_or_default()
     }
 
     pub fn set_setting(&self, key: &str, value: Option<String>) -> Result<(), Error> {
@@ -40,12 +50,12 @@ impl Node {
         self.circle().notes().settings.get(key).and_then(|(_, v)| v.clone())
     }
 
-    pub(crate) fn note_profile(&self, person: PersonId, name: String, avatar: crate::Avatar) {
-        self.note(|circle| circle.note_profile(person, name, avatar, now()));
+    pub(crate) fn note_profile(&self, person: PersonId, name: String, picture: Option<Vec<u8>>, fields: crate::Fields) {
+        self.note(|circle| circle.note_profile(person, name, picture, fields, now()));
     }
 
-    pub(crate) fn heard_profiles(&self) -> Vec<(PersonId, String, crate::Avatar)> {
-        self.circle().notes().profiles.iter().map(|(p, h)| (*p, h.name.clone(), h.avatar.clone())).collect()
+    pub(crate) fn heard_profiles(&self) -> Vec<(PersonId, String, Option<Vec<u8>>, crate::Fields)> {
+        self.circle().notes().profiles.iter().map(|(p, h)| (*p, h.name.clone(), h.picture.clone(), h.fields.clone())).collect()
     }
 
     fn note(&self, change: impl FnOnce(&mut Circle) -> bool) {

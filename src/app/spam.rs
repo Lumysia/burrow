@@ -21,7 +21,7 @@ pub struct InviteInfo {
 pub struct CodeMatch {
     pub person: String,
     pub name: String,
-    pub animal: Option<String>,
+    pub fields: std::collections::HashMap<String, String>,
     pub invite: String,
 }
 
@@ -70,7 +70,7 @@ impl App {
         Ok(CodeMatch {
             person: found.invite.person.to_text(),
             name: found.name,
-            animal: found.animal,
+            fields: found.fields.into_iter().collect(),
             invite: found.invite.link(self.scheme()),
         })
     }

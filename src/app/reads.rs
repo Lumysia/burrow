@@ -33,13 +33,8 @@ impl App {
         self.ground.store.flush().await
     }
 
-    pub fn set_nickname(&self, who: &str, nickname: Option<String>) -> Result<(), Error> {
-        self.node.set_nickname(super::circle::person(who)?, nickname)
-    }
-
-    pub fn set_favorite(&self, who: &str, favorite: bool) -> Result<(), Error> {
-        self.node.set_favorite(super::circle::person(who)?, favorite);
-        Ok(())
+    pub fn set_friend_note(&self, who: &str, key: &str, value: Option<String>) -> Result<(), Error> {
+        self.node.set_friend_note(super::circle::person(who)?, key, value)
     }
 
     pub fn set_setting(&self, key: &str, value: Option<String>) -> Result<(), Error> {

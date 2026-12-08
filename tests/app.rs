@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use burrow::app::{self, App, BurrowEvent, BurrowStorage, MemoryStorage, NewAvatar, Opening, Retention};
+use burrow::app::{self, App, BurrowEvent, BurrowStorage, MemoryStorage, Opening, Retention};
 use tokio::{sync::mpsc, time::timeout};
 
 mod common;
@@ -11,12 +11,16 @@ use common::*;
 async fn friends_talk_and_see_each_others_profiles_through_the_app_layer() {
     let (_, checking, _) = person("Checking").await;
     assert_eq!(
-        checking.me().unwrap().profile.unwrap().avatar,
-        burrow::Avatar::Animal { name: "otter".into() },
-        "an animal is kept by its id"
+        checking.me().unwrap().profile.unwrap().fields.get("test.animal").map(String::as_str),
+        Some(" Otter"),
+        "fields are kept as given"
     );
-    assert!(checking.set_profile("Checking".into(), NewAvatar::Animal { name: "wolf".into() }).await.is_err(), "only the known animals");
-    assert_eq!(burrow::app::ANIMALS.last(), Some(&"cat"), "new animals go at the end; apps pick by index");
+    assert!(
+        checking.set_profile("Checking".into(), [("animal".to_string(), "wolf".to_string())].into()).await.is_err(),
+        "keys name their app"
+    );
+    let many: std::collections::HashMap<String, String> = (0..33).map(|i| (format!("test.k{i}"), "v".to_string())).collect();
+    assert!(checking.set_profile("Checking".into(), many).await.is_err(), "at most 32 fields");
     let (_, sakura, mut sakura_heard) = person("Phone").await;
     let (haru_storage, haru, mut haru_heard) = person("Tablet").await;
     introduce(&[&sakura, &haru]);
@@ -24,19 +28,20 @@ async fn friends_talk_and_see_each_others_profiles_through_the_app_layer() {
     let (sakura_id, haru_id) = (sakura.me().unwrap().person, haru.me().unwrap().person);
 
     let picture = vec![7u8; 1000];
-    sakura.set_profile("Sakura".into(), NewAvatar::Picture { bytes: picture.clone() }).await.unwrap();
+    sakura.set_picture(Some(picture.clone())).await.unwrap();
+    sakura.set_profile("Sakura".into(), [("test.color".to_string(), "coral".to_string())].into()).await.unwrap();
     let profile = haru_heard
         .until(|e| match e {
             BurrowEvent::Profile { person, profile }
-                if person == &sakura_id && profile.name == "Sakura" && haru.profile_of(person).is_some() =>
+                if person == &sakura_id && profile.name == "Sakura" && profile.picture.is_some() && haru.profile_of(person).is_some() =>
             {
                 Some(profile.clone())
             }
             _ => None,
         })
         .await;
-    assert_eq!(profile.name, "Sakura");
-    let burrow::Avatar::Picture { hash } = profile.avatar else { panic!("a picture avatar") };
+    assert_eq!((profile.name.as_str(), profile.fields.get("test.color").map(String::as_str)), ("Sakura", Some("coral")));
+    let hash = profile.picture.clone().expect("a picture");
     timeout(Duration::from_secs(10), async {
         while haru.picture(&hash).await.unwrap().is_none() {
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -79,7 +84,7 @@ async fn the_inbox_keeps_what_the_retention_allows_and_pages_newest_first() {
     let keep = Retention { days: None, per_conversation: Some(70) };
     let (Opening::NeedsSetup(setup), mut haru_heard) = open(&haru_storage, keep).await else { panic!() };
     let (haru, _) = setup.create("Tablet".into(), true).await.unwrap();
-    haru.set_profile("Tablet".into(), NewAvatar::Animal { name: "panda".into() }).await.unwrap();
+    haru.set_profile("Tablet".into(), [("test.animal".to_string(), "panda".to_string())].into()).await.unwrap();
     introduce(&[&sakura, &haru]);
     befriend(&sakura, &haru, &mut haru_heard, &mut sakura_heard).await;
     let haru_id = haru.me().unwrap().person;
@@ -158,16 +163,19 @@ async fn a_profile_set_on_one_device_shows_on_the_others() {
     introduce(&[&phone, &laptop]);
 
     let picture = vec![3u8; 2000];
-    laptop.set_profile("Sakura".into(), NewAvatar::Picture { bytes: picture.clone() }).await.unwrap();
+    laptop.set_profile("Sakura".into(), Default::default()).await.unwrap();
+    laptop.set_picture(Some(picture.clone())).await.unwrap();
     let me = phone.me().unwrap().person;
     let profile = phone_heard
         .until(|e| match e {
-            BurrowEvent::Profile { person, profile } if person == &me && profile.name == "Sakura" => Some(profile.clone()),
+            BurrowEvent::Profile { person, profile } if person == &me && profile.name == "Sakura" && profile.picture.is_some() => {
+                Some(profile.clone())
+            }
             _ => None,
         })
         .await;
     assert_eq!(profile.name, "Sakura");
-    let burrow::Avatar::Picture { hash } = profile.avatar else { panic!("a picture avatar") };
+    let hash = profile.picture.clone().expect("a picture");
     assert_eq!(phone.picture(&hash).await.unwrap(), Some(picture));
     assert_eq!(phone.me().unwrap().profile.map(|p| p.name), Some("Sakura".into()));
 

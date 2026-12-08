@@ -19,7 +19,7 @@ pub enum Request {
     Mute { person: String, muted: bool },
     Blocked,
     Ask { invite: String },
-    Profile { name: Option<String>, animal: Option<String>, picture: Option<String> },
+    Profile { name: Option<String>, field: Option<String>, picture: Option<String> },
     Picture { hash: String, out: String },
     Name { person: String, name: String },
     Requests,

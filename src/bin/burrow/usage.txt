@@ -20,7 +20,7 @@ Friends
   burrow revoke <folder> <invite id>
   burrow block|unblock|mute|unmute <folder> <person>
   burrow blocked <folder>
-  burrow profile <folder> [--name <name>] [--animal <id>|--picture <file>]
+  burrow profile <folder> [--name <name>] [--field <app.key>=<value>] [--picture <file>|none]
   burrow picture <folder> <hash> <file>               a friend's profile picture
   burrow presence <folder> [online|offline|<what you do>] [--room <link>] [--friends online|offline]
   burrow request <folder> <invite>

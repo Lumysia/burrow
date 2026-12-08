@@ -96,8 +96,10 @@ impl Node {
         }
     }
 
-    pub fn set_own_profile(&self, name: String, avatar: crate::Avatar, picture: Option<crate::Attachment>) -> Result<(), Error> {
-        if self.shared.change(|circle| circle.set_profile(name, avatar, picture, now())) {
+    pub fn set_own_profile(&self, name: String, picture: Option<(Vec<u8>, crate::Attachment)>) -> Result<(), Error> {
+        let (hash, picture) = picture.unzip();
+        let look = crate::messages::Look::of(hash);
+        if self.shared.change(|circle| circle.set_profile(name, look, picture, now())) {
             Ok(())
         } else {
             Err(Error::Refused("a profile name is at most 256 bytes, and a picture avatar comes with its picture".into()))
