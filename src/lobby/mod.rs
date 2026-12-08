@@ -32,7 +32,8 @@ const REFRESH: Duration = Duration::from_secs(4 * 60);
 const SOONEST: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 15 });
 const LOOK: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 2000 });
 const MAX_CONTENT: usize = 4096;
-const HOME_RELAY: Duration = Duration::from_secs(15);
+const HOME_RELAY: Duration = Duration::from_secs(60);
+const PROBE_AGAIN: Duration = Duration::from_secs(4);
 const SAY_GOODBYE: Duration = Duration::from_secs(10);
 const CONTEXT: &[u8] = b"burrow listing v1";
 
@@ -115,11 +116,22 @@ fn nostr(settings: &Settings) -> Result<Arc<Nostr>, Error> {
     Ok(Arc::new(Nostr::new(&settings.nostr, settings.proxy.clone())?))
 }
 
-async fn throwaway(settings: &Settings) -> Result<(Arc<Node>, Device), Error> {
+pub(crate) fn near(main: &Node) -> Option<String> {
+    let url =
+        n0_watcher::Watcher::get(&mut main.endpoint().home_relay_status()).into_iter().find(|status| status.is_connected())?.url().clone();
+    let config = main.relays().get(&url)?;
+    let mut text = url::Url::from(url);
+    if let Some(token) = &config.auth_token {
+        text.query_pairs_mut().append_pair("token", token);
+    }
+    Some(text.to_string())
+}
+
+async fn throwaway(settings: &Settings, near: Option<String>) -> Result<(Arc<Node>, Device), Error> {
     let (identity, device) = (Identity::generate(), Device::generate());
     let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Room".into(), added: 0 }]);
     let settings = Settings {
-        relays: settings.relays.clone(),
+        relays: near.map_or_else(|| settings.relays.clone(), |url| crate::Relays::Own(vec![url])),
         proxy: settings.proxy.clone(),
         direct_too: false,
         dht: false,
@@ -135,10 +147,14 @@ async fn throwaway(settings: &Settings) -> Result<(Arc<Node>, Device), Error> {
 async fn home_relay(node: &Node) -> Option<RelayUrl> {
     let wait = async {
         loop {
-            if let Some(url) = node.addr().relay_urls().next() {
-                return url.clone();
+            let asked = tokio::time::Instant::now();
+            while asked.elapsed() < PROBE_AGAIN {
+                if let Some(url) = node.addr().relay_urls().next() {
+                    return url.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            node.endpoint().network_change().await;
         }
     };
     tokio::time::timeout(HOME_RELAY, wait).await.ok()
@@ -204,10 +220,17 @@ fn free(room: &Room, places: u16) -> u16 {
     places.saturating_sub(u16::try_from(room.members().len()).unwrap_or(u16::MAX))
 }
 
-pub async fn host(settings: &Settings, topic: &[u8], places: u16, payload: Vec<u8>, name: String) -> Result<Arc<Room>, Error> {
+pub async fn host(
+    settings: &Settings,
+    near: Option<String>,
+    topic: &[u8],
+    places: u16,
+    payload: Vec<u8>,
+    name: String,
+) -> Result<Arc<Room>, Error> {
     check(places, &payload)?;
     let nostr = nostr(settings)?;
-    let (node, device) = throwaway(settings).await?;
+    let (node, device) = throwaway(settings, near).await?;
     let Some(relay) = home_relay(&node).await else {
         node.close().await;
         return Err(Error::Refused("no relay answered; a public room needs one".into()));
@@ -264,7 +287,7 @@ pub async fn host(settings: &Settings, topic: &[u8], places: u16, payload: Vec<u
 }
 
 pub async fn join(settings: &Settings, ticket: &Ticket, name: String) -> Result<Arc<Room>, Error> {
-    let (node, _) = throwaway(settings).await?;
+    let (node, _) = throwaway(settings, None).await?;
     match Room::join(node.clone(), ticket.addr(), name, ticket.secret).await {
         Ok(room) => {
             room.make_public(Public { payload: std::sync::Mutex::new(None), farewell: std::sync::Mutex::new(None) }, crate::EVERYONE);

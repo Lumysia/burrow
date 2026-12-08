@@ -432,6 +432,10 @@ impl Node {
         *self.shared.circle.write().expect("circle") = circle;
     }
 
+    pub(crate) fn relays(&self) -> &RelayMap {
+        &self.relay_map
+    }
+
     pub(crate) fn endpoint(&self) -> &Endpoint {
         &self.endpoint
     }

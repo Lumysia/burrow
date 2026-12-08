@@ -73,7 +73,7 @@ impl App {
     }
 
     pub async fn public_host(&self, topic: &[u8], places: u16, payload: Vec<u8>, name: String) -> Result<Arc<Room>, Error> {
-        crate::lobby::host(&self.ground.config.settings, topic, places, payload, name).await
+        crate::lobby::host(&self.ground.config.settings, crate::lobby::near(&self.node), topic, places, payload, name).await
     }
 
     pub async fn public_join(&self, ticket: &crate::lobby::Ticket, name: String) -> Result<Arc<Room>, Error> {
