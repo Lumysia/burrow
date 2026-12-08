@@ -34,7 +34,9 @@ pub use items::{Draft, Item, Opened};
 pub use link::{Handover, Joined, Joining, Linking, Meeting, Offer};
 pub use mailbox::{MailboxLimits, mailbox_link};
 pub use messages::{Fields, MAX_FIELDS, MAX_FIELDS_BYTES, MAX_PICTURE, Message, Presence, check_fields, picture_hash};
-pub use node::{FoundByCode, MAX_TEXT, MomentNote, Node, NoteWhat, Progress, Relays, Settings, default_boards, default_relays, recovered};
+pub use node::{
+    FoundByCode, LETTER_AFTER, MAX_TEXT, MomentNote, Node, NoteWhat, Progress, Relays, Settings, default_boards, default_relays, recovered,
+};
 pub use proxy::Proxy;
 pub use push::{MAX_TARGETS, PushTarget};
 pub use records::{LETTERS, Letter, MAX_LETTER, PERIOD, RecordKey, Records, letter_item};

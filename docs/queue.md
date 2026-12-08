@@ -11,6 +11,7 @@ Known gaps and rare issues, in no particular order. Limits that are by design ar
 - A forgotten conversation (`forgetConversation`) comes back from another own device that still has it; `clearConversation` does not.
 - The read receipts setting is per device.
 - Opt-in following of a friend's block list, for people who want to share the work.
+- Handshakes: the per-address limit (30 incoming in 60 s) also counts friends' and own devices, so devices behind one address can be refused right after a device list changes and everyone redials; the sender then waits for the next keep round (3 minutes, growing), and a short message goes out as a letter after 30 s. Count known devices apart from strangers.
 - Two devices that dial each other at once keep two sessions: close the one dialled by the device with the higher endpoint id once both exist. Until then `Push`, which has no stamp, goes out on every open session; stamp it with the next wire change.
 - Direct UDP behind a SOCKS5 proxy (UDP ASSOCIATE) as an iroh custom transport, once iroh's custom transports are stable; until then a proxied node relays everything over TCP.
 - Groups: an entry's secret recipients are what its writer claims; a member who lies about them only breaks healing in its own group.

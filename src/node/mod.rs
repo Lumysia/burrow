@@ -83,7 +83,7 @@ const OWED_RETRY: Duration = Duration::from_secs(60);
 const HISTORY: usize = 64;
 const REVOKED: u32 = 3;
 const SETTLE_TIME: Duration = Duration::from_secs(20);
-const LETTER_AFTER: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
+pub const LETTER_AFTER: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
 pub struct Node {
     settings: std::sync::RwLock<Settings>,

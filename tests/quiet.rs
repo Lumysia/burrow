@@ -3,11 +3,14 @@ use std::{
         Arc,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use burrow::{Circle, Device, DeviceEntry, Identity, Node, Relays, Saved, Settings};
+use burrow::{Circle, Device, DeviceEntry, Identity, LETTER_AFTER, Node, Relays, Saved, Settings};
 use tokio::time::{sleep, timeout};
+
+const IDLE_FOR: Duration = Duration::from_secs(LETTER_AFTER.as_secs() + 3);
+const BUSY_LIMIT: Duration = Duration::from_secs(LETTER_AFTER.as_secs() * 3);
 
 fn settings() -> Settings {
     Settings {
@@ -116,12 +119,27 @@ async fn quiet_window(watched: &[Watch]) -> Result<(), String> {
     Ok(())
 }
 
-async fn assert_quiet(watched: &[Watch]) {
-    let mut settling = 0;
-    while let Err(busy) = quiet_window(watched).await {
-        settling += 1;
-        assert!(settling < 6, "still busy after a minute: {busy}");
+fn activity(watched: &[Watch]) -> Vec<u64> {
+    watched.iter().map(|w| w.saves.load(Ordering::Relaxed) as u64 + w.node.sessions_opened()).collect()
+}
+
+async fn settle(watched: &[Watch]) {
+    let started = Instant::now();
+    let mut seen = activity(watched);
+    let mut changed_at = Instant::now();
+    while changed_at.elapsed() < IDLE_FOR {
+        sleep(Duration::from_millis(250)).await;
+        let now = activity(watched);
+        if let Some(busy) = (0..now.len()).find(|&i| now[i] != seen[i]) {
+            seen = now;
+            changed_at = Instant::now();
+            assert!(started.elapsed() < BUSY_LIMIT, "still busy after {BUSY_LIMIT:?}: {}", watched[busy].name);
+        }
     }
+}
+
+async fn assert_quiet(watched: &[Watch]) {
+    settle(watched).await;
     for _ in 0..2 {
         quiet_window(watched).await.expect("once settled, it stays quiet");
     }
