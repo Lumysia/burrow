@@ -43,3 +43,4 @@ Known gaps and rare issues, in no particular order. Limits that are by design ar
 - Email: when a device changes address (new relay, custom account, recreated after 90 days away), mail already sent to the old address is not fetched any more; it still reaches the device by the other paths or when the sender's queue hands it over directly.
 - Email: items already waiting when the email path first becomes ready are mailed on the next catch-up (at most 15 minutes in the app), not at once.
 - Email: IMAP through a proxy holds one long-lived connection per device; a proxy that drops idle connections before 20 minutes makes IDLE reconnect each time (it recovers, with backoff).
+- Email: any refused IMAP login of a created chatmail address makes a new address, also a refusal that was only temporary; the new address reaches friends like any change.
