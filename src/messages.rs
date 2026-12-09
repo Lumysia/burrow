@@ -54,6 +54,12 @@ pub enum Message {
     },
     Synced,
     Reached,
+    ProfileOf {
+        person: String,
+        name: String,
+        picture: Option<Vec<u8>>,
+        fields: std::collections::HashMap<String, String>,
+    },
     History {
         bytes: Vec<u8>,
     },
@@ -378,6 +384,7 @@ impl Message {
             | Message::Delivered { .. }
             | Message::Synced
             | Message::Reached
+            | Message::ProfileOf { .. }
             | Message::Changed { .. }
             | Message::Read { .. } => {
                 return None;

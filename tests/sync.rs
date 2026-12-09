@@ -109,3 +109,73 @@ async fn notes_on_friends_profile_fields_and_settings_are_the_same_on_every_devi
     phone.close().await.unwrap();
     haru.close().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_newly_linked_device_shows_each_friends_current_profile() {
+    let (_, phone, mut phone_heard) = person("Sakura").await;
+    let (_, haru, mut haru_heard) = person("Haru").await;
+    introduce(&[&phone, &haru]);
+    befriend(&phone, &haru, &mut haru_heard, &mut phone_heard).await;
+    rename(&haru, "Haru 2").await;
+    eventually("the phone heard the new name", async || friend_name(&phone).as_deref() == Some("Haru 2")).await;
+    haru.close().await.unwrap();
+
+    let (_, laptop, _) = second_device(&phone).await;
+    introduce(&[&phone, &laptop]);
+    laptop.catch_up().await;
+    eventually("the laptop knows haru", async || !laptop.friends().is_empty()).await;
+    eventually("and shows the current name, not the one haru asked with", async || friend_name(&laptop).as_deref() == Some("Haru 2")).await;
+    laptop.close().await.unwrap();
+    phone.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stale_saved_name_is_never_shown_over_the_current_profile() {
+    use burrow::app::BurrowStorage;
+    let (phone_storage, phone, mut phone_heard) = person("Sakura").await;
+    let (_, haru, mut haru_heard) = person("Haru").await;
+    introduce(&[&phone, &haru]);
+    befriend(&phone, &haru, &mut haru_heard, &mut phone_heard).await;
+    let haru_id = haru.me().unwrap().person;
+    rename(&haru, "Haru 2").await;
+    eventually("the phone heard the new name", async || friend_name(&phone).as_deref() == Some("Haru 2")).await;
+    phone.close().await.unwrap();
+    drop(phone);
+    haru.close().await.unwrap();
+
+    type Stored = (String, Option<Vec<u8>>, std::collections::BTreeMap<String, String>);
+    let stale: std::collections::BTreeMap<String, Stored> = [(haru_id, ("Haru 1".to_string(), None, Default::default()))].into();
+    let told: std::collections::BTreeMap<String, [u8; 32]> = Default::default();
+    phone_storage.put("v1/profiles".into(), postcard::to_stdvec(&(stale, told)).unwrap(), burrow::app::StorageKind::State).unwrap();
+    let phone = reopen(&phone_storage).await;
+    assert_eq!(friend_name(&phone).as_deref(), Some("Haru 2"));
+    phone.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_name_reaches_a_friend_through_a_common_friend_without_the_two_meeting() {
+    let (sakura_storage, sakura, mut sakura_heard) = person("Sakura").await;
+    let (_, haru, mut haru_heard) = person("Haru").await;
+    let (_, kai, mut kai_heard) = person("Kai").await;
+    introduce(&[&sakura, &haru, &kai]);
+    befriend(&sakura, &haru, &mut haru_heard, &mut sakura_heard).await;
+    befriend(&sakura, &kai, &mut kai_heard, &mut sakura_heard).await;
+    befriend(&haru, &kai, &mut kai_heard, &mut haru_heard).await;
+    let haru_id = haru.me().unwrap().person;
+    let name_of = |app: &App| app.friends().into_iter().find(|f| f.person == haru_id).and_then(|f| f.profile).map(|p| p.name);
+    eventually("sakura knows haru's name", async || name_of(&sakura).as_deref() == Some("Haru")).await;
+    sakura.close().await.unwrap();
+    drop(sakura);
+
+    let before = kai.network().storage_used().await.unwrap();
+    rename(&haru, "Haru 3").await;
+    eventually("kai holds the new name for sakura", async || kai.network().storage_used().await.unwrap() > before).await;
+    haru.close().await.unwrap();
+
+    let sakura = reopen(&sakura_storage).await;
+    introduce(&[&sakura, &kai]);
+    sakura.catch_up().await;
+    eventually("sakura got the new name from kai", async || name_of(&sakura).as_deref() == Some("Haru 3")).await;
+    sakura.close().await.unwrap();
+    kai.close().await.unwrap();
+}

@@ -39,10 +39,17 @@ impl From<Stored> for Profile {
 
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Profiles {
-    friends: BTreeMap<String, Stored>,
     told: BTreeMap<String, [u8; 32]>,
     #[serde(skip)]
     telling: BTreeSet<String>,
+    #[serde(skip)]
+    shown: BTreeMap<String, Profile>,
+}
+
+#[derive(Deserialize)]
+struct WithFriends {
+    _friends: BTreeMap<String, Stored>,
+    told: BTreeMap<String, [u8; 32]>,
 }
 
 fn digest(profile: &Profile) -> [u8; 32] {
@@ -53,19 +60,14 @@ impl Profiles {
     pub async fn load(store: &Store) -> Result<Self, Error> {
         match store.get(keys::PROFILES).await? {
             None => Ok(Self::default()),
-            Some(bytes) => Ok(crate::strict(&bytes).unwrap_or_default()),
+            Some(bytes) => Ok(crate::strict(&bytes)
+                .or_else(|| crate::strict::<WithFriends>(&bytes).map(|old| Self { told: old.told, ..Self::default() }))
+                .unwrap_or_default()),
         }
     }
 
     fn bytes(&self) -> Vec<u8> {
         postcard::to_stdvec(self).expect("profiles encode")
-    }
-
-    fn uses(&self, own: Option<&Profile>, hash: &[u8]) -> bool {
-        own.and_then(|p| p.picture.as_deref())
-            .into_iter()
-            .chain(self.friends.values().filter_map(|p| p.picture.as_deref()))
-            .any(|p| p == hash)
     }
 
     fn due(&self, own: &Profile, device: &str) -> bool {
@@ -81,8 +83,9 @@ impl App {
 
     fn drop_picture_unless_used(&self, hash: Option<Vec<u8>>) {
         let Some(hash) = hash else { return };
-        let own = self.own_profile();
-        if !self.profiles.lock().expect("profiles").uses(own.as_ref(), &hash) {
+        let own = self.own_profile().and_then(|p| p.picture);
+        let friends = self.node.heard_profiles().into_iter().filter_map(|(_, _, picture, _)| picture);
+        if !own.into_iter().chain(friends).any(|p| p == hash) {
             self.ground.store.later_delete(&keys::picture(&hash));
         }
     }
@@ -95,7 +98,10 @@ impl App {
         self.node.set_own_fields(fields)?;
         self.save_now().await?;
         let me = self.clone();
-        tokio::spawn(async move { me.tell_profiles().await });
+        tokio::spawn(async move {
+            me.tell_profiles().await;
+            me.post_profile().await;
+        });
         self.own_profile().ok_or_else(|| Error::Refused("this device has no person yet".into()))
     }
 
@@ -120,7 +126,10 @@ impl App {
             self.let_go_of_own(&old, kept.as_ref()).await;
         }
         let me = self.clone();
-        tokio::spawn(async move { me.tell_profiles().await });
+        tokio::spawn(async move {
+            me.tell_profiles().await;
+            me.post_profile().await;
+        });
         self.own_profile().ok_or_else(|| Error::Refused("this device has no person yet".into()))
     }
 
@@ -169,7 +178,8 @@ impl App {
     }
 
     pub fn profile_of(&self, person: &str) -> Option<Profile> {
-        self.profiles.lock().expect("profiles").friends.get(person).cloned().map(Profile::from)
+        let (name, picture, fields) = self.node.heard_profile(&PersonId::from_text(person)?)?;
+        Some(Profile { name, picture, fields: fields.into_iter().collect() })
     }
 
     pub async fn picture(&self, hash: &[u8]) -> Result<Option<Vec<u8>>, Error> {
@@ -178,22 +188,18 @@ impl App {
 
     pub(crate) async fn heard_profile(&self, from: &str, profile: Profile) -> Option<BurrowEvent> {
         let person = PersonId::from_text(from)?;
-        self.node.circle().friend(&person)?;
-        let stored = Stored::from(&profile);
-        self.node.note_profile(person, stored.name.clone(), stored.picture.clone(), stored.fields.clone());
-        let old = self.profiles.lock().expect("profiles").friends.insert(from.to_string(), stored.clone());
-        if old.as_ref() == Some(&stored) {
+        let circle = self.node.circle();
+        let known = circle.friend(&person).is_some()
+            || circle.sent_requests().iter().any(|(p, _)| *p == person)
+            || circle.requests().iter().any(|(p, _)| *p == person);
+        if !known {
             return None;
         }
-        self.save_profiles();
-        self.drop_picture_unless_used(old.and_then(|o| o.picture));
-        if let Some(hash) = profile.picture.as_deref()
-            && matches!(self.picture(hash).await, Ok(None))
-        {
-            let (node, ask) = (self.node.clone(), Message::PictureAsk { hash: hash.to_vec() });
-            tokio::spawn(async move { node.send(person, &ask).await });
-        }
-        Some(BurrowEvent::Profile { person: from.to_string(), profile })
+        let stored = Stored::from(&profile);
+        let old = self.profile_of(from);
+        self.node.note_profile(person, stored.name, stored.picture, stored.fields);
+        self.drop_picture_unless_used(old.and_then(|o| o.picture).filter(|hash| profile.picture.as_ref() != Some(hash)));
+        self.show(from, person).await
     }
 
     pub(crate) async fn heard_picture(&self, from: &str, hash: Vec<u8>, bytes: Vec<u8>) -> Option<BurrowEvent> {
@@ -219,9 +225,22 @@ impl App {
         });
     }
 
+    async fn show(&self, from: &str, person: PersonId) -> Option<BurrowEvent> {
+        let profile = self.profile_of(from)?;
+        if let Some(hash) = profile.picture.as_deref()
+            && matches!(self.picture(hash).await, Ok(None))
+        {
+            let (node, ask) = (self.node.clone(), Message::PictureAsk { hash: hash.to_vec() });
+            tokio::spawn(async move { node.send(person, &ask).await });
+        }
+        let before = self.profiles.lock().expect("profiles").shown.insert(from.to_string(), profile.clone());
+        (before.as_ref() != Some(&profile)).then(|| BurrowEvent::Profile { person: from.to_string(), profile })
+    }
+
     pub(crate) fn forget_profile(&self, person: &str) {
+        let gone = self.profile_of(person);
         let mut profiles = self.profiles.lock().expect("profiles");
-        let gone = profiles.friends.remove(person);
+        profiles.shown.remove(person);
         if let Some(id) = PersonId::from_text(person) {
             for device in self.devices_of(&id) {
                 profiles.told.remove(&device.to_z32());
@@ -277,11 +296,9 @@ impl App {
 
     pub(crate) async fn take_synced(&self) -> Vec<BurrowEvent> {
         let mut events = Vec::new();
-        for (person, name, picture, fields) in self.node.heard_profiles() {
-            let text = person.to_text();
-            let profile = Profile { name, picture, fields: fields.into_iter().collect() };
-            if self.profile_of(&text).as_ref() != Some(&profile)
-                && let Some(event) = self.heard_profile(&text, profile).await
+        for (person, ..) in self.node.heard_profiles() {
+            if self.node.circle().friend(&person).is_some()
+                && let Some(event) = self.show(&person.to_text(), person).await
             {
                 events.push(event);
             }
@@ -298,6 +315,15 @@ impl App {
         self.tell_profiles().await;
         events.push(BurrowEvent::Synced);
         events
+    }
+
+    async fn post_profile(&self) {
+        let Some(own) = self.own_profile() else { return };
+        let fields: Fields = own.fields.into_iter().collect();
+        let friends: Vec<PersonId> = self.node.circle().friends().map(|(p, _)| *p).collect();
+        for friend in friends {
+            self.node.post_profile(friend, &own.name, own.picture.clone(), fields.clone()).await;
+        }
     }
 
     pub(crate) async fn tell_profiles(&self) {

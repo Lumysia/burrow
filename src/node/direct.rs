@@ -7,6 +7,7 @@ pub const MAX_TEXT: usize = 16 * 1024;
 const DIRECT: u16 = 1;
 const CHANGE: u16 = 3;
 const READ: u16 = 4;
+const PROFILE: u16 = 6;
 
 #[derive(Serialize, Deserialize)]
 struct Direct {
@@ -50,6 +51,11 @@ impl Node {
             self.fall_back_to_letter(person, id, text);
         }
         Ok(id)
+    }
+
+    pub(crate) async fn post_profile(self: &Arc<Self>, person: PersonId, name: &str, picture: Option<Vec<u8>>, fields: crate::Fields) {
+        let content = postcard::to_stdvec(&(name, picture, fields)).expect("a profile encodes");
+        let _ = self.send_item(person, PROFILE, content, false).await;
     }
 
     pub async fn send_change(self: &Arc<Self>, person: PersonId, on: [u8; 16], text: Option<String>) -> Result<[u8; 16], Error> {
@@ -294,6 +300,12 @@ impl Shared {
         }
         let with = if mine { opened.to } else { opened.from };
         self.circle.read().expect("circle").friend(&with)?;
+        if opened.kind == PROFILE {
+            let newer = self.circle.read().expect("circle").notes().profiles.get(&with).is_none_or(|known| opened.sent >= known.at());
+            let (name, picture, fields): (String, Option<Vec<u8>>, crate::Fields) = crate::strict(&opened.content)?;
+            let fits = !mine && newer && name.len() <= crate::circle::MAX_NAME && crate::check_fields(&fields).is_ok();
+            return fits.then(|| Message::ProfileOf { person: with.to_text(), name, picture, fields: fields.into_iter().collect() });
+        }
         let surfaced = match opened.kind {
             DIRECT => Surfaced::Direct(crate::strict(&opened.content)?),
             READ if !mine => Surfaced::Read(crate::strict(&opened.content)?),
