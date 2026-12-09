@@ -94,6 +94,37 @@ async fn a_friendship_made_on_one_device_reaches_the_others_and_so_does_its_end(
 }
 
 #[tokio::test]
+async fn a_friendship_made_while_an_own_device_was_away_reaches_it_when_it_comes_back() {
+    let (sakura, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let (kai, watch) = (Identity::generate(), Device::generate());
+    let list = sakura.list(vec![entry(&phone, "Phone"), entry(&laptop, "Laptop")]);
+    let on_phone = Node::start(&phone, Saved::new(Some(list.clone()), Circle::default()), &local()).await.unwrap();
+    let on_laptop = Node::start(&laptop, Saved::new(Some(list), Circle::default()), &local()).await.unwrap();
+    on_phone.learn(on_laptop.addr());
+    on_laptop.learn(on_phone.addr());
+    on_laptop.catch_up().await;
+    let on_watch =
+        Node::start(&watch, Saved::new(Some(kai.list(vec![entry(&watch, "Watch")])), Circle::default()), &local()).await.unwrap();
+    befriend(&on_phone, &on_watch, kai.id(), sakura.id()).await;
+    until("the laptop knows kai", || on_laptop.circle().friend(&kai.id()).is_some()).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let away = on_laptop.saved();
+    on_laptop.close().await;
+
+    let on_tablet =
+        Node::start(&tablet, Saved::new(Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default()), &local()).await.unwrap();
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+
+    let back = Node::start(&laptop, away, &local()).await.unwrap();
+    on_phone.learn(back.addr());
+    back.learn(on_phone.addr());
+    back.catch_up().await;
+    until("the laptop learned haru after coming back", || back.circle().friend(&haru.id()).is_some()).await;
+    assert_eq!(back.circle().pair(&haru.id()), on_phone.circle().pair(&haru.id()));
+}
+
+#[tokio::test]
 async fn a_direct_message_counts_as_delivered_only_once_the_app_confirms_it() {
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
