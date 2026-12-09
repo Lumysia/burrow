@@ -67,12 +67,18 @@ impl Groups {
     }
 }
 
+const CONVERSATION: &str = "group-";
+
 pub(crate) fn conversation(group: GroupId) -> String {
-    format!("group-{}", group.to_text())
+    format!("{CONVERSATION}{}", group.to_text())
+}
+
+pub(crate) fn is_group(conversation: &str) -> bool {
+    conversation.starts_with(CONVERSATION)
 }
 
 pub(crate) fn group_id(text: &str) -> Result<GroupId, Error> {
-    GroupId::from_text(text.trim().trim_start_matches("group-")).ok_or_else(|| Error::Refused(format!("not a group: {text}")))
+    GroupId::from_text(text.trim().trim_start_matches(CONVERSATION)).ok_or_else(|| Error::Refused(format!("not a group: {text}")))
 }
 
 pub(crate) fn refused(error: GroupError) -> Error {

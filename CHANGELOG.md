@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+- Fix: own-device history sync handed a device linked later the conversations, reads and clear marks of groups the person had left, so the new device listed a group it could never open. Only groups this device is still a member of are offered now.
 - **Breaking** for exhaustive `switch`es over `BurrowEvent` (add the case or a `default`): `BurrowEvent.syncing(device:conversations:messages:)`: when an own device offers history, how many conversations differ and how many messages are coming. BurrowModel: `historySync` (`expected`, `received`, `fraction`) while history is arriving, nil once it is all here.
 - BurrowModel: the name chosen while linking is kept until renaming this device succeeds, instead of being dropped when the first try fails.
 
