@@ -15,7 +15,7 @@ const BUSY_LIMIT: Duration = Duration::from_secs(LETTER_AFTER.as_secs() * 3);
 fn settings() -> Settings {
     Settings {
         relays: Relays::None,
-        proxy: None,
+        proxy: Default::default(),
         direct_too: false,
         dht: false,
         bootstrap: Vec::new(),

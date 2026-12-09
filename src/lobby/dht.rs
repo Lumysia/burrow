@@ -11,7 +11,7 @@ const MAX_VALUE: usize = 1000;
 const SALT: &[u8] = b"burrow lobby";
 
 pub(crate) fn start(settings: &crate::Settings) -> Option<Arc<Dht>> {
-    (settings.dht && (settings.proxy.is_none() || settings.direct_too))
+    (settings.dht && (settings.proxy.proxy().is_none() || settings.direct_too))
         .then(|| crate::board::mainline(&settings.bootstrap).ok().map(Arc::new))
         .flatten()
 }

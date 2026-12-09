@@ -167,7 +167,7 @@ fn a_listing_is_stamped_after_the_one_before() {
 #[tokio::test]
 async fn a_throwaway_node_has_no_ip_address() {
     let Net { settings, _relay, _nostr } = net().await;
-    let (node, _) = throwaway(&Settings { proxy: None, ..settings }, None).await.unwrap();
+    let (node, _) = throwaway(&Settings { proxy: crate::Route::default(), ..settings }, None).await.unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(node.addr().ip_addrs().count(), 0);
 }

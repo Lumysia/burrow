@@ -1,7 +1,7 @@
 use std::{
     io,
     net::{IpAddr, Ipv4Addr},
-    sync::Arc,
+    sync::{Arc, RwLock},
 };
 
 use data_encoding::BASE64;
@@ -44,11 +44,11 @@ impl Proxy {
             .or_else(|| platform().and_then(|value| Self::parse(&value).ok()))
     }
 
-    pub fn pick(text: Option<&str>) -> Result<(Option<Self>, bool), Error> {
+    pub fn pick(text: Option<&str>) -> Result<(Route, bool), Error> {
         match text.map(str::trim) {
-            None | Some("auto") => Ok((Self::system(), true)),
-            Some("none") => Ok((None, false)),
-            Some(text) => Ok((Self::choose(text)?, false)),
+            None | Some("auto") => Ok((Route::system(), true)),
+            Some("none") => Ok((Route::fixed(None), false)),
+            Some(text) => Ok((Route::fixed(Self::choose(text)?), false)),
         }
     }
 
@@ -58,6 +58,11 @@ impl Proxy {
 
     pub fn url(&self) -> &str {
         self.url.as_str()
+    }
+
+    fn shown(&self) -> String {
+        let (host, port) = self.address();
+        format!("{}://{}", self.url.scheme(), authority(&host, port))
     }
 
     fn address(&self) -> (String, u16) {
@@ -100,11 +105,76 @@ impl Proxy {
     }
 }
 
-async fn reach(proxy: &Proxy, host: &str, port: u16, gate: Option<Gate>) -> io::Result<Box<dyn Stream>> {
-    let Some(gate) = gate else { return proxy.connect(host, port).await };
+type Source = Arc<dyn Fn() -> Option<Proxy> + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub struct Route {
+    now: Arc<RwLock<Option<Proxy>>>,
+    source: Option<Source>,
+    changes: Arc<tokio::sync::watch::Sender<u64>>,
+}
+
+impl Route {
+    pub fn fixed(proxy: Option<Proxy>) -> Self {
+        Self { now: Arc::new(RwLock::new(proxy)), ..Self::default() }
+    }
+
+    pub fn system() -> Self {
+        Self::following(Proxy::system)
+    }
+
+    pub fn following(source: impl Fn() -> Option<Proxy> + Send + Sync + 'static) -> Self {
+        Self { now: Arc::new(RwLock::new(source())), source: Some(Arc::new(source)), ..Self::default() }
+    }
+
+    pub fn proxy(&self) -> Option<Proxy> {
+        self.now.read().expect("route").clone()
+    }
+
+    pub fn follows(&self) -> bool {
+        self.source.is_some()
+    }
+
+    pub(crate) fn used(&self) -> bool {
+        self.follows() || self.proxy().is_some()
+    }
+
+    pub fn refresh(&self) -> bool {
+        let Some(source) = &self.source else { return false };
+        let read = source();
+        let mut now = self.now.write().expect("route");
+        if *now == read {
+            return false;
+        }
+        *now = read;
+        self.changes.send_modify(|count| *count += 1);
+        true
+    }
+
+    fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changes.subscribe()
+    }
+
+    pub(crate) async fn connect(&self, host: &str, port: u16) -> io::Result<Box<dyn Stream>> {
+        match self.proxy() {
+            Some(proxy) => proxy.connect(host, port).await,
+            None => Ok(Box::new(TcpStream::connect((host, port)).await?)),
+        }
+    }
+}
+
+impl std::fmt::Display for Route {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let proxy = self.proxy().map_or_else(|| "none".to_owned(), |proxy| proxy.shown());
+        if self.follows() { write!(f, "system ({proxy})") } else { f.write_str(&proxy) }
+    }
+}
+
+async fn reach(route: &Route, host: &str, port: u16, gate: Option<Gate>) -> io::Result<Box<dyn Stream>> {
+    let Some(gate) = gate else { return route.connect(host, port).await };
     let mut last = io::Error::new(io::ErrorKind::AddrNotAvailable, "no address this device may reach");
     for addr in tokio::net::lookup_host((host, port)).await?.filter(|addr| gate(addr.ip())) {
-        match proxy.connect(&addr.ip().to_string(), port).await {
+        match route.connect(&addr.ip().to_string(), port).await {
             Ok(stream) => return Ok(stream),
             Err(error) => last = error,
         }
@@ -136,18 +206,17 @@ pub(crate) struct Bridge {
 }
 
 impl Bridge {
-    pub(crate) async fn start(proxy: Proxy, gate: Option<Gate>) -> io::Result<Self> {
+    pub(crate) async fn start(route: Route, gate: Option<Gate>) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let secret = data_encoding::BASE32_NOPAD.encode(&crate::suite::random::<16>()).to_lowercase();
         let port = listener.local_addr()?.port();
         let url = Url::parse(&format!("http://burrow:{secret}@127.0.0.1:{port}")).map_err(io::Error::other)?;
         let expected: Arc<str> = format!("Basic {}", BASE64.encode(format!("burrow:{secret}").as_bytes())).into();
-        let proxy = Arc::new(proxy);
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                let (proxy, expected) = (proxy.clone(), expected.clone());
+                let (route, expected) = (route.clone(), expected.clone());
                 tokio::spawn(async move {
-                    let _ = tunnel(stream, &proxy, &expected, gate).await;
+                    let _ = tunnel(stream, &route, &expected, gate).await;
                 });
             }
         });
@@ -169,7 +238,7 @@ impl Drop for Bridge {
     }
 }
 
-async fn tunnel(mut stream: TcpStream, proxy: &Proxy, expected: &str, gate: Option<Gate>) -> io::Result<()> {
+async fn tunnel(mut stream: TcpStream, route: &Route, expected: &str, gate: Option<Gate>) -> io::Result<()> {
     let head = read_head(&mut stream).await?;
     let head = String::from_utf8_lossy(&head);
     let mut lines = head.split("\r\n");
@@ -187,11 +256,12 @@ async fn tunnel(mut stream: TcpStream, proxy: &Proxy, expected: &str, gate: Opti
         (Some(_), Some(url)) => url.host_str().zip(url.port_or_known_default()).map(|(host, port)| (host.to_owned(), port)),
         _ => None,
     };
+    let mut changed = route.changes();
     let (true, Some((host, port))) = (authorized, destination) else {
         stream.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n").await?;
         return Ok(());
     };
-    let mut upstream = match reach(proxy, host.trim_start_matches('[').trim_end_matches(']'), port, gate).await {
+    let mut upstream = match reach(route, host.trim_start_matches('[').trim_end_matches(']'), port, gate).await {
         Ok(upstream) => upstream,
         Err(error) => {
             stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await?;
@@ -214,8 +284,10 @@ async fn tunnel(mut stream: TcpStream, proxy: &Proxy, expected: &str, gate: Opti
         }
         None => stream.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await?,
     }
-    tokio::io::copy_bidirectional(&mut stream, &mut upstream).await?;
-    Ok(())
+    tokio::select! {
+        copied = tokio::io::copy_bidirectional(&mut stream, &mut upstream) => copied.map(|_| ()),
+        _ = changed.changed() => Ok(()),
+    }
 }
 
 #[cfg(target_vendor = "apple")]
@@ -266,7 +338,7 @@ fn platform() -> Option<String> {
 mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    use super::{Bridge, Proxy};
+    use super::{Bridge, Proxy, Route};
 
     #[tokio::test]
     async fn a_bridge_tunnels_through_an_http_proxy_and_wants_its_secret() {
@@ -291,9 +363,10 @@ mod tests {
                 });
             }
         });
-        let bridge = Bridge::start(Proxy::parse(&format!("http://127.0.0.1:{plain_port}")).unwrap(), None).await.unwrap();
-        let gated =
-            Bridge::start(Proxy::parse(&format!("http://127.0.0.1:{plain_port}")).unwrap(), Some(crate::push::public)).await.unwrap();
+        let bridge = Bridge::start(Route::fixed(Proxy::parse(&format!("http://127.0.0.1:{plain_port}")).ok()), None).await.unwrap();
+        let gated = Bridge::start(Route::fixed(Proxy::parse(&format!("http://127.0.0.1:{plain_port}")).ok()), Some(crate::push::public))
+            .await
+            .unwrap();
         let through_gate = Proxy::parse(gated.url().as_str()).unwrap();
         assert!(through_gate.connect("localhost", port).await.is_err(), "a gated bridge checks the address itself");
         let mut stranger = Proxy::parse(bridge.url().as_str()).unwrap();
@@ -315,5 +388,20 @@ mod tests {
         {
             assert!(Proxy::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_followed_route_takes_the_systems_proxy_as_it_changes_and_shows_no_secret() {
+        let system = std::sync::Arc::new(std::sync::Mutex::new(None::<Proxy>));
+        let read = system.clone();
+        let route = Route::following(move || read.lock().unwrap().clone());
+        assert_eq!(route.to_string(), "system (none)");
+        assert!(!route.refresh(), "nothing changed");
+        *system.lock().unwrap() = Some(Proxy::parse("http://user:secret@127.0.0.1:1080").unwrap());
+        assert!(route.refresh());
+        assert_eq!(route.to_string(), "system (http://127.0.0.1:1080)");
+        let fixed = Route::fixed(Some(Proxy::parse("socks5h://user:secret@proxy.example:1080").unwrap()));
+        assert!(!fixed.refresh(), "a chosen proxy is kept");
+        assert_eq!(fixed.to_string(), "socks5h://proxy.example:1080");
     }
 }

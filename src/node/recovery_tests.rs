@@ -7,7 +7,7 @@ use crate::{Device, Identity, Relays, Saved};
 fn dht(bootstrap: &[String]) -> Settings {
     Settings {
         relays: Relays::None,
-        proxy: None,
+        proxy: Default::default(),
         direct_too: false,
         dht: true,
         bootstrap: bootstrap.to_vec(),

@@ -18,6 +18,7 @@ pub struct DevicePath {
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct Diagnosis {
+    pub proxy: String,
     pub home_relays: Vec<Probe>,
     pub relays: Vec<Probe>,
     pub boards: Vec<Probe>,
@@ -113,6 +114,6 @@ impl Node {
                 });
             }
         }
-        Diagnosis { home_relays, relays, boards, addresses, devices }
+        Diagnosis { proxy: self.settings().proxy.to_string(), home_relays, relays, boards, addresses, devices }
     }
 }

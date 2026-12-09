@@ -14,7 +14,7 @@ use tokio_websockets::{ClientBuilder, Message, WebSocketStream};
 use url::Url;
 
 use super::{Board, Found, Pending, Signed, Slot};
-use crate::{Error, Proxy, proxy::Stream};
+use crate::{Error, Route, proxy::Stream};
 
 pub const NOSTR_RELAYS: [&str; 4] = ["wss://nos.lol", "wss://relay.primal.net", "wss://nostr.mom", "wss://offchain.pub"];
 const KIND: u16 = 30078;
@@ -24,7 +24,7 @@ const MAX_CONTENT: usize = 4096;
 
 pub(crate) struct Nostr {
     relays: Vec<Url>,
-    proxy: Option<Proxy>,
+    route: Route,
     tls: tokio_rustls::TlsConnector,
     stamped: Mutex<HashMap<String, u64>>,
 }
@@ -32,7 +32,7 @@ pub(crate) struct Nostr {
 type Socket = WebSocketStream<Box<dyn Stream>>;
 
 impl Nostr {
-    pub(crate) fn new(relays: &[String], proxy: Option<Proxy>) -> Result<Self, Error> {
+    pub(crate) fn new(relays: &[String], route: Route) -> Result<Self, Error> {
         let relays = relays
             .iter()
             .map(|text| {
@@ -48,7 +48,7 @@ impl Nostr {
             .map_err(|e| Error::Publish(e.to_string()))?
             .with_root_certificates(roots)
             .with_no_client_auth();
-        Ok(Self { relays, proxy, tls: Arc::new(tls).into(), stamped: Mutex::default() })
+        Ok(Self { relays, route, tls: Arc::new(tls).into(), stamped: Mutex::default() })
     }
 
     async fn stamp(&self, tag: &str) -> u64 {
@@ -72,9 +72,12 @@ impl Nostr {
     async fn open(&self, url: &Url) -> Option<Socket> {
         let host = url.host_str()?.trim_start_matches('[').trim_end_matches(']');
         let port = url.port_or_known_default()?;
-        let stream: Box<dyn Stream> = match &self.proxy {
-            Some(proxy) => proxy.connect(host, port).await.ok()?,
-            None => Box::new(tokio::net::TcpStream::connect((host, port)).await.ok()?),
+        let stream: Box<dyn Stream> = match self.route.connect(host, port).await {
+            Ok(stream) => stream,
+            Err(error) => {
+                tracing::debug!(target: "burrow", relay = %url, route = %self.route, %error, "could not reach a Nostr relay");
+                return None;
+            }
         };
         let stream: Box<dyn Stream> = if url.scheme() == "wss" {
             let name = rustls::pki_types::ServerName::try_from(host.to_owned()).ok()?;

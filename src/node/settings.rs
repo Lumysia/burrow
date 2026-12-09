@@ -21,7 +21,7 @@ pub(crate) enum Install {
 #[derive(Clone)]
 pub struct Settings {
     pub relays: Relays,
-    pub proxy: Option<crate::Proxy>,
+    pub proxy: crate::Route,
     pub direct_too: bool,
     pub dht: bool,
     pub bootstrap: Vec<String>,
@@ -35,7 +35,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             relays: Relays::Public,
-            proxy: None,
+            proxy: crate::Route::default(),
             direct_too: false,
             dht: true,
             bootstrap: Vec::new(),

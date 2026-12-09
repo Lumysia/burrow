@@ -9,7 +9,7 @@ async fn person(bootstrap: &[String]) -> (Identity, Device, Arc<Node>) {
     let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
     let settings = Settings {
         relays: Relays::None,
-        proxy: None,
+        proxy: Default::default(),
         direct_too: false,
         dht: true,
         bootstrap: bootstrap.to_vec(),
@@ -76,7 +76,7 @@ async fn friends_find_each_other_and_leave_letters_through_the_dht() {
 
     let settings = Settings {
         relays: Relays::None,
-        proxy: None,
+        proxy: Default::default(),
         direct_too: false,
         dht: true,
         bootstrap: testnet.bootstrap.clone(),
@@ -109,7 +109,7 @@ async fn devices_started_cold_find_each_other_and_a_new_invite_is_found_at_once(
     let testnet = Testnet::new(5).await.unwrap();
     let settings = Settings {
         relays: Relays::None,
-        proxy: None,
+        proxy: Default::default(),
         direct_too: false,
         dht: true,
         bootstrap: testnet.bootstrap.clone(),

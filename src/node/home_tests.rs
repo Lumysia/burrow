@@ -18,7 +18,7 @@ async fn relay() -> (Server, String) {
 fn settings(relays: Vec<String>) -> Settings {
     Settings {
         relays: Relays::Own(relays),
-        proxy: None,
+        proxy: Default::default(),
         direct_too: false,
         dht: false,
         bootstrap: Vec::new(),

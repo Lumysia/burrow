@@ -12,7 +12,7 @@ use tokio::time::timeout;
 fn local() -> Settings {
     Settings {
         relays: Relays::None,
-        proxy: None,
+        proxy: Default::default(),
         direct_too: false,
         dht: false,
         bootstrap: Vec::new(),

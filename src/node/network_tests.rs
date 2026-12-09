@@ -24,7 +24,7 @@ async fn board() -> (LocalRelay, String) {
 }
 
 async fn seen_on(board: &str, key: &RecordKey) {
-    let reader = Records::on_nostr(&[board.to_string()], None).unwrap();
+    let reader = Records::on_nostr(&[board.to_string()], Default::default()).unwrap();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
     while reader.read(key).await.is_none() {
         assert!(tokio::time::Instant::now() < deadline, "the card is on {board}");
