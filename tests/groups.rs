@@ -401,3 +401,22 @@ async fn a_group_message_shows_delivered_once_a_member_holds_it() {
     ada.close().await.unwrap();
     bo.close().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_group_is_made_at_once_and_a_device_whose_keys_came_later_joins_and_reads_it() {
+    let (_, ada, mut ada_heard) = person("Phone").await;
+    let (_, bo, mut bo_heard) = person("Phone").await;
+    let (laptop, mut laptop_heard) = link(&bo, "Laptop").await;
+    introduce(&[&ada, &bo]);
+    introduce(&[&bo, &laptop]);
+    befriend(&ada, &bo, &mut ada_heard, &mut bo_heard).await;
+    let group = ada.create_group("Cats".into(), vec![bo.me().unwrap().person]).await.expect("made without waiting for keys").group;
+    ada.send_to_group(&group, "the first cat".into(), None, Vec::new()).await.unwrap();
+    assert_eq!(joined(&mut laptop_heard).await, group);
+    said(&mut laptop_heard, &group, "the first cat").await;
+    laptop.send_to_group(&group, "from the laptop".into(), None, Vec::new()).await.unwrap();
+    said(&mut ada_heard, &group, "from the laptop").await;
+    for app in [ada, bo, laptop] {
+        app.close().await.unwrap();
+    }
+}

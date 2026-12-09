@@ -36,7 +36,7 @@ pub enum Purpose {
 
 pub type Capabilities = BTreeMap<String, u16>;
 
-pub const WIRE: u16 = 2;
+pub const WIRE: u16 = 3;
 pub const OLDEST_WIRE: u16 = 2;
 const UNVERSIONED: u16 = 1;
 
