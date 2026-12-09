@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.41.1
+
+- Fix: joining a room sometimes hung for 30 s and failed with "the host did not show it knows the room's secret". A host on a runtime with several threads could open the stream of chat lines before the roster, and the guest waited on it; the host now opens the roster first. A guest can still meet the old order on a host older than this version.
+
 ## 0.41.0
 
 - BurrowModel: replies (`ChatMessage.replyTo`, `send(..., replyTo:)`), moments (`moments`, `postMoment`, `comment`, `like`, `deleteMoment`), invites with uses and expiry (`invites`, `newInvite`, `revokeInvite`), mailboxes (`mailboxes`, `addMailbox`, `volunteerMailbox`), wake-up targets (`push`, `setPush`, `PushChoice`), the attachment storage cap (`storageCap`, `setStorageCap`, `storageUsed`) and `restoreRoot(phrase:)`.
