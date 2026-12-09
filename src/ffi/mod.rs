@@ -208,6 +208,16 @@ pub fn hash_picture(bytes: Vec<u8>) -> Vec<u8> {
 }
 
 #[uniffi::export]
+pub fn set_log(path: Option<String>, filter: Option<String>) -> Result<(), BurrowError> {
+    Ok(crate::set_log(path, filter)?)
+}
+
+#[uniffi::export]
+pub fn default_log_filter() -> String {
+    crate::LOG_FILTER.into()
+}
+
+#[uniffi::export]
 pub fn default_relays() -> Vec<String> {
     crate::default_relays()
 }

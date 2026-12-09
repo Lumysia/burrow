@@ -96,6 +96,7 @@ impl Shared {
             for session in node.live_own() {
                 send_bonds(&session, &node.shared).await;
             }
+            node.carry_to_friends();
         });
     }
 }

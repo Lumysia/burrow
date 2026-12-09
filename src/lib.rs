@@ -11,6 +11,7 @@ mod items;
 mod lan;
 mod link;
 pub mod lobby;
+mod log;
 mod mailbox;
 mod messages;
 mod node;
@@ -32,6 +33,7 @@ pub use identity::{
 };
 pub use items::{Draft, Item, Opened};
 pub use link::{Handover, Joined, Joining, Linking, Meeting, Offer};
+pub use log::{LOG_BYTES, LOG_FILTER, set_log};
 pub use mailbox::{MailboxLimits, mailbox_link};
 pub use messages::{Fields, MAX_FIELDS, MAX_FIELDS_BYTES, MAX_PICTURE, Message, Presence, check_fields, picture_hash};
 pub use node::{

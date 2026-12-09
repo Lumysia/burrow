@@ -107,6 +107,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             super::seed::ask(&session, &shared, &person).await;
             if let Some(node) = shared.node.get().and_then(std::sync::Weak::upgrade) {
                 node.hand_waiting(person, &session).await;
+                shared.carry_own(person, &session).await;
                 let offers = node.offers_for(&person);
                 if !offers.is_empty() {
                     let _ = write(&session, &Wire::Mailboxes(offers)).await;
