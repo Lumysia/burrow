@@ -25,16 +25,14 @@ async fn person(name: &str) -> Person {
 }
 
 async fn mail_on(node: &Arc<Node>, server: &TestMail, address: &str, on: bool) {
+    let mut changes = node.mail_changes();
     node.start_mail(None);
     node.set_mail(MailSettings { on, relays: Vec::new(), account: Some(server.account(address)) }).await.unwrap();
     let wanted = if on { MailState::Ready } else { MailState::Off };
-    timeout(Duration::from_secs(20), async {
-        while node.mail_status().state != wanted {
-            sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("the email path settles");
+    timeout(Duration::from_secs(20), changes.wait_for(|status| status.state == wanted))
+        .await
+        .expect("the email path settles")
+        .expect("the node is running");
 }
 
 async fn befriend(a: &Person, b: &Person) {

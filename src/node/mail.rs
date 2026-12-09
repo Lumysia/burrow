@@ -19,7 +19,7 @@ const PROBE: Duration = Duration::from_secs(8);
 #[derive(Default)]
 pub(super) struct MailPath {
     kept: tokio::sync::watch::Sender<Option<MailKept>>,
-    status: std::sync::Mutex<MailStatus>,
+    status: tokio::sync::watch::Sender<MailStatus>,
     account: std::sync::Mutex<Option<MailAccount>>,
     wake: tokio::sync::Notify,
     pending: std::sync::Mutex<BTreeSet<EndpointId>>,
@@ -51,7 +51,11 @@ impl Node {
     }
 
     pub fn mail_status(&self) -> MailStatus {
-        self.mail.status.lock().expect("mail status").clone()
+        self.mail.status.borrow().clone()
+    }
+
+    pub fn mail_changes(&self) -> tokio::sync::watch::Receiver<MailStatus> {
+        self.mail.status.subscribe()
     }
 
     pub async fn set_mail(self: &Arc<Self>, settings: MailSettings) -> Result<(), Error> {
@@ -91,8 +95,12 @@ impl Node {
 
     fn mail_note(&self, state: MailState, note: impl Into<String>) {
         let address = self.mail.account.lock().expect("mail account").as_ref().map(|a| a.address.clone());
-        let mut status = self.mail.status.lock().expect("mail status");
-        (status.state, status.note, status.address) = (state, note.into(), address);
+        let note = note.into();
+        self.mail.status.send_if_modified(|status| {
+            let changed = status.state != state || status.note != note || status.address != address;
+            (status.state, status.note, status.address) = (state, note, address);
+            changed
+        });
     }
 
     async fn mail_round(self: &Arc<Self>) -> Ended {
@@ -226,7 +234,7 @@ impl Node {
             let bodies: Vec<_> = session.uid_fetch(uid_set(&wanted), "BODY.PEEK[]").await?.try_collect().await?;
             let items: Vec<Item> = bodies.iter().filter_map(|f| crate::mail::open(f.body()?, &key)).flatten().collect();
             if !items.is_empty() {
-                self.mail.status.lock().expect("mail status").received = Some(now());
+                self.mail.status.send_modify(|status| status.received = Some(now()));
                 self.take_carried(items).await;
             }
         }
@@ -313,7 +321,7 @@ impl Node {
                     let items = &circle.items;
                     circle.mail.mark(endpoint, ids.iter().copied(), |device, id| items.holds(device, id));
                 });
-                self.mail.status.lock().expect("mail status").sent = Some(now());
+                self.mail.status.send_modify(|status| status.sent = Some(now()));
                 if let Some(owner) = owner
                     && self.shared.held_for(ids.iter().map(|id| (*id, owner)))
                 {

@@ -40,6 +40,7 @@ pub enum BurrowEvent {
     Retracted { person: String, id: Vec<u8> },
     Edited { person: String, entry: InboxEntry },
     Read { person: String, reader: String, up_to: u64 },
+    MailChanged { status: crate::MailStatus },
 }
 
 #[uniffi::export(with_foreign)]

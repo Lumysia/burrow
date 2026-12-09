@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.48.0
+
+- **Breaking** for exhaustive `switch`es over `BurrowEvent` (add the case or a `default`): `BurrowEvent.mailChanged(status:)` whenever this device's email state, address, note or last received/sent time changes. BurrowModel sets `mailStatus` from it, so apps stop polling `loadMail()`.
+
 ## 0.47.2
 
 - Fix: a device linked while the keeper was away waited for the keeper to come back before it joined the person's groups. Any of the person's devices already in a group now adds it, and the new device gets the group's history.
