@@ -45,6 +45,7 @@ public struct ChatMessage: Equatable, Sendable, Identifiable {
     public var held: Bool
     public var edited: Date?
     public var retracted: Bool
+    public var replyTo: String?
 
     public enum Delivery: Equatable, Sendable {
         case waiting, held, delivered
@@ -59,7 +60,8 @@ public struct ChatMessage: Equatable, Sendable, Identifiable {
     public var delivery: Delivery { delivered ? .delivered : held ? .held : .waiting }
 
     public init(id: String, seq: UInt64, author: String, mine: Bool, sent: Date, text: String,
-                attachments: [ChatAttachment] = [], delivered: Bool = true, held: Bool = false, edited: Date? = nil, retracted: Bool = false) {
+                attachments: [ChatAttachment] = [], delivered: Bool = true, held: Bool = false, edited: Date? = nil, retracted: Bool = false,
+                replyTo: String? = nil) {
         self.id = id
         self.seq = seq
         self.author = author
@@ -71,13 +73,15 @@ public struct ChatMessage: Equatable, Sendable, Identifiable {
         self.held = held
         self.edited = edited
         self.retracted = retracted
+        self.replyTo = replyTo
     }
 
     init(_ entry: InboxEntry) {
         self.init(id: Self.hex(entry.id), seq: entry.seq, author: entry.author, mine: entry.mine,
                   sent: Date(stamp: entry.sent),
                   text: entry.retracted ? "" : entry.text, attachments: entry.retracted ? [] : entry.attachments.map(ChatAttachment.init),
-                  delivered: entry.delivered, held: entry.held, edited: entry.edited.map { Date(stamp: $0) }, retracted: entry.retracted)
+                  delivered: entry.delivered, held: entry.held, edited: entry.edited.map { Date(stamp: $0) }, retracted: entry.retracted,
+                  replyTo: entry.replyTo.map(Self.hex))
     }
 
     static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
@@ -161,12 +165,12 @@ extension Friends {
     }
 
     @discardableResult
-    public func send(_ text: String, to person: String) async -> ChatMessage? {
+    public func send(_ text: String, to person: String, replyTo: String? = nil) async -> ChatMessage? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, opened("send") != nil else { return nil }
         var sent: ChatMessage?
         await chatWork {
-            let message = ChatMessage(try await self.deliver(text, attachments: [], to: person))
+            let message = ChatMessage(try await self.deliver(text, attachments: [], to: person, replyTo: replyTo))
             self.append(message, to: person)
             sent = message
         }
@@ -175,12 +179,12 @@ extension Friends {
     }
 
     @discardableResult
-    public func send(picture file: URL, caption: String = "", to person: String) async -> ChatMessage? {
-        await send(files: [file], caption: caption, to: person)
+    public func send(picture file: URL, caption: String = "", to person: String, replyTo: String? = nil) async -> ChatMessage? {
+        await send(files: [file], caption: caption, to: person, replyTo: replyTo)
     }
 
     @discardableResult
-    public func send(files: [URL], caption: String = "", to person: String) async -> ChatMessage? {
+    public func send(files: [URL], caption: String = "", to person: String, replyTo: String? = nil) async -> ChatMessage? {
         guard let burrow = opened("send"), !files.isEmpty, files.count <= Self.chatFilesPerMessage else { return nil }
         var sent: ChatMessage?
         await chatWork {
@@ -188,7 +192,8 @@ extension Friends {
             for file in files {
                 attachments.append(try await burrow.attachFile(path: file.path, name: file.lastPathComponent, mime: "", progress: nil))
             }
-            let message = ChatMessage(try await self.deliver(caption.trimmingCharacters(in: .whitespacesAndNewlines), attachments: attachments, to: person))
+            let message = ChatMessage(try await self.deliver(caption.trimmingCharacters(in: .whitespacesAndNewlines), attachments: attachments,
+                                                             to: person, replyTo: replyTo))
             self.append(message, to: person)
             sent = message
         }

@@ -4,6 +4,8 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+- BurrowModel: replies (`ChatMessage.replyTo`, `send(..., replyTo:)`), moments (`moments`, `postMoment`, `comment`, `like`, `deleteMoment`), invites with uses and expiry (`invites`, `newInvite`, `revokeInvite`), mailboxes (`mailboxes`, `addMailbox`, `volunteerMailbox`), wake-up targets (`push`, `setPush`, `PushChoice`), the attachment storage cap (`storageCap`, `setStorageCap`, `storageUsed`) and `restoreRoot(phrase:)`.
+
 ## 0.40.0
 
 - **Breaking**: `Presence.playing(titleId:game:room:)` is now `.active(activity:room:)`: what a person is doing is the app's own bytes, opaque to Burrow (encode the app's fields into `activity`), with an optional room; `activity` and `room` are at most 1 KiB together. `setPresence` throws for a larger one. On the wire presence is kind 40; kind 5 from 0.39 and older is ignored, so a peer on an older release shows as online. BurrowModel: `Person.Status.playing` is `.active`, `Friends.setPresence` shows a refusal as `notice`.

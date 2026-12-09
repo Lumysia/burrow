@@ -54,6 +54,30 @@ What `apple/Sources/BurrowModel` does that its names alone do not say. The app p
 - **clearConversation**: Empties it on all of the person's devices; new messages still come in.
 - **chatHistoryChanged**: Another own device filled in this conversation, so what is shown is read again.
 
+- **replyTo**: The hex id of the message this one answers, in the same conversation; `send(..., replyTo:)` takes it. The answered message may not be loaded or may be gone.
+
+## `Moments.swift`
+
+- **moments**: Newest first, loaded when the circle opens and kept current by `.moment` (sent again whole on every comment or like) and `.momentDeleted`. `loadEarlierMoments` pages back; Burrow keeps 30 days.
+- **postMoment**: To chosen friends (`.friends`, all of them for everyone) or a group's members (`.group`), with up to 16 files.
+- **comment**, **like**: Shown here at once; the author's devices pass them on, and each reader sees those of people they know.
+
+## `Friends+Invites.swift`
+
+- **invites**: Links with a use count and an expiry made by `newInvite` (nil: any number, the longest life). The plain `invite` link stays as it is. Reloaded when another own device changed them.
+
+## `Friends+Mailboxes.swift`
+
+- **mailboxes**: Mailboxes this device added; each device adds its own. `volunteerLink` is set while this device volunteers one, with Burrow's default limits.
+
+## `Friends+Push.swift`
+
+- **push**: This device's wake-up targets, kept by the app's defaults per circle folder since Burrow gives them out but does not read them back. `PushChoice.ntfy` makes a target with a random topic: the topic is the secret.
+
+## `Friends+Storage.swift`
+
+- **storageCap**: Per device, kept in the app's defaults and passed to Burrow on every start; nil is Burrow's default.
+
 ## `Groups.swift`
 
 - **ChatGroup**: Messages, unread counts and files go through the same calls as a friend's, with `conversation` in place of the person. `role` is nil once the person left or was removed.

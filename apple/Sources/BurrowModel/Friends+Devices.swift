@@ -135,6 +135,12 @@ extension Friends {
 
     public func dismissRecoveryPhrase() { recoveryPhrase = nil }
 
+    public func restoreRoot(phrase: String) async {
+        guard let burrow = opened("restoreRoot") else { return }
+        await work { try await burrow.restoreRoot(phrase: phrase) }
+        refresh()
+    }
+
     public func removeDevice(_ device: String) async {
         guard let burrow = opened("removeDevice") else { return }
         await work { try await burrow.removeDevice(device: device) }
