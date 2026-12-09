@@ -13,6 +13,14 @@ impl App {
         let mut changes = self.node.mail_kept();
         changes.borrow_and_update();
         self.spawn(keep_mail(Arc::downgrade(self), changes));
+        let mut status = self.node.mail_changes();
+        let events = self.ground.events.clone();
+        self.spawn(async move {
+            while status.changed().await.is_ok() {
+                let status = status.borrow_and_update().clone();
+                events.event(super::BurrowEvent::MailChanged { status });
+            }
+        });
         Ok(())
     }
 }

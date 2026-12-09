@@ -422,6 +422,8 @@ open class Friends: ObservableObject {
             momentChanged(moment)
         case .momentDeleted(let moment):
             momentDeleted(moment)
+        case .mailChanged(let status):
+            mailStatus = status
         case .synced:
             settingsSynced()
             loadInvites()
