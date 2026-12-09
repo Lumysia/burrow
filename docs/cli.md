@@ -39,7 +39,7 @@ The `v1/` files are the app layer's storage (`FolderStorage`, `src/app/storage.r
 | `link` / `device link` | Type `yes` on the new device when the four words match; running `device link` is the keeper's confirmation. `device link` prints `{"words",...,"confirm":"on the new device"}` first, then the result once the new device is ready; if it fails the device is dropped from the list. With `--keeper`, the keeper's `v1/root` is deleted after the new device took the role; if that step fails it keeps the root (`status` shows `keeper` and `holds_root`) |
 | `device remove` | The keeper can't remove itself. Every friend gets new keys at once; the removed device learns it from a sibling (`"removed":true`, sends fail) |
 | `profile --name` | Needed before `request` or `accept` |
-| `friends`, `devices` | `keys_ready` is false until both sides' keys arrived; letters wait until then. `online` is reachable now; `presence` is what they set (`"online"`, `"offline"` or `{"doing","title","room"}`); `last_seen` is unix seconds (0: never) |
+| `friends`, `devices` | `keys_ready` is false until both sides' keys arrived; letters wait until then. `online` is reachable now; `presence` is what they set (`"online"`, `"offline"` or `{"doing","room"}` (`doing` is the activity read as text)); `last_seen` is unix seconds (0: never) |
 | `presence` | Without a value, shows this device's own. Text other than `online`/`offline` becomes what you are doing; `--friends` is what friends see instead (own devices always see the full one) |
 | `send` | Text after `--` is text. An away friend's message is handed to connected mutual friends to hold; keep `run` up a moment after sending |
 | `messages` | 50 per page by default |

@@ -35,7 +35,7 @@ pub use items::{Draft, Item, Opened};
 pub use link::{Handover, Joined, Joining, Linking, Meeting, Offer};
 pub use log::{LOG_BYTES, LOG_FILTER, set_log};
 pub use mailbox::{MailboxLimits, mailbox_link};
-pub use messages::{Fields, MAX_FIELDS, MAX_FIELDS_BYTES, MAX_PICTURE, Message, Presence, check_fields, picture_hash};
+pub use messages::{Fields, MAX_ACTIVITY, MAX_FIELDS, MAX_FIELDS_BYTES, MAX_PICTURE, Message, Presence, check_fields, picture_hash};
 pub use node::{
     FoundByCode, LETTER_AFTER, MAX_TEXT, MomentNote, Node, NoteWhat, Progress, Relays, Settings, default_boards, default_relays, recovered,
 };

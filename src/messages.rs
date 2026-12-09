@@ -121,7 +121,20 @@ pub fn picture_hash(bytes: &[u8]) -> Vec<u8> {
 pub enum Presence {
     Offline,
     Online,
-    Playing { title_id: u64, game: String, room: Option<String> },
+    Active { activity: Vec<u8>, room: Option<String> },
+}
+
+pub const MAX_ACTIVITY: usize = 1024;
+
+impl Presence {
+    pub fn check(&self) -> Result<(), crate::Error> {
+        match self {
+            Presence::Active { activity, room } if activity.len() + room.as_ref().map_or(0, String::len) > MAX_ACTIVITY => {
+                Err(crate::Error::Refused(format!("an activity and its room are at most {MAX_ACTIVITY} bytes")))
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 pub(crate) const MAX_MESSAGE: usize = MAX_PICTURE + 1024;
@@ -371,7 +384,7 @@ impl Message {
             }
             Message::Decline => (3, Vec::new()),
             Message::Remove => (4, Vec::new()),
-            Message::Presence(presence) => (5, encoded(presence)),
+            Message::Presence(presence) => (40, encoded(presence)),
             Message::Profile { name, picture, fields } => {
                 (37, encoded(&(name, picture, fields.iter().map(|(k, v)| (k.clone(), v.clone())).collect::<Fields>())))
             }
@@ -391,7 +404,11 @@ impl Message {
         Some(match kind {
             3 => Message::Decline,
             4 => Message::Remove,
-            5 => Message::Presence(crate::strict(body)?),
+            40 => {
+                let presence: Presence = crate::strict(body)?;
+                presence.check().ok()?;
+                Message::Presence(presence)
+            }
             6 => {
                 let (name, look): (String, Look) = crate::strict(body)?;
                 Message::Profile { name, picture: look.picture(), fields: Default::default() }
@@ -437,6 +454,17 @@ mod tests {
             let bytes = Wire::Message(message.clone()).encode().unwrap();
             assert!(matches!(Wire::decode(&bytes), Some(Wire::Message(back)) if back == message), "{message:?}");
         }
+    }
+
+    #[test]
+    fn an_activity_is_the_apps_bytes_within_a_limit() {
+        let room = Some("a-room".to_string());
+        let fits = Presence::Active { activity: vec![7; MAX_ACTIVITY - 6], room: room.clone() };
+        let bytes = Message::Presence(fits.clone()).encode().unwrap();
+        assert_eq!(Message::decode(&bytes), Some(Message::Presence(fits)));
+        let over = Presence::Active { activity: vec![7; MAX_ACTIVITY - 5], room };
+        assert!(over.check().is_err());
+        assert_eq!(Message::decode(&Message::Presence(over).encode().unwrap()), None, "a peer's oversized activity is dropped");
     }
 
     #[test]

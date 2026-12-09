@@ -40,8 +40,8 @@ async fn hears(heard: &mut Heard, from: &str, wanted: &Presence) {
     .unwrap_or_else(|_| panic!("{from} never said {wanted:?}"));
 }
 
-fn playing(room: &str) -> Presence {
-    Presence::Playing { title_id: 7, game: "Kart".into(), room: Some(room.into()) }
+fn active(room: &str) -> Presence {
+    Presence::Active { activity: b"kart night".to_vec(), room: Some(room.into()) }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -50,8 +50,8 @@ async fn new_friends_learn_each_others_presence_set_before_the_friendship() {
     let (phone, mut phone_heard) = person("Phone").await;
     mac.network().learn(phone.network().addr());
     phone.network().learn(mac.network().addr());
-    mac.set_presence(playing("mac-room"), Some(playing("mac-room")));
-    phone.set_presence(playing("phone-room"), Some(playing("phone-room")));
+    mac.set_presence(active("mac-room"), Some(active("mac-room"))).unwrap();
+    phone.set_presence(active("phone-room"), Some(active("phone-room"))).unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
 
     phone.request(&mac.invite().unwrap()).await.unwrap();
@@ -66,8 +66,8 @@ async fn new_friends_learn_each_others_presence_set_before_the_friendship() {
     .await
     .unwrap();
     mac.accept(&asking).await.unwrap();
-    hears(&mut phone_heard, &mac.me().unwrap().person, &playing("mac-room")).await;
-    hears(&mut mac_heard, &asking, &playing("phone-room")).await;
+    hears(&mut phone_heard, &mac.me().unwrap().person, &active("mac-room")).await;
+    hears(&mut mac_heard, &asking, &active("phone-room")).await;
     mac.close().await.unwrap();
     phone.close().await.unwrap();
 }

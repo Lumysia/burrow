@@ -23,7 +23,7 @@ What `apple/Sources/BurrowModel` does that its names alone do not say. The app p
 - **watchApp**: Back in front, Burrow redials friends and own devices and fetches what came meanwhile.
 - **stayAwake**: On a Mac, App Nap would throttle an app in the background and its connections time out; the activity keeps it running while the Mac may still sleep when idle.
 - **startBurrowLog**: Burrow's own log, once per process, in the app's log folder (`burrow.log`, rolled over at 4 MiB). It holds device ids and relay addresses, no message content.
-- **setPresence**: Own devices always get `presence`; friends get `friends` when given, else the same. Kept and sent again when the circle opens.
+- **setPresence**: Own devices always get `presence`; friends get `friends` when given, else the same. Kept and sent again when the circle opens; one Burrow refuses (an activity over 1 KiB) shows as `notice`. `Person.Status` is offline, online or active (doing something the app put in the activity).
 - **rebind**: Closes this identity and opens another (its own folder and keychain service). Nothing of the old one stays on screen.
 - **refresh**: The own profile's picture is fetched once when missing, then `refresh` runs again so the app sees it.
 
@@ -57,7 +57,7 @@ What `apple/Sources/BurrowModel` does that its names alone do not say. The app p
 ## `Groups.swift`
 
 - **ChatGroup**: Messages, unread counts and files go through the same calls as a friend's, with `conversation` in place of the person. `role` is nil once the person left or was removed.
-- **FriendsDirectory**: Requests, friends online then offline (playing before merely online, then the latest conversation, then by name), then groups.
+- **FriendsDirectory**: Requests, friends online then offline (active before merely online, then the latest conversation, then by name), then groups.
 
 ## `Friends+FriendCode.swift`
 

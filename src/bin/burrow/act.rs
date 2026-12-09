@@ -89,7 +89,7 @@ fn presence(presence: &Presence) -> Value {
     match presence {
         Presence::Offline => json!("offline"),
         Presence::Online => json!("online"),
-        Presence::Playing { title_id, game, room } => json!({ "doing": game, "title": title_id, "room": room }),
+        Presence::Active { activity, room } => json!({ "doing": String::from_utf8_lossy(activity), "room": room }),
     }
 }
 
@@ -98,7 +98,7 @@ fn chosen(what: &str, room: Option<String>) -> Result<Presence, String> {
         "" => return Err("which presence? online, offline or what you are doing".into()),
         "online" => Presence::Online,
         "offline" => Presence::Offline,
-        doing => Presence::Playing { title_id: 0, game: doing.to_owned(), room },
+        doing => Presence::Active { activity: doing.as_bytes().to_vec(), room },
     })
 }
 
@@ -192,7 +192,7 @@ impl Daemon {
                 if let Some(what) = what {
                     let mine = chosen(&what, room)?;
                     let theirs = friends.map(|f| chosen(&f, None)).transpose()?;
-                    app.set_presence(mine, theirs);
+                    app.set_presence(mine, theirs).map_err(text)?;
                 }
                 let shown = app.devices().into_iter().find(|d| d.this).map(|d| presence(&d.presence));
                 Ok(json!({ "presence": shown }))

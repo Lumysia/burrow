@@ -18,7 +18,7 @@ public enum Avatar: Equatable, Hashable, Sendable {
 
 public struct Person: Identifiable, Equatable, Sendable {
     public enum Status: Int, Comparable, Sendable {
-        case offline = 0, online = 1, playing = 2
+        case offline = 0, online = 1, active = 2
 
         public static func < (a: Status, b: Status) -> Bool { a.rawValue < b.rawValue }
     }
@@ -56,7 +56,7 @@ public struct Person: Identifiable, Equatable, Sendable {
         switch presence {
         case .offline: .offline
         case .online: .online
-        case .playing: .playing
+        case .active: .active
         }
     }
 }

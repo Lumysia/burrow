@@ -183,8 +183,8 @@ async fn a_profile_set_on_one_device_shows_on_the_others() {
     assert_eq!(phone.picture(&hash).await.unwrap(), Some(picture));
     assert_eq!(phone.me().unwrap().profile.map(|p| p.name), Some("Sakura".into()));
 
-    let hosting = burrow::Presence::Playing { title_id: 7, game: "Kart".into(), room: Some("a-room".into()) };
-    laptop.set_presence(hosting.clone(), Some(burrow::Presence::Online));
+    let hosting = burrow::Presence::Active { activity: b"kart night".to_vec(), room: Some("a-room".into()) };
+    laptop.set_presence(hosting.clone(), Some(burrow::Presence::Online)).unwrap();
     let laptop_id = laptop.network().id().to_z32();
     phone_heard
         .until(|e| {
@@ -288,12 +288,12 @@ async fn presence_sent_requests_and_forgetting_this_device() {
     assert!(sakura.sent_requests().is_empty(), "an answered request is no longer waiting");
 
     assert_eq!(haru.friends()[0].presence, burrow::Presence::Online, "a connected friend who said nothing is online");
-    let playing = burrow::Presence::Playing { title_id: 7, game: "Kart".into(), room: Some("a-room".into()) };
-    sakura.set_presence(playing.clone(), Some(burrow::Presence::Online));
+    let active = burrow::Presence::Active { activity: b"kart night".to_vec(), room: Some("a-room".into()) };
+    sakura.set_presence(active.clone(), Some(burrow::Presence::Online)).unwrap();
     haru_heard.until(|e| matches!(e, BurrowEvent::Presence { presence: burrow::Presence::Online, .. }).then_some(())).await;
     assert_eq!(haru.friends()[0].presence, burrow::Presence::Online, "friends get what was chosen for them, not the room");
     assert!(haru.friends()[0].last_seen > 0, "a connected friend is seen now");
-    assert_eq!(sakura.devices().into_iter().find(|d| d.this).unwrap().presence, playing);
+    assert_eq!(sakura.devices().into_iter().find(|d| d.this).unwrap().presence, active);
 
     haru.forget_this_device().await.unwrap();
     assert!(haru_storage.get("v1/state".into()).unwrap().is_none(), "nothing of this person is left on the device");
