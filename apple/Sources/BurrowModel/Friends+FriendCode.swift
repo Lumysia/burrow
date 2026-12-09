@@ -12,8 +12,8 @@ extension Friends {
             if match.person == me?.id { notice = .ownInvite; return nil }
             if list.friends.contains(where: { $0.id == match.person }) { notice = .alreadyFriends; return nil }
             notice = nil
-            return FoundPerson(person: match.person, name: match.name, preset: match.fields[look.fields.preset],
-                               color: Look.background(match.fields[look.fields.color]) ?? Look.color(forKey: match.person), invite: match.invite)
+            return FoundPerson(person: match.person, name: match.name, preset: match.fields[Look.Fields.animal],
+                               color: Look.background(match.fields[Look.Fields.color]) ?? Look.color(forKey: match.person), invite: match.invite)
         } catch {
             notice = Self.isNetwork(error) ? .unreachable : .codeNotFound
             return nil

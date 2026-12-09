@@ -12,13 +12,16 @@ final class LookTests: XCTestCase {
     func testAKeyAlwaysGetsTheSameColourAndPreset() {
         XCTAssertEqual(Look.color(forKey: "ana"), Look.color(forKey: "ana"))
         XCTAssertNotNil(Look.background(Look.color(forKey: "ana")))
-        XCTAssertEqual(Look.test.preset(forKey: "ana"), Look.test.preset(forKey: "ana"))
-        XCTAssertTrue(Look.test.presetNames.contains(Look.test.preset(forKey: "bo")))
+        XCTAssertEqual(Look.animal(forKey: "ana"), Look.animal(forKey: "ana"))
+        XCTAssertTrue(Look.defaultAnimals.map(\.name).contains(Look.animal(forKey: "bo")))
+        XCTAssertEqual(Look.animal(forKey: "aaa2ixalonjnhvg57f7jofz673icy7jcapteyneumah3ia5xzbnwlwa"),
+                       Look.defaultAnimals[Int(Look.seed("aaa2ixalonjnhvg57f7jofz673icy7jcapteyneumah3ia5xzbnwlwa") % 12)].name,
+                       "the default animal comes from one list every app shares, not from the app's own picker")
     }
 
     func testAnyKnownPresetHasItsEmojiWhateverTheCase() {
         XCTAssertEqual(Look.test.emoji("moth"), "🦋")
-        XCTAssertEqual(Look.test.emoji("Shell"), "🐚", "one the app knows but does not offer")
+        XCTAssertEqual(Look.test.emoji("Otter"), "🦦", "one every app knows though this one does not offer it")
         XCTAssertNil(Look.test.emoji("Dragon"))
     }
 

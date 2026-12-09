@@ -5,10 +5,10 @@ public enum Avatar: Equatable, Hashable, Sendable {
     case preset(String)
     case picture(String)
 
-    init?(_ profile: Profile, presetField: String) {
+    init?(_ profile: Profile) {
         if let hash = profile.picture {
             self = .picture(hash.hex)
-        } else if let preset = profile.fields[presetField], !preset.isEmpty {
+        } else if let preset = profile.fields[Look.Fields.animal], !preset.isEmpty {
             self = .preset(preset)
         } else {
             return nil

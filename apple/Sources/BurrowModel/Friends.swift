@@ -343,6 +343,7 @@ open class Friends: ObservableObject {
         settingsSynced()
         loadInvites()
         loadPush()
+        Task { await moveFormerAvatarFields() }
         Task { await loadGroups(); await loadConversations(); await loadMoments(); await loadMailboxes(); loadMail() }
         resumeDownloads()
         didOpen()
@@ -387,8 +388,8 @@ open class Friends: ObservableObject {
 
     private func person(_ id: String, name: String, profile: Profile?, presence: Presence) -> Person {
         Person(id: id, username: name, name: profile?.name ?? "", friendCode: (try? personFriendCode(id: id)) ?? "",
-               color: Look.background(profile?.fields[look.fields.color]) ?? Look.color(forKey: id), presence: presence,
-               avatar: profile.flatMap { Avatar($0, presetField: look.fields.preset) })
+               color: Look.background(profile?.fields[Look.Fields.color]) ?? Look.color(forKey: id), presence: presence,
+               avatar: profile.flatMap(Avatar.init))
     }
 
     open func handle(_ event: BurrowEvent) {

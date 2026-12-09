@@ -79,8 +79,8 @@ extension Friends {
             let chosen = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let madeUp = self.look.madeUpName()
             let name = chosen.isEmpty ? madeUp.name : chosen
-            let preset = chosen.isEmpty ? madeUp.preset : self.look.preset(forKey: self.me?.id ?? name)
-            _ = try await done.burrow.setProfile(name: name, fields: [self.look.fields.preset: preset])
+            let preset = chosen.isEmpty ? madeUp.preset : Look.animal(forKey: self.me?.id ?? name)
+            _ = try await done.burrow.setProfile(name: name, fields: [Look.Fields.animal: preset])
             self.refresh()
         }
     }
@@ -93,7 +93,7 @@ extension Friends {
             self.adopt(done.burrow)
             if (try? done.burrow.me())?.profile == nil {
                 let madeUp = self.look.madeUpName()
-                _ = try await done.burrow.setProfile(name: madeUp.name, fields: [self.look.fields.preset: madeUp.preset])
+                _ = try await done.burrow.setProfile(name: madeUp.name, fields: [Look.Fields.animal: madeUp.preset])
                 self.refresh()
             }
         }

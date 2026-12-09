@@ -4,10 +4,10 @@ import XCTest
 
 @MainActor final class ProfileTests: XCTestCase {
     func testAFriendsLookComesFromTheirProfile() {
-        XCTAssertEqual(Avatar(Profile(name: "Mio", picture: Data([0xab, 0x01]), fields: ["test.preset": "Crab"]), presetField: "test.preset"),
+        XCTAssertEqual(Avatar(Profile(name: "Mio", picture: Data([0xab, 0x01]), fields: [Look.Fields.animal: "Crab"])),
                        .picture("ab01"), "a picture wins over the preset")
-        XCTAssertEqual(Avatar(Profile(name: "Mio", picture: nil, fields: ["test.preset": "Crab"]), presetField: "test.preset"), .preset("Crab"))
-        XCTAssertNil(Avatar(Profile(name: "Mio", picture: nil, fields: [:]), presetField: "test.preset"), "no look: the app draws its own")
+        XCTAssertEqual(Avatar(Profile(name: "Mio", picture: nil, fields: [Look.Fields.animal: "Crab"])), .preset("Crab"))
+        XCTAssertNil(Avatar(Profile(name: "Mio", picture: nil, fields: [:])), "no look: the app draws its own")
     }
 
     func testNotesGiveAFriendTheirNicknameAndFavourite() {
