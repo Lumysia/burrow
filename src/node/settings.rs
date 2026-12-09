@@ -44,7 +44,7 @@ impl Default for Settings {
             lan: true,
             data: None,
             storage: None,
-            mail_relays: crate::MAIL_RELAYS.iter().map(|relay| relay.to_string()).collect(),
+            mail_relays: crate::ffi::default_mail_relays(),
         }
     }
 }

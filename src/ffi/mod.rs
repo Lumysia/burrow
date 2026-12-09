@@ -239,6 +239,11 @@ pub fn default_boards() -> Vec<String> {
 }
 
 #[uniffi::export]
+pub fn default_mail_relays() -> Vec<String> {
+    crate::MAIL_RELAYS.iter().map(|relay| relay.to_string()).collect()
+}
+
+#[uniffi::export]
 pub fn max_picture() -> u64 {
     crate::MAX_PICTURE as u64
 }

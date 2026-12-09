@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.47.1
+
+- Fix: Burrow's default chatmail relay list was not reachable from Swift (`MAIL_RELAYS` is Rust only); `defaultMailRelays()` returns it, for a "restore defaults" button next to `setMail(_:)`.
+
 ## 0.47.0
 
 - Email as one more way to reach a device that is away, on by default: each device makes an address on a chatmail relay (or uses an IMAP/SMTP account the person gives), friends and own devices learn it inside the circle, and what waits for the device (messages, edits, read marks, profile changes, own-device state, saved messages) also goes there as an OpenPGP-encrypted mail of the already sealed items, fetched over IMAP IDLE and deleted. New: `mailSettings()`, `setMail(_:)`, `mailStatus()`; types `MailSettings`, `MailAccount`, `MailServer`, `MailSecurity`, `MailStatus`, `MailState`; `BurrowNetwork.mailRelays` (nil = Burrow's list, `[]` = none; tests should pass `[]`); `Diagnosis.mail` (IMAP and SMTP logins); `MAIL_RELAYS`. BurrowModel: `mail`, `mailStatus`, `loadMail()`, `setMail(_:)`, and `networkCheck()` prints an Email section. Saved state moves to format 9 (older saved states still read). CLI: `burrow mail`, `run --mail`.
