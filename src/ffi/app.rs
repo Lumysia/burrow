@@ -376,9 +376,9 @@ impl Burrow {
         self.app.catch_up().await;
     }
 
-    pub async fn set_network(&self, relays: Vec<String>, nostr: Vec<String>) -> Result<(), BurrowError> {
+    pub async fn set_network(&self, relays: Vec<String>, nostr: Vec<String>, pkarr: Vec<String>) -> Result<(), BurrowError> {
         let relays = if relays.is_empty() { crate::Relays::None } else { crate::Relays::Own(relays) };
-        Ok(self.app.network().set_network(relays, nostr).await?)
+        Ok(self.app.network().set_network(relays, nostr, pkarr).await?)
     }
 
     pub fn set_setting(&self, key: String, value: Option<String>) -> Result<(), BurrowError> {
@@ -438,6 +438,10 @@ impl Burrow {
 
     pub async fn probe_board(&self, url: String) -> crate::Probe {
         self.app.network().probe_board(&url).await
+    }
+
+    pub async fn probe_pkarr_relay(&self, url: String) -> crate::Probe {
+        self.app.network().probe_pkarr_relay(&url).await
     }
 
     pub async fn diagnose(&self) -> crate::node::Diagnosis {

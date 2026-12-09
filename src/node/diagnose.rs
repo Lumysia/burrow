@@ -44,7 +44,7 @@ pub(super) async fn probe_relay(client: &reqwest::Client, url: RelayUrl) -> Prob
     }
 }
 
-pub(super) fn client(proxy: Option<&url::Url>) -> Option<reqwest::Client> {
+pub(crate) fn client(proxy: Option<&url::Url>) -> Option<reqwest::Client> {
     let tls = crate::web_tls()?;
     let builder = reqwest::Client::builder().tls_backend_preconfigured(tls).timeout(PROBE_TIME);
     let builder = match proxy {

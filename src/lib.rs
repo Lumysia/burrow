@@ -27,7 +27,7 @@ pub mod session;
 pub use burrow_suite as suite;
 
 pub use attachments::{Attachment, MAX_ATTACHMENTS, guess_mime};
-pub use board::{NOSTR_RELAYS, Probe};
+pub use board::{NOSTR_RELAYS, PKARR_RELAYS, Probe};
 pub use circle::{Circle, Friend, InviteState, Mark, OwnProfile, invite_id};
 pub use identity::{
     Device, DeviceEntry, DeviceList, DevicePublic, FriendCode, Identity, Invite, PersonId, RecoveryKey, RecoverySecret, Rollover, read_code,
@@ -39,7 +39,8 @@ pub use mail::{MAIL_RELAYS, MailAccount, MailKept, MailSecurity, MailServer, Mai
 pub use mailbox::{MailboxLimits, mailbox_link};
 pub use messages::{Fields, MAX_ACTIVITY, MAX_FIELDS, MAX_FIELDS_BYTES, MAX_PICTURE, Message, Presence, check_fields, picture_hash};
 pub use node::{
-    FoundByCode, LETTER_AFTER, MAX_TEXT, MomentNote, Node, NoteWhat, Progress, Relays, Settings, default_boards, default_relays, recovered,
+    FoundByCode, LETTER_AFTER, MAX_TEXT, MomentNote, Node, NoteWhat, Progress, Relays, Settings, default_boards, default_pkarr_relays,
+    default_relays, recovered,
 };
 pub use proxy::{Proxy, Route};
 pub use push::{MAX_TARGETS, PushTarget};

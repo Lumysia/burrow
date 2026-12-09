@@ -1,7 +1,7 @@
 use burrow::{Circle, Device, DeviceEntry, Error, Identity, Node, Relays, Saved, Settings, ffi::BurrowError};
 
 fn local() -> Settings {
-    Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: false, ..Settings::default() }
+    Settings { relays: Relays::None, dht: false, pkarr: Vec::new(), nostr: Vec::new(), lan: false, ..Settings::default() }
 }
 
 async fn node() -> std::sync::Arc<Node> {

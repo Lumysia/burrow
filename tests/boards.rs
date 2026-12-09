@@ -72,7 +72,7 @@ async fn strangers_meet_through_the_board_alone(settings: Settings) {
 }
 
 fn alone() -> Settings {
-    Settings { relays: Relays::None, lan: false, dht: false, nostr: Vec::new(), ..Settings::default() }
+    Settings { relays: Relays::None, lan: false, dht: false, pkarr: Vec::new(), nostr: Vec::new(), ..Settings::default() }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -85,5 +85,5 @@ async fn everything_on_a_board_works_with_the_dht_alone() {
 async fn everything_on_a_board_works_with_nostr_alone() {
     let nostr = LocalRelay::new();
     nostr.run().await.unwrap();
-    strangers_meet_through_the_board_alone(Settings { nostr: vec![nostr.url().await.to_string()], ..alone() }).await;
+    strangers_meet_through_the_board_alone(Settings { pkarr: Vec::new(), nostr: vec![nostr.url().await.to_string()], ..alone() }).await;
 }

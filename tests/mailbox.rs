@@ -15,7 +15,14 @@ async fn relay() -> (Server, String) {
 }
 
 fn settings(relay: &str) -> Settings {
-    Settings { relays: Relays::Own(vec![relay.into()]), dht: false, nostr: Vec::new(), lan: false, ..Settings::default() }
+    Settings {
+        relays: Relays::Own(vec![relay.into()]),
+        dht: false,
+        pkarr: Vec::new(),
+        nostr: Vec::new(),
+        lan: false,
+        ..Settings::default()
+    }
 }
 
 struct Person {

@@ -93,7 +93,7 @@ impl RecordKey {
     }
 
     pub(crate) fn slot(&self) -> Slot<'_> {
-        Slot { signer: self.public(), seal: &self.seal, salt: None }
+        Slot { signer: self.public(), seal: &self.seal, salt: None, shared: Some(&self.signer) }
     }
 
     pub(crate) fn public(&self) -> [u8; 32] {
@@ -227,13 +227,13 @@ impl Records {
         let value = postcard::to_stdvec(&(FORMAT, to, rollover, at)).map_err(|_| Error::Seal)?;
         let sealed = seal_value(&secret.seal, signer.verifying_key().as_bytes(), &value)?;
         let salt = day.to_be_bytes();
-        let slot = Slot { signer: signer.verifying_key().to_bytes(), seal: &secret.seal, salt: Some(&salt) };
+        let slot = Slot { signer: signer.verifying_key().to_bytes(), seal: &secret.seal, salt: Some(&salt), shared: None };
         self.put(&slot, &signer, &sealed).await
     }
 
     pub async fn find_recovery(&self, key: &RecoveryKey, day: u64) -> Option<(PersonId, [u8; 32], EndpointAddr)> {
         let salt = day.to_be_bytes();
-        let newest = self.newest(&Slot { signer: key.signer, seal: &key.seal, salt: Some(&salt) }).await?;
+        let newest = self.newest(&Slot { signer: key.signer, seal: &key.seal, salt: Some(&salt), shared: None }).await?;
         let value = open_value(&key.seal, &key.signer, &newest.value)?;
         let (format, to, rollover, at): (u8, PersonId, [u8; 32], EndpointAddr) = crate::strict(&value)?;
         (format == FORMAT).then_some((to, rollover, at))

@@ -12,7 +12,7 @@ use nostr::{
 };
 use serde::{Deserialize, Serialize};
 
-mod dht;
+mod slots;
 mod watch;
 
 pub use watch::{Change, Watch};
@@ -121,15 +121,15 @@ fn check(places: u16, payload: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-type Boards = (Option<Arc<Nostr>>, Option<Arc<n0_mainline::Dht>>);
+type Boards = (Option<Arc<Nostr>>, Option<slots::Boards>);
 
 fn boards(settings: &Settings) -> Result<Boards, Error> {
     let nostr = if settings.nostr.is_empty() { None } else { Some(Arc::new(Nostr::new(&settings.nostr, settings.proxy.clone())?)) };
-    let dht = dht::start(settings);
-    if nostr.is_none() && dht.is_none() {
-        return Err(Error::Refused("public rooms are listed on the DHT or Nostr relays; turn one on".into()));
+    let slots = slots::start(settings);
+    if nostr.is_none() && slots.is_none() {
+        return Err(Error::Refused("public rooms are listed on the DHT, pkarr relays or Nostr relays; turn one on".into()));
     }
-    Ok((nostr, dht))
+    Ok((nostr, slots))
 }
 
 pub(crate) fn near(main: &Node) -> Option<String> {
@@ -152,6 +152,7 @@ async fn throwaway(settings: &Settings, near: Option<String>) -> Result<(Arc<Nod
         direct_too: false,
         dht: false,
         bootstrap: Vec::new(),
+        pkarr: Vec::new(),
         nostr: Vec::new(),
         lan: false,
         data: None,
@@ -179,7 +180,7 @@ async fn home_relay(node: &Node) -> Option<RelayUrl> {
 
 struct Lister {
     nostr: Option<Arc<Nostr>>,
-    dht: Option<Arc<n0_mainline::Dht>>,
+    slots: Option<slots::Boards>,
     keys: Keys,
     host: iroh::SecretKey,
     topics: Vec<[u8; 16]>,
@@ -232,12 +233,12 @@ impl Lister {
 
     async fn publish(self: &Arc<Self>, body: Body) -> Result<(), Error> {
         let (said, mut heard) = tokio::sync::mpsc::channel(2);
-        if let Some(dht) = self.dht.clone() {
+        if let Some(slots) = self.slots.clone() {
             let (said, body) = (said.clone(), Body { author: *body.host.as_bytes(), ..body.clone() });
             let signed = self.signed(body.clone());
             tokio::spawn(async move {
-                let put = match dht::fits(&signed) {
-                    Some(value) => dht::publish(&dht, &body, &value, crate::now()).await,
+                let put = match slots::fits(&signed) {
+                    Some(value) => slots::publish(&slots, &body, &value, crate::now()).await,
                     None => false,
                 };
                 let _ = said.send(if put { Ok(()) } else { Err(Error::Network("the DHT did not take the listing".into())) }).await;
@@ -291,7 +292,7 @@ pub async fn host(
 ) -> Result<Arc<Room>, Error> {
     check(places, &payload)?;
     let topics = topic_tags(topics)?;
-    let (nostr, dht) = boards(settings)?;
+    let (nostr, slots) = boards(settings)?;
     let (node, device) = throwaway(settings, near).await?;
     let Some(relay) = home_relay(&node).await else {
         node.close().await;
@@ -307,7 +308,7 @@ pub async fn host(
     };
     let lister = Arc::new(Lister {
         nostr,
-        dht,
+        slots,
         keys: Keys::generate(),
         host: device.endpoint_secret().clone(),
         topics,

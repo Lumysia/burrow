@@ -8,10 +8,15 @@ use crate::Error;
 
 mod dht;
 mod nostr;
+mod pkarr;
 
-pub(crate) use dht::{Dht, mainline};
+pub(crate) use dht::Dht;
 pub use nostr::NOSTR_RELAYS;
 pub(crate) use nostr::Nostr;
+pub use pkarr::PKARR_RELAYS;
+pub(crate) use pkarr::Pkarr;
+#[cfg(test)]
+pub(crate) use pkarr::tests::local_relay as local_pkarr_relay;
 
 pub(crate) type Pending<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -47,6 +52,7 @@ pub(crate) struct Slot<'a> {
     pub(crate) signer: [u8; 32],
     pub(crate) seal: &'a [u8; 32],
     pub(crate) salt: Option<&'a [u8]>,
+    pub(crate) shared: Option<&'a SigningKey>,
 }
 
 pub(crate) trait Board: Send + Sync {

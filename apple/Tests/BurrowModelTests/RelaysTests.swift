@@ -3,7 +3,7 @@ import XCTest
 
 @MainActor final class RelaysTests: XCTestCase {
     private var folder: URL!
-    private let defaults: [Relays.Kind: [String]] = [.relay: ["https://one.example/", "https://two.example/"], .board: ["wss://board.example"]]
+    private let defaults: [Relays.Kind: [String]] = [.relay: ["https://one.example/", "https://two.example/"], .board: ["wss://board.example"], .pkarr: ["https://pkarr.example"]]
 
     override func setUp() async throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -20,6 +20,7 @@ import XCTest
         XCTAssertTrue(relays.usesDefaults(.relay))
         XCTAssertNil(relays.network.relays)
         XCTAssertNil(relays.network.nostr)
+        XCTAssertNil(relays.network.pkarr)
     }
 
     func testAChangedListIsKeptAndBackToTheDefaultsRemovesTheFile() {
@@ -30,6 +31,10 @@ import XCTest
         XCTAssertFalse(relays.isDefault("https://mine.example", .relay))
         relays.set([], .board)
         XCTAssertEqual(relays.network.nostr, [], "no boards: the DHT only")
+        relays.set(["https://pkarr.example", "https://mine.example"], .pkarr)
+        XCTAssertEqual(Relays(file: file, defaults: defaults).list(.pkarr), ["https://pkarr.example", "https://mine.example"])
+        relays.set(["https://pkarr.example/"], .pkarr)
+        XCTAssertNil(relays.network.pkarr, "back to the defaults")
         relays.set(["https://ONE.example", "https://two.example"], .relay)
         relays.set(["wss://board.example/"], .board)
         XCTAssertTrue(relays.usesDefaults(.relay))
@@ -43,14 +48,18 @@ import XCTest
         XCTAssertFalse(relays.canRemove(.relay))
         relays.set(["wss://board.example"], .board)
         XCTAssertTrue(relays.canRemove(.board))
+        relays.set(["https://pkarr.example"], .pkarr)
+        XCTAssertTrue(relays.canRemove(.pkarr))
     }
 
-    func testOnlyHttpsRelaysAndWssBoards() {
+    func testOnlyHttpsRelaysAndPkarrRelaysAndWssBoards() {
         XCTAssertEqual(Relays.address("  https://relay.example ", .relay), "https://relay.example")
         XCTAssertNil(Relays.address("http://relay.example", .relay))
         XCTAssertNil(Relays.address("relay.example", .relay))
         XCTAssertNil(Relays.address("https://relay.example", .board))
         XCTAssertEqual(Relays.address("wss://nos.lol", .board), "wss://nos.lol")
+        XCTAssertEqual(Relays.address("https://pkarr.pubky.app", .pkarr), "https://pkarr.pubky.app")
+        XCTAssertNil(Relays.address("wss://nos.lol", .pkarr))
     }
 
     func testAnUnreadableFileFallsBackToTheDefaults() throws {

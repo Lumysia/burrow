@@ -100,8 +100,9 @@ What `apple/Sources/BurrowModel` does that its names alone do not say. The app p
 ## `Relays.swift`
 
 - **Relays**: One list per device, not per identity: what is reachable depends on the network the device is on. Nil means Burrow's defaults, so a device that never changed them follows Burrow's list as it changes. The app chooses the file.
-- **canRemove**: The last relay stays: without one, people behind strict networks cannot be reached. Boards may all go, since the DHT carries the rest.
-- **read**: A list with an entry that is no https relay or wss board is ignored as a whole.
+- **Kinds**: `.relay` (https), `.board` (Nostr, wss), `.pkarr` (pkarr relays, https), each with its own defaults, probe and saved list.
+- **canRemove**: The last relay stays: without one, people behind strict networks cannot be reached. Boards and pkarr relays may all go, since the DHT carries the rest.
+- **read**: A list with an entry of the wrong scheme for its kind is ignored as a whole.
 
 ## `Friends+NetworkCheck.swift`
 

@@ -19,6 +19,7 @@ mod blobs;
 mod carry;
 mod code;
 mod diagnose;
+pub(crate) use diagnose::client as web_client;
 mod dialing;
 mod direct;
 mod fetch;
@@ -53,7 +54,7 @@ pub use diagnose::Diagnosis;
 pub use direct::MAX_TEXT;
 pub use groups::GroupIn;
 pub use moments::{MomentNote, NoteWhat};
-pub use network::{default_boards, default_relays};
+pub use network::{default_boards, default_pkarr_relays, default_relays};
 pub use recovery::recovered;
 pub(crate) use settings::{Install, relay_mode};
 pub use settings::{Relays, Settings};
@@ -537,6 +538,9 @@ fn boards(settings: &Settings, direct: bool) -> Result<Option<Arc<Records>>, Err
     }
     if !settings.nostr.is_empty() {
         boards.push(Box::new(crate::board::Nostr::new(&settings.nostr, settings.proxy.clone())?));
+    }
+    if !settings.pkarr.is_empty() {
+        boards.push(Box::new(crate::board::Pkarr::new(&settings.pkarr, settings.proxy.clone())?));
     }
     Ok((!boards.is_empty()).then(|| Arc::new(Records::on(boards))))
 }

@@ -38,6 +38,7 @@ pub fn config(retention: Retention) -> Config {
         settings: Settings {
             relays: Relays::None,
             dht: false,
+            pkarr: Vec::new(),
             nostr: Vec::new(),
             lan: false,
             mail_relays: Vec::new(),

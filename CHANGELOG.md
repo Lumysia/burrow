@@ -4,6 +4,11 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.49.0
+
+- Records and public room listings also go through pkarr relays (HTTPS gateways to the DHT, reached through the proxy), so they still arrive where UDP is blocked. Defaults: `https://pkarr.pubky.app`, `https://pkarr.pubky.org`. Recovery announcements stay on the DHT and Nostr. `defaultPkarrRelays()`, `probePkarrRelay(url:)`, `BurrowNetwork.pkarr` (nil means the defaults), and `diagnose().boards` lists each pkarr relay. In BurrowModel, `Relays.Kind.pkarr` lists them with add, remove, restore and probe like the other lists. CLI: `--pkarr <url>|none`.
+- **Breaking**: `setNetwork(relays:nostr:)` is now `setNetwork(relays:nostr:pkarr:)`. Pass `relays.list(.pkarr)`, or `defaultPkarrRelays()`.
+
 ## 0.48.0
 
 - **Breaking** for exhaustive `switch`es over `BurrowEvent` (add the case or a `default`): `BurrowEvent.mailChanged(status:)` whenever this device's email state, address, note or last received/sent time changes. BurrowModel sets `mailStatus` from it, so apps stop polling `loadMail()`.

@@ -25,6 +25,7 @@ async fn net() -> Net {
     let settings = Settings {
         relays: Relays::Own(vec![url]),
         dht: false,
+        pkarr: Vec::new(),
         nostr: vec![nostr.url().await.to_string()],
         lan: false,
         ..Settings::default()
@@ -183,7 +184,7 @@ async fn a_public_room_needs_relays_and_nostr_and_sane_places() {
     let Net { settings, _relay, _nostr } = net().await;
     let no_relays = Settings { relays: Relays::None, ..settings.clone() };
     assert!(matches!(host(&no_relays, None, &[b"t".to_vec()], 4, Vec::new(), "Mio".into()).await, Err(Error::Refused(_))));
-    let no_nostr = Settings { nostr: Vec::new(), ..settings.clone() };
+    let no_nostr = Settings { pkarr: Vec::new(), nostr: Vec::new(), ..settings.clone() };
     assert!(matches!(host(&no_nostr, None, &[b"t".to_vec()], 4, Vec::new(), "Mio".into()).await, Err(Error::Refused(_))));
     assert!(Watch::start(&no_nostr, b"t").is_err());
     assert!(host(&settings, None, &[b"t".to_vec()], 1, Vec::new(), "Mio".into()).await.is_err());
@@ -243,12 +244,29 @@ async fn a_room_host_starts_on_the_relay_its_own_node_is_home_on() {
 async fn without_nostr_a_room_is_listed_on_the_dht_and_found_there() {
     let Net { settings, _relay, _nostr } = net().await;
     let testnet = n0_mainline::Testnet::new(5).await.unwrap();
-    let settings = Settings { dht: true, bootstrap: testnet.bootstrap.clone(), nostr: Vec::new(), ..settings };
+    listed_and_found_without_nostr(Settings {
+        dht: true,
+        bootstrap: testnet.bootstrap.clone(),
+        pkarr: Vec::new(),
+        nostr: Vec::new(),
+        ..settings
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn without_nostr_or_the_dht_a_room_is_listed_on_a_pkarr_relay_and_found_there() {
+    let Net { settings, _relay, _nostr } = net().await;
+    let pkarr = crate::board::local_pkarr_relay().await;
+    listed_and_found_without_nostr(Settings { dht: false, pkarr: vec![pkarr.url.clone()], nostr: Vec::new(), ..settings }).await;
+}
+
+async fn listed_and_found_without_nostr(settings: Settings) {
     let watch = Watch::start(&settings, b"chess").unwrap();
     let also = Watch::start(&settings, b"chess960").unwrap();
     let host = host(&settings, None, &[b"chess".to_vec(), b"chess960".to_vec()], 2, b"blitz".to_vec(), "Mio".into()).await.unwrap();
     let listing = listed(&watch).await;
-    assert_eq!(listed(&also).await.id, listing.id, "listed under both topics on the DHT");
+    assert_eq!(listed(&also).await.id, listing.id, "listed under both topics");
     assert_eq!((listing.id, listing.payload.as_slice()), (host.members()[0].device, &b"blitz"[..]));
     let kaito = join(&settings, &listing.ticket, "Kaito".into()).await.unwrap();
     until("Kaito in the roster", || host.members().len() == 2).await;
