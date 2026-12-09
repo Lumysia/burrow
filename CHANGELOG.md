@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.47.2
+
+- Fix: a device linked while the keeper was away waited for the keeper to come back before it joined the person's groups. Any of the person's devices already in a group now adds it, and the new device gets the group's history.
+
 ## 0.47.1
 
 - Fix: Burrow's default chatmail relay list was not reachable from Swift (`MAIL_RELAYS` is Rust only); `defaultMailRelays()` returns it, for a "restore defaults" button next to `setMail(_:)`.

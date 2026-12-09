@@ -270,6 +270,58 @@ async fn a_device_linked_after_the_group_exists_joins_it() {
     }
 }
 
+async fn link(keeper: &Arc<App>, label: &str) -> (Arc<App>, Heard) {
+    let storage = Arc::new(MemoryStorage::default());
+    let (Opening::NeedsSetup(setup), heard) = open(&storage).await else { panic!("a fresh storage needs setup") };
+    let (code, mut shown) = mpsc::unbounded_channel();
+    let joining = tokio::spawn(async move { setup.link_this_device(Arc::new(Link { code: Some(code) })).await });
+    let link = shown.recv().await.unwrap();
+    keeper.add_device(&link, label.into(), None, false, Arc::new(Link { code: None })).await.unwrap();
+    (joining.await.unwrap().unwrap(), heard)
+}
+
+async fn said(heard: &mut Heard, group: &str, text: &str) {
+    while heard.group_line(group).await.1 != text {}
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_device_linked_while_the_keeper_is_away_joins_through_its_other_devices() {
+    let (_, ada, mut ada_heard) = person("Phone").await;
+    let (laptop, mut laptop_heard) = link(&ada, "Laptop").await;
+    let (desk, mut desk_heard) = link(&ada, "Desk").await;
+    let (_, bo, mut bo_heard) = person("Phone").await;
+    introduce(&[&ada, &laptop, &desk, &bo]);
+    befriend(&ada, &bo, &mut ada_heard, &mut bo_heard).await;
+    let group = create(&bo, "Book club", vec![ada.me().unwrap().person]).await;
+    assert_eq!(joined(&mut laptop_heard).await, group);
+    assert_eq!(joined(&mut desk_heard).await, group);
+    bo.send_to_group(&group, "chapter one is done".into(), None, Vec::new()).await.unwrap();
+    said(&mut laptop_heard, &group, "chapter one is done").await;
+
+    let (tablet, mut tablet_heard) = link(&ada, "Tablet").await;
+    ada.close().await.unwrap();
+    introduce(&[&laptop, &desk, &bo, &tablet]);
+    assert_eq!(joined(&mut tablet_heard).await, group);
+    let history = format!("group-{group}");
+    timeout(Duration::from_secs(20), async {
+        while !tablet.messages(&history, None, 10).await.unwrap().iter().any(|entry| entry.text == "chapter one is done") {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the tablet holds what was said before it was linked");
+    bo.send_to_group(&group, "chapter two tonight".into(), None, Vec::new()).await.unwrap();
+    said(&mut tablet_heard, &group, "chapter two tonight").await;
+    tablet.send_to_group(&group, "from the tablet".into(), None, Vec::new()).await.unwrap();
+    said(&mut bo_heard, &group, "from the tablet").await;
+    said(&mut desk_heard, &group, "chapter one is done").await;
+    said(&mut desk_heard, &group, "chapter two tonight").await;
+    said(&mut desk_heard, &group, "from the tablet").await;
+    for app in [laptop, desk, bo, tablet] {
+        app.close().await.unwrap();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_member_who_is_not_a_friend_is_reached_once_its_address_is_known() {
     let (_, ada, mut ada_heard) = person("Phone").await;
