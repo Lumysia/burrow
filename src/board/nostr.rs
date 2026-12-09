@@ -19,6 +19,7 @@ use crate::{Error, Route, proxy::Stream};
 pub const NOSTR_RELAYS: [&str; 4] = ["wss://nos.lol", "wss://relay.primal.net", "wss://nostr.mom", "wss://offchain.pub"];
 const KIND: u16 = 30078;
 const WAIT: Duration = Duration::from_secs(8);
+const REFUSED_AGAIN: Duration = Duration::from_secs(1);
 const MAX_EVENTS: usize = 16;
 const MAX_CONTENT: usize = 4096;
 
@@ -72,11 +73,16 @@ impl Nostr {
     async fn open(&self, url: &Url) -> Option<Socket> {
         let host = url.host_str()?.trim_start_matches('[').trim_end_matches(']');
         let port = url.port_or_known_default()?;
-        let stream: Box<dyn Stream> = match self.route.connect(host, port).await {
-            Ok(stream) => stream,
-            Err(error) => {
-                tracing::debug!(target: "burrow", relay = %url, route = %self.route, %error, "could not reach a Nostr relay");
-                return None;
+        let stream: Box<dyn Stream> = loop {
+            match self.route.connect(host, port).await {
+                Ok(stream) => break stream,
+                Err(error) => {
+                    tracing::debug!(target: "burrow", relay = %url, route = %self.route, %error, "could not reach a Nostr relay");
+                    if error.kind() != std::io::ErrorKind::ConnectionRefused {
+                        return None;
+                    }
+                    tokio::time::sleep(REFUSED_AGAIN).await;
+                }
             }
         };
         let stream: Box<dyn Stream> = if url.scheme() == "wss" {

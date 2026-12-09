@@ -124,6 +124,60 @@ async fn strangers_find_a_listing_join_through_the_relay_and_see_it_go() {
 
 const HOST_SLOT: u16 = crate::HOST;
 
+async fn flaky_proxy(port: u16, refusals: usize) -> crate::Route {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let left = Arc::new(std::sync::atomic::AtomicUsize::new(refusals));
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let left = left.clone();
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(stream.read_u8().await?);
+                }
+                let head = String::from_utf8_lossy(&head).into_owned();
+                let target = head.split(' ').nth(1).unwrap_or_default().to_owned();
+                let refuse = target.ends_with(&format!(":{port}"))
+                    && left
+                        .try_update(std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst, |n| n.checked_sub(1))
+                        .is_ok();
+                if refuse {
+                    return stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\n\r\n").await;
+                }
+                let mut upstream = tokio::net::TcpStream::connect(target).await?;
+                stream.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await?;
+                tokio::io::copy_bidirectional(&mut stream, &mut upstream).await.map(|_| ())
+            });
+        }
+    });
+    crate::Route::fixed(Some(crate::Proxy::parse(&url).unwrap()))
+}
+
+fn nostr_port(settings: &Settings) -> u16 {
+    url::Url::parse(&settings.nostr[0]).unwrap().port().unwrap()
+}
+
+#[tokio::test]
+async fn a_watch_behind_a_proxy_that_refuses_at_times_finds_a_listing_at_once() {
+    let Net { settings, _relay, _nostr } = net().await;
+    let _host = host(&settings, None, &[b"kart:2".to_vec()], 4, Vec::new(), "Mio".into()).await.unwrap();
+    let flaky = Settings { proxy: flaky_proxy(nostr_port(&settings), 4).await, ..settings.clone() };
+    let watch = Watch::start(&flaky, b"kart:2").unwrap();
+    let found = timeout(Duration::from_secs(10), watch.next()).await.expect("found despite four refusals, without backing off");
+    assert!(matches!(found, Some(Change::Listed(_))), "{found:?}");
+}
+
+#[tokio::test]
+async fn a_host_behind_a_proxy_that_refuses_at_times_still_lists_its_room() {
+    let Net { settings, _relay, _nostr } = net().await;
+    let flaky = Settings { proxy: flaky_proxy(nostr_port(&settings), 3).await, ..settings.clone() };
+    let watch = Watch::start(&settings, b"kart:3").unwrap();
+    let _host = host(&flaky, None, &[b"kart:3".to_vec()], 4, Vec::new(), "Mio".into()).await.unwrap();
+    assert!(matches!(next(&watch).await, Change::Listed(_)));
+}
+
 #[tokio::test]
 async fn a_public_room_needs_relays_and_nostr_and_sane_places() {
     let Net { settings, _relay, _nostr } = net().await;
