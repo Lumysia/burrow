@@ -12,6 +12,7 @@ mod lan;
 mod link;
 pub mod lobby;
 mod log;
+mod mail;
 mod mailbox;
 mod messages;
 mod node;
@@ -34,6 +35,7 @@ pub use identity::{
 pub use items::{Draft, Item, Opened};
 pub use link::{Handover, Joined, Joining, Linking, Meeting, Offer};
 pub use log::{LOG_BYTES, LOG_FILTER, set_log};
+pub use mail::{MAIL_RELAYS, MailAccount, MailKept, MailSecurity, MailServer, MailSettings, MailState, MailStatus};
 pub use mailbox::{MailboxLimits, mailbox_link};
 pub use messages::{Fields, MAX_ACTIVITY, MAX_FIELDS, MAX_FIELDS_BYTES, MAX_PICTURE, Message, Presence, check_fields, picture_hash};
 pub use node::{
@@ -50,6 +52,18 @@ uniffi::setup_scaffolding!();
 
 pub(crate) fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs())
+}
+
+pub(crate) fn web_tls() -> Option<rustls::ClientConfig> {
+    let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    Some(
+        rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .ok()?
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    )
 }
 
 pub(crate) fn strict<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Option<T> {

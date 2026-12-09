@@ -94,6 +94,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             let _ = shared.met.send(session.remote());
             let push = shared.circle.read().expect("circle").push.clone();
             let _ = write(&session, &Wire::Push(push)).await;
+            let _ = write(&session, &Wire::Mail(shared.mail_entries_for(&peer))).await;
             super::own::send_bonds(&session, &shared).await;
             let notes = shared.circle.read().expect("circle").notes().clone();
             let _ = write(&session, &Wire::Notes(Box::new(notes))).await;
@@ -105,6 +106,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
         if shared.circle.read().expect("circle").knows(&person, &peer.device) {
             let push = shared.circle.read().expect("circle").push.clone();
             let _ = write(&session, &Wire::Push(push)).await;
+            let _ = write(&session, &Wire::Mail(shared.mail_entries_for(&peer))).await;
             super::seed::send_drops(&session, &shared, &person).await;
             super::seed::ask(&session, &shared, &person).await;
             if let Some(node) = shared.node.get().and_then(std::sync::Weak::upgrade) {

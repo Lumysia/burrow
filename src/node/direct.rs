@@ -149,6 +149,9 @@ impl Node {
                 let items = waiting.clone();
                 tokio::spawn(async move { node.deposit_for(owner, &items).await });
             }
+            if let Some(node) = self.shared.node.get().and_then(std::sync::Weak::upgrade) {
+                node.mail_soon(endpoint);
+            }
             if self.circle().friend(&owner).is_some()
                 && let Some(node) = self.shared.node.get().and_then(std::sync::Weak::upgrade)
             {
@@ -236,6 +239,7 @@ impl Node {
         self.flush_all().await;
         self.say_owed().await;
         self.tend_mailboxes().await;
+        self.wake_mail();
     }
 
     pub(super) async fn flush_all(&self) {

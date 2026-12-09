@@ -35,7 +35,14 @@ impl Heard {
 
 pub fn config(retention: Retention) -> Config {
     Config {
-        settings: Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: false, ..Settings::default() },
+        settings: Settings {
+            relays: Relays::None,
+            dht: false,
+            nostr: Vec::new(),
+            lan: false,
+            mail_relays: Vec::new(),
+            ..Settings::default()
+        },
         retention,
         ..Config::default()
     }

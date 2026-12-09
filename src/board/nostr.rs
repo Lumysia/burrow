@@ -43,12 +43,7 @@ impl Nostr {
                     .ok_or_else(|| Error::Relay(text.clone()))
             })
             .collect::<Result<_, _>>()?;
-        let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(|e| Error::Publish(e.to_string()))?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+        let tls = crate::web_tls().ok_or_else(|| Error::Publish("no TLS setup".into()))?;
         Ok(Self { relays, route, tls: Arc::new(tls).into(), stamped: Mutex::default() })
     }
 

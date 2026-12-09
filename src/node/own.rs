@@ -97,6 +97,7 @@ impl Shared {
                 send_bonds(&session, &node.shared).await;
             }
             node.carry_to_friends();
+            node.mail_own_away();
         });
     }
 }

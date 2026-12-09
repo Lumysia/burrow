@@ -68,6 +68,7 @@ pub enum Request {
     MomentLike { moment: String, liked: bool },
     MomentDelete { moment: String },
     PushSet { urls: Vec<String> },
+    Mail { on: Option<bool>, relays: Option<Vec<String>> },
     Storage { cap: Option<u64> },
     Seeding { per_friend: Option<u64>, days: Option<u64> },
     Stop,

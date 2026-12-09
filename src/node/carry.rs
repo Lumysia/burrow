@@ -47,7 +47,7 @@ impl Shared {
         batches
     }
 
-    fn carried_items(&self) -> ([u8; 32], Vec<Item>) {
+    pub(super) fn carried_items(&self) -> ([u8; 32], Vec<Item>) {
         let Some(own) = self.local().list else { return ([0; 32], Vec::new()) };
         let local = self.local();
         let others: Vec<crate::DevicePublic> =

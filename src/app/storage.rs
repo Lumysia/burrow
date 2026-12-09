@@ -52,6 +52,7 @@ pub(crate) mod keys {
     pub const GROUP_BUNDLES: &str = "v1/groups/bundles";
     pub const GROUP_INDEX: &str = "v1/groups/index";
     pub const MOMENT_INDEX: &str = "v1/moments/index";
+    pub const MAIL: &str = "v1/mail";
 
     pub fn moment(id: &str) -> String {
         format!("v1/moments/{id}")

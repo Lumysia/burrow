@@ -10,6 +10,7 @@ mod group_sync;
 mod groups;
 mod history;
 mod inbox;
+mod mail;
 mod moments;
 mod profiles;
 mod reads;
@@ -217,6 +218,7 @@ impl App {
             burrow.hold(identity);
         }
         burrow.run();
+        burrow.start_mail().await?;
         burrow.start_groups().await;
         Ok(burrow)
     }

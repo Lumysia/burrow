@@ -24,6 +24,7 @@ pub struct Diagnosis {
     pub boards: Vec<Probe>,
     pub addresses: Vec<String>,
     pub devices: Vec<DevicePath>,
+    pub mail: Vec<Probe>,
 }
 
 fn relay_host(url: &RelayUrl) -> String {
@@ -44,12 +45,7 @@ pub(super) async fn probe_relay(client: &reqwest::Client, url: RelayUrl) -> Prob
 }
 
 pub(super) fn client(proxy: Option<&url::Url>) -> Option<reqwest::Client> {
-    let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
-    let tls = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-        .with_safe_default_protocol_versions()
-        .ok()?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let tls = crate::web_tls()?;
     let builder = reqwest::Client::builder().tls_backend_preconfigured(tls).timeout(PROBE_TIME);
     let builder = match proxy {
         Some(url) => builder.proxy(reqwest::Proxy::all(url.clone()).ok()?),
@@ -114,6 +110,7 @@ impl Node {
                 });
             }
         }
-        Diagnosis { proxy: self.settings().proxy.to_string(), home_relays, relays, boards, addresses, devices }
+        let mail = self.probe_mail().await;
+        Diagnosis { proxy: self.settings().proxy.to_string(), home_relays, relays, boards, addresses, devices, mail }
     }
 }

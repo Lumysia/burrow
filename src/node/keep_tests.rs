@@ -33,6 +33,7 @@ async fn idle_friends_link_again_after_a_restart_and_after_a_dropped_link() {
         lan: false,
         data: None,
         storage: None,
+        mail_relays: Vec::new(),
     };
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
@@ -72,6 +73,7 @@ async fn an_old_address_heard_for_a_friend_does_not_drop_a_working_session() {
         lan: false,
         data: None,
         storage: None,
+        mail_relays: Vec::new(),
     };
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
@@ -107,6 +109,7 @@ async fn friends_learn_each_others_receive_keys_and_messages_use_them() {
         lan: false,
         data: None,
         storage: None,
+        mail_relays: Vec::new(),
     };
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());

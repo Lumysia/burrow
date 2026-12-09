@@ -59,6 +59,8 @@ pub struct BurrowNetwork {
     pub nostr: Option<Vec<String>>,
     #[uniffi(default = true)]
     pub lan: bool,
+    #[uniffi(default = None)]
+    pub mail_relays: Option<Vec<String>>,
 }
 
 impl BurrowNetwork {
@@ -75,6 +77,9 @@ impl BurrowNetwork {
             Some(urls) => urls.clone(),
         };
         settings.lan = self.lan;
+        if let Some(relays) = &self.mail_relays {
+            settings.mail_relays = relays.clone();
+        }
         Ok(())
     }
 }

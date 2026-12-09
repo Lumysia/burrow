@@ -96,6 +96,11 @@ impl Options {
             [none] if none == "none" => Vec::new(),
             urls => urls.to_vec(),
         };
+        let mail_relays = match self.values("--mail").as_slice() {
+            [] => burrow::MAIL_RELAYS.iter().map(|relay| relay.to_string()).collect(),
+            [none] if none == "none" => Vec::new(),
+            relays => relays.to_vec(),
+        };
         Ok(Settings {
             relays,
             proxy,
@@ -106,6 +111,7 @@ impl Options {
             lan: !self.has("--no-lan"),
             data: Some(self.folder.path().to_path_buf()),
             storage,
+            mail_relays,
         })
     }
 }
@@ -143,7 +149,14 @@ impl BurrowEvents for Quiet {
 
 fn offline() -> Config {
     Config {
-        settings: Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: false, ..Settings::default() },
+        settings: Settings {
+            relays: Relays::None,
+            dht: false,
+            nostr: Vec::new(),
+            lan: false,
+            mail_relays: Vec::new(),
+            ..Settings::default()
+        },
         ..Config::default()
     }
 }

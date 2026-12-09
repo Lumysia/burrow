@@ -23,6 +23,7 @@ async fn node() -> Arc<Node> {
             lan: false,
             data: None,
             storage: None,
+            mail_relays: Vec::new(),
         },
     )
     .await
@@ -246,6 +247,7 @@ async fn a_restarted_host_keeps_the_slots_and_its_guests_come_back() {
         lan: false,
         data: None,
         storage: None,
+        mail_relays: Vec::new(),
     };
     let host_node = Node::start(&device, Saved::new(Some(list), Circle::default()), &settings).await.unwrap();
     let saved = host_node.saved();
@@ -284,6 +286,7 @@ async fn a_stranger_finds_the_host_by_the_secret_alone() {
         lan: false,
         data: None,
         storage: None,
+        mail_relays: Vec::new(),
     };
     let start = || async {
         let (identity, device) = (Identity::generate(), Device::generate());

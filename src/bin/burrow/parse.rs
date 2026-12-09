@@ -171,6 +171,13 @@ pub fn request(command: &str, options: &Options) -> Result<Request, String> {
             "set" => Request::PushSet { urls: o.words[1..].to_vec() },
             other => return Err(format!("unknown push command {other}")),
         },
+        "mail" => match o.words.first().map(String::as_str) {
+            None => Request::Mail { on: None, relays: None },
+            Some("on") => Request::Mail { on: Some(true), relays: None },
+            Some("off") => Request::Mail { on: Some(false), relays: None },
+            Some("relays") => Request::Mail { on: None, relays: Some(o.words[1..].to_vec()) },
+            Some(other) => return Err(format!("unknown mail command {other}")),
+        },
         "storage" => {
             Request::Storage { cap: o.value("--cap").map(|c| c.parse().map_err(|_| "--cap takes a number of bytes")).transpose()? }
         }

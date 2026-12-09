@@ -53,6 +53,8 @@ open class Friends: ObservableObject {
     @Published public internal(set) var mailboxes: [String] = []
     @Published public internal(set) var volunteerLink: String?
     @Published public internal(set) var push: [PushChoice] = []
+    @Published public internal(set) var mail: MailSettings?
+    @Published public internal(set) var mailStatus: MailStatus?
     @Published public internal(set) var historySync: HistorySync?
 
     public let look: Look
@@ -341,7 +343,7 @@ open class Friends: ObservableObject {
         settingsSynced()
         loadInvites()
         loadPush()
-        Task { await loadGroups(); await loadConversations(); await loadMoments(); await loadMailboxes() }
+        Task { await loadGroups(); await loadConversations(); await loadMoments(); await loadMailboxes(); loadMail() }
         resumeDownloads()
         didOpen()
     }
@@ -436,6 +438,8 @@ open class Friends: ObservableObject {
         mailboxes = []
         volunteerLink = nil
         push = []
+        mail = nil
+        mailStatus = nil
         historySync = nil
     }
 

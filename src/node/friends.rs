@@ -92,6 +92,7 @@ impl Node {
             if self.deliver(&person, &wire).await.is_ok() {
                 self.shared.change_if(|circle| circle.welcomed(&person));
                 self.shared.tell_presence(|peer| peer.person() == Some(person)).await;
+                self.shared.tell_mail_entries(|peer| peer.person() == Some(person)).await;
             }
         }
     }

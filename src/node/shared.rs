@@ -58,20 +58,21 @@ impl Shared {
         self.standing(peer) == Some(true)
     }
 
+    pub(super) fn members_where(&self, to: impl Fn(&Peer) -> bool) -> Vec<Arc<Session>> {
+        let sessions = self.sessions.lock().expect("sessions");
+        sessions
+            .values()
+            .filter_map(|live| live.session.upgrade())
+            .filter(|s| s.connection().close_reason().is_none() && to(s.peer()))
+            .filter(|s| {
+                self.own_device(s.peer())
+                    || s.peer().person().is_some_and(|p| self.circle.read().expect("circle").knows(&p, &s.peer().device))
+            })
+            .collect()
+    }
+
     pub(super) async fn tell_presence(&self, to: impl Fn(&Peer) -> bool) {
-        let sessions: Vec<Arc<Session>> = {
-            let sessions = self.sessions.lock().expect("sessions");
-            sessions
-                .values()
-                .filter_map(|live| live.session.upgrade())
-                .filter(|s| s.connection().close_reason().is_none() && to(s.peer()))
-                .filter(|s| {
-                    self.own_device(s.peer())
-                        || s.peer().person().is_some_and(|p| self.circle.read().expect("circle").knows(&p, &s.peer().device))
-                })
-                .collect()
-        };
-        for session in sessions {
+        for session in self.members_where(to) {
             if let Some(wire) = self.presence_for(session.peer()) {
                 let _ = write(&session, &wire).await;
             }
@@ -324,7 +325,10 @@ impl Shared {
                     circle.shown_as(&person, shown_as);
                 });
                 if let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade) {
-                    tokio::spawn(async move { node.shared.tell_presence(|peer| peer.person() == Some(person)).await });
+                    tokio::spawn(async move {
+                        node.shared.tell_presence(|peer| peer.person() == Some(person)).await;
+                        node.shared.tell_mail_entries(|peer| peer.person() == Some(person)).await;
+                    });
                 }
                 Some(Message::Accept { name })
             }
@@ -419,6 +423,10 @@ impl Shared {
                         self.change(|circle| circle.set_push(&person, endpoint, targets));
                     }
                 }
+                None
+            }
+            Wire::Mail(entries) => {
+                self.take_mail_entries(peer, person, entries);
                 None
             }
             Wire::Followed(to) => {

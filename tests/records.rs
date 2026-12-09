@@ -17,6 +17,7 @@ async fn person(bootstrap: &[String]) -> (Identity, Device, Arc<Node>) {
         lan: false,
         data: None,
         storage: None,
+        mail_relays: Vec::new(),
     };
     let node = Node::start(&device, Saved::new(Some(list), Circle::new()), &settings).await.unwrap();
     (identity, device, node)
@@ -84,6 +85,7 @@ async fn friends_find_each_other_and_leave_letters_through_the_dht() {
         lan: false,
         data: None,
         storage: None,
+        mail_relays: Vec::new(),
     };
     let haru = Node::start(&haru_device, Saved::new(list, saved), &settings).await.unwrap();
     let letters = haru.collect().await;
@@ -117,6 +119,7 @@ async fn devices_started_cold_find_each_other_and_a_new_invite_is_found_at_once(
         lan: false,
         data: None,
         storage: None,
+        mail_relays: Vec::new(),
     };
     let (sakura, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
     let entry = |device: &Device, label: &str| DeviceEntry { device: device.public(), label: label.into(), added: 0 };
