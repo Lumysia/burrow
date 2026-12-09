@@ -54,6 +54,11 @@ extension Friends {
         setNote(look.fields.favorite, favorite ? "1" : nil, for: friend, "setFavorite")
     }
 
+    func apply(notes: [String: String], to person: inout Person) {
+        person.favorite = notes[look.fields.favorite] == "1"
+        person.nickname = notes[look.fields.nickname] ?? ""
+    }
+
     private func setNote(_ key: String, _ value: String?, for friend: Person, _ action: String) {
         guard let burrow = opened(action) else { return }
         do { try burrow.setFriendNote(person: friend.id, key: key, value: value) } catch { notice = .failed(Self.reason(error)) }

@@ -44,7 +44,7 @@ open class Friends: ObservableObject {
     @Published public internal(set) var offline = false
     @Published public internal(set) var chatList: [ChatConversation] = []
     @Published public internal(set) var chats: [String: [ChatMessage]] = [:]
-    @Published public internal(set) var chatError: String?
+    @Published public var chatError: String?
     @Published public internal(set) var groups: [ChatGroup] = []
     @Published public internal(set) var chatTransfers: [String: ChatTransfer] = [:]
 
@@ -86,7 +86,7 @@ open class Friends: ObservableObject {
     }
 
     public init(look: Look, showing me: Person?, list: FriendList = FriendList(), phase: Phase = .ready, devices: [OwnDevice] = [],
-                recoveryPhrase: String? = nil, blocked: [Person] = [], invite: String = "") {
+                recoveryPhrase: String? = nil, blocked: [Person] = [], invite: String = "", linking: Linking? = nil) {
         let sample = FileManager.default.temporaryDirectory.appendingPathComponent("burrow-sample")
         self.look = look
         folder = sample
@@ -103,6 +103,7 @@ open class Friends: ObservableObject {
         self.recoveryPhrase = recoveryPhrase
         self.blocked = blocked
         self.invite = invite
+        self.linking = linking
     }
 
     public var ready: Bool { phase == .ready }
@@ -335,8 +336,7 @@ open class Friends: ObservableObject {
         list = FriendList(
             friends: burrow.friends().map { friend in
                 var person = self.person(friend.person, name: friend.name, profile: friend.profile, presence: friend.presence)
-                person.favorite = friend.notes[look.fields.favorite] == "1"
-                person.nickname = friend.notes[look.fields.nickname] ?? ""
+                apply(notes: friend.notes, to: &person)
                 person.muted = friend.muted
                 person.lastSeen = friend.lastSeen > 0 ? Date(timeIntervalSince1970: TimeInterval(friend.lastSeen)) : nil
                 return person

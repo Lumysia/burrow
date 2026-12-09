@@ -123,3 +123,7 @@ public struct Notice: Hashable, Sendable {
 extension Data {
     var hex: String { map { String(format: "%02x", $0) }.joined() }
 }
+
+extension Notice: CustomStringConvertible {
+    public var description: String { reason.map { "\(kind): \($0)" } ?? kind }
+}
