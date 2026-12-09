@@ -1,0 +1,40 @@
+import XCTest
+@testable import BurrowModel
+
+final class LookTests: XCTestCase {
+    func testTheColourFieldTakesOnlyAColour() {
+        XCTAssertEqual(Look.background("#a1b2c3"), "#A1B2C3")
+        XCTAssertNil(Look.background("coral"))
+        XCTAssertNil(Look.background("#12345"))
+        XCTAssertNil(Look.background(nil))
+    }
+
+    func testAKeyAlwaysGetsTheSameColourAndPreset() {
+        XCTAssertEqual(Look.color(forKey: "ana"), Look.color(forKey: "ana"))
+        XCTAssertNotNil(Look.background(Look.color(forKey: "ana")))
+        XCTAssertEqual(Look.test.preset(forKey: "ana"), Look.test.preset(forKey: "ana"))
+        XCTAssertTrue(Look.test.presetNames.contains(Look.test.preset(forKey: "bo")))
+    }
+
+    func testAnyKnownPresetHasItsEmojiWhateverTheCase() {
+        XCTAssertEqual(Look.test.emoji("moth"), "🦋")
+        XCTAssertEqual(Look.test.emoji("Shell"), "🐚", "one the app knows but does not offer")
+        XCTAssertNil(Look.test.emoji("Dragon"))
+    }
+
+    func testANewDeviceGetsARingNoOtherWears() {
+        let rings = Look.test.rings
+        XCTAssertEqual(Look.test.ring(avoiding: []), rings[0])
+        XCTAssertEqual(Look.test.ring(avoiding: [rings[0], nil]), rings[1])
+        XCTAssertEqual(Look.test.ring(avoiding: rings + [rings[0]]), rings[1], "every one worn: the least worn")
+    }
+
+    func testDevicesWithoutARingAllGetDifferentOnes() {
+        let rings = Look.test.rings
+        let devices: [(device: String, added: UInt64, color: String?)] = [("ipad", 30, nil), ("mac", 10, rings[0]), ("iphone", 20, nil)]
+        let plan = Look.test.rings(filling: devices)
+        XCTAssertEqual(plan, ["iphone": rings[1], "ipad": rings[2]])
+        XCTAssertEqual(Look.test.rings(filling: devices.reversed()), plan, "every device works out the same plan")
+        XCTAssertEqual(Look.test.rings(filling: [("mac", 10, "#123456")]), [:])
+    }
+}

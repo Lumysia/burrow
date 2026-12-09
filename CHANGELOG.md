@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.38.0
+
+- New Swift product `BurrowModel`: the observable state an app builds its screens on (`Friends`: the circle's lifecycle, own devices and linking, profile, friends and requests, notes, synced settings, chats with attachments and delivery states, groups, friend codes, relays and boards, the network check). It depends on BurrowKit only; the app passes its taste in as a `Look` (link scheme, profile field names, avatar presets, colours, made-up names) and its own log. Subclass `Friends` to add app state; the `open` hooks (`prepare`, `didOpen`, `closing`, `cleared`, `refresh`, `handle`, `catchUp`) say when.
+
 ## 0.37.0
 
 - **Breaking**: `InboxEntry` gains `held` and `BurrowEvent` gains `.held(person:ids:)`: a sent message is held once a common friend, another own device or a mailbox has stored it for the friend. Show a clock until then, held, then the tick from `delivered`. Saved inboxes keep reading.
