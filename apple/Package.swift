@@ -4,10 +4,15 @@ import PackageDescription
 let package = Package(
     name: "BurrowKit",
     platforms: [.macOS(.v13), .iOS(.v17)],
-    products: [.library(name: "BurrowKit", targets: ["BurrowKit"])],
+    products: [
+        .library(name: "BurrowKit", targets: ["BurrowKit"]),
+        .library(name: "BurrowModel", targets: ["BurrowModel"])
+    ],
     targets: [
         .binaryTarget(name: "BurrowFFI", path: "BurrowFFI.xcframework"),
         .target(name: "BurrowKit", dependencies: ["BurrowFFI"]),
-        .testTarget(name: "BurrowKitTests", dependencies: ["BurrowKit"])
+        .target(name: "BurrowModel", dependencies: ["BurrowKit"], swiftSettings: [.enableUpcomingFeature("IsolatedDefaultValues")]),
+        .testTarget(name: "BurrowKitTests", dependencies: ["BurrowKit"]),
+        .testTarget(name: "BurrowModelTests", dependencies: ["BurrowModel", "BurrowKit"])
     ]
 )
