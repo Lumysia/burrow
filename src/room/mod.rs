@@ -464,19 +464,21 @@ impl Shared {
         let mut rostered = self.publish();
         self.open_chat(slot, session.clone(), rostered.remove(&slot));
         self.carry(session.clone(), slot).await;
+        let left = matches!(session.connection().close_reason(),
+            Some(ConnectionError::ApplicationClosed(close)) if close.error_code.into_inner() == u64::from(CLOSED));
         let gone = {
             let mut guests = self.guests.lock().expect("guests");
-            match guests.get_mut(&slot) {
-                Some(guest) if guest.session.as_ref().is_some_and(|s| Arc::ptr_eq(s, &session)) => {
-                    guest.session = None;
-                    guest.dropped = Some(Instant::now());
-                    true
-                }
-                _ => false,
+            let current = guests.get(&slot).is_some_and(|g| g.session.as_ref().is_some_and(|s| Arc::ptr_eq(s, &session)));
+            if current && left {
+                guests.remove(&slot);
+            } else if let Some(guest) = guests.get_mut(&slot).filter(|_| current) {
+                guest.session = None;
+                guest.dropped = Some(Instant::now());
             }
+            current
         };
         if gone {
-            self.tell(RoomEvent::Away { slot, name });
+            self.tell(if left { RoomEvent::Left { slot, name } } else { RoomEvent::Away { slot, name } });
             self.publish();
         }
     }

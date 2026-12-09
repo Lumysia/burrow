@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.44.1
+
+- Fix: a guest who left a room on purpose showed on the host as away, its place kept for a minute; the host now lets it go at once (`.left`) and the place is free. A guest whose link drops is still kept as away.
+
 ## 0.44.0
 
 - Saved messages: a conversation with yourself, with your own person id as the conversation id. `send`, attachments, edits and deletions work as in any chat; the messages reach only your own devices, also one that is away (friends you both meet hold them). BurrowModel: `savedMessages`, `isSavedMessages(_:)`.

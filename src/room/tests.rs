@@ -176,6 +176,25 @@ async fn the_host_keeps_the_place_of_a_guest_who_dropped() {
 }
 
 #[tokio::test]
+async fn a_guest_who_leaves_frees_its_place_at_once() {
+    let Party { host, kaito, rin, .. } = party().await;
+    kaito.close();
+    let left = async {
+        loop {
+            match host.next_event().await {
+                Some(RoomEvent::Left { slot, .. }) => return slot,
+                Some(RoomEvent::Away { .. }) => panic!("leaving is not dropping"),
+                Some(_) => {}
+                None => panic!("the room closed"),
+            }
+        }
+    };
+    assert_eq!(timeout(Duration::from_secs(10), left).await.expect("the host saw Kaito leave"), 1);
+    assert_eq!(host.members().len(), 2);
+    until("Rin no longer sees Kaito", || rin.members().iter().all(|m| m.slot != 1)).await;
+}
+
+#[tokio::test]
 async fn a_closed_room_ends_for_its_guests() {
     let Party { host, kaito, host_node, .. } = party().await;
     host.close();
