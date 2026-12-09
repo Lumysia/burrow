@@ -75,6 +75,8 @@ pub enum Error {
     Network(String),
     #[error("{0}")]
     Refused(String),
+    #[error("{}", outdated(*.0))]
+    Outdated(crate::session::Compat),
     #[error("{0}")]
     Storage(String),
     #[error(transparent)]
@@ -89,4 +91,11 @@ pub enum Error {
     Connecting(#[from] iroh::endpoint::ConnectingError),
     #[error(transparent)]
     Connection(#[from] iroh::endpoint::ConnectionError),
+}
+
+fn outdated(compat: crate::session::Compat) -> &'static str {
+    match compat {
+        crate::session::Compat::WeNeedUpdate => "this app is older than the other side's; update it",
+        _ => "the other side's app is older than this one; it needs an update",
+    }
 }

@@ -72,7 +72,7 @@ ALPN `h3`. The dialler opens a bidirectional stream for the handshake, framed as
 | Field | Values |
 | --- | --- |
 | `purpose` | `Friends`, `Room`, `Link`, `Blobs`, `Recover`, `Group` |
-| `capabilities` | feature name to version: `friends`, `profiles`, `rooms`, `link` (2), `blobs`, `groups` |
+| `capabilities` | feature name to version: `friends`, `profiles`, `rooms`, `link` (2), `blobs`, `groups`, `wire` and `wire-oldest` (the wire version this app speaks and the oldest it still speaks, now 2 and 2; missing means 1, from before versions). Two apps are compatible when each one's `wire` is at least the other's `wire-oldest`; a room host refuses an incompatible guest (`DENIED`, "update the app to join this room") and a guest does not join an incompatible host |
 | `invited` | `derive(suite, "invited", [ticket, transcript])` at the dialler's proof, set only when holding an invite. Shows the ticket without giving it away and cannot be replayed |
 
 Admission for `Friends`: own devices, a friend's device (by person, or listed on a friend's list, as after a rollover), a person this side asked to be friends, or a live ticket via `invited`. Everyone else is refused before the listener's list is sent. `ListsWanted` is answered only for own devices and friends.

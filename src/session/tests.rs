@@ -16,7 +16,7 @@ async fn endpoint(device: &Device) -> Endpoint {
 fn person() -> Local {
     let (identity, device) = (Identity::generate(), Device::generate());
     let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
-    Local { device, list: Some(list), ticket: None, tickets: Vec::new() }
+    Local { device, list: Some(list), ticket: None, tickets: Vec::new(), capabilities: capabilities() }
 }
 
 struct Pair {

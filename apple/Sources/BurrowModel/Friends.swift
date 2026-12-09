@@ -319,6 +319,8 @@ open class Friends: ObservableObject {
         switch error as? BurrowError {
         case .Key(let message)?: message
         case .Network(let message)?: message
+        case .TheyNeedUpdate(let message)?: message
+        case .WeNeedUpdate(let message)?: message
         case .Inner(let message)?: message
         case nil: error.localizedDescription
         }
@@ -360,6 +362,7 @@ open class Friends: ObservableObject {
                 apply(notes: friend.notes, to: &person)
                 person.muted = friend.muted
                 person.lastSeen = friend.lastSeen > 0 ? Date(timeIntervalSince1970: TimeInterval(friend.lastSeen)) : nil
+                person.compat = friend.compat
                 return person
             },
             requests: burrow.requests().map { person($0.person, name: $0.name, profile: nil, presence: .offline) },

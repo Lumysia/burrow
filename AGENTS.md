@@ -20,7 +20,7 @@ Burrow is a friends circle with no servers: a Rust library (`burrow`) with a Swi
 ## Design rules
 
 - The Swift API is what apps depend on: every change to it adds one line to `CHANGELOG.md` in the same pull request, breaking ones marked **Breaking** with what to do, because apps pin a release and upgrade from the changelog. `docs/api.md` changes only where a contract (ordering, durability, limits, what throws) changes.
-- A wire format change updates `docs/protocol.md` in the same pull request where a wire fact changes, so another implementation can follow it.
+- A wire format change updates `docs/protocol.md` in the same pull request where a wire fact changes, so another implementation can follow it, and says in the pull request whether it bumps the wire version: `WIRE` in `src/session.rs` goes up by one for any change an older app cannot follow (a new message kind it would need, a changed body or record); `OLDEST_WIRE` goes up when this app stops speaking an older version. A change older apps skip harmlessly does not bump. Apps show "needs an update" from these, so a missed bump leaves a dead button.
 - Cryptography comes from maintained crates only, behind a suite (`crates/burrow-suite`); no primitive is written here. New suites come with test vectors. Suites are what let an algorithm be replaced without breaking old data.
 - Trust never rests on one classical algorithm: what is signed is signed with both halves of a hybrid key, and what is secret is keyed through the hybrid KEM. Ed25519 ids from iroh and the DHT are addresses only.
 - Nothing about a person is readable by someone they did not let in: DHT records are sealed and published under keys only friends can derive.

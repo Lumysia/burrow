@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tokio::time::timeout;
 
 use super::*;
-use crate::{Circle, Device, DeviceEntry, Identity, Relays, Saved, Settings};
+use crate::{Circle, Device, DeviceEntry, Identity, Relays, Saved, Settings, session::WIRE};
 
 const SECRET: [u8; 32] = [3; 32];
 
@@ -192,6 +192,30 @@ async fn a_guest_who_leaves_frees_its_place_at_once() {
     assert_eq!(timeout(Duration::from_secs(10), left).await.expect("the host saw Kaito leave"), 1);
     assert_eq!(host.members().len(), 2);
     until("Rin no longer sees Kaito", || rin.members().iter().all(|m| m.slot != 1)).await;
+}
+
+#[tokio::test]
+async fn an_app_from_before_wire_versions_is_turned_away_by_the_host() {
+    let host_node = node().await;
+    let host = Room::host(host_node.clone(), "Mio".into(), SECRET).await.unwrap();
+    let old = node().await;
+    old.speak_wire(None);
+    assert!(Room::join(old, host_node.addr(), "Kaito".into(), SECRET).await.is_err());
+    assert_eq!(host.members().len(), 1);
+}
+
+#[tokio::test]
+async fn joining_a_host_on_another_wire_version_says_who_needs_the_update() {
+    let older = node().await;
+    older.speak_wire(None);
+    let _older_room = Room::host(older.clone(), "Mio".into(), SECRET).await.unwrap();
+    let joined = Room::join(node().await, older.addr(), "Kaito".into(), SECRET).await;
+    assert!(matches!(joined, Err(Error::Outdated(Compat::TheyNeedUpdate))), "{:?}", joined.err());
+    let newer = node().await;
+    newer.speak_wire(Some((WIRE + 1, WIRE + 1)));
+    let _newer_room = Room::host(newer.clone(), "Rin".into(), SECRET).await.unwrap();
+    let joined = Room::join(node().await, newer.addr(), "Kaito".into(), SECRET).await;
+    assert!(matches!(joined, Err(Error::Outdated(Compat::WeNeedUpdate))), "{:?}", joined.err());
 }
 
 #[tokio::test]

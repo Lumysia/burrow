@@ -71,7 +71,7 @@ pub(super) fn invitation(ticket: &[u8; 32], transcript: &Transcript) -> [u8; 32]
 
 pub(super) fn prove(local: &Local, list: Option<DeviceList>, purpose: Purpose, transcript: &Transcript, role: &str) -> Vec<u8> {
     let invited = local.ticket.as_ref().map(|ticket| invitation(ticket, transcript));
-    let body = encode(&ProofBody { device: local.device.public(), list, capabilities: capabilities(), purpose, invited });
+    let body = encode(&ProofBody { device: local.device.public(), list, capabilities: local.capabilities.clone(), purpose, invited });
     let signature = local.device.sign(&format!("handshake {role}"), &[transcript.hash.as_slice(), &body].concat());
     encode(&Proof { body, signature })
 }

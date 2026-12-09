@@ -35,6 +35,7 @@ public struct Person: Identifiable, Equatable, Sendable {
     public var muted = false
     public var nickname = ""
     public var lastSeen: Date?
+    public var compat: Compat?
 
     public init(id: String, username: String, name: String = "", friendCode: String = "", color: String? = nil,
                 presence: Presence = .offline, favorite: Bool = false, since: Date? = nil, avatar: Avatar? = nil) {
@@ -117,7 +118,18 @@ public struct Notice: Hashable, Sendable {
     public static let notACode = Notice("notACode")
     public static let alreadyFriends = Notice("alreadyFriends")
 
+    public static let theyNeedUpdate = Notice("theyNeedUpdate")
+    public static let weNeedUpdate = Notice("weNeedUpdate")
+
     public static func failed(_ reason: String) -> Notice { Notice("failed", reason: reason) }
+
+    public static func of(_ error: Error) -> Notice {
+        switch error as? BurrowError {
+        case .TheyNeedUpdate?: .theyNeedUpdate
+        case .WeNeedUpdate?: .weNeedUpdate
+        default: .failed(Friends.reason(error))
+        }
+    }
 }
 
 extension Data {

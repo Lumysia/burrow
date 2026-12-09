@@ -36,11 +36,36 @@ pub enum Purpose {
 
 pub type Capabilities = BTreeMap<String, u16>;
 
+pub const WIRE: u16 = 2;
+pub const OLDEST_WIRE: u16 = 2;
+const UNVERSIONED: u16 = 1;
+
 pub fn capabilities() -> Capabilities {
-    [("friends", 1), ("profiles", 1), ("rooms", 1), ("link", 2), ("blobs", 1), ("groups", 1)]
+    [("friends", 1), ("profiles", 1), ("rooms", 1), ("link", 2), ("blobs", 1), ("groups", 1), ("wire", WIRE), ("wire-oldest", OLDEST_WIRE)]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
         .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum Compat {
+    Compatible,
+    TheyNeedUpdate,
+    WeNeedUpdate,
+}
+
+impl Compat {
+    pub fn of(capabilities: &Capabilities) -> Self {
+        let wire = capabilities.get("wire").copied().unwrap_or(UNVERSIONED);
+        let oldest = capabilities.get("wire-oldest").copied().unwrap_or(wire);
+        if wire < OLDEST_WIRE {
+            Compat::TheyNeedUpdate
+        } else if oldest > WIRE {
+            Compat::WeNeedUpdate
+        } else {
+            Compat::Compatible
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +82,10 @@ impl Peer {
     pub fn person(&self) -> Option<PersonId> {
         self.list.as_ref().map(DeviceList::person)
     }
+
+    pub fn compat(&self) -> Compat {
+        Compat::of(&self.capabilities)
+    }
 }
 
 #[derive(Clone)]
@@ -65,6 +94,7 @@ pub struct Local {
     pub list: Option<DeviceList>,
     pub ticket: Option<[u8; 32]>,
     pub tickets: Vec<[u8; 32]>,
+    pub capabilities: Capabilities,
 }
 
 pub struct Session {

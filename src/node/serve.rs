@@ -28,6 +28,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
     let _ended = Ended(session.clone());
     shared.serve(&session, peer.clone());
     let _seen = Seen(shared.clone(), session.remote());
+    shared.compat.lock().expect("compat").insert(session.remote(), peer.compat());
     if shared.own_person(&peer) && shared.dropped(&peer) {
         super::own::tell_removed(session, shared).await;
         return;
