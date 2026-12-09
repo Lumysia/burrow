@@ -1,4 +1,5 @@
 import Foundation
+import BurrowKit
 
 public enum ChatTitle: Equatable, Sendable {
     case savedMessages
