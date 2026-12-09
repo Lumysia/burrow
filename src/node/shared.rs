@@ -385,11 +385,11 @@ impl Shared {
             Wire::Item(_) | Wire::Took(_) | Wire::Bonds(_) | Wire::Names(_) | Wire::Colors(_) | Wire::BondsWanted(_) | Wire::Bonded(_) => {
                 None
             }
-            Wire::Hold { tag, item, blobs } => {
-                if self.circle.read().expect("circle").knows(&person, &peer.device) {
-                    self.take_hold(person, tag, *item, blobs);
-                }
-                None
+            Wire::Hold { .. } => None,
+            Wire::Sent(marks) => self.take_sent(peer, marks).then_some(Message::Reached),
+            Wire::Holding(ids) => {
+                let known = self.circle.read().expect("circle").knows(&person, &peer.device);
+                (known && self.held_by_friend(person, &ids)).then_some(Message::Reached)
             }
             Wire::Drop(drops) => {
                 if self.circle.read().expect("circle").knows(&person, &peer.device) {

@@ -83,11 +83,15 @@ impl Item {
     }
 
     pub fn seal(device: &Device, draft: Draft, recipients: &[DevicePublic]) -> Result<Self, CryptoError> {
+        Self::seal_as(device, random::<16>(), draft, recipients)
+    }
+
+    pub(crate) fn seal_as(device: &Device, id: [u8; 16], draft: Draft, recipients: &[DevicePublic]) -> Result<Self, CryptoError> {
         let Draft { from, to, sent, kind, content } = draft;
         if recipients.is_empty() || recipients.len() > MAX_WRAPS || content.len() > MAX_CONTENT {
             return Err(CryptoError::Malformed);
         }
-        let (suite, id, key) = (SUITE_1, random::<16>(), random::<32>());
+        let (suite, key) = (SUITE_1, random::<32>());
         let wraps: Vec<Wrap> = recipients
             .iter()
             .map(|recipient| {
@@ -257,6 +261,10 @@ impl ItemQueue {
 
     pub(crate) fn anywhere(&self, id: &[u8; 16]) -> bool {
         self.waiting.values().any(|queue| queue.iter().any(|(_, queued)| queued == id))
+    }
+
+    pub(crate) fn waiting_at(&self, id: &[u8; 16]) -> Vec<EndpointId> {
+        self.waiting.iter().filter(|(_, queue)| queue.iter().any(|(_, queued)| queued == id)).map(|(endpoint, _)| *endpoint).collect()
     }
 
     pub(crate) fn endpoints(&self) -> Vec<EndpointId> {

@@ -53,6 +53,7 @@ pub enum Message {
         ids: Vec<Vec<u8>>,
     },
     Synced,
+    Reached,
     History {
         bytes: Vec<u8>,
     },
@@ -169,6 +170,8 @@ pub(crate) enum Wire {
     PointersWanted(Vec<[u8; 32]>),
     Mailboxes(Vec<crate::mailbox::Offer>),
     Notes(Box<crate::circle::notes::Notes>),
+    Sent(Vec<([u8; 16], crate::circle::sent::SentMark)>),
+    Holding(Vec<[u8; 16]>),
 }
 
 pub(crate) fn batches<T: Serialize>(items: Vec<T>) -> Vec<Vec<T>> {
@@ -224,6 +227,8 @@ impl Wire {
             Wire::PointersWanted(signers) => (29, encoded(signers)),
             Wire::Mailboxes(offers) => (35, encoded(offers)),
             Wire::Notes(notes) => (36, encoded(notes.as_ref())),
+            Wire::Sent(marks) => (38, encoded(marks)),
+            Wire::Holding(ids) => (39, encoded(ids)),
         };
         let version = if [15, 26].contains(&kind) {
             2
@@ -317,6 +322,12 @@ impl Wire {
         if version == 1 && kind == 28 {
             return Some(Wire::Pointers(crate::strict(&body)?));
         }
+        if version == 1 && kind == 38 {
+            return Some(Wire::Sent(crate::strict(&body)?));
+        }
+        if version == 1 && kind == 39 {
+            return Some(Wire::Holding(crate::strict(&body)?));
+        }
         if version == 1 && kind == 36 {
             return Some(Wire::Notes(Box::new(crate::strict(&body)?)));
         }
@@ -353,6 +364,7 @@ impl Message {
             | Message::Moment { .. }
             | Message::Delivered { .. }
             | Message::Synced
+            | Message::Reached
             | Message::Changed { .. }
             | Message::Read { .. } => {
                 return None;

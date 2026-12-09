@@ -75,6 +75,9 @@ fn describe(event: &BurrowEvent) -> Value {
         BurrowEvent::Declined { person } => json!({ "event": "declined", "from": person }),
         BurrowEvent::Removed { person } => json!({ "event": "removed", "from": person }),
         BurrowEvent::Moved { from, to } => json!({ "event": "moved", "from": from, "to": to }),
+        BurrowEvent::Held { person, ids } => {
+            json!({ "event": "held", "to": person, "ids": ids.iter().map(|id| hex(id)).collect::<Vec<_>>() })
+        }
         BurrowEvent::Delivered { person, ids } => {
             json!({ "event": "delivered", "to": person, "ids": ids.iter().map(|id| hex(id)).collect::<Vec<_>>() })
         }

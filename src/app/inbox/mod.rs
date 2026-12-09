@@ -43,6 +43,45 @@ pub struct InboxEntry {
     pub delivered: bool,
     pub edited: Option<u64>,
     pub retracted: bool,
+    pub held: bool,
+}
+
+#[derive(Deserialize)]
+struct WithoutHeld {
+    seq: u64,
+    id: Vec<u8>,
+    kind: InboxEntryKind,
+    author: String,
+    mine: bool,
+    sent: u64,
+    received: u64,
+    text: String,
+    reply_to: Option<Vec<u8>>,
+    attachments: Vec<Attachment>,
+    delivered: bool,
+    edited: Option<u64>,
+    retracted: bool,
+}
+
+impl From<WithoutHeld> for InboxEntry {
+    fn from(b: WithoutHeld) -> Self {
+        Self {
+            seq: b.seq,
+            id: b.id,
+            kind: b.kind,
+            author: b.author,
+            mine: b.mine,
+            sent: b.sent,
+            received: b.received,
+            text: b.text,
+            reply_to: b.reply_to,
+            attachments: b.attachments,
+            delivered: b.delivered,
+            edited: b.edited,
+            retracted: b.retracted,
+            held: false,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -76,6 +115,7 @@ impl From<Before> for InboxEntry {
             delivered: b.delivered,
             edited: None,
             retracted: false,
+            held: false,
         }
     }
 }
@@ -90,8 +130,9 @@ fn decode_page(bytes: Option<Vec<u8>>, key: &str) -> Result<Vec<InboxEntry>, Err
     match bytes.as_deref().map(|b| (crate::strict::<Vec<InboxEntry>>(b), b)) {
         None => Ok(Vec::new()),
         Some((Some(entries), _)) => Ok(entries),
-        Some((None, b)) => crate::strict::<Vec<Before>>(b)
+        Some((None, b)) => crate::strict::<Vec<WithoutHeld>>(b)
             .map(|old| old.into_iter().map(InboxEntry::from).collect())
+            .or_else(|| crate::strict::<Vec<Before>>(b).map(|old| old.into_iter().map(InboxEntry::from).collect()))
             .ok_or_else(|| Error::Storage(format!("{key} does not read"))),
     }
 }
@@ -346,6 +387,14 @@ impl Inbox {
     }
 
     pub async fn delivered(&self, person: &str, ids: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, Error> {
+        self.reached(person, ids, true).await
+    }
+
+    pub async fn held(&self, person: &str, ids: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, Error> {
+        self.reached(person, ids, false).await
+    }
+
+    async fn reached(&self, person: &str, ids: &[Vec<u8>], delivered: bool) -> Result<Vec<Vec<u8>>, Error> {
         let mut loaded = self.loaded.lock().await;
         let Some(meta) = loaded.index.get(person).copied() else { return Ok(Vec::new()) };
         let mut marked = Vec::new();
@@ -353,8 +402,12 @@ impl Inbox {
         for page in (first..meta.next.div_ceil(PAGE)).rev().take(DELIVERY_PAGES) {
             let entries = loaded.page(&self.store, person, page).await?;
             let mut changed = false;
-            for entry in entries.iter_mut().filter(|e| e.mine && !e.delivered && ids.contains(&e.id)) {
-                entry.delivered = true;
+            for entry in entries.iter_mut().filter(|e| e.mine && !e.delivered && (delivered || !e.held) && ids.contains(&e.id)) {
+                if delivered {
+                    entry.delivered = true;
+                } else {
+                    entry.held = true;
+                }
                 marked.push(entry.id.clone());
                 changed = true;
             }

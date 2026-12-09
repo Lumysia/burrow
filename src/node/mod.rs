@@ -38,6 +38,7 @@ mod own;
 mod receive;
 mod recovery;
 mod seed;
+mod sent;
 mod serve;
 mod settings;
 mod shared;

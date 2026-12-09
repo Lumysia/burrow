@@ -297,3 +297,39 @@ async fn lines_reach_everyone_in_the_hosts_order_and_a_late_guest_gets_the_last_
     host.say("after".into()).await.unwrap();
     assert_eq!(said(&rin).await.2, "after", "an ignored member's lines are not shown");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_guest_that_vanishes_without_leaving_is_let_go_after_its_place_is_kept() {
+    let host_node = node().await;
+    let host = Room::host(host_node.clone(), "Mio".into(), SECRET).await.unwrap();
+    let addr = host_node.addr();
+    let (joined, vanish) = std::sync::mpsc::channel::<()>();
+    let (go, gone) = std::sync::mpsc::channel::<()>();
+    let guest = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let kept = runtime.block_on(async {
+            let room = Room::join(node().await, addr, "Kaito".into(), SECRET).await.unwrap();
+            joined.send(()).unwrap();
+            room
+        });
+        gone.recv().unwrap();
+        runtime.shutdown_background();
+        std::mem::forget(kept);
+    });
+    tokio::task::spawn_blocking(move || vanish.recv().unwrap()).await.unwrap();
+    until("Kaito joined", || host.members().len() == 2).await;
+    go.send(()).unwrap();
+    tokio::task::spawn_blocking(move || guest.join().unwrap()).await.unwrap();
+    let left = async {
+        loop {
+            match host.next_event().await {
+                Some(RoomEvent::Left { name, .. }) => return name,
+                Some(_) => {}
+                None => panic!("the room closed"),
+            }
+        }
+    };
+    let name = timeout(KEEP_PLACE + Duration::from_secs(40), left).await.expect("the host let Kaito go");
+    assert_eq!(name, "Kaito");
+    assert_eq!(host.members().len(), 1);
+}
