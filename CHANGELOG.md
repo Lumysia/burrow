@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.50.0
+
+- BurrowModel: `listedChats` is the chat list every app should show: Saved Messages first, then chats with messages, groups the person is in, and groups not on this device yet only when they hold messages. No empty chats with people, no groups the person left. `chatTitle(of:)` returns a `ChatTitle` (`.savedMessages`, `.group(name)`, `.groupNotHere`, `.person(name)`, `.stranger(code:)`) so no chat is ever shown without a name; the app words and translates each case. `Friends.groupConversationPrefix` is the `group-` prefix.
+
 ## 0.49.1
 
 - Fix: when the DHT's socket stopped working (iOS reclaims a suspended app's sockets), the DHT client retried in a busy loop: one core at full use and a log full of one warning. It now waits and opens a new socket, pausing longer while the failure lasts. One log line can no longer flood the log either: after 50 lines from the same place in 10 s, the rest are left out and counted. No API change.
