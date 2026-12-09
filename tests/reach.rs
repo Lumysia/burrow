@@ -96,6 +96,7 @@ async fn friends_behind_a_socks5_proxy_talk_through_a_relay_and_nothing_else() {
         relays: Relays::Own(vec![format!("{url}/?token=guess")]),
         proxy: proxy.clone(),
         direct_too: false,
+        pkarr: Vec::new(),
         nostr: Vec::new(),
         lan: false,
         ..Settings::default()
@@ -104,6 +105,7 @@ async fn friends_behind_a_socks5_proxy_talk_through_a_relay_and_nothing_else() {
         relays: Relays::Own(vec![format!("{url}/?token={TOKEN}")]),
         proxy,
         dht: true,
+        pkarr: Vec::new(),
         nostr: Vec::new(),
         lan: false,
         ..Settings::default()
@@ -138,6 +140,7 @@ async fn a_picked_up_proxy_carries_the_relay_and_leaves_direct_paths_open() {
         proxy: Route::fixed(Some(Proxy::parse(&proxy).unwrap())),
         direct_too: true,
         dht: false,
+        pkarr: Vec::new(),
         nostr: Vec::new(),
         lan: false,
         ..Settings::default()
@@ -168,6 +171,7 @@ async fn a_system_proxy_that_appears_later_carries_the_relay_from_then_on() {
         proxy: Route::following(move || read.lock().unwrap().clone()),
         direct_too: true,
         dht: false,
+        pkarr: Vec::new(),
         nostr: Vec::new(),
         lan: false,
         ..Settings::default()
@@ -187,6 +191,7 @@ async fn a_proxy_without_relays_is_refused() {
         relays: Relays::None,
         proxy: Route::fixed(Some(Proxy::parse("socks5h://127.0.0.1:9").unwrap())),
         direct_too: false,
+        pkarr: Vec::new(),
         nostr: Vec::new(),
         lan: false,
         ..Settings::default()
@@ -209,8 +214,14 @@ async fn eventually<T>(mut attempt: impl AsyncFnMut() -> Option<T>) -> T {
 async fn friends_find_each_other_through_a_nostr_relay_with_the_dht_off() {
     let relay = nostr_sdk::local_relay::LocalRelay::new();
     relay.run().await.unwrap();
-    let settings =
-        Settings { relays: Relays::None, dht: false, nostr: vec![relay.url().await.to_string()], lan: false, ..Settings::default() };
+    let settings = Settings {
+        relays: Relays::None,
+        dht: false,
+        pkarr: Vec::new(),
+        nostr: vec![relay.url().await.to_string()],
+        lan: false,
+        ..Settings::default()
+    };
     let (identity, device) = (Identity::generate(), Device::generate());
     let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Tablet".into(), added: 0 }]);
     let haru = Person { identity, node: Node::start(&device, Saved::new(Some(list), Circle::default()), &settings).await.unwrap() };
@@ -254,7 +265,7 @@ async fn friends_on_one_network_find_each_other_with_nothing_else() {
         })
         .spawn(&tokio::runtime::Handle::current())
         .unwrap();
-    let settings = Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: true, ..Settings::default() };
+    let settings = Settings { relays: Relays::None, dht: false, pkarr: Vec::new(), nostr: Vec::new(), lan: true, ..Settings::default() };
     let (sakura, haru) = (person(&settings).await, person(&settings).await);
     let invite = haru.node.invite().unwrap();
     eventually(async || sakura.node.request(&invite, "Sakura".into()).await.ok()).await;
@@ -281,7 +292,7 @@ async fn befriend(a: &Person, b: &Person) {
 
 #[tokio::test]
 async fn friends_pass_on_where_a_friend_moved_with_nothing_else() {
-    let settings = Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: false, ..Settings::default() };
+    let settings = Settings { relays: Relays::None, dht: false, pkarr: Vec::new(), nostr: Vec::new(), lan: false, ..Settings::default() };
     let (sakura, haru) = (person(&settings).await, person(&settings).await);
     let (identity, device) = (Identity::generate(), Device::generate());
     let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Laptop".into(), added: 0 }]);
@@ -332,7 +343,7 @@ async fn junk_events_under_a_record_tag_do_not_bury_it() {
 
 #[tokio::test]
 async fn my_own_devices_on_one_network_link_with_nothing_else() {
-    let settings = Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: true, ..Settings::default() };
+    let settings = Settings { relays: Relays::None, dht: false, pkarr: Vec::new(), nostr: Vec::new(), lan: true, ..Settings::default() };
     let (identity, mac, ipad) = (Identity::generate(), Device::generate(), Device::generate());
     let list = identity.list(vec![
         DeviceEntry { device: mac.public(), label: "Mac".into(), added: 0 },
@@ -351,7 +362,7 @@ async fn my_own_devices_on_one_network_link_with_nothing_else() {
 
 #[tokio::test]
 async fn my_own_devices_find_each_other_through_a_friend_with_nothing_else() {
-    let settings = Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: false, ..Settings::default() };
+    let settings = Settings { relays: Relays::None, dht: false, pkarr: Vec::new(), nostr: Vec::new(), lan: false, ..Settings::default() };
     let (identity, mac, ipad) = (Identity::generate(), Device::generate(), Device::generate());
     let list = identity.list(vec![
         DeviceEntry { device: mac.public(), label: "Mac".into(), added: 0 },

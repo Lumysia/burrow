@@ -78,16 +78,16 @@ impl Board {
 
 impl Watch {
     pub fn start(settings: &Settings, topic: &[u8]) -> Result<Arc<Self>, Error> {
-        let (nostr, dht) = super::boards(settings)?;
+        let (nostr, slots) = super::boards(settings)?;
         let tag = super::topic_tag(topic);
         let (events, mut heard) = mpsc::channel::<Event>(256);
         let (looked, mut seen) = mpsc::channel::<Vec<Read>>(16);
         let (changes, changes_out) = mpsc::channel(256);
         let mut tasks = JoinSet::new();
-        if let Some(dht) = dht {
+        if let Some(slots) = slots {
             tasks.spawn(async move {
                 loop {
-                    if looked.send(super::dht::look(&dht, &tag, crate::now()).await).await.is_err() {
+                    if looked.send(super::slots::look(&slots, &tag, crate::now()).await).await.is_err() {
                         return;
                     }
                     tokio::time::sleep(LOOK_DHT).await;

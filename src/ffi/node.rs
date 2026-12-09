@@ -57,6 +57,8 @@ pub struct BurrowNetwork {
     pub proxy: Option<String>,
     #[uniffi(default = None)]
     pub nostr: Option<Vec<String>>,
+    #[uniffi(default = None)]
+    pub pkarr: Option<Vec<String>>,
     #[uniffi(default = true)]
     pub lan: bool,
     #[uniffi(default = None)]
@@ -76,6 +78,7 @@ impl BurrowNetwork {
             None => crate::NOSTR_RELAYS.iter().map(|url| url.to_string()).collect(),
             Some(urls) => urls.clone(),
         };
+        settings.pkarr = self.pkarr.clone().unwrap_or_else(crate::default_pkarr_relays);
         settings.lan = self.lan;
         if let Some(relays) = &self.mail_relays {
             settings.mail_relays = relays.clone();

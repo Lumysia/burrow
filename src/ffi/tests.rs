@@ -13,7 +13,14 @@ impl BurrowEvents for Quiet {
 }
 
 async fn ready() -> Arc<Burrow> {
-    let settings = Settings { relays: Relays::None, dht: false, nostr: vec!["ws://127.0.0.1:9".into()], lan: false, ..Settings::default() };
+    let settings = Settings {
+        relays: Relays::None,
+        dht: false,
+        pkarr: Vec::new(),
+        nostr: vec!["ws://127.0.0.1:9".into()],
+        lan: false,
+        ..Settings::default()
+    };
     let config = Config { settings, ..Config::default() };
     let Opening::NeedsSetup(setup) = app::open(Arc::new(MemoryStorage::default()), Arc::new(Quiet), config).await.unwrap() else {
         panic!("a fresh storage needs setup")

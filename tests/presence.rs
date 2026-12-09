@@ -17,7 +17,7 @@ impl BurrowEvents for Collect {
 type Heard = mpsc::UnboundedReceiver<BurrowEvent>;
 
 async fn person(name: &str) -> (Arc<App>, Heard) {
-    let settings = Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: false, ..Settings::default() };
+    let settings = Settings { relays: Relays::None, dht: false, pkarr: Vec::new(), nostr: Vec::new(), lan: false, ..Settings::default() };
     let config = Config { settings, retention: Retention::default(), ..Config::default() };
     let (sender, heard) = mpsc::unbounded_channel();
     let opening = app::open(Arc::new(MemoryStorage::default()), Arc::new(Collect(sender)), config).await.unwrap();

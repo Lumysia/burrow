@@ -80,6 +80,13 @@ impl Options {
         Ok(Config { settings: self.settings()?, prefetch, retention, ..Config::default() })
     }
 
+    fn list(&self, flag: &str, defaults: &[&str]) -> Vec<String> {
+        match self.values(flag).as_slice() {
+            [] => defaults.iter().map(|url| url.to_string()).collect(),
+            [none] if none == "none" => Vec::new(),
+            urls => urls.to_vec(),
+        }
+    }
     fn settings(&self) -> Result<Settings, String> {
         let relays = self.values("--relay");
         let extra = self.values("--extra-relay");
@@ -91,27 +98,18 @@ impl Options {
         };
         let storage = self.value("--storage").map(|s| s.parse().map_err(|_| "--storage takes a number of bytes")).transpose()?;
         let (proxy, direct_too) = burrow::Proxy::pick(self.value("--proxy").as_deref()).map_err(|e| e.to_string())?;
-        let nostr = match self.values("--nostr").as_slice() {
-            [] => burrow::NOSTR_RELAYS.iter().map(|url| url.to_string()).collect(),
-            [none] if none == "none" => Vec::new(),
-            urls => urls.to_vec(),
-        };
-        let mail_relays = match self.values("--mail").as_slice() {
-            [] => burrow::ffi::default_mail_relays(),
-            [none] if none == "none" => Vec::new(),
-            relays => relays.to_vec(),
-        };
         Ok(Settings {
             relays,
             proxy,
             direct_too,
             dht: !self.has("--no-dht"),
             bootstrap: Vec::new(),
-            nostr,
+            nostr: self.list("--nostr", &burrow::NOSTR_RELAYS),
+            pkarr: self.list("--pkarr", &burrow::PKARR_RELAYS),
             lan: !self.has("--no-lan"),
             data: Some(self.folder.path().to_path_buf()),
             storage,
-            mail_relays,
+            mail_relays: self.list("--mail", burrow::MAIL_RELAYS),
         })
     }
 }
@@ -152,6 +150,7 @@ fn offline() -> Config {
         settings: Settings {
             relays: Relays::None,
             dht: false,
+            pkarr: Vec::new(),
             nostr: Vec::new(),
             lan: false,
             mail_relays: Vec::new(),

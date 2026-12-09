@@ -28,6 +28,7 @@ The `v1/` files are the app layer's storage (`FolderStorage`, `src/app/storage.r
 | `--proxy <url>\|system` | `http://`, `socks5://`, `socks5h://`, or `ALL_PROXY` / `HTTPS_PROXY` / `HTTP_PROXY`. Everything goes through a relay and the DHT is off |
 | `--nostr <url>`... / `none` | Nostr relays records also go to / none |
 | `--mail <relay>`... / `none` | chatmail relays to make this device's email address on (default: Burrow's list) / none |
+| `--pkarr <url>`... / `none` | pkarr relays records also go to / none |
 | `--no-dht` | Devices find each other only from known addresses, and no command takes one: for tests and closed setups |
 | `--no-lan` | No mDNS finding or announcing |
 

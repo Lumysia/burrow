@@ -22,6 +22,7 @@ fn settings(relays: Vec<String>) -> Settings {
         direct_too: false,
         dht: false,
         bootstrap: Vec::new(),
+        pkarr: Vec::new(),
         nostr: Vec::new(),
         lan: false,
         data: None,

@@ -10,6 +10,7 @@ fn local() -> Settings {
         direct_too: false,
         dht: false,
         bootstrap: Vec::new(),
+        pkarr: Vec::new(),
         nostr: Vec::new(),
         lan: false,
         data: None,
@@ -349,6 +350,7 @@ async fn a_removed_device_cannot_read_letters_left_under_the_pair_that_followed(
         direct_too: false,
         dht: true,
         bootstrap: testnet.bootstrap.clone(),
+        pkarr: Vec::new(),
         nostr: Vec::new(),
         lan: false,
         data: None,
@@ -393,6 +395,7 @@ async fn a_letter_kept_for_later_is_a_success_and_arrives_once() {
         direct_too: false,
         dht: true,
         bootstrap: testnet.bootstrap.clone(),
+        pkarr: Vec::new(),
         nostr: Vec::new(),
         lan: false,
         data: None,
@@ -443,7 +446,7 @@ async fn the_transport_takes_a_hybrid_post_quantum_key_exchange() {
 async fn closing_stops_the_background_work_while_the_node_is_still_held() {
     let (identity, device) = (Identity::generate(), Device::generate());
     let list = identity.list(vec![entry(&device, "Phone")]);
-    let settings = Settings { nostr: vec!["ws://127.0.0.1:9".into()], lan: true, ..local() };
+    let settings = Settings { pkarr: Vec::new(), nostr: vec!["ws://127.0.0.1:9".into()], lan: true, ..local() };
     let node = Node::start(&device, Saved::new(Some(list), Circle::default()), &settings).await.unwrap();
     let records = Arc::downgrade(&node.records().expect("records on Nostr"));
     let tasks: Vec<tokio::task::AbortHandle> = node.tasks.lock().unwrap().clone();

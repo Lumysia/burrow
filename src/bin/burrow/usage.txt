@@ -4,7 +4,7 @@ Start a device
   burrow init <folder> [--label <name>] [--no-root]   a new person; this device is the keeper
   burrow recover <folder> [--label <name>]            the person from their recovery phrase
   burrow link <folder>                                become a device of an existing person
-  burrow run <folder> [--prefetch] [--keep-days <n>] [--storage <bytes>] [--relay <url>|none]... [--extra-relay <url>]... [--proxy auto|system|none|<url>] [--nostr <url>|none]... [--mail <relay>|none]... [--no-dht] [--no-lan]
+  burrow run <folder> [--prefetch] [--keep-days <n>] [--storage <bytes>] [--relay <url>|none]... [--extra-relay <url>]... [--proxy auto|system|none|<url>] [--nostr <url>|none]... [--pkarr <url>|none]... [--mail <relay>|none]... [--no-dht] [--no-lan]
                                                       stay online; every command below talks to it
 
 The person's devices (keeper only for changes)

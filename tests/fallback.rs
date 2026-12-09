@@ -18,7 +18,8 @@ impl BurrowEvents for Collect {
 type Heard = mpsc::UnboundedReceiver<BurrowEvent>;
 
 fn config(board: &str) -> Config {
-    let settings = Settings { relays: Relays::None, dht: false, nostr: vec![board.into()], lan: false, ..Settings::default() };
+    let settings =
+        Settings { relays: Relays::None, dht: false, pkarr: Vec::new(), nostr: vec![board.into()], lan: false, ..Settings::default() };
     Config { settings, retention: Retention::default(), ..Config::default() }
 }
 

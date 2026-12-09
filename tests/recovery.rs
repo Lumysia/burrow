@@ -11,6 +11,7 @@ fn settings(bootstrap: &[String]) -> Settings {
         direct_too: false,
         dht: true,
         bootstrap: bootstrap.to_vec(),
+        pkarr: Vec::new(),
         nostr: Vec::new(),
         lan: false,
         data: None,

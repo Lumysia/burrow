@@ -16,8 +16,15 @@ impl BurrowEvents for Collect {
 }
 
 async fn person(name: &str, animal: &str, bootstrap: &[String]) -> (Arc<App>, mpsc::UnboundedReceiver<BurrowEvent>) {
-    let settings =
-        Settings { relays: Relays::None, dht: true, bootstrap: bootstrap.to_vec(), nostr: Vec::new(), lan: false, ..Settings::default() };
+    let settings = Settings {
+        relays: Relays::None,
+        dht: true,
+        bootstrap: bootstrap.to_vec(),
+        pkarr: Vec::new(),
+        nostr: Vec::new(),
+        lan: false,
+        ..Settings::default()
+    };
     let config = Config { settings, retention: Retention::default(), ..Config::default() };
     let (sender, heard) = mpsc::unbounded_channel();
     let opening = app::open(Arc::new(MemoryStorage::default()), Arc::new(Collect(sender)), config).await.unwrap();

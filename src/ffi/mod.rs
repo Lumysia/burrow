@@ -244,6 +244,11 @@ pub fn default_mail_relays() -> Vec<String> {
 }
 
 #[uniffi::export]
+pub fn default_pkarr_relays() -> Vec<String> {
+    crate::default_pkarr_relays()
+}
+
+#[uniffi::export]
 pub fn max_picture() -> u64 {
     crate::MAX_PICTURE as u64
 }
