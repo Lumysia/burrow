@@ -35,8 +35,8 @@ final class ChatTests: XCTestCase {
     }
 
     func testStampsReadInMillisecondsOrSeconds() {
-        XCTAssertEqual(ChatMessage.timeScale(1_765_000_000_000), 1000)
-        XCTAssertEqual(ChatMessage.timeScale(1_765_000_000), 1)
+        XCTAssertEqual(Date(stamp: 1_765_000_000_000), Date(timeIntervalSince1970: 1_765_000_000))
+        XCTAssertEqual(Date(stamp: 1_765_000_000), Date(timeIntervalSince1970: 1_765_000_000))
     }
 
     func testAPictureKeepsItsKindAndExtension() {

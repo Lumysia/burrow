@@ -75,20 +75,16 @@ public struct ChatMessage: Equatable, Sendable, Identifiable {
 
     init(_ entry: InboxEntry) {
         self.init(id: Self.hex(entry.id), seq: entry.seq, author: entry.author, mine: entry.mine,
-                  sent: Date(timeIntervalSince1970: TimeInterval(entry.sent) / Self.timeScale(entry.sent)),
+                  sent: Date(stamp: entry.sent),
                   text: entry.retracted ? "" : entry.text, attachments: entry.retracted ? [] : entry.attachments.map(ChatAttachment.init),
-                  delivered: entry.delivered, held: entry.held, edited: entry.edited.map(Self.date), retracted: entry.retracted)
+                  delivered: entry.delivered, held: entry.held, edited: entry.edited.map { Date(stamp: $0) }, retracted: entry.retracted)
     }
 
     static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
 
-    static func date(_ stamp: UInt64) -> Date { Date(timeIntervalSince1970: TimeInterval(stamp) / timeScale(stamp)) }
-
     public var canChange: Bool { mine && !retracted }
 
     public static func inOrder(_ a: ChatMessage, _ b: ChatMessage) -> Bool { a.sent != b.sent ? a.sent < b.sent : a.seq < b.seq }
-
-    static func timeScale(_ stamp: UInt64) -> Double { stamp > 100_000_000_000 ? 1000 : 1 }
 }
 
 public struct ChatTransfer: Equatable, Sendable {
@@ -480,4 +476,10 @@ final class TransferProgress: BurrowProgress, @unchecked Sendable {
     private let report: @Sendable (UInt64, UInt64) -> Void
     init(_ report: @escaping @Sendable (UInt64, UInt64) -> Void) { self.report = report }
     func progress(done: UInt64, total: UInt64) { report(done, total) }
+}
+
+extension Date {
+    public init(stamp: UInt64) {
+        self.init(timeIntervalSince1970: TimeInterval(stamp) / (stamp > 100_000_000_000 ? 1000 : 1))
+    }
 }

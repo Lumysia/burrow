@@ -44,7 +44,7 @@ What `apple/Sources/BurrowModel` does that its names alone do not say. The app p
 - **ChatAttachment**: Plain values, so views never hold Burrow's record; `file(for:in:)` fetches it.
 - **Delivery**: A clock while only this device has a sent message, held once a common friend, another own device or a mailbox keeps it for the friend, a tick once delivered.
 - **inOrder**: A conversation reads in sent order: a message another device fills in later goes where it was sent.
-- **timeScale**: Burrow stamps in milliseconds; a seconds stamp (older entries) reads as is.
+- **Date(stamp:)**: Burrow stamps in milliseconds; a seconds stamp (older entries, some records) reads as is.
 - **openChat**: The chat on screen: its latest messages are read in and marked read, and new ones are marked read as they come.
 - **send(files:)**: Up to 16 files of any size in one message, with an optional caption. Burrow reads each file where it is; the other side fetches it as a stream to disk.
 - **download**: `person` is who sent it (in a group, the author). Interrupted, it is kept as paused and goes on when the sender is back or the app opens again; `cancelDownload` stops it for good.
