@@ -16,16 +16,22 @@ impl Node {
 
     pub(super) async fn seed_out(&self, to: PersonId, item: Item, blobs: Vec<crate::seeds::BlobRef>, pending: bool) {
         let circle = self.circle();
-        let Some(friend) = circle.friend(&to) else { return };
+        let myself = self.person() == Some(to);
+        let list = if myself { self.own_list() } else { circle.friend(&to).map(|f| f.list.clone()) };
+        let Some(list) = list else { return };
         let waiting = |e: &crate::DeviceEntry| {
             if pending { circle.items.holds(&e.device.endpoint, &item.id) } else { circle.items.unreached(&e.device.endpoint, &item.id) }
         };
-        let undelivered = friend.list.devices().iter().any(waiting);
+        let undelivered = list.devices().iter().filter(|e| e.device.endpoint != self.id()).any(waiting);
         if !undelivered {
             return;
         }
-        let Some(pair) = circle.pair(&to) else { return };
-        let tag = tag(&pair, now() / PERIOD);
+        let tag = if myself {
+            self.shared.own_tag(now() / PERIOD)
+        } else {
+            let Some(pair) = circle.pair(&to) else { return };
+            tag(&pair, now() / PERIOD)
+        };
         let holders: Vec<PersonId> = circle.friends().map(|(p, _)| *p).filter(|p| *p != to).collect();
         let live: Vec<(PersonId, Arc<Session>)> = holders
             .into_iter()
@@ -55,7 +61,12 @@ impl Node {
             let mut waiting = Vec::new();
             for endpoint in circle.items.endpoints() {
                 let Some(to) = self.shared.owner(&endpoint) else { continue };
-                if Some(to) == me || to == holder || circle.friend(&to).is_none() || self.live(&to).is_some() {
+                let myself = Some(to) == me;
+                if endpoint == self.id()
+                    || to == holder
+                    || (myself && self.connected(&endpoint))
+                    || (!myself && (circle.friend(&to).is_none() || self.live(&to).is_some()))
+                {
                     continue;
                 }
                 for item in circle.items.waiting_for(&endpoint, now()) {
@@ -67,8 +78,12 @@ impl Node {
             waiting
         };
         for (to, item) in waiting {
-            let Some(pair) = self.circle().pair(&to) else { continue };
-            let tag = tag(&pair, now() / PERIOD);
+            let tag = if Some(to) == self.person() {
+                self.shared.own_tag(now() / PERIOD)
+            } else {
+                let Some(pair) = self.circle().pair(&to) else { continue };
+                tag(&pair, now() / PERIOD)
+            };
             self.shared.change(|circle| circle.seeds.handed(item.id, tag, to, holder, now()));
             if write(session, &Wire::Hold { tag, item: Box::new(item.clone()), blobs: Vec::new() }).await.is_err() {
                 self.shared.change(|circle| circle.seeds.unhanded(&item.id, &holder));

@@ -204,6 +204,7 @@ Code: `src/seeds.rs`, `src/node/seed.rs`.
 - When every recipient device answered `Took`, the sender owes each holder a `Drop`, sent on next meeting.
 - Own state (item kind 5): on meeting a friend, and whenever the own state changes while friends are live, a device hands that friend its current own-state items under the tag `derive(suite, "seed tag", [derive_key("burrow own seed", finding secret), day])`; again after 7 days if unchanged. Each part has a fixed id per device and part number (`derive_key("burrow own slot", finding secret ‖ endpoint id ‖ part (u64 BE))[..16]`), so a newer copy replaces the older one at the holder. Every `SeedWanted` also carries the own tags for the asked days.
 - A holder that gets a `Hold` for an id it already holds from the same friend replaces it; from another friend it refuses it.
+- Items waiting for one's own devices (notes to oneself, copies of sent messages) are handed to live friends under the own tag, the same way.
 - On meeting a friend, a device also hands it every item not yet taken (`Took`) by a friend it has no live session with, and when a hand-over to a friend's device fails it hands the items to live mutual friends.
 
 ## Attachments

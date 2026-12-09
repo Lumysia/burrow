@@ -75,15 +75,22 @@ impl Node {
         let me = self.person().ok_or_else(|| Error::Refused("this device has no person yet".into()))?;
         let copies = own;
         let own = self.own_list().ok_or_else(|| Error::Refused("this device has no list".into()))?;
-        let friend = self.circle().friend(&person).cloned().ok_or_else(|| Error::Refused("not a friend".into()))?;
+        let theirs: Vec<DevicePublic> = if person == me {
+            Vec::new()
+        } else {
+            let friend = self.circle().friend(&person).cloned().ok_or_else(|| Error::Refused("not a friend".into()))?;
+            friend.list.devices().iter().map(|e| e.device.clone()).collect()
+        };
         let mine = self.id();
-        let recipients: Vec<(PersonId, DevicePublic)> = friend
-            .list
-            .devices()
-            .iter()
-            .map(|e| (person, e.device.clone()))
+        let copies = copies || person == me;
+        let recipients: Vec<(PersonId, DevicePublic)> = theirs
+            .into_iter()
+            .map(|d| (person, d))
             .chain(own.devices().iter().filter(|e| copies && e.device.endpoint != mine).map(|e| (me, e.device.clone())))
             .collect();
+        if recipients.is_empty() {
+            return Ok(crate::suite::random::<16>());
+        }
         let draft = Draft { from: me, to: person, sent: now(), kind, content: &content };
         let devices: Vec<DevicePublic> = {
             let circle = self.shared.circle.read().expect("circle");
@@ -300,7 +307,10 @@ impl Shared {
             return None;
         }
         let with = if mine { opened.to } else { opened.from };
-        self.circle.read().expect("circle").friend(&with)?;
+        let to_myself = mine && with == me;
+        if !to_myself {
+            self.circle.read().expect("circle").friend(&with)?;
+        }
         if opened.kind == PROFILE {
             let newer = self.circle.read().expect("circle").notes().profiles.get(&with).is_none_or(|known| opened.sent >= known.at());
             let (name, picture, fields): (String, Option<Vec<u8>>, crate::Fields) = crate::strict(&opened.content)?;
@@ -338,8 +348,11 @@ impl Shared {
                     circle.access.allow(*blob, with);
                 }
             });
-            self.cover(with, item, blobs);
+            if !to_myself {
+                self.cover(with, item, blobs);
+            }
             if let Surfaced::Direct(direct) = &surfaced
+                && !to_myself
                 && direct.attachments.is_empty()
                 && let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade)
             {
