@@ -22,8 +22,20 @@ use crate::{Device, DeviceEntry, DeviceList, Identity, PersonId};
 pub enum BurrowError {
     #[error("not a key: {0}")]
     Key(String),
+    #[error("{0}")]
+    Network(String),
     #[error(transparent)]
-    Inner(#[from] crate::Error),
+    Inner(crate::Error),
+}
+
+impl From<crate::Error> for BurrowError {
+    fn from(error: crate::Error) -> Self {
+        use crate::Error::*;
+        match error {
+            Network(_) | Connect(_) | ConnectWithOpts(_) | Connecting(_) | Connection(_) => BurrowError::Network(error.to_string()),
+            error => BurrowError::Inner(error),
+        }
+    }
 }
 
 #[derive(uniffi::Object)]

@@ -206,7 +206,7 @@ impl Board for Nostr {
                 .finalize(&author)
                 .map_err(|e| Error::Publish(e.to_string()))?;
             let accepted = join_all(self.relays.iter().map(|url| self.publish_to(url, &event))).await;
-            if accepted.contains(&true) { Ok(()) } else { Err(Error::Publish("no Nostr relay took the record".into())) }
+            if accepted.contains(&true) { Ok(()) } else { Err(Error::Network("no Nostr relay took the record".into())) }
         })
     }
 

@@ -239,7 +239,7 @@ impl Lister {
                     Some(value) => dht::publish(&dht, &body, &value, crate::now()).await,
                     None => false,
                 };
-                let _ = said.send(if put { Ok(()) } else { Err(Error::Publish("the DHT did not take the listing".into())) }).await;
+                let _ = said.send(if put { Ok(()) } else { Err(Error::Network("the DHT did not take the listing".into())) }).await;
             });
         }
         if let Some(nostr) = self.nostr.clone() {
@@ -272,7 +272,7 @@ impl Lister {
             .await
             .map_err(|e| Error::Publish(e.to_string()))?;
         let event = mined.finalize(&self.keys).map_err(|e| Error::Publish(e.to_string()))?;
-        if nostr.publish(&event).await { Ok(()) } else { Err(Error::Publish("no Nostr relay took the listing".into())) }
+        if nostr.publish(&event).await { Ok(()) } else { Err(Error::Network("no Nostr relay took the listing".into())) }
     }
 }
 
@@ -294,7 +294,7 @@ pub async fn host(
     let (node, device) = throwaway(settings, near).await?;
     let Some(relay) = home_relay(&node).await else {
         node.close().await;
-        return Err(Error::Refused("no relay answered; a public room needs one".into()));
+        return Err(Error::Network("no relay answered; a public room needs one".into()));
     };
     let secret = crate::suite::random::<32>();
     let room = match Room::host(node.clone(), name, secret).await {

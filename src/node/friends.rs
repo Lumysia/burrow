@@ -49,7 +49,7 @@ impl Node {
         self.knock(invite, invite.device)
             .await
             .map(|_| ())
-            .map_err(|_| Error::Refused("found that code, but the device that published it did not answer; try again later".into()))
+            .map_err(|_| Error::Network("found that code, but the device that published it did not answer; try again later".into()))
     }
 
     async fn through_door(&self, invite: &Invite) -> Option<Arc<Session>> {
@@ -214,7 +214,7 @@ impl Node {
     pub async fn post(&self, person: PersonId, body: &[u8]) -> Result<(), Error> {
         self.usable()?;
         if body.len() > MAX_LETTER {
-            return Err(Error::Publish("a letter is too long".into()));
+            return Err(Error::Refused("a letter is too long".into()));
         }
         let outbox = self.shared.change(|circle| circle.queue_letter(&person, body.to_vec(), now()));
         let outbox = outbox.ok_or_else(|| Error::Stream("not a friend".into()))?;

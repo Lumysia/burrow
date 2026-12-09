@@ -22,7 +22,7 @@ impl Board for Dht {
     fn put<'a>(&'a self, slot: &'a Slot<'a>, key: &'a SigningKey, seq: i64, value: &'a [u8]) -> Pending<'a, Result<(), Error>> {
         Box::pin(async move {
             let item = MutableItem::new(key, value, seq, slot.salt);
-            self.dht.put_mutable(item, None).await.map_err(|e| Error::Publish(e.to_string()))?;
+            self.dht.put_mutable(item, None).await.map_err(|e| Error::Network(e.to_string()))?;
             Ok(())
         })
     }

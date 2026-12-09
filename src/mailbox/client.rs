@@ -36,15 +36,15 @@ async fn ask(settings: &Settings, to: &EndpointAddr, question: &Ask) -> Result<A
     let relayed = relayed(settings, SecretKey::generate(), false).await?;
     let answer = tokio::time::timeout(WAIT, async {
         let connection = relayed.endpoint.connect(to.clone(), ALPN).await?;
-        let (mut send, mut receive) = connection.open_bi().await.map_err(|e| Error::Stream(e.to_string()))?;
-        send.write_all(&postcard::to_stdvec(question).expect("encodes")).await.map_err(|e| Error::Stream(e.to_string()))?;
-        send.finish().map_err(|e| Error::Stream(e.to_string()))?;
-        let bytes = receive.read_to_end(MAX_FRAME * 64).await.map_err(|e| Error::Stream(e.to_string()))?;
+        let (mut send, mut receive) = connection.open_bi().await.map_err(|e| Error::Network(e.to_string()))?;
+        send.write_all(&postcard::to_stdvec(question).expect("encodes")).await.map_err(|e| Error::Network(e.to_string()))?;
+        send.finish().map_err(|e| Error::Network(e.to_string()))?;
+        let bytes = receive.read_to_end(MAX_FRAME * 64).await.map_err(|e| Error::Network(e.to_string()))?;
         connection.close(0u32.into(), b"done");
         crate::strict::<Answer>(&bytes).ok_or_else(|| Error::Stream("not a mailbox answer".into()))
     })
     .await
-    .map_err(|_| Error::Stream("the mailbox did not answer".into()))?;
+    .map_err(|_| Error::Network("the mailbox did not answer".into()))?;
     relayed.endpoint.close().await;
     answer
 }

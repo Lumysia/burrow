@@ -71,7 +71,7 @@ impl Node {
             }
         }
         let away: Vec<(EndpointId, PersonId)> = sources.iter().filter(|s| !live.contains(s) && people.contains(&s.1)).copied().collect();
-        let mut fetched = Err(Error::Stream("the sender is not reachable and no friend who holds it is either; try again later".into()));
+        let mut fetched = Err(Error::Network("the sender is not reachable and no friend who holds it is either; try again later".into()));
         for (endpoint, person) in live {
             if self.fetch_from(endpoint, person, hash, total, progress.clone()).await.is_ok() {
                 fetched = Ok(());
