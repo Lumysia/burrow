@@ -12,33 +12,49 @@ public struct Look: Sendable {
     }
 
     public struct Fields: Equatable, Sendable {
-        public let preset: String
-        public let color: String
+        public static let animal = "avatar.animal"
+        public static let color = "avatar.color"
+
         public let nickname: String
         public let favorite: String
+        public let formerAnimal: String?
+        public let formerColor: String?
 
-        public init(preset: String, color: String, nickname: String, favorite: String) {
-            self.preset = preset
-            self.color = color
+        public init(nickname: String, favorite: String, formerAnimal: String? = nil, formerColor: String? = nil) {
             self.nickname = nickname
             self.favorite = favorite
+            self.formerAnimal = formerAnimal
+            self.formerColor = formerColor
         }
     }
+
+    public static let animals: [Preset] = [
+        Preset("Otter", "🦦"), Preset("Panda", "🐼"), Preset("Fox", "🦊"), Preset("Koala", "🐨"), Preset("Penguin", "🐧"),
+        Preset("Owl", "🦉"), Preset("Rabbit", "🐰"), Preset("Turtle", "🐢"), Preset("Squid", "🦑"), Preset("Hedgehog", "🦔"),
+        Preset("Dolphin", "🐬"), Preset("Cat", "🐱"),
+        Preset("Badger", "🦡"), Preset("Squirrel", "🐿️"), Preset("Mouse", "🐭"), Preset("Bear", "🐻"), Preset("Dog", "🐶"),
+        Preset("Frog", "🐸"), Preset("Bee", "🐝"), Preset("Butterfly", "🦋"), Preset("Snail", "🐌"), Preset("Whale", "🐳"),
+        Preset("Octopus", "🐙"), Preset("Duck", "🦆"), Preset("Chick", "🐥"), Preset("Unicorn", "🦄"), Preset("Lynx", "🐆"),
+        Preset("Tiger", "🐯"), Preset("Lion", "🦁"), Preset("Monkey", "🐵"), Preset("Hamster", "🐹"), Preset("Sloth", "🦥"),
+        Preset("Raccoon", "🦝"), Preset("Cow", "🐮"), Preset("Pig", "🐷"), Preset("Wolf", "🐺")
+    ]
+
+    public static let defaultAnimals = Array(animals.prefix(12))
+
+    public static func animal(forKey id: String) -> String { defaultAnimals[Int(seed(id) % UInt64(defaultAnimals.count))].name }
 
     public let scheme: String
     public let fields: Fields
     public let presets: [Preset]
-    public let otherPresets: [Preset]
     public let backgrounds: [String]
     public let rings: [String]
     public let madeUpName: @Sendable () -> (name: String, preset: String)
 
-    public init(scheme: String, fields: Fields, presets: [Preset], otherPresets: [Preset] = [], backgrounds: [String], rings: [String],
+    public init(scheme: String, fields: Fields, presets: [Preset], backgrounds: [String], rings: [String],
                 madeUpName: @escaping @Sendable () -> (name: String, preset: String)) {
         self.scheme = scheme
         self.fields = fields
         self.presets = presets
-        self.otherPresets = otherPresets
         self.backgrounds = backgrounds
         self.rings = rings
         self.madeUpName = madeUpName
@@ -47,14 +63,12 @@ public struct Look: Sendable {
     public var presetNames: [String] { presets.map(\.name) }
 
     public func emoji(_ name: String) -> String? {
-        (presets + otherPresets).first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.emoji
+        (presets + Self.animals).first { $0.name.caseInsensitiveCompare(name) == .orderedSame }?.emoji
     }
-
-    public func preset(forKey id: String) -> String { presets[Int(Self.seed(id) % UInt64(presets.count))].name }
 
     public func emoji(of person: Person) -> String? {
         if case .preset(let name) = person.avatar { return emoji(name) }
-        return emoji(preset(forKey: person.id))
+        return emoji(Self.animal(forKey: person.id))
     }
 
     public func ring(avoiding used: [String?]) -> String {

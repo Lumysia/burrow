@@ -13,7 +13,7 @@ extension Friends {
         guard let burrow = opened("setAvatar"), look.emoji(preset) != nil else { return }
         await work {
             var fields = self.ownFields(burrow)
-            fields[self.look.fields.preset] = preset
+            fields[Look.Fields.animal] = preset
             _ = try await burrow.setProfile(name: self.name, fields: fields)
             if (try? burrow.me())?.profile?.picture != nil { _ = try await burrow.setPicture(bytes: nil) }
         }
@@ -31,10 +31,10 @@ extension Friends {
     }
 
     public func setAvatarColor(_ color: String?) async {
-        await setProfileField(look.fields.color, Look.background(color))
+        await setProfileField(Look.Fields.color, Look.background(color))
     }
 
-    public var ownColor: String? { burrow.flatMap { try? $0.me() }?.profile?.fields[look.fields.color] }
+    public var ownColor: String? { burrow.flatMap { try? $0.me() }?.profile?.fields[Look.Fields.color] }
 
     @discardableResult
     public func setPicture(_ data: Data) async -> Bool {
@@ -65,6 +65,20 @@ extension Friends {
         guard (try? bytes.write(to: url, options: .atomic)) != nil else { return false }
         objectWillChange.send()
         return true
+    }
+
+    func moveFormerAvatarFields() async {
+        guard let burrow, let profile = (try? burrow.me())?.profile else { return }
+        var fields = profile.fields
+        var moved = false
+        for case let (former?, shared) in [(look.fields.formerAnimal, Look.Fields.animal), (look.fields.formerColor, Look.Fields.color)] {
+            guard let value = fields.removeValue(forKey: former) else { continue }
+            if fields[shared] == nil { fields[shared] = value }
+            moved = true
+        }
+        guard moved else { return }
+        await work { _ = try await burrow.setProfile(name: profile.name, fields: fields) }
+        refresh()
     }
 
     private func ownFields(_ burrow: Burrow) -> [String: String] { (try? burrow.me())?.profile?.fields ?? [:] }

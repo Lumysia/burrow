@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.51.0
+
+- **Breaking** (BurrowModel): one avatar for every Burrow app. The animal and colour a person shows live in the shared profile fields `Look.Fields.animal` (`avatar.animal`) and `Look.Fields.color` (`avatar.color`), not in each app's own keys. The default animal for someone without one is `Look.animal(forKey:)` from the shared `Look.defaultAnimals`, and `Look.animals` names every animal any app may show, so two apps never draw the same person differently. A picture still wins. What to do: `Look.Fields(preset:color:nickname:favorite:)` is now `Look.Fields(nickname:favorite:formerAnimal:formerColor:)`; pass your old animal and colour keys as `former…`, and each device moves its own profile's values to the shared keys when it opens. `Look(otherPresets:)` and `look.preset(forKey:)` are gone; use `Look.animals` and `Look.animal(forKey:)`. `presets` stays: it is what your picker offers.
+
 ## 0.50.1
 
 - Fix: creating a group, or adding someone, failed with "a device of … has not shared its group keys yet" when any device on a member's list (also one of your own, or one that no longer exists) had never shared its keys. The group is now made with the devices that are ready, and each other device joins, with the history, once its keys reach any member. Group entries now use wire 3: an app on wire 2 shows as needing an update and cannot read groups made this way. Errors name people by their profile name, never by a key.
