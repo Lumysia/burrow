@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use burrow::app::{App, InboxEntry, MemoryStorage, Opening, Retention};
+use burrow::app::{App, BurrowEvent, InboxEntry, MemoryStorage, Opening, Retention};
 use tokio::time::timeout;
 
 mod common;
@@ -72,7 +72,14 @@ async fn a_device_linked_later_gets_the_conversations_from_before() {
     haru.send(&sakura, "second, from Haru".into(), None, Vec::new()).await.unwrap();
     eventually_has(&phone, &haru_id, "the phone got the second", "second, from Haru").await;
 
-    let (_, laptop, _) = second_device(&phone).await;
+    let (_, laptop, mut laptop_heard) = second_device(&phone).await;
+    let expected = laptop_heard
+        .until(|event| match event {
+            BurrowEvent::Syncing { conversations, messages, .. } if *conversations > 0 => Some((*conversations, *messages)),
+            _ => None,
+        })
+        .await;
+    assert_eq!(expected, (1, 2), "the new device learns how much is coming before it arrives");
     eventually_has(&laptop, &haru_id, "the new device got the older conversation", "second, from Haru").await;
     let history: Vec<(String, bool)> =
         laptop.messages(&haru_id, None, 10).await.unwrap().into_iter().rev().map(|e| (e.text, e.mine)).collect();

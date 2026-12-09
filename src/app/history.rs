@@ -161,6 +161,9 @@ impl App {
         let theirs: HashMap<String, (u64, [u8; 16])> = theirs.into_iter().map(|(p, c, d)| (p, (c, d))).collect();
         let differing: HashSet<&String> =
             theirs.iter().filter(|(person, digest)| mine.get(*person) != Some(digest)).map(|(person, _)| person).collect();
+        let messages =
+            differing.iter().map(|person| theirs[*person].0.saturating_sub(mine.get(*person).map_or(0, |(count, _)| *count))).sum();
+        self.emit(BurrowEvent::Syncing { device: device.to_z32(), conversations: differing.len() as u64, messages });
         for person in differing {
             self.ask_for(device, person.clone()).await?;
         }
