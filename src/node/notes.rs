@@ -54,6 +54,10 @@ impl Node {
         self.note(|circle| circle.note_profile(person, name, picture, fields, now()));
     }
 
+    pub(crate) fn heard_profile(&self, person: &PersonId) -> Option<(String, Option<Vec<u8>>, crate::Fields)> {
+        self.circle().notes().profiles.get(person).map(|h| (h.name.clone(), h.picture.clone(), h.fields.clone()))
+    }
+
     pub(crate) fn heard_profiles(&self) -> Vec<(PersonId, String, Option<Vec<u8>>, crate::Fields)> {
         self.circle().notes().profiles.iter().map(|(p, h)| (*p, h.name.clone(), h.picture.clone(), h.fields.clone())).collect()
     }

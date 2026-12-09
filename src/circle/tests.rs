@@ -435,3 +435,13 @@ fn a_circle_saved_before_device_names_still_reads_and_names_survive_a_save() {
     assert_eq!(other.device_name(&device), Some("Kitchen tablet"));
     assert!(!other.merge_names(vec![(device, Named { value: "Stale".into(), stamp: Stamp::after(1, None) })], 20), "an older name loses");
 }
+
+#[test]
+fn a_friends_profile_is_kept_even_when_it_comes_before_the_friendship() {
+    let haru = crate::Identity::generate().id();
+    let mut phone = Circle::default();
+    phone.note_profile(haru, "Haru 2".into(), None, Default::default(), 10);
+    let mut laptop = Circle::default();
+    assert!(laptop.merge_notes(phone.notes().clone(), 20));
+    assert_eq!(laptop.notes().profiles.get(&haru).map(|p| p.name.as_str()), Some("Haru 2"));
+}

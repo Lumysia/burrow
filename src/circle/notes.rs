@@ -8,6 +8,12 @@ use crate::{Fields, PersonId};
 pub const MAX_SETTING: usize = 4096;
 pub const MAX_SETTINGS: usize = 64;
 
+impl HeardProfile {
+    pub(crate) fn at(&self) -> u64 {
+        self.stamp.at
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct HeardProfile {
     stamp: Stamp,
@@ -111,9 +117,6 @@ impl Circle {
             }
             _ => false,
         };
-        let known: Vec<PersonId> = self.friends.keys().copied().collect();
-        let profiles = profiles.into_iter().filter(|(p, _)| known.contains(p)).collect();
-        let friends = friends.into_iter().filter(|((p, _), _)| known.contains(p)).collect();
         let a = newer(&mut self.notes.friends, friends, |(s, _)| *s, now) | own_fields;
         let b = newer(&mut self.notes.profiles, profiles, |p| p.stamp, now);
         let c = newer(&mut self.notes.settings, settings, |(s, _)| *s, now);

@@ -4,6 +4,11 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.42.0
+
+- Fix: a device could show a friend's old name for a while (the name given when the friendship was asked) although it had the current profile: the app layer kept its own copy of friends' profiles, filled only by some paths. `FriendInfo.profile` now always comes from the one profile each device keeps, which own devices sync; a profile heard before the friendship completes, or synced before the friend is known, is kept instead of dropped.
+- A profile change now also reaches friends who are offline: it is sent to each friend like a message, so common friends hold it until the friend is back.
+
 ## 0.41.1
 
 - Fix: joining a room sometimes hung for 30 s and failed with "the host did not show it knows the room's secret". A host on a runtime with several threads could open the stream of chat lines before the roster, and the guest waited on it; the host now opens the roster first. A guest can still meet the old order on a host older than this version.
