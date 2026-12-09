@@ -75,6 +75,10 @@ What `apple/Sources/BurrowModel` does that its names alone do not say. The app p
 
 - **mailboxes**: Mailboxes this device added; each device adds its own. `volunteerLink` is set while this device volunteers one, with Burrow's default limits.
 
+## `Friends+Mail.swift`
+
+- **mail**, **mailStatus**: this device's email settings (the account's password empty) and state, loaded on refresh and after `setMail(_:)`; call `loadMail()` again while a settings screen shows, since the state changes on its own (an address is made, a server stops answering).
+
 ## `Friends+Push.swift`
 
 - **push**: This device's wake-up targets, kept by the app's defaults per circle folder since Burrow gives them out but does not read them back. `PushChoice.ntfy` makes a target with a random topic: the topic is the secret.

@@ -60,9 +60,9 @@ async fn next_direct(node: &Node, within: Duration) -> Option<(Vec<u8>, String)>
 
 async fn sent_while_away(server: &TestMail, haru_mail: bool) -> (Person, Saved) {
     let (sakura, haru) = (person("sakura").await, person("haru").await);
-    befriend(&sakura, &haru).await;
     mail_on(&sakura.node, server, &sakura.address, true).await;
     mail_on(&haru.node, server, &haru.address, haru_mail).await;
+    befriend(&sakura, &haru).await;
     sleep(Duration::from_secs(2)).await;
     let saved = haru.node.saved();
     haru.node.close().await;
@@ -115,5 +115,43 @@ async fn with_email_off_nothing_goes_by_email() {
     let back = Node::start(&haru.device, saved, &settings()).await.unwrap();
     mail_on(&back, &server, &haru.address, true).await;
     assert!(next_direct(&back, Duration::from_secs(8)).await.is_none(), "no other path carries it here");
+    back.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_away_own_device_gets_own_state_by_email() {
+    let server = TestMail::start().await;
+    let (me, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
+    let entry = |device: &Device, label: &str| DeviceEntry { device: device.public(), label: label.into(), added: 0 };
+    let list = me.list(vec![entry(&phone, "Phone"), entry(&laptop, "Laptop")]);
+    let keeper = Node::start(&phone, Saved::new(Some(list.clone()), Circle::default()), &settings()).await.unwrap();
+    let other = Node::start(&laptop, Saved::new(Some(list), Circle::default()), &settings()).await.unwrap();
+    mail_on(&keeper, &server, "phone@mail.test", true).await;
+    mail_on(&other, &server, "laptop@mail.test", true).await;
+    keeper.learn(other.addr());
+    other.learn(keeper.addr());
+    sleep(Duration::from_secs(3)).await;
+    let saved = other.saved();
+    other.close().await;
+
+    keeper.set_setting("app.theme", Some("dusk".into())).unwrap();
+    timeout(Duration::from_secs(40), async {
+        while server.mails("laptop@mail.test").is_empty() {
+            sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("own state went by email");
+    keeper.close().await;
+
+    let back = Node::start(&laptop, saved, &settings()).await.unwrap();
+    mail_on(&back, &server, "laptop@mail.test", true).await;
+    timeout(Duration::from_secs(20), async {
+        while back.setting("app.theme").as_deref() != Some("dusk") {
+            sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the setting arrived by email");
     back.close().await;
 }

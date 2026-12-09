@@ -17,6 +17,7 @@ extension Friends {
         probes("Home relays", found.homeRelays)
         probes("Relays", found.relays)
         probes("Boards", found.boards)
+        probes("Email", found.mail)
         lines.append("Addresses")
         lines.append(contentsOf: found.addresses.isEmpty ? ["  none"] : found.addresses.map { "  " + $0 })
         lines.append("Devices")

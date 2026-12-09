@@ -14,6 +14,7 @@ const RENEW: Duration = Duration::from_secs(20 * 60);
 const POLL: Duration = Duration::from_secs(5 * 60);
 const BACKOFF: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(15 * 60);
+const PROBE: Duration = Duration::from_secs(8);
 
 #[derive(Default)]
 pub(super) struct MailPath {
@@ -22,6 +23,7 @@ pub(super) struct MailPath {
     account: std::sync::Mutex<Option<MailAccount>>,
     wake: tokio::sync::Notify,
     pending: std::sync::Mutex<BTreeSet<EndpointId>>,
+    own_mailed: std::sync::Mutex<std::collections::HashMap<EndpointId, [u8; 32]>>,
     scheduled: std::sync::atomic::AtomicBool,
     budget: std::sync::Mutex<Budget>,
     task: std::sync::Mutex<Option<tokio::task::AbortHandle>>,
@@ -237,6 +239,22 @@ impl Node {
         self.mail.wake.notify_one();
     }
 
+    pub(super) fn mail_own_away(self: &Arc<Self>) {
+        let Some(list) = self.own_list() else { return };
+        for entry in list.devices().iter().filter(|e| e.device.endpoint != self.id() && !self.connected(&e.device.endpoint)) {
+            self.mail_soon(entry.device.endpoint);
+        }
+    }
+
+    fn own_state_for(&self, endpoint: &EndpointId) -> Option<([u8; 32], Vec<Item>)> {
+        if self.shared.owner(endpoint) != self.person() {
+            return None;
+        }
+        let (digest, items) = self.shared.carried_items();
+        let mailed = self.mail.own_mailed.lock().expect("own mailed").get(endpoint) == Some(&digest);
+        (!mailed && !items.is_empty()).then_some((digest, items))
+    }
+
     pub(super) fn mail_soon(self: &Arc<Self>, endpoint: EndpointId) {
         if self.shared.circle.read().expect("circle").mail.address(&endpoint).is_none() {
             return;
@@ -263,12 +281,16 @@ impl Node {
         for endpoint in endpoints {
             let circle = self.circle();
             let Some(entry) = circle.mail.address(&endpoint).cloned() else { continue };
-            let waiting: Vec<Item> =
+            let mut waiting: Vec<Item> =
                 circle.items.waiting_for(&endpoint, now()).into_iter().filter(|item| !circle.mail.mailed(&endpoint, &item.id)).collect();
+            let own_state = self.own_state_for(&endpoint);
+            waiting.extend(own_state.iter().flat_map(|(_, items)| items.iter().cloned()));
             let owner = self.shared.owner(&endpoint).filter(|owner| circle.friend(owner).is_some());
+            let mut all_sent = true;
             for batch in crate::messages::batches_within(waiting, MAX_PAYLOAD / 2).into_iter().flat_map(|b| chunks(b, MAX_ITEMS)) {
                 let Some(mail) = crate::mail::compose(&account.address, &entry.address, &entry.key, &batch, now()) else { continue };
                 if !self.mail.budget.lock().expect("mail budget").send(mail.len() as u64, now()) {
+                    all_sent = false;
                     break;
                 }
                 if smtp.is_none() {
@@ -283,7 +305,7 @@ impl Node {
                 let sent = smtp.as_mut().expect("an smtp session").send(&account.address, &entry.address, mail).await;
                 if let Err(error) = sent {
                     tracing::debug!(target: "burrow", %error, "email: the outgoing server did not take a mail");
-                    smtp = None;
+                    (smtp, all_sent) = (None, false);
                     continue;
                 }
                 let ids: Vec<[u8; 16]> = batch.iter().map(|item| item.id).collect();
@@ -298,6 +320,9 @@ impl Node {
                     self.shared.tell_reached();
                 }
             }
+            if let (true, Some((digest, _))) = (all_sent, own_state) {
+                self.mail.own_mailed.lock().expect("own mailed").insert(endpoint, digest);
+            }
         }
         if let Some(smtp) = smtp {
             smtp.quit().await;
@@ -306,14 +331,8 @@ impl Node {
 
     async fn tell_mail(&self, address: Option<&str>) {
         let me = self.id();
-        if !self.shared.change_if(|circle| circle.mail.tell_own(me, address, now())) {
-            return;
-        }
-        for session in self.shared.open_sessions() {
-            let entries = self.shared.mail_entries_for(session.peer());
-            if !entries.is_empty() {
-                let _ = write(&session, &Wire::Mail(entries)).await;
-            }
+        if self.shared.change_if(|circle| circle.mail.tell_own(me, address, now())) {
+            self.shared.tell_mail_entries(|_| true).await;
         }
     }
 
@@ -326,28 +345,33 @@ impl Node {
             ms: started.elapsed().as_millis() as u64,
             note: outcome.err().map_or_else(|| account.address.clone(), |e| e.to_string()),
         };
+        let late = || Failure::Network("no answer within 8 s".into());
         let started = std::time::Instant::now();
-        let imap = match crate::mail::imap(&route, &account).await {
-            Ok(mut session) => {
-                let _ = session.logout().await;
-                Ok(())
-            }
-            Err(error) => Err(error),
-        };
-        let imap = probe(format!("imap {}", account.imap.host), started, imap);
+        let imap = tokio::time::timeout(PROBE, async {
+            let mut session = crate::mail::imap(&route, &account).await?;
+            let _ = session.logout().await;
+            Ok(())
+        });
+        let imap = probe(format!("imap {}", account.imap.host), started, imap.await.unwrap_or_else(|_| Err(late())));
         let started = std::time::Instant::now();
-        let smtp = match crate::mail::smtp(&route, &account).await {
-            Ok(session) => {
-                session.quit().await;
-                Ok(())
-            }
-            Err(error) => Err(error),
-        };
-        vec![imap, probe(format!("smtp {}", account.smtp.host), started, smtp)]
+        let smtp = tokio::time::timeout(PROBE, async {
+            crate::mail::smtp(&route, &account).await?.quit().await;
+            Ok(())
+        });
+        vec![imap, probe(format!("smtp {}", account.smtp.host), started, smtp.await.unwrap_or_else(|_| Err(late())))]
     }
 }
 
 impl Shared {
+    pub(super) async fn tell_mail_entries(&self, to: impl Fn(&Peer) -> bool) {
+        for session in self.members_where(to) {
+            let entries = self.mail_entries_for(session.peer());
+            if !entries.is_empty() {
+                let _ = write(&session, &Wire::Mail(entries)).await;
+            }
+        }
+    }
+
     fn devices_of_circle(circle: &Circle) -> impl Iterator<Item = EndpointId> + '_ {
         circle.friends().flat_map(|(_, f)| f.list.devices().iter().map(|e| e.device.endpoint))
     }

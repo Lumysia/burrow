@@ -39,3 +39,7 @@ Known gaps and rare issues, in no particular order. Limits that are by design ar
 - Seen in a field report (two own devices, one network, 13:14-13:57): the devices never overlapped online; one answered for under a minute, the other kept ending sessions on idle timeouts every few minutes. Apps should keep Burrow running in the background where the platform allows it.
 - Rooms: a guest that meets the lines stream before the roster (a host older than 0.41.1) waits on it until the 30 s run out; it could set that stream aside and read it once the roster has proved the host.
 - `tests/groups.rs` `group_messages_are_edited_and_deleted_by_their_author_also_for_a_member_who_was_away` can time out creating its group when the whole suite runs in parallel on a loaded machine; alone it passes in 4 s.
+- Email: the daily caps (in and out) live in memory, so a restart starts the day's count again.
+- Email: when a device changes address (new relay, custom account, recreated after 90 days away), mail already sent to the old address is not fetched any more; it still reaches the device by the other paths or when the sender's queue hands it over directly.
+- Email: items already waiting when the email path first becomes ready are mailed on the next catch-up (at most 15 minutes in the app), not at once.
+- Email: IMAP through a proxy holds one long-lived connection per device; a proxy that drops idle connections before 20 minutes makes IDLE reconnect each time (it recovers, with backoff).

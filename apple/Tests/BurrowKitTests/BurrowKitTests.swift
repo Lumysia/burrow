@@ -46,7 +46,7 @@ final class BurrowKitTests: XCTestCase {
 
     func testAnAppSetsUpOnceAndOpensReadyAfter() async throws {
         let storage = Memory()
-        let config = BurrowConfig(network: BurrowNetwork(relays: [], nostr: []))
+        let config = BurrowConfig(network: BurrowNetwork(relays: [], nostr: [], mailRelays: []))
         guard case .needsSetup(let setup) = try await openBurrow(storage: storage, events: Quiet(), config: config) else {
             return XCTFail("a fresh storage needs setup")
         }
