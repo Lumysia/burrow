@@ -20,6 +20,7 @@ fn local() -> Settings {
         lan: false,
         data: None,
         storage: None,
+        mail_relays: Vec::new(),
     }
 }
 
@@ -83,7 +84,7 @@ async fn an_always_on_device_delivers_what_the_phone_could_not() {
     on_tablet.accept(sakura.id(), "Haru".into()).await.unwrap();
     on_phone.next_message().await.unwrap();
 
-    let (mut linking, out) = spawn(&["link", dir, "--relay", "none", "--no-dht"]);
+    let (mut linking, out) = spawn(&["link", dir, "--relay", "none", "--no-dht", "--mail", "none"]);
     let link = line(&out, "(or open ").trim_end_matches(')').to_string();
     let keeper = on_phone.link_device(&link).await.unwrap();
     let words = line(&out, "The keeper should show: ");
@@ -93,7 +94,7 @@ async fn an_always_on_device_delivers_what_the_phone_could_not() {
     assert!(linking.0.wait().unwrap().success());
     assert_eq!(listed.devices().len(), 2);
 
-    let (running, out) = spawn(&["run", dir, "--prefetch", "--relay", "none", "--no-dht"]);
+    let (running, out) = spawn(&["run", dir, "--prefetch", "--relay", "none", "--no-dht", "--mail", "none"]);
     line(&out, "Running as ");
     let status = Command::new(env!("CARGO_BIN_EXE_burrow")).args(["status", dir]).output().unwrap();
     let status: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
@@ -188,7 +189,7 @@ async fn an_always_on_device_delivers_what_the_phone_could_not() {
     let mut broken = std::fs::read(&circle).unwrap();
     broken.truncate(broken.len() / 2);
     std::fs::write(&circle, &broken).unwrap();
-    let (mut refused, _) = spawn(&["run", dir, "--relay", "none", "--no-dht"]);
+    let (mut refused, _) = spawn(&["run", dir, "--relay", "none", "--no-dht", "--mail", "none"]);
     assert!(!refused.0.wait().unwrap().success());
     assert_eq!(std::fs::read(&circle).unwrap(), broken);
     let _ = std::fs::remove_dir_all(folder);

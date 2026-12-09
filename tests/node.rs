@@ -17,6 +17,7 @@ fn local() -> Settings {
         lan: false,
         data: None,
         storage: None,
+        mail_relays: Vec::new(),
     }
 }
 
@@ -72,6 +73,7 @@ fn a_relay_must_be_an_address() {
         lan: false,
         data: None,
         storage: None,
+        mail_relays: Vec::new(),
     };
     let started =
         tokio::runtime::Runtime::new().unwrap().block_on(Node::start(&Device::generate(), Saved::new(None, Circle::default()), &settings));

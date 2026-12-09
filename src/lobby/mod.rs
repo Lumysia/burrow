@@ -156,6 +156,7 @@ async fn throwaway(settings: &Settings, near: Option<String>) -> Result<(Arc<Nod
         lan: false,
         data: None,
         storage: None,
+        mail_relays: Vec::new(),
     };
     Ok((Node::start_relayed(&device, Saved::new(Some(list), Circle::default()), &settings).await?, device))
 }

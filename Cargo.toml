@@ -25,6 +25,8 @@ bindgen = ["uniffi/cli"]
 p2panda-auth = { path = "vendor/p2panda-auth", features = ["serde"] }
 p2panda-encryption = { path = "vendor/p2panda-encryption", default-features = false, features = ["data_scheme"] }
 argon2 = "0.6"
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+async-smtp = { version = "0.10", default-features = false, features = ["runtime-tokio"] }
 async-trait = "0.1"
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "alloc"] }
 bip39 = { version = "3", features = ["zeroize"] }
@@ -39,11 +41,14 @@ futures-util = { version = "0.3", default-features = false, features = ["std", "
 getrandom = "0.4"
 iroh = { version = "1.6", default-features = false, features = ["metrics", "fast-apple-datapath", "portmapper", "tls-aws-lc-rs"] }
 iroh-blobs = { version = "0.105", default-features = false, features = ["fs-store"] }
+mailparse = "0.19"
 n0-mainline = "0.8"
 n0-watcher = "1"
 nostr = { version = "0.45", default-features = false, features = ["std", "os-rng"] }
 percent-encoding = "2"
+pgp = { version = "0.22", default-features = false }
 postcard = { version = "1", features = ["use-std"] }
+rand = "0.8"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 serde = { version = "1", features = ["derive"] }

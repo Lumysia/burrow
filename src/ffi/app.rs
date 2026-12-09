@@ -420,6 +420,18 @@ impl Burrow {
         self.app.network().mailboxes()
     }
 
+    pub fn mail_settings(&self) -> crate::MailSettings {
+        self.app.network().mail_settings()
+    }
+
+    pub async fn set_mail(&self, settings: crate::MailSettings) -> Result<(), BurrowError> {
+        Ok(self.app.network().set_mail(settings).await?)
+    }
+
+    pub fn mail_status(&self) -> crate::MailStatus {
+        self.app.network().mail_status()
+    }
+
     pub async fn probe_relay(&self, url: String) -> crate::Probe {
         self.app.network().probe_relay(&url).await
     }

@@ -30,6 +30,7 @@ mod keep;
 mod keeper;
 mod links;
 mod lists;
+mod mail;
 mod mailbox;
 mod moments;
 mod network;
@@ -90,6 +91,7 @@ pub const LETTER_AFTER: Duration = Duration::from_secs(if cfg!(test) { 1 } else 
 pub struct Node {
     settings: std::sync::RwLock<Settings>,
     mailbox_host: Mutex<Option<crate::mailbox::Host>>,
+    mail: mail::MailPath,
     deposited: std::sync::Mutex<std::collections::HashSet<([u8; 16], String)>>,
     endpoint: Endpoint,
     relay_map: RelayMap,
@@ -266,6 +268,7 @@ impl Node {
         let changes = Mutex::new(shared.changes.subscribe());
         let node = Arc::new(Self {
             mailbox_host: Mutex::default(),
+            mail: mail::MailPath::default(),
             deposited: std::sync::Mutex::default(),
             settings: std::sync::RwLock::new(Settings { direct_too: direct, ..settings.clone() }),
             relay_map,
@@ -504,6 +507,7 @@ impl Node {
         }
         self.records.write().expect("records").take();
         self.take_rooms(None);
+        self.stop_mail();
         self.stop_hosting().await;
         self.endpoint.close().await;
         let _ = self.shared.blobs.store().shutdown().await;

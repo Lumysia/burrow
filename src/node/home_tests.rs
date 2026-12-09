@@ -26,6 +26,7 @@ fn settings(relays: Vec<String>) -> Settings {
         lan: false,
         data: None,
         storage: None,
+        mail_relays: Vec::new(),
     }
 }
 

@@ -421,6 +421,10 @@ impl Shared {
                 }
                 None
             }
+            Wire::Mail(entries) => {
+                self.take_mail_entries(peer, person, entries);
+                None
+            }
             Wire::Followed(to) => {
                 if self.circle.read().expect("circle").knows(&person, &peer.device) {
                     self.change(|circle| circle.rollover_followed(&person, &to));

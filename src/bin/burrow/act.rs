@@ -143,6 +143,7 @@ impl Daemon {
                     "relays": probes(&found.relays),
                     "boards": probes(&found.boards),
                     "addresses": found.addresses,
+                    "mail": probes(&found.mail),
                     "devices": devices,
                 }))
             }
@@ -401,6 +402,25 @@ impl Daemon {
                 let targets = urls.iter().map(|u| push_target(u)).collect::<Result<Vec<_>, _>>()?;
                 node.set_push(targets).await.map_err(text)?;
                 Ok(json!({ "push": urls }))
+            }
+            Request::Mail { on, relays } => {
+                if on.is_some() || relays.is_some() {
+                    let mut settings = node.mail_settings();
+                    settings.on = on.unwrap_or(settings.on);
+                    settings.relays = relays.unwrap_or(settings.relays);
+                    node.set_mail(settings).await.map_err(text)?;
+                }
+                let (settings, status) = (node.mail_settings(), node.mail_status());
+                Ok(json!({
+                    "on": settings.on,
+                    "relays": settings.relays,
+                    "account": settings.account.map(|a| a.address),
+                    "state": format!("{:?}", status.state).to_lowercase(),
+                    "address": status.address,
+                    "note": status.note,
+                    "received": status.received,
+                    "sent": status.sent,
+                }))
             }
             Request::Storage { cap } => {
                 if let Some(cap) = cap {

@@ -29,6 +29,7 @@ pub struct Settings {
     pub lan: bool,
     pub data: Option<std::path::PathBuf>,
     pub storage: Option<u64>,
+    pub mail_relays: Vec<String>,
 }
 
 impl Default for Settings {
@@ -43,6 +44,7 @@ impl Default for Settings {
             lan: true,
             data: None,
             storage: None,
+            mail_relays: crate::MAIL_RELAYS.iter().map(|relay| relay.to_string()).collect(),
         }
     }
 }

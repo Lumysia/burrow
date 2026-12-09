@@ -191,6 +191,7 @@ pub(crate) enum Wire {
     Notes(Box<crate::circle::notes::Notes>),
     Sent(Vec<([u8; 16], crate::circle::sent::SentMark)>),
     Holding(Vec<[u8; 16]>),
+    Mail(Vec<crate::mail::MailEntry>),
 }
 
 pub(crate) fn batches<T: Serialize>(items: Vec<T>) -> Vec<Vec<T>> {
@@ -248,6 +249,7 @@ impl Wire {
             Wire::Notes(notes) => (36, encoded(notes.as_ref())),
             Wire::Sent(marks) => (38, encoded(marks)),
             Wire::Holding(ids) => (39, encoded(ids)),
+            Wire::Mail(entries) => (41, encoded(entries)),
         };
         let version = if [15, 26].contains(&kind) {
             2
@@ -296,6 +298,9 @@ impl Wire {
         }
         if version == 1 && kind == 21 {
             return Some(Wire::Push(crate::strict(&body)?));
+        }
+        if version == 1 && kind == 41 {
+            return Some(Wire::Mail(crate::strict(&body)?));
         }
         if version == 1 && kind == 20 {
             return Some(Wire::Drop(crate::strict(&body)?));

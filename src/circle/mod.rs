@@ -147,10 +147,13 @@ pub struct Circle {
     notes: notes::Notes,
     #[serde(skip)]
     sent: sent::SentMarks,
+    #[serde(skip)]
+    pub(crate) mail: crate::mail::MailBook,
     probation: Option<crate::DevicePublic>,
 }
 
-const FORMAT: u16 = 8;
+const FORMAT: u16 = 9;
+const FORMAT_WITHOUT_MAIL: u16 = 8;
 const FORMAT_WITHOUT_SENT: u16 = 7;
 const FORMAT_WITHOUT_NOTES: u16 = 6;
 const FORMAT_WITHOUT_MAILBOXES: u16 = 5;
@@ -213,6 +216,7 @@ impl Circle {
             mailboxes: crate::mailbox::Mailboxes::default(),
             notes: notes::Notes::default(),
             sent: sent::SentMarks::new(),
+            mail: crate::mail::MailBook::default(),
             probation: None,
         }
     }
@@ -242,7 +246,7 @@ impl Circle {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        postcard::to_stdvec(&(FORMAT, self, &self.names, &self.colors, &self.receive, &self.mailboxes, &self.notes, &self.sent))
+        postcard::to_stdvec(&(FORMAT, self, &self.names, &self.colors, &self.receive, &self.mailboxes, &self.notes, &self.sent, &self.mail))
             .expect("encodes")
     }
 
@@ -251,10 +255,20 @@ impl Circle {
         type Colors = BTreeMap<iroh::EndpointId, names::Colored>;
         type Receive = crate::receive::ReceiveKeys;
         type Mailboxes = crate::mailbox::Mailboxes;
-        let circle = if let Some((format, mut circle, names, colors, receive, mailboxes, notes, sent)) =
-            crate::strict::<(u16, Circle, Names, Colors, Receive, Mailboxes, notes::Notes, sent::SentMarks)>(bytes)
+        type Mail = crate::mail::MailBook;
+        let circle = if let Some((format, mut circle, names, colors, receive, mailboxes, notes, sent, mail)) =
+            crate::strict::<(u16, Circle, Names, Colors, Receive, Mailboxes, notes::Notes, sent::SentMarks, Mail)>(bytes)
         {
             if format != FORMAT {
+                return Err(CryptoError::Malformed);
+            }
+            (circle.names, circle.colors, circle.receive, circle.mailboxes, circle.notes, circle.sent, circle.mail) =
+                (names, colors, receive, mailboxes, notes, sent, mail);
+            circle
+        } else if let Some((format, mut circle, names, colors, receive, mailboxes, notes, sent)) =
+            crate::strict::<(u16, Circle, Names, Colors, Receive, Mailboxes, notes::Notes, sent::SentMarks)>(bytes)
+        {
+            if format != FORMAT_WITHOUT_MAIL {
                 return Err(CryptoError::Malformed);
             }
             (circle.names, circle.colors, circle.receive, circle.mailboxes, circle.notes, circle.sent) =

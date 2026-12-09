@@ -14,6 +14,7 @@ fn local() -> Settings {
         lan: false,
         data: None,
         storage: None,
+        mail_relays: Vec::new(),
     }
 }
 
@@ -352,6 +353,7 @@ async fn a_removed_device_cannot_read_letters_left_under_the_pair_that_followed(
         lan: false,
         data: None,
         storage: None,
+        mail_relays: Vec::new(),
     };
     let (sakura, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());
@@ -395,6 +397,7 @@ async fn a_letter_kept_for_later_is_a_success_and_arrives_once() {
         lan: false,
         data: None,
         storage: None,
+        mail_relays: Vec::new(),
     };
     let (sakura, phone) = (Identity::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());

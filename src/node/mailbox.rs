@@ -134,21 +134,23 @@ impl Node {
                     u.fetched = today;
                 }
             });
-            let Some(list) = self.own_list() else { continue };
-            let me = Peer {
-                device: self.shared.local().device.public(),
-                list: Some(list),
-                capabilities: crate::session::capabilities(),
-                purpose: crate::session::Purpose::Friends,
-                suite: crate::suite::SUITE_1,
-                invited: false,
-            };
-            for bytes in items {
-                if let Some(item) = crate::strict::<Item>(&bytes)
-                    && let Some(message) = self.shared.receive_item(&item, None)
-                {
-                    let _ = self.sender.send((me.clone(), message)).await;
-                }
+            self.take_carried(items.iter().filter_map(|bytes| crate::strict::<Item>(bytes)).collect()).await;
+        }
+    }
+
+    pub(super) async fn take_carried(&self, items: Vec<Item>) {
+        let Some(list) = self.own_list() else { return };
+        let me = Peer {
+            device: self.shared.local().device.public(),
+            list: Some(list),
+            capabilities: crate::session::capabilities(),
+            purpose: crate::session::Purpose::Friends,
+            suite: crate::suite::SUITE_1,
+            invited: false,
+        };
+        for item in items {
+            if let Some(message) = self.shared.receive_item(&item, None) {
+                let _ = self.sender.send((me.clone(), message)).await;
             }
         }
     }
