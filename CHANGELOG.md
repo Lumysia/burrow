@@ -4,7 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
-- `BurrowEvent.syncing(device:conversations:messages:)`: when an own device offers history, how many conversations differ and how many messages are coming. BurrowModel: `historySync` (`expected`, `received`, `fraction`) while history is arriving, nil once it is all here.
+- **Breaking** for exhaustive `switch`es over `BurrowEvent` (add the case or a `default`): `BurrowEvent.syncing(device:conversations:messages:)`: when an own device offers history, how many conversations differ and how many messages are coming. BurrowModel: `historySync` (`expected`, `received`, `fraction`) while history is arriving, nil once it is all here.
 - BurrowModel: the name chosen while linking is kept until renaming this device succeeds, instead of being dropped when the first try fails.
 
 ## 0.44.2
