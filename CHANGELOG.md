@@ -4,6 +4,8 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.41.0
+
 - BurrowModel: replies (`ChatMessage.replyTo`, `send(..., replyTo:)`), moments (`moments`, `postMoment`, `comment`, `like`, `deleteMoment`), invites with uses and expiry (`invites`, `newInvite`, `revokeInvite`), mailboxes (`mailboxes`, `addMailbox`, `volunteerMailbox`), wake-up targets (`push`, `setPush`, `PushChoice`), the attachment storage cap (`storageCap`, `setStorageCap`, `storageUsed`) and `restoreRoot(phrase:)`.
 
 ## 0.40.0
