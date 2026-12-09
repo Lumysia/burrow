@@ -20,6 +20,7 @@ pub enum BurrowEvent {
     Removed { person: String },
     Moved { from: String, to: String },
     Delivered { person: String, ids: Vec<Vec<u8>> },
+    Held { person: String, ids: Vec<Vec<u8>> },
     Profile { person: String, profile: Profile },
     Presence { person: String, device: String, presence: Presence },
     Devices,
@@ -108,6 +109,7 @@ pub(crate) fn entry(id: Vec<u8>, kind: InboxEntryKind, author: String, mine: boo
         delivered: !mine,
         edited: None,
         retracted: false,
+        held: false,
     }
 }
 
@@ -120,7 +122,9 @@ impl App {
         let mut incoming = Vec::new();
         let mut confirm = Vec::new();
         let mut heard = std::collections::BTreeSet::new();
+        let mut reach = false;
         for (peer, message) in batch {
+            reach |= matches!(message, Message::Reached | Message::Synced | Message::History { .. } | Message::Direct { mine: true, .. });
             let from = peer.person().map(|p| p.to_text()).unwrap_or_default();
             heard.insert(from.clone());
             let event = match message {
@@ -189,6 +193,7 @@ impl App {
                     }
                     None
                 }
+                Message::Reached => None,
                 Message::PictureAsk { hash } => {
                     self.answer_picture(&from, hash);
                     None
@@ -203,6 +208,9 @@ impl App {
             self.tell_profile_if_due(&person);
         }
         if incoming.is_empty() {
+            if reach {
+                self.apply_reach().await;
+            }
             return;
         }
         let (stored, dropped) = match self.inbox.add(incoming, crate::now()).await {
@@ -221,6 +229,25 @@ impl App {
             self.prefetch(&person, &entry);
             let muted = self.is_muted(&person);
             self.emit(BurrowEvent::Message { person, entry, muted });
+        }
+        if reach {
+            self.apply_reach().await;
+        }
+    }
+
+    pub(crate) async fn apply_reach(&self) {
+        let mut marks: std::collections::BTreeMap<(String, bool), Vec<Vec<u8>>> = std::collections::BTreeMap::new();
+        for (person, id, delivered) in self.node.sent_reach() {
+            marks.entry((person.to_text(), delivered)).or_default().push(id);
+        }
+        for ((person, delivered), ids) in marks {
+            let marked = if delivered { self.inbox.delivered(&person, &ids).await } else { self.inbox.held(&person, &ids).await };
+            match marked {
+                Ok(ids) if ids.is_empty() => {}
+                Ok(ids) if delivered => self.emit(BurrowEvent::Delivered { person, ids }),
+                Ok(ids) => self.emit(BurrowEvent::Held { person, ids }),
+                Err(error) => self.trouble(error),
+            }
         }
     }
 

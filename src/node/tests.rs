@@ -162,6 +162,94 @@ async fn a_friendship_reaches_an_own_device_through_a_friend_without_the_two_eve
     assert_eq!(back.friend_notes(&haru.id()).get("app.nickname").map(String::as_str), Some("Bun"));
 }
 
+async fn direct_id(node: &Arc<Node>) -> Vec<u8> {
+    let found = async {
+        loop {
+            if let Some((_, Message::Direct { id, .. })) = node.next_message().await {
+                return id;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), found).await.expect("a direct message")
+}
+
+fn reach(node: &Node, id: &[u8]) -> Option<bool> {
+    node.sent_reach().into_iter().find(|(_, held, _)| held == id).map(|(_, _, delivered)| delivered)
+}
+
+#[tokio::test]
+async fn a_message_for_an_offline_friend_is_held_by_a_common_friend_and_arrives_with_the_sender_gone() {
+    let start = |identity: &Identity, device: &Device| {
+        let list = identity.list(vec![entry(device, "Device")]);
+        let device = device.clone();
+        async move { Node::start(&device, Saved::new(Some(list), Circle::default()), &local()).await.unwrap() }
+    };
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let (kai, watch) = (Identity::generate(), Device::generate());
+    let (on_phone, on_tablet, on_watch) = (start(&sakura, &phone).await, start(&haru, &tablet).await, start(&kai, &watch).await);
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+    befriend(&on_phone, &on_watch, kai.id(), sakura.id()).await;
+    befriend(&on_tablet, &on_watch, kai.id(), haru.id()).await;
+    let away = on_tablet.saved();
+    on_tablet.close().await;
+
+    let id = on_phone.send_direct(haru.id(), "see you at six", None, Vec::new()).await.unwrap().to_vec();
+    let held = async {
+        while reach(&on_phone, &id) != Some(false) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), held).await.expect("kai said it holds the message");
+    on_phone.close().await;
+
+    let back = Node::start(&tablet, away, &local()).await.unwrap();
+    back.learn(on_watch.addr());
+    on_watch.learn(back.addr());
+    back.catch_up().await;
+    assert_eq!(direct_id(&back).await, id, "kai handed it over with the sender gone");
+}
+
+#[tokio::test]
+async fn a_delivery_mark_reaches_an_own_device_that_was_away_when_the_friend_took_the_message() {
+    let (sakura, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let (kai, watch) = (Identity::generate(), Device::generate());
+    let list = sakura.list(vec![entry(&phone, "Phone"), entry(&laptop, "Laptop")]);
+    let on_phone = Node::start(&phone, Saved::new(Some(list.clone()), Circle::default()), &local()).await.unwrap();
+    let on_laptop = Node::start(&laptop, Saved::new(Some(list), Circle::default()), &local()).await.unwrap();
+    on_phone.learn(on_laptop.addr());
+    on_laptop.learn(on_phone.addr());
+    on_laptop.catch_up().await;
+    let start = |identity: &Identity, device: &Device| {
+        let list = identity.list(vec![entry(device, "Device")]);
+        let device = device.clone();
+        async move { Node::start(&device, Saved::new(Some(list), Circle::default()), &local()).await.unwrap() }
+    };
+    let (on_tablet, on_watch) = (start(&haru, &tablet).await, start(&kai, &watch).await);
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+    befriend(&on_phone, &on_watch, kai.id(), sakura.id()).await;
+    until("the laptop knows both", || on_laptop.circle().friend(&kai.id()).is_some() && on_laptop.circle().friend(&haru.id()).is_some())
+        .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let away = on_laptop.saved();
+    on_laptop.close().await;
+
+    on_phone.send_direct(haru.id(), "see you at six", None, Vec::new()).await.unwrap();
+    let id = direct_id(&on_tablet).await;
+    on_tablet.confirm(std::slice::from_ref(&id)).await;
+    until("the phone saw it delivered", || reach(&on_phone, &id) == Some(true)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    on_phone.close().await;
+    on_tablet.close().await;
+
+    let back = Node::start(&laptop, away, &local()).await.unwrap();
+    back.learn(on_watch.addr());
+    on_watch.learn(back.addr());
+    back.catch_up().await;
+    until("the laptop learned it was delivered", || reach(&back, &id) == Some(true)).await;
+}
+
 #[tokio::test]
 async fn a_direct_message_counts_as_delivered_only_once_the_app_confirms_it() {
     let (sakura, phone) = (Identity::generate(), Device::generate());

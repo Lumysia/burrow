@@ -48,9 +48,10 @@ async fn a_message_left_on_another_own_device_is_handed_to_a_mutual_friend_who_c
     drop(phone);
 
     let (kai, _) = reopen(&kai_storage).await;
+    let before = kai.network().storage_used().await.unwrap();
     introduce(&[&laptop, &kai]);
     kai.catch_up().await;
-    eventually("kai holds it", async || kai.network().storage_used().await.unwrap() > 0).await;
+    eventually("kai took what the laptop handed it", async || kai.network().storage_used().await.unwrap() > before).await;
     laptop.close().await.unwrap();
     drop(laptop);
 

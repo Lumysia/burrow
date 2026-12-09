@@ -80,9 +80,10 @@ impl Seeds {
     pub(crate) fn hold(&mut self, from: PersonId, tag: [u8; 32], entry: Entry, now: u64) -> Option<u64> {
         let policy = self.policy();
         let fits = entry.blob_size <= policy.per_friend && entry.item_size <= ITEM_BYTES_PER_FRIEND;
-        if policy.per_friend == 0 || policy.life == 0 || !fits || self.held.iter().any(|h| h.entry.id == entry.id) {
+        if policy.per_friend == 0 || policy.life == 0 || !fits || self.held.iter().any(|h| h.entry.id == entry.id && h.from != from) {
             return None;
         }
+        self.held.retain(|h| h.entry.id != entry.id);
         let (expires, id) = (now.saturating_add(policy.life), entry.id);
         self.held.push(Held { from, tag, entry, expires });
         loop {
@@ -162,6 +163,19 @@ impl Seeds {
         self.handed.entry(id).or_insert_with(|| Handed { tag, to, at: now, holders: BTreeSet::new() }).holders.insert(holder);
     }
 
+    pub(crate) fn handed_to(&self, id: &[u8; 16], holder: &PersonId) -> Option<PersonId> {
+        self.handed.get(id).filter(|handed| handed.holders.contains(holder)).map(|handed| handed.to)
+    }
+
+    pub(crate) fn unhanded(&mut self, id: &[u8; 16], holder: &PersonId) {
+        if let Some(handed) = self.handed.get_mut(id) {
+            handed.holders.remove(holder);
+            if handed.holders.is_empty() {
+                self.handed.remove(id);
+            }
+        }
+    }
+
     pub(crate) fn held_by(&self, id: &[u8; 16], holder: &PersonId) -> bool {
         self.handed.get(id).is_some_and(|handed| handed.holders.contains(holder))
     }
@@ -206,7 +220,9 @@ mod tests {
         assert_eq!(seeds.matching(&[[1; 32]], 3), vec![entry(2, 0, 0).item], "the oldest from that friend went over the cap");
         assert!(seeds.hold(b, [1; 32], entry(4, 10, 3000), 3).is_none(), "one larger than the whole cap is not held");
         assert!(seeds.hold(b, [1; 32], entry(5, ITEM_BYTES_PER_FRIEND + 1, 0), 3).is_none());
-        assert!(seeds.hold(a, [1; 32], entry(2, 10, 1000), 3).is_none(), "nor twice");
+        assert!(seeds.hold(a, [1; 32], entry(2, 10, 1000), 3).is_some(), "the same friend handing it again replaces it");
+        assert_eq!(seeds.matching(&[[1; 32]], 3).len(), 1, "still held once");
+        assert!(seeds.hold(b, [1; 32], entry(2, 10, 1000), 3).is_none(), "another friend cannot take it over");
         assert!(seeds.blobs_held().contains(&[3; 32]) && seeds.blobs_held().contains(&entry(3, 0, 0).item));
 
         seeds.dropped(&b, &[2; 32], &[entry(3, 0, 0).id]);

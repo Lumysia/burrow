@@ -14,10 +14,13 @@ impl Node {
         self.shared.circle.read().expect("circle").seeds.policy()
     }
 
-    pub(super) async fn seed_out(&self, to: PersonId, item: Item, blobs: Vec<crate::seeds::BlobRef>) {
+    pub(super) async fn seed_out(&self, to: PersonId, item: Item, blobs: Vec<crate::seeds::BlobRef>, pending: bool) {
         let circle = self.circle();
         let Some(friend) = circle.friend(&to) else { return };
-        let undelivered = friend.list.devices().iter().any(|e| circle.items.unreached(&e.device.endpoint, &item.id));
+        let waiting = |e: &crate::DeviceEntry| {
+            if pending { circle.items.holds(&e.device.endpoint, &item.id) } else { circle.items.unreached(&e.device.endpoint, &item.id) }
+        };
+        let undelivered = friend.list.devices().iter().any(waiting);
         if !undelivered {
             return;
         }
@@ -32,13 +35,14 @@ impl Node {
             .collect();
         for (holder, session) in live {
             let hold = Wire::Hold { tag, item: Box::new(item.clone()), blobs: blobs.clone() };
-            if write(&session, &hold).await.is_ok() {
-                self.shared.change(|circle| {
-                    circle.seeds.handed(item.id, tag, to, holder, now());
-                    for (blob, _) in &blobs {
-                        circle.access.allow(*blob, holder);
-                    }
-                });
+            self.shared.change(|circle| {
+                circle.seeds.handed(item.id, tag, to, holder, now());
+                for (blob, _) in &blobs {
+                    circle.access.allow(*blob, holder);
+                }
+            });
+            if write(&session, &hold).await.is_err() {
+                self.shared.change(|circle| circle.seeds.unhanded(&item.id, &holder));
             }
         }
     }
@@ -51,10 +55,10 @@ impl Node {
             let mut waiting = Vec::new();
             for endpoint in circle.items.endpoints() {
                 let Some(to) = self.shared.owner(&endpoint) else { continue };
-                if Some(to) == me || to == holder || circle.friend(&to).is_none() {
+                if Some(to) == me || to == holder || circle.friend(&to).is_none() || self.live(&to).is_some() {
                     continue;
                 }
-                for item in circle.items.unreached_for(&endpoint, now()) {
+                for item in circle.items.waiting_for(&endpoint, now()) {
                     if !circle.seeds.held_by(&item.id, &holder) && seen.insert(item.id) {
                         waiting.push((to, item));
                     }
@@ -65,10 +69,11 @@ impl Node {
         for (to, item) in waiting {
             let Some(pair) = self.circle().pair(&to) else { continue };
             let tag = tag(&pair, now() / PERIOD);
+            self.shared.change(|circle| circle.seeds.handed(item.id, tag, to, holder, now()));
             if write(session, &Wire::Hold { tag, item: Box::new(item.clone()), blobs: Vec::new() }).await.is_err() {
+                self.shared.change(|circle| circle.seeds.unhanded(&item.id, &holder));
                 return;
             }
-            self.shared.change(|circle| circle.seeds.handed(item.id, tag, to, holder, now()));
         }
     }
 
@@ -161,10 +166,10 @@ pub(super) async fn send_drops(session: &Session, shared: &Shared, holder: &Pers
 }
 
 impl Shared {
-    pub(super) fn take_hold(&self, from: PersonId, tag: [u8; 32], item: Item, blobs: Vec<crate::seeds::BlobRef>) {
+    pub(super) fn take_hold(&self, from: PersonId, tag: [u8; 32], item: Item, blobs: Vec<crate::seeds::BlobRef>) -> bool {
         let bytes = postcard::to_stdvec(&item).expect("an item encodes");
         let Some(blob_size) = blobs.iter().try_fold(0u64, |sum, (_, s)| sum.checked_add(*s)) else {
-            return;
+            return false;
         };
         let entry = crate::seeds::Entry {
             id: item.id,
@@ -176,11 +181,12 @@ impl Shared {
         };
         let id = item.id;
         let Some(expires) = self.change(|circle| circle.seeds.hold(from, tag, entry, now())) else {
-            return;
+            return false;
         };
         if let Some(node) = self.node.get().and_then(std::sync::Weak::upgrade) {
             tokio::spawn(async move { node.hold_blobs(from, id, bytes, blobs, expires).await });
         }
+        true
     }
 
     pub(super) fn take_drops(&self, from: PersonId, drops: Vec<crate::seeds::DropNotice>) {

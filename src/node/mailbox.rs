@@ -171,6 +171,9 @@ impl Node {
                 let bytes = postcard::to_stdvec(item).expect("an item encodes");
                 if crate::mailbox::deposit(&settings, &addr, *mailbox, token(&offer.token_key, today), &bytes).await.is_ok() {
                     self.deposited.lock().expect("deposited").insert(key);
+                    if self.shared.held_for([(item.id, to)]) {
+                        self.shared.tell_reached();
+                    }
                 }
             }
         }

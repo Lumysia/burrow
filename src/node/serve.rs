@@ -96,6 +96,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             super::own::send_bonds(&session, &shared).await;
             let notes = shared.circle.read().expect("circle").notes().clone();
             let _ = write(&session, &Wire::Notes(Box::new(notes))).await;
+            let _ = write(&session, &Wire::Sent(shared.sent_marks())).await;
         }
         let waiting = shared.circle.read().expect("circle").items.waiting_for(&session.remote(), now());
         super::direct::hand_over(&session, &shared, waiting).await;
@@ -214,7 +215,24 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                     let ids = ids.clone();
                     tokio::spawn(async move { node.withdraw_letters(person, &ids).await });
                 }
-                (!shared.own_device(&peer)).then(|| Message::Delivered { ids: ids.iter().map(|id| id.to_vec()).collect() })
+                if shared.own_device(&peer) {
+                    shared.held_by_own_device(&ids).then_some(Message::Reached)
+                } else {
+                    if let Some(person) = peer.person() {
+                        shared.delivered_to(person, &ids);
+                    }
+                    Some(Message::Delivered { ids: ids.iter().map(|id| id.to_vec()).collect() })
+                }
+            }
+            Wire::Hold { tag, item, blobs } => {
+                if let Some(person) = peer.person().filter(|p| shared.circle.read().expect("circle").knows(p, &peer.device)) {
+                    let id = item.id;
+                    if shared.take_hold(person, tag, *item, blobs) {
+                        let session = session.clone();
+                        tokio::spawn(async move { write(&session, &Wire::Holding(vec![id])).await });
+                    }
+                }
+                None
             }
             Wire::Seeded(items) => {
                 if peer.person().is_some_and(|p| shared.circle.read().expect("circle").knows(&p, &peer.device)) {

@@ -162,6 +162,8 @@ One message per unidirectional stream, one frame: `Envelope { id: u64, kind: u16
 | 34 | Reach | 1 | the relay URLs this device reached on its last check (HTTPS `/ping`), each with its time in milliseconds, as `(url, ms)` pairs, fastest first, at most 32 (before 0.26: URLs only). Sent on every session with a friend's or own device and when it changes; kept only from them |
 | 35 | Mailboxes | 1 | the sender's mailboxes for this friend, at most 8: `{ link, boxes: [(day, box id)] for 30 days, token key }`; an empty list withdraws them. Sent to friends on every session and when the list changes |
 | 36 | Notes | 1 | to own devices only, on every session and on each change: own profile fields `(stamp, fields)`, per friend and key `(stamp, value?)`, each friend's profile as last heard `{ stamp, name, picture?, fields }`, and app settings `key -> (stamp, value?)` (at most 64, 4 KiB each); newest stamp wins per entry |
+| 38 | Sent | 1 | to own devices only, on every session and when a mark is raised: `(item id, { with, reach: Held \| Delivered, at })`, at most 256, newest kept; a mark only moves up. Also carried in own state (item kind 5) |
+| 39 | Holding | 1 | item ids a holder (a friend that took a `Hold`) has stored; the sender marks them held for the friend it handed them for |
 | 37 | Profile | 1 | `(name, picture hash?, fields)`; fields are `<app>.<name>` keys, at most 32, 1 KiB in all. Replaces kind 6 `(name, Avatar)`, which is still read (as no fields) |
 | 29 | PointersWanted | 1 | record keys, at most 32, answered with `Pointers`. A device that cannot reach someone asks connected friends for today's and yesterday's keys and waits 2 s while also asking the boards |
 
@@ -195,11 +197,13 @@ Taking an item: only over a session with a friend's or own device, drop an id al
 Code: `src/seeds.rs`, `src/node/seed.rs`.
 
 - Tag: `derive(suite, "seed tag", [pair secret, day sent])`.
-- A sender that has not reached every recipient device within 3 s sends `Hold` to at most three friends with live sessions.
+- A sender that has not reached every recipient device within 3 s (a hand-over still under way counts as not reached) sends `Hold` to at most three friends with live sessions, and they answer `Holding`. An own device that answers `Took` for a copy that still waits for the friend also counts as holding it; so does a mailbox that took a deposit.
 - A holder keeps it in its blob store if policy allows: per friend at most 64 items and 4 MiB of items, attachments within the per-friend cap, expiry at most 14 days. Over limits the friend's oldest go first; at 4096 items in all the friend holding most loses its oldest. It fetches the attachments from the sender over `Blobs`.
 - On meeting a friend, a device sends `SeedWanted` with the tags of all its other friendships for the days since it last asked that friend (at most 14). The asker checks each `Seeded` item as if from the sender.
 - When every recipient device answered `Took`, the sender owes each holder a `Drop`, sent on next meeting.
-- Own state (item kind 5): on meeting a friend, and whenever the own state changes while friends are live, a device hands that friend the current own-state items under the tag `derive(suite, "seed tag", [derive_key("burrow own seed", finding secret), day])`, after a `Drop` of what it handed that friend before; again after 7 days if unchanged. Every `SeedWanted` also carries the own tags for the asked days.
+- Own state (item kind 5): on meeting a friend, and whenever the own state changes while friends are live, a device hands that friend its current own-state items under the tag `derive(suite, "seed tag", [derive_key("burrow own seed", finding secret), day])`; again after 7 days if unchanged. Each part has a fixed id per device and part number (`derive_key("burrow own slot", finding secret ‖ endpoint id ‖ part (u64 BE))[..16]`), so a newer copy replaces the older one at the holder. Every `SeedWanted` also carries the own tags for the asked days.
+- A holder that gets a `Hold` for an id it already holds from the same friend replaces it; from another friend it refuses it.
+- On meeting a friend, a device also hands it every item not yet taken (`Took`) by a friend it has no live session with, and when a hand-over to a friend's device fails it hands the items to live mutual friends.
 
 ## Attachments
 

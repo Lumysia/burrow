@@ -4,6 +4,12 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.37.0
+
+- **Breaking**: `InboxEntry` gains `held` and `BurrowEvent` gains `.held(person:ids:)`: a sent message is held once a common friend, another own device or a mailbox has stored it for the friend. Show a clock until then, held, then the tick from `delivered`. Saved inboxes keep reading.
+- Fix: a message to an offline friend was not handed to a common friend who was already connected (it was seeded only when the sender next met that friend). It now is, 3 s after sending, and again whenever a hand-over to the friend fails; meeting a friend hands it every message still waiting for a friend who is not online, also while a hand-over is under way.
+- Delivered and held marks of sent messages reach every own device, also one that was away when the friend took the message (live between own devices and carried by friends like other own state).
+
 ## 0.36.0
 
 - `setLog(path:filter:)` and `defaultLogFilter()`: Burrow writes its log to a file the app chooses, rolled over at 4 MiB to one older file; `path: nil` stops it. Apps should point it into their log folder so connection problems can be read later.

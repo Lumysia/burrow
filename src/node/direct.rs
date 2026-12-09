@@ -98,7 +98,6 @@ impl Node {
                 circle.access.allow(*blob, person);
             }
         });
-        let connected = self.live(&person).is_some();
         let node = self.clone();
         tokio::spawn(async move {
             let mut theirs = Vec::new();
@@ -114,10 +113,8 @@ impl Node {
                     let _ = handle.await;
                 }
             };
-            if connected {
-                let _ = tokio::time::timeout(HOLD_AFTER, reached).await;
-            }
-            node.seed_out(person, item, blobs).await;
+            let pending = tokio::time::timeout(HOLD_AFTER, reached).await.is_err();
+            node.seed_out(person, item, blobs, pending).await;
         });
         Ok(id)
     }
@@ -142,7 +139,13 @@ impl Node {
             if self.circle().friend(&owner).is_some()
                 && let Some(node) = self.shared.node.get().and_then(std::sync::Weak::upgrade)
             {
-                tokio::spawn(async move { node.find_recovered(owner).await });
+                let items = waiting.clone();
+                tokio::spawn(async move {
+                    for item in items {
+                        node.seed_out(owner, item, Vec::new(), false).await;
+                    }
+                    node.find_recovered(owner).await;
+                });
             }
             let targets = if self.shared.local().list.is_some_and(|l| l.person() == owner) {
                 self.circle().own_push.get(&endpoint).cloned().unwrap_or_default()
@@ -284,8 +287,7 @@ impl Shared {
         let opened = item.open(&local.device, &received, |p, e| self.sender_device(own, p, e)).ok()?;
         let mine = opened.from == me;
         if opened.kind == super::carry::OWN {
-            let fresh = mine && opened.to == me && self.surfaced.lock().expect("surfaced").insert(opened.id);
-            return (fresh && self.take_own(&opened.content)).then_some(Message::Synced);
+            return (mine && opened.to == me && self.take_own(&opened.content)).then_some(Message::Synced);
         }
         if !mine && opened.to != me {
             return None;
@@ -366,7 +368,7 @@ impl Shared {
                 for endpoint in endpoints {
                     node.flush(endpoint, friend, false).await;
                 }
-                node.seed_out(friend, item, blobs).await;
+                node.seed_out(friend, item, blobs, false).await;
             });
         }
     }
