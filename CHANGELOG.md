@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.35.0
+
+- **Breaking**: `BurrowError` gains `.Network(message)` for failures of the network itself: a device, relay or mailbox that did not answer, a broken or reset connection, a board that took nothing. Apps can tell "try again later" apart from a refusal by the case instead of reading the message. Such errors used to arrive as `.Inner`.
+
 ## 0.34.0
 
 - **Breaking**: `publicHost(topics:places:payload:name:)` takes a list of topics (1 to 8; duplicates count once) and lists the same room under each of them on the DHT and Nostr, refreshing and withdrawing them together. Pass `[topic]` for one. It throws unless every topic got listed on at least one board. CLI: `lobby host <topic>[,<topic>...]`.

@@ -64,7 +64,7 @@ async fn hear(session: &Session, time: Duration) -> Result<LinkMessage, Error> {
         let bytes = session.accept_uni().await?.read_all(MAX_GRANT).await?;
         crate::strict(&bytes).ok_or_else(|| Error::Handshake("not a link message".into()))
     };
-    tokio::time::timeout(time, read).await.map_err(|_| Error::Handshake("the other device did not answer".into()))?
+    tokio::time::timeout(time, read).await.map_err(|_| Error::Network("the other device did not answer".into()))?
 }
 
 fn handed_unconfirmed() -> Error {

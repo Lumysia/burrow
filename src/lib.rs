@@ -70,6 +70,8 @@ pub enum Error {
     #[error("{0}")]
     Stream(String),
     #[error("{0}")]
+    Network(String),
+    #[error("{0}")]
     Refused(String),
     #[error("{0}")]
     Storage(String),

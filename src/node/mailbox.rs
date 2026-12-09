@@ -28,7 +28,7 @@ impl Node {
         let id = host.id();
         *self.mailbox_host.lock().await = Some(host);
         self.shared.change(|circle| circle.mailboxes.volunteer = Some(volunteer));
-        let relay = relay.ok_or_else(|| Error::Refused("no relay answered; a mailbox needs one".into()))?;
+        let relay = relay.ok_or_else(|| Error::Network("no relay answered; a mailbox needs one".into()))?;
         Ok(mailbox_link(id, &relay))
     }
 

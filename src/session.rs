@@ -151,7 +151,7 @@ impl Session {
         let shown = if purpose == Purpose::Recover { None } else { local.list.clone() };
         let mine = prove(local, shown, purpose, &transcript, "dialler");
         write_frame(&mut send, &aead_seal(&derive(choice.suite, "dialler proof", &[&handshake]), 0, &transcript.hash, &mine)).await?;
-        send.finish().map_err(|e| Error::Stream(e.to_string()))?;
+        send.finish().map_err(|e| Error::Network(e.to_string()))?;
         transcript.add("dialler", &[&mine]);
         let admitted = read_frame(&mut receive, MAX_HANDSHAKE)
             .await
@@ -219,7 +219,7 @@ impl Session {
         }
         let admitted = encode(&if peer.purpose == Purpose::Room { None } else { local.list.clone() });
         write_frame(&mut send, &aead_seal(&derive(suite, "admitted", &[&handshake]), 0, &transcript.hash, &admitted)).await?;
-        send.finish().map_err(|e| Error::Stream(e.to_string()))?;
+        send.finish().map_err(|e| Error::Network(e.to_string()))?;
         transcript.add("admitted", &[&admitted]);
         Ok(Self {
             connection,
@@ -291,7 +291,7 @@ impl Session {
         let counter = self.datagrams.fetch_add(1, Ordering::Relaxed);
         let sealed = aead_seal(&self.datagram_key(&self.keys.send), counter, &[], data);
         let packet = Bytes::from([counter.to_be_bytes().as_slice(), &sealed].concat());
-        self.connection.send_datagram(packet).map_err(|e| Error::Stream(e.to_string()))
+        self.connection.send_datagram(packet).map_err(|e| Error::Network(e.to_string()))
     }
 
     pub async fn read_datagram(&self) -> Result<Vec<u8>, Error> {

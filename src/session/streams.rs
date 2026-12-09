@@ -1,8 +1,8 @@
 use super::*;
 
 pub(super) async fn write_frame(stream: &mut SendStream, bytes: &[u8]) -> Result<(), Error> {
-    stream.write_all(&(bytes.len() as u32).to_be_bytes()).await.map_err(|e| Error::Stream(e.to_string()))?;
-    stream.write_all(bytes).await.map_err(|e| Error::Stream(e.to_string()))
+    stream.write_all(&(bytes.len() as u32).to_be_bytes()).await.map_err(|e| Error::Network(e.to_string()))?;
+    stream.write_all(bytes).await.map_err(|e| Error::Network(e.to_string()))
 }
 
 pub(super) async fn read_frame(stream: &mut RecvStream, max: usize) -> Result<Option<Vec<u8>>, Error> {
@@ -10,14 +10,14 @@ pub(super) async fn read_frame(stream: &mut RecvStream, max: usize) -> Result<Op
     match stream.read_exact(&mut length).await {
         Ok(()) => {}
         Err(iroh::endpoint::ReadExactError::FinishedEarly(0)) => return Ok(None),
-        Err(e) => return Err(Error::Stream(e.to_string())),
+        Err(e) => return Err(Error::Network(e.to_string())),
     }
     let length = u32::from_be_bytes(length) as usize;
     if length > max {
         return Err(Error::Stream("a frame is too large".into()));
     }
     let mut bytes = vec![0; length];
-    stream.read_exact(&mut bytes).await.map_err(|e| Error::Stream(e.to_string()))?;
+    stream.read_exact(&mut bytes).await.map_err(|e| Error::Network(e.to_string()))?;
     Ok(Some(bytes))
 }
 
@@ -47,11 +47,11 @@ impl Sender {
 
     pub async fn finish(mut self) -> Result<(), Error> {
         self.frame(END, &[]).await?;
-        self.stream.finish().map_err(|e| Error::Stream(e.to_string()))?;
+        self.stream.finish().map_err(|e| Error::Network(e.to_string()))?;
         match tokio::time::timeout(DELIVERY_TIME, self.stream.stopped()).await {
             Ok(Ok(None)) => Ok(()),
             Ok(Ok(Some(_))) => Err(Error::Stream("the other side stopped reading".into())),
-            Ok(Err(e)) => Err(Error::Stream(e.to_string())),
+            Ok(Err(e)) => Err(Error::Network(e.to_string())),
             Err(_) => Err(Error::Stream("not delivered in time".into())),
         }
     }
@@ -76,7 +76,7 @@ impl Receiver {
         self.counter += 1;
         if *flag == END {
             self.ended = true;
-            self.stream.read_to_end(0).await.map_err(|e| Error::Stream(e.to_string()))?;
+            self.stream.read_to_end(0).await.map_err(|e| Error::Network(e.to_string()))?;
             return Ok(None);
         }
         Ok(Some(data))

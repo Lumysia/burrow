@@ -46,9 +46,8 @@ impl Node {
     }
 
     pub(super) async fn dial_once(&self, to: EndpointAddr, purpose: Purpose) -> Result<Session, Error> {
-        let connection = tokio::time::timeout(CONNECT_TIME, self.endpoint.connect(to, ALPN))
-            .await
-            .map_err(|_| Error::Handshake("no answer".into()))??;
+        let connection =
+            tokio::time::timeout(CONNECT_TIME, self.endpoint.connect(to, ALPN)).await.map_err(|_| Error::Network("no answer".into()))??;
         let local = Local {
             ticket: self.shared.invitations.lock().expect("invitations").get(&connection.remote_id()).copied(),
             ..self.shared.local()
