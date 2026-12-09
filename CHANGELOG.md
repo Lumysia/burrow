@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.49.1
+
+- Fix: when the DHT's socket stopped working (iOS reclaims a suspended app's sockets), the DHT client retried in a busy loop: one core at full use and a log full of one warning. It now waits and opens a new socket, pausing longer while the failure lasts. One log line can no longer flood the log either: after 50 lines from the same place in 10 s, the rest are left out and counted. No API change.
+
 ## 0.49.0
 
 - Records and public room listings also go through pkarr relays (HTTPS gateways to the DHT, reached through the proxy), so they still arrive where UDP is blocked. Defaults: `https://pkarr.pubky.app`, `https://pkarr.pubky.org`. Recovery announcements stay on the DHT and Nostr. `defaultPkarrRelays()`, `probePkarrRelay(url:)`, `BurrowNetwork.pkarr` (nil means the defaults), and `diagnose().boards` lists each pkarr relay. In BurrowModel, `Relays.Kind.pkarr` lists them with add, remove, restore and probe like the other lists. CLI: `--pkarr <url>|none`.

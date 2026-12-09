@@ -1,0 +1,1097 @@
+//! UDP socket layer managing incoming/outgoing requests and responses.
+//!
+//! Uses [`noq_udp`] for all socket I/O (`sendmsg`/`recvmsg`) with optimal
+//! platform-specific configuration (ECN, buffer sizes, MTU discovery).
+//! Async readiness is driven by [`tokio::net::UdpSocket`] via `try_io`.
+
+use std::collections::{HashMap, VecDeque};
+use std::fmt::Debug;
+use std::io::{self, ErrorKind, IoSliceMut};
+use std::net::{SocketAddr, SocketAddrV4};
+use std::time::{Duration, Instant};
+use tokio::io::Interest;
+use tokio::net::UdpSocket;
+use tracing::{debug, trace, warn};
+
+use crate::common::{ErrorSpecific, Message, MessageType, RequestSpecific, ResponseSpecific};
+use crate::core::VERSION;
+
+use super::config::Config;
+
+const MTU: usize = 2048;
+
+const DEFAULT_PORT: u16 = 6881;
+
+const MIN_REQUEST_TIMEOUT: Duration = Duration::from_millis(500);
+/// Upper bound for the adaptive request timeout, so that slow or malicious responders can
+/// delay lookups only by a bounded amount.
+const MAX_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// First pause after the socket fails to receive; it doubles while the failure
+/// lasts, up to [`LONGEST_REBIND_PAUSE`].
+const FIRST_REBIND_PAUSE: Duration = Duration::from_secs(1);
+const LONGEST_REBIND_PAUSE: Duration = Duration::from_secs(30);
+
+// ---------------------------------------------------------------------------
+// UdpIo – thin async wrapper around noq-udp + tokio readiness
+// ---------------------------------------------------------------------------
+
+/// Async UDP I/O backed by [`noq_udp`].
+///
+/// [`tokio::net::UdpSocket`] provides readiness notifications (epoll/kqueue);
+/// [`noq_udp::UdpSocketState`] performs the actual `sendmsg`/`recvmsg` syscalls
+/// with platform-optimal settings.
+#[derive(Debug)]
+struct UdpIo {
+    socket: UdpSocket,
+    state: noq_udp::UdpSocketState,
+    /// Receive buffer, large enough for a whole GRO batch.
+    batch: Box<[u8]>,
+    #[cfg(test)]
+    defunct: bool,
+}
+
+impl UdpIo {
+    /// Bind to `addr`, configure via noq-udp, register with tokio reactor.
+    fn bind(addr: SocketAddr) -> io::Result<Self> {
+        let std_socket = std::net::UdpSocket::bind(addr)?;
+        let state = noq_udp::UdpSocketState::new((&std_socket).into())?;
+        let socket = UdpSocket::from_std(std_socket)?;
+        // With GRO, one receive can return up to `gro_segments` datagrams.
+        let batch = vec![0; MTU * state.gro_segments().get()].into_boxed_slice();
+        Ok(Self {
+            socket,
+            state,
+            batch,
+            #[cfg(test)]
+            defunct: false,
+        })
+    }
+
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.socket.local_addr()
+    }
+
+    /// Send `buf` to `dest`. Waits for writability, then calls
+    /// noq-udp `sendmsg`.
+    async fn send_to(&self, buf: &[u8], dest: SocketAddr) -> io::Result<()> {
+        let transmit = noq_udp::Transmit {
+            destination: dest,
+            ecn: None,
+            contents: buf,
+            segment_size: None,
+            src_ip: None,
+        };
+        loop {
+            self.socket.writable().await?;
+            match self.socket.try_io(Interest::WRITABLE, || {
+                self.state.try_send((&self.socket).into(), &transmit)
+            }) {
+                Ok(()) => return Ok(()),
+                Err(ref e) if e.kind() == ErrorKind::WouldBlock => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Receive one batch into `batch`: every datagram of a single `recvmsg`.
+    ///
+    /// Usually one datagram. With GRO the kernel can coalesce several from the
+    /// same sender. Returns the sender, the total length and the stride: the
+    /// datagrams start every `stride` bytes, and the last one may be shorter.
+    async fn recv_batch(&mut self) -> io::Result<(SocketAddr, usize, usize)> {
+        #[cfg(test)]
+        if self.defunct {
+            return Err(ErrorKind::NotConnected.into());
+        }
+        loop {
+            self.socket.readable().await?;
+            match self.try_recv() {
+                Ok(result) => return Ok(result),
+                Err(ref e) if e.kind() == ErrorKind::WouldBlock => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// Non-blocking receive attempt via `try_io` + noq-udp `recvmsg`.
+    fn try_recv(&mut self) -> io::Result<(SocketAddr, usize, usize)> {
+        let Self {
+            socket,
+            state,
+            batch,
+            ..
+        } = self;
+        socket.try_io(Interest::READABLE, || {
+            let mut iov = [IoSliceMut::new(batch)];
+            let mut meta = [noq_udp::RecvMeta::default()];
+            let n = state.recv((&*socket).into(), &mut iov, &mut meta)?;
+            if n > 0 {
+                Ok((meta[0].addr, meta[0].len, meta[0].stride))
+            } else {
+                Err(io::Error::new(ErrorKind::WouldBlock, "no data"))
+            }
+        })
+    }
+}
+
+/// Splits the first `len` bytes of a receive buffer into its datagrams.
+///
+/// Datagrams start every `stride` bytes, and the last one may be shorter, as
+/// the kernel builds GRO batches. noq-udp reports `stride == len` without GRO,
+/// so a stride of zero only occurs for an empty receive; it is treated as one
+/// datagram rather than looping forever.
+fn datagrams(batch: &[u8], len: usize, stride: usize) -> impl Iterator<Item = &[u8]> {
+    let stride = if stride == 0 { len.max(1) } else { stride };
+    batch[..len].chunks(stride)
+}
+
+// ---------------------------------------------------------------------------
+// KrpcSocket – KRPC message framing on top of UdpIo
+// ---------------------------------------------------------------------------
+
+/// A UdpSocket wrapper that formats and correlates DHT requests and responses.
+///
+/// Sends are queued synchronously and flushed asynchronously via [`Self::flush`].
+/// Receives are fully async via [`Self::recv_batch`].
+#[derive(Debug)]
+pub struct KrpcSocket {
+    io: UdpIo,
+    pub(crate) mode: crate::Mode,
+    local_addr: SocketAddrV4,
+
+    inflight_requests: InflightRequests,
+    /// Outgoing packets queued by sync send methods.
+    outbox: VecDeque<(Vec<u8>, SocketAddr)>,
+    datagram_hook: Option<DatagramHook>,
+    /// Set while the socket fails to receive, for example after iOS reclaimed
+    /// it while the app was suspended ("Socket is not connected").
+    failing: Option<Failing>,
+}
+
+/// A receive failure that is waited out and then answered with a new socket.
+#[derive(Debug, Clone, Copy)]
+struct Failing {
+    failures: u32,
+    retry_at: Option<tokio::time::Instant>,
+}
+
+/// How long to wait before rebinding after `failures` failed receives in a row.
+fn rebind_pause(failures: u32) -> Duration {
+    FIRST_REBIND_PAUSE
+        .saturating_mul(1 << failures.saturating_sub(1).min(16))
+        .min(LONGEST_REBIND_PAUSE)
+}
+
+type DatagramHookFn = dyn FnMut(&[u8], SocketAddrV4) -> bool + Send + 'static;
+
+/// A synchronous filter for incoming IPv4 UDP datagrams.
+pub struct DatagramHook(Box<DatagramHookFn>);
+
+impl DatagramHook {
+    /// Wrap a non-blocking filter; returning true consumes the datagram.
+    pub fn new(filter: impl FnMut(&[u8], SocketAddrV4) -> bool + Send + 'static) -> Self {
+        Self(Box::new(filter))
+    }
+
+    fn accept(&mut self, bytes: &[u8], from: SocketAddrV4) -> bool {
+        (self.0)(bytes, from)
+    }
+}
+
+impl Debug for DatagramHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DatagramHook(..)")
+    }
+}
+
+impl KrpcSocket {
+    pub(crate) fn new(config: &Config) -> io::Result<Self> {
+        let port = config.port;
+
+        let io = if let Some(port) = port {
+            UdpIo::bind(SocketAddr::from(([0, 0, 0, 0], port)))?
+        } else {
+            match UdpIo::bind(SocketAddr::from(([0, 0, 0, 0], DEFAULT_PORT))) {
+                Ok(io) => Ok(io),
+                Err(_) => UdpIo::bind(SocketAddr::from(([0, 0, 0, 0], 0))),
+            }?
+        };
+
+        let local_addr = match io.local_addr()? {
+            SocketAddr::V4(addr) => addr,
+            SocketAddr::V6(_) => unimplemented!("KrpcSocket does not support Ipv6"),
+        };
+
+        Ok(Self {
+            io,
+            mode: config.mode,
+            inflight_requests: InflightRequests::new(),
+            local_addr,
+            outbox: VecDeque::new(),
+            datagram_hook: None,
+            failing: None,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn server() -> io::Result<Self> {
+        Self::new(&Config {
+            mode: crate::Mode::Server,
+            ..Default::default()
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn client() -> io::Result<Self> {
+        Self::new(&Config::default())
+    }
+
+    // === Getters ===
+
+    /// Returns the address the server is listening to.
+    #[inline]
+    pub fn local_addr(&self) -> SocketAddrV4 {
+        self.local_addr
+    }
+
+    // === Public Methods ===
+
+    /// Returns true if this message's transaction_id is still inflight
+    pub fn inflight(&self, transaction_id: &u32) -> bool {
+        self.inflight_requests.get(*transaction_id).is_some()
+    }
+
+    /// Send a request to the given address and return the transaction_id.
+    /// The packet is queued; call [`Self::flush`] to actually send.
+    pub fn request(&mut self, address: SocketAddrV4, request: RequestSpecific) -> u32 {
+        let transaction_id = self.inflight_requests.add(address);
+        if address.ip().is_unspecified() {
+            // 0.0.0.0 is not a valid destination (RFC 1122), and where the OS sends it differs
+            // between platforms. The request is left to time out.
+            warn!(?address, "Not sending a request to an unspecified address");
+            return transaction_id;
+        }
+
+        let message = self.request_message(transaction_id, request);
+        trace!(context = "socket_message_sending", message = ?message);
+
+        self.enqueue(address, message);
+
+        transaction_id
+    }
+
+    /// Send a response to the given address.
+    /// The packet is queued; call [`Self::flush`] to actually send.
+    pub fn response(
+        &mut self,
+        address: SocketAddrV4,
+        transaction_id: Box<[u8]>,
+        response: ResponseSpecific,
+    ) {
+        let message =
+            self.response_message(MessageType::Response(response), address, transaction_id);
+        trace!(context = "socket_message_sending", message = ?message);
+        self.enqueue(address, message);
+    }
+
+    /// Send an error to the given address.
+    /// The packet is queued; call [`Self::flush`] to actually send.
+    pub fn error(
+        &mut self,
+        address: SocketAddrV4,
+        transaction_id: Box<[u8]>,
+        error: ErrorSpecific,
+    ) {
+        let message = self.response_message(MessageType::Error(error), address, transaction_id);
+        self.enqueue(address, message);
+    }
+
+    /// Flush all queued outgoing packets.
+    pub async fn flush(&mut self) {
+        while let Some((bytes, addr)) = self.outbox.pop_front() {
+            if let Err(e) = self.io.send_to(&bytes, addr).await {
+                debug!(?e, "Error sending UDP packet");
+            }
+        }
+    }
+
+    pub(crate) fn send_datagram(&mut self, bytes: Vec<u8>, address: SocketAddrV4) {
+        self.outbox.push_back((bytes, address.into()));
+    }
+
+    pub(crate) fn set_datagram_hook(&mut self, hook: Option<DatagramHook>) {
+        self.datagram_hook = hook;
+    }
+
+    /// Async receive: waits for one batch of datagrams and returns the KRPC
+    /// messages among them.
+    ///
+    /// A batch is usually one datagram. With GRO it can be several from the
+    /// same sender, and all of them are handled. Cancel safe: everything after
+    /// the receive itself is synchronous, and a pending rebind keeps its time.
+    ///
+    /// A receive error does not return at once again: the socket is replaced
+    /// after a pause that grows while the failure lasts, so a socket that fails
+    /// every receive cannot turn the actor loop into a busy loop.
+    pub async fn recv_batch(&mut self) -> Vec<(Message, SocketAddrV4)> {
+        self.inflight_requests.cleanup();
+
+        if let Some(Failing {
+            failures,
+            retry_at: Some(at),
+        }) = self.failing
+        {
+            tokio::time::sleep_until(at).await;
+            self.failing = Some(Failing {
+                failures,
+                retry_at: None,
+            });
+            if let Err(error) = self.rebind() {
+                debug!(%error, "Could not rebind the DHT socket");
+            }
+        }
+
+        let (from, len, stride) = match self.io.recv_batch().await {
+            Ok(received) => {
+                if let Some(failing) = self.failing.take() {
+                    debug!(failures = failing.failures, "DHT socket receives again");
+                }
+                received
+            }
+            Err(error) => {
+                let failures = self.failing.map_or(1, |f| f.failures.saturating_add(1));
+                let pause = rebind_pause(failures);
+                if failures == 1 {
+                    warn!(%error, "DHT socket failed to receive; rebinding it after a pause");
+                } else {
+                    debug!(%error, failures, ?pause, "DHT socket still failing");
+                }
+                self.failing = Some(Failing {
+                    failures,
+                    retry_at: Some(tokio::time::Instant::now() + pause),
+                });
+                return Vec::new();
+            }
+        };
+        let SocketAddr::V4(from) = from else {
+            // Ignore unsupported Ipv6 messages
+            return Vec::new();
+        };
+        // Taken out so each datagram can be handled with `&mut self`.
+        let batch = std::mem::take(&mut self.io.batch);
+        let messages = datagrams(&batch, len, stride)
+            .filter_map(|bytes| self.handle_datagram(bytes, from))
+            .collect();
+        self.io.batch = batch;
+        messages
+    }
+
+    /// Replaces the socket with a new one on the same port, or on any port if
+    /// that one is taken.
+    fn rebind(&mut self) -> io::Result<()> {
+        let port = self.local_addr.port();
+        let spare = UdpIo::bind(SocketAddr::from(([0, 0, 0, 0], 0)))?;
+        drop(std::mem::replace(&mut self.io, spare));
+        if let Ok(io) = UdpIo::bind(SocketAddr::from(([0, 0, 0, 0], port))) {
+            self.io = io;
+        }
+        if let SocketAddr::V4(addr) = self.io.local_addr()? {
+            self.local_addr = addr;
+        }
+        Ok(())
+    }
+
+    /// Passes one datagram to the hook, or parses it as a KRPC message.
+    fn handle_datagram(
+        &mut self,
+        bytes: &[u8],
+        from: SocketAddrV4,
+    ) -> Option<(Message, SocketAddrV4)> {
+        if from.port() == 0 {
+            trace!(
+                context = "socket_validation",
+                message = "Response from port 0"
+            );
+            return None;
+        }
+
+        if self
+            .datagram_hook
+            .as_mut()
+            .is_some_and(|hook| hook.accept(bytes, from))
+        {
+            return None;
+        }
+
+        match Message::from_bytes(bytes) {
+            Ok(message) => {
+                // Parsed correctly.
+                let should_return = match message.message_type {
+                    MessageType::Request(_) => {
+                        trace!(
+                            context = "socket_message_receiving",
+                            ?message,
+                            ?from,
+                            "Received request message"
+                        );
+
+                        true
+                    }
+                    MessageType::Response(_) => {
+                        trace!(
+                            context = "socket_message_receiving",
+                            ?message,
+                            ?from,
+                            "Received response message"
+                        );
+
+                        self.is_expected_response(&message, &from)
+                    }
+                    MessageType::Error(_) => {
+                        trace!(
+                            context = "socket_message_receiving",
+                            ?message,
+                            ?from,
+                            "Received error message"
+                        );
+
+                        self.is_expected_response(&message, &from)
+                    }
+                };
+
+                if should_return {
+                    return Some((message, from));
+                }
+            }
+            Err(error) => {
+                trace!(context = "socket_error", ?error, ?from, message = ?String::from_utf8_lossy(bytes), "Received invalid Bencode message.");
+            }
+        };
+        None
+    }
+
+    // === Private Methods ===
+
+    fn is_expected_response(&mut self, message: &Message, from: &SocketAddrV4) -> bool {
+        // Our requests always use four bytes. Other lengths must not alias an ID.
+        let Ok(bytes) = message.transaction_id.as_ref().try_into() else {
+            return false;
+        };
+        let transaction_id = u32::from_be_bytes(bytes);
+        // Positive or an error response to an inflight request. Check the sender before
+        // removing the request, so that nobody else can end it.
+        let Some(request) = self.inflight_requests.peek(transaction_id) else {
+            trace!(
+                context = "socket_validation",
+                message = "Unexpected response id, or timedout request"
+            );
+            return false;
+        };
+        if request.to != *from {
+            trace!(
+                context = "socket_validation",
+                message = "Response from wrong address"
+            );
+            return false;
+        }
+        self.inflight_requests.remove(transaction_id);
+        true
+    }
+
+    /// Set transactin_id, version and read_only
+    fn request_message(&mut self, transaction_id: u32, message: RequestSpecific) -> Message {
+        Message {
+            transaction_id: transaction_id.to_be_bytes().into(),
+            message_type: MessageType::Request(message),
+            version: Some(VERSION),
+            read_only: self.mode == crate::Mode::Client,
+            requester_ip: None,
+        }
+    }
+
+    /// Same as request_message but with request transaction_id and the requester_ip.
+    fn response_message(
+        &mut self,
+        message: MessageType,
+        requester_ip: SocketAddrV4,
+        request_tid: Box<[u8]>,
+    ) -> Message {
+        Message {
+            transaction_id: request_tid,
+            message_type: message,
+            version: Some(VERSION),
+            read_only: self.mode == crate::Mode::Client,
+            // BEP_0042 Only relevant in responses.
+            requester_ip: Some(requester_ip),
+        }
+    }
+
+    /// Encode a message and queue it for sending.
+    fn enqueue(&mut self, address: SocketAddrV4, message: Message) {
+        let bytes = message.to_bytes();
+        trace!(context = "socket_message_sending", message = ?message);
+        self.outbox.push_back((bytes, SocketAddr::from(address)));
+    }
+}
+
+struct InflightRequest {
+    to: SocketAddrV4,
+    sent_at: Instant,
+}
+
+impl Debug for InflightRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InflightRequest")
+            .field("to", &self.to)
+            .field("elapsed", &self.sent_at.elapsed())
+            .finish()
+    }
+}
+
+/// Requests that are waiting for a response, by their transaction id.
+///
+/// Transaction ids are random, so that an off-path attacker cannot predict them and forge
+/// responses from the nodes we query. There are only as many requests as we send within a
+/// timeout, so the timeout scan in [`Self::cleanup`] stays cheap.
+struct InflightRequests {
+    requests: HashMap<u32, InflightRequest>,
+    estimated_rtt: Duration,
+    deviation_rtt: Duration,
+}
+
+impl InflightRequests {
+    fn new() -> Self {
+        Self {
+            requests: HashMap::new(),
+            estimated_rtt: MIN_REQUEST_TIMEOUT,
+            deviation_rtt: Duration::from_secs(0),
+        }
+    }
+
+    fn request_timeout(&self) -> Duration {
+        (self.estimated_rtt + self.deviation_rtt.mul_f64(4.0)).min(MAX_REQUEST_TIMEOUT)
+    }
+
+    /// Returns the request with this transaction id, if it has not timed out.
+    fn get(&self, key: u32) -> Option<&InflightRequest> {
+        self.requests
+            .get(&key)
+            .filter(|request| request.sent_at.elapsed() < self.request_timeout())
+    }
+
+    /// Returns the request with this transaction id, whether or not it has timed out.
+    fn peek(&self, key: u32) -> Option<&InflightRequest> {
+        self.requests.get(&key)
+    }
+
+    /// Adds a [InflightRequest] under a new random transaction id, and returns that id.
+    ///
+    /// The id is unique among the requests a response may still match. An id is only reused
+    /// once its request is gone, and then any response to the old request is ignored.
+    fn add(&mut self, to: SocketAddrV4) -> u32 {
+        let tid = loop {
+            let tid = rand::random();
+            if !self.requests.contains_key(&tid) {
+                break tid;
+            }
+        };
+        self.requests.insert(
+            tid,
+            InflightRequest {
+                to,
+                sent_at: Instant::now(),
+            },
+        );
+
+        tid
+    }
+
+    fn remove(&mut self, key: u32) -> Option<InflightRequest> {
+        let request = self.requests.remove(&key)?;
+
+        // A response that arrives long after the request timed out is still handled,
+        // but it does not count as a round trip sample: otherwise a single late
+        // response could inflate the timeout for every later request.
+        let rtt = request.sent_at.elapsed();
+        if rtt <= self.request_timeout() * 2 {
+            self.update_rtt_estimates(rtt);
+            trace!(
+                "Updated estimated round trip time {:?} and request timeout {:?}",
+                self.estimated_rtt,
+                self.request_timeout()
+            );
+        }
+
+        Some(request)
+    }
+
+    fn update_rtt_estimates(&mut self, sample_rtt: Duration) {
+        // Clamp instead of ignoring fast responses, so that the estimate comes back down
+        // after a spike.
+        let sample_rtt = sample_rtt.clamp(MIN_REQUEST_TIMEOUT, MAX_REQUEST_TIMEOUT);
+
+        // Use TCP-like alpha = 1/8, beta = 1/4
+        let alpha = 0.125;
+        let beta = 0.25;
+
+        let sample_rtt_secs = sample_rtt.as_secs_f64();
+        let est_rtt_secs = self.estimated_rtt.as_secs_f64();
+        let dev_rtt_secs = self.deviation_rtt.as_secs_f64();
+
+        let new_est_rtt = (1.0 - alpha) * est_rtt_secs + alpha * sample_rtt_secs;
+        let new_dev_rtt =
+            (1.0 - beta) * dev_rtt_secs + beta * (sample_rtt_secs - new_est_rtt).abs();
+
+        self.estimated_rtt = Duration::from_secs_f64(new_est_rtt);
+        self.deviation_rtt = Duration::from_secs_f64(new_dev_rtt);
+    }
+
+    /// Removes requests that have timed out.
+    fn cleanup(&mut self) {
+        let timeout = self.request_timeout();
+        self.requests
+            .retain(|_, request| request.sent_at.elapsed() < timeout);
+    }
+}
+
+impl Debug for InflightRequests {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let timeout = self.request_timeout();
+        let non_expired: Vec<_> = self
+            .requests
+            .iter()
+            .filter(|(_, req)| req.sent_at.elapsed() < timeout)
+            .collect();
+
+        f.debug_struct("InflightRequests")
+            .field("requests", &non_expired)
+            .field("estimated_rtt", &self.estimated_rtt)
+            .field("deviation_rtt", &self.deviation_rtt)
+            .field("request_timeout", &timeout)
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use crate::{
+        common::{Id, PingResponseArguments, RequestTypeSpecific},
+        core::VERSION,
+    };
+
+    use super::*;
+
+    #[tokio::test]
+    async fn recv_request() {
+        let mut server = KrpcSocket::server().unwrap();
+        let server_address = SocketAddrV4::new([127, 0, 0, 1].into(), server.local_addr().port());
+
+        let mut client = KrpcSocket::client().unwrap();
+
+        let client_address = client.local_addr();
+        let request = RequestSpecific {
+            requester_id: Id::random(),
+            request_type: RequestTypeSpecific::Ping,
+        };
+
+        let expected_request = request.clone();
+
+        let tid = client.request(server_address, request);
+        client.flush().await;
+
+        let (message, from) = loop {
+            if let Some(result) = server.recv_batch().await.into_iter().next() {
+                break result;
+            }
+        };
+
+        assert_eq!(from.port(), client_address.port());
+        assert_eq!(&*message.transaction_id, &tid.to_be_bytes());
+        assert!(message.read_only, "Read-only should be true");
+        assert_eq!(message.version, Some(VERSION));
+        assert_eq!(message.message_type, MessageType::Request(expected_request));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dead_socket_pauses_then_is_rebound_on_the_same_port() {
+        let mut server = KrpcSocket::server().unwrap();
+        let port = server.local_addr().port();
+        server.io.defunct = true;
+
+        let started = tokio::time::Instant::now();
+        assert!(server.recv_batch().await.is_empty());
+        assert_eq!(server.failing.map(|f| f.failures), Some(1));
+
+        let mut client = KrpcSocket::client().unwrap();
+        let ping = async {
+            tokio::time::sleep(FIRST_REBIND_PAUSE * 2).await;
+            client.request(
+                SocketAddrV4::new([127, 0, 0, 1].into(), port),
+                RequestSpecific {
+                    requester_id: Id::random(),
+                    request_type: RequestTypeSpecific::Ping,
+                },
+            );
+            client.flush().await;
+        };
+        let receive = async {
+            let received = server.recv_batch().await;
+            (received, started.elapsed())
+        };
+        let ((received, waited), ()) = tokio::join!(receive, ping);
+        assert!(
+            waited >= FIRST_REBIND_PAUSE,
+            "the second receive waits instead of failing again at once"
+        );
+        assert_eq!(server.local_addr().port(), port);
+        assert!(!server.io.defunct, "the socket was replaced");
+        assert_eq!(
+            received.len(),
+            1,
+            "the new socket receives on the same port"
+        );
+        assert!(server.failing.is_none());
+    }
+
+    #[test]
+    fn rebind_pauses_double_up_to_a_limit() {
+        assert_eq!(rebind_pause(1), FIRST_REBIND_PAUSE);
+        assert_eq!(rebind_pause(2), FIRST_REBIND_PAUSE * 2);
+        assert_eq!(rebind_pause(3), FIRST_REBIND_PAUSE * 4);
+        assert_eq!(rebind_pause(40), LONGEST_REBIND_PAUSE);
+        assert_eq!(rebind_pause(u32::MAX), LONGEST_REBIND_PAUSE);
+    }
+
+    #[tokio::test]
+    async fn datagram_filter_runs_before_krpc_decode() {
+        let mut server = KrpcSocket::server().unwrap();
+        let server_address = SocketAddrV4::new([127, 0, 0, 1].into(), server.local_addr().port());
+        let (sender, mut receiver) = tokio::sync::mpsc::channel::<(Box<[u8]>, SocketAddrV4)>(1);
+        server.set_datagram_hook(Some(DatagramHook::new(move |bytes, from| {
+            let _ = sender.try_send((Box::from(bytes), from));
+            true
+        })));
+
+        let mut client = KrpcSocket::client().unwrap();
+        client.request(
+            server_address,
+            RequestSpecific {
+                requester_id: Id::random(),
+                request_type: RequestTypeSpecific::Ping,
+            },
+        );
+        client.flush().await;
+
+        assert!(server.recv_batch().await.is_empty());
+        let (bytes, _) = receiver.recv().await.unwrap();
+        assert!(Message::from_bytes(&bytes).is_ok());
+    }
+
+    #[tokio::test]
+    async fn recv_response() {
+        let mut client = KrpcSocket::client().unwrap();
+        let client_address = SocketAddrV4::new([127, 0, 0, 1].into(), client.local_addr().port());
+
+        let mut server = KrpcSocket::client().unwrap();
+        let server_address = SocketAddrV4::new([127, 0, 0, 1].into(), server.local_addr().port());
+
+        let responder_id = Id::random();
+        let response = ResponseSpecific::Ping(PingResponseArguments { responder_id });
+
+        server.inflight_requests.requests.insert(
+            8,
+            InflightRequest {
+                to: client_address,
+                sent_at: Instant::now(),
+            },
+        );
+
+        client.response(server_address, 8_u32.to_be_bytes().into(), response);
+        client.flush().await;
+
+        let (message, from) = loop {
+            if let Some(result) = server.recv_batch().await.into_iter().next() {
+                break result;
+            }
+        };
+
+        assert_eq!(from.port(), client_address.port());
+        assert_eq!(&*message.transaction_id, &8_u32.to_be_bytes());
+        assert!(message.read_only, "Read-only should be true");
+        assert_eq!(message.version, Some(VERSION));
+        assert_eq!(
+            message.message_type,
+            MessageType::Response(ResponseSpecific::Ping(PingResponseArguments {
+                responder_id,
+            }))
+        );
+    }
+
+    #[tokio::test]
+    async fn ignore_response_from_wrong_address() {
+        let mut server = KrpcSocket::client().unwrap();
+        let server_address = SocketAddrV4::new([127, 0, 0, 1].into(), server.local_addr().port());
+
+        let mut client = KrpcSocket::client().unwrap();
+
+        let client_address = client.local_addr();
+
+        server.inflight_requests.requests.insert(
+            8,
+            InflightRequest {
+                to: SocketAddrV4::new([127, 0, 0, 1].into(), client_address.port() + 1),
+                sent_at: Instant::now(),
+            },
+        );
+
+        let response = ResponseSpecific::Ping(PingResponseArguments {
+            responder_id: Id::random(),
+        });
+
+        client.response(server_address, 8_u32.to_be_bytes().into(), response);
+        client.flush().await;
+
+        // Use a timeout to avoid hanging - recv should not return a valid response
+        let result = tokio::time::timeout(Duration::from_millis(50), server.recv_batch()).await;
+
+        assert!(
+            result.is_err() || result.unwrap().is_empty(),
+            "Should not receive a response from wrong address"
+        );
+    }
+
+    #[tokio::test]
+    async fn response_from_wrong_address_keeps_request_inflight() {
+        let mut server = KrpcSocket::client().unwrap();
+        let server_address = SocketAddrV4::new([127, 0, 0, 1].into(), server.local_addr().port());
+        let mut client = KrpcSocket::client().unwrap();
+        let client_address = SocketAddrV4::new([127, 0, 0, 1].into(), client.local_addr().port());
+        let mut stranger = KrpcSocket::client().unwrap();
+
+        server.inflight_requests.requests.insert(
+            8,
+            InflightRequest {
+                to: client_address,
+                sent_at: Instant::now(),
+            },
+        );
+        let response = ResponseSpecific::Ping(PingResponseArguments {
+            responder_id: Id::random(),
+        });
+
+        stranger.response(server_address, 8_u32.to_be_bytes().into(), response.clone());
+        stranger.flush().await;
+        let received = tokio::time::timeout(Duration::from_secs(5), server.recv_batch())
+            .await
+            .unwrap();
+        assert!(received.is_empty());
+        assert!(server.inflight(&8));
+
+        client.response(server_address, 8_u32.to_be_bytes().into(), response);
+        client.flush().await;
+        let received = tokio::time::timeout(Duration::from_secs(5), server.recv_batch())
+            .await
+            .unwrap();
+        assert_eq!(received.len(), 1);
+        assert_eq!(&*received[0].0.transaction_id, &8_u32.to_be_bytes());
+    }
+
+    #[tokio::test]
+    async fn inflight_request_timeout() {
+        let mut server = KrpcSocket::client().unwrap();
+
+        let tid = 8;
+        let sent_at = Instant::now();
+
+        server.inflight_requests.requests.insert(
+            tid,
+            InflightRequest {
+                to: SocketAddrV4::new([0, 0, 0, 0].into(), 0),
+                sent_at,
+            },
+        );
+
+        tokio::time::sleep(server.inflight_requests.request_timeout()).await;
+
+        assert!(!server.inflight(&tid));
+    }
+
+    #[tokio::test]
+    async fn timed_out_requests_do_not_accumulate() {
+        let mut socket = KrpcSocket::client().unwrap();
+        let socket_address = SocketAddrV4::new([127, 0, 0, 1].into(), socket.local_addr().port());
+        let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let unresponsive = SocketAddrV4::new([127, 0, 0, 1].into(), 1);
+        let request = RequestSpecific {
+            requester_id: Id::random(),
+            request_type: RequestTypeSpecific::Ping,
+        };
+
+        for _ in 0..100 {
+            for _ in 0..20 {
+                socket.request(unresponsive, request.clone());
+            }
+            let expired = Instant::now() - 2 * socket.inflight_requests.request_timeout();
+            for request in socket.inflight_requests.requests.values_mut() {
+                request.sent_at = expired;
+            }
+            sender.send_to(b"ping", socket_address).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), socket.recv_batch())
+                .await
+                .unwrap();
+        }
+
+        assert!(socket.inflight_requests.requests.capacity() <= 64);
+    }
+
+    #[test]
+    fn request_timeout_is_bounded_and_recovers() {
+        let mut requests = InflightRequests::new();
+        assert_eq!(requests.request_timeout(), MIN_REQUEST_TIMEOUT);
+        // Responses that each arrive just within the accepted range ratchet the timeout up,
+        // but never beyond the maximum.
+        for _ in 0..100 {
+            let sample = requests.request_timeout().mul_f64(1.9);
+            requests.update_rtt_estimates(sample);
+        }
+        assert_eq!(requests.request_timeout(), MAX_REQUEST_TIMEOUT);
+        // Fast responses bring it back down to the minimum.
+        for _ in 0..200 {
+            requests.update_rtt_estimates(Duration::from_millis(50));
+        }
+        assert!(requests.request_timeout() < MIN_REQUEST_TIMEOUT.mul_f64(1.1));
+    }
+
+    #[tokio::test]
+    async fn requests_to_unspecified_address_are_not_sent() {
+        let mut socket = KrpcSocket::client().unwrap();
+        let tid = socket.request(
+            SocketAddrV4::new([0, 0, 0, 0].into(), 6881),
+            RequestSpecific {
+                requester_id: Id::random(),
+                request_type: RequestTypeSpecific::Ping,
+            },
+        );
+
+        assert!(socket.outbox.is_empty());
+        assert!(socket.inflight(&tid));
+    }
+
+    #[tokio::test]
+    async fn late_response_does_not_inflate_request_timeout() {
+        let mut server = KrpcSocket::client().unwrap();
+        let server_address = SocketAddrV4::new([127, 0, 0, 1].into(), server.local_addr().port());
+        let mut client = KrpcSocket::client().unwrap();
+
+        server.inflight_requests.requests.insert(
+            8,
+            InflightRequest {
+                to: SocketAddrV4::new([127, 0, 0, 1].into(), client.local_addr().port()),
+                sent_at: Instant::now() - Duration::from_secs(10),
+            },
+        );
+        let response = ResponseSpecific::Ping(PingResponseArguments {
+            responder_id: Id::random(),
+        });
+
+        client.response(server_address, 8_u32.to_be_bytes().into(), response);
+        client.flush().await;
+        tokio::time::timeout(Duration::from_secs(5), server.recv_batch())
+            .await
+            .unwrap();
+
+        assert!(server.inflight_requests.request_timeout() < Duration::from_secs(3));
+    }
+
+    /// Datagrams that arrive in one GRO batch are handed out one by one.
+    ///
+    /// Where the sender supports GSO (Linux), one segmented send over loopback
+    /// reaches the receiver as a single GRO batch. Elsewhere the datagrams are
+    /// sent separately, which checks the path without GRO.
+    #[tokio::test]
+    async fn gro_batches_are_split_into_datagrams() {
+        let mut receiver = UdpIo::bind(SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
+        let destination = receiver.local_addr().unwrap();
+        let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let state = noq_udp::UdpSocketState::new((&sender).into()).unwrap();
+        // Equal-sized datagrams, and a shorter last one, as GRO allows.
+        let sent = [vec![1u8; 100], vec![2; 100], vec![3; 40]];
+        if state.max_gso_segments().get() > 1 {
+            let contents = sent.concat();
+            let transmit = noq_udp::Transmit {
+                destination,
+                ecn: None,
+                contents: &contents,
+                segment_size: Some(100),
+                src_ip: None,
+            };
+            state.try_send((&sender).into(), &transmit).unwrap();
+        } else {
+            for datagram in &sent {
+                sender.send_to(datagram, destination).unwrap();
+            }
+        }
+        let mut received = Vec::new();
+        while received.len() < sent.len() {
+            let (from, len, stride) =
+                tokio::time::timeout(Duration::from_secs(5), receiver.recv_batch())
+                    .await
+                    .expect("datagrams in time")
+                    .unwrap();
+            assert_eq!(from, sender.local_addr().unwrap());
+            received.extend(datagrams(&receiver.batch, len, stride).map(<[u8]>::to_vec));
+        }
+        assert_eq!(received, sent);
+    }
+
+    #[test]
+    fn datagrams_split_at_the_stride() {
+        let batch: Vec<u8> = (0..=255u8).cycle().take(300).collect();
+        let lengths = |len, stride| {
+            datagrams(&batch, len, stride)
+                .map(<[u8]>::len)
+                .collect::<Vec<_>>()
+        };
+        // Equal segments, and a shorter last one.
+        assert_eq!(lengths(300, 100), vec![100, 100, 100]);
+        assert_eq!(lengths(240, 100), vec![100, 100, 40]);
+        // Without GRO, noq-udp reports the length as the stride.
+        assert_eq!(lengths(57, 57), vec![57]);
+        // A stride longer than the data is one datagram.
+        assert_eq!(lengths(57, 100), vec![57]);
+        // An empty receive yields nothing, and a zero stride does not loop.
+        assert_eq!(lengths(0, 0), Vec::<usize>::new());
+        assert_eq!(lengths(57, 0), vec![57]);
+        // Datagrams are the right bytes, in order.
+        let parts: Vec<&[u8]> = datagrams(&batch, 5, 2).collect();
+        assert_eq!(parts, vec![&[0, 1][..], &[2, 3][..], &[4][..]]);
+    }
+
+    #[tokio::test]
+    async fn response_id_must_match_the_full_four_bytes() {
+        let mut socket = KrpcSocket::client().unwrap();
+        let address = "127.0.0.1:12345".parse().unwrap();
+        socket.inflight_requests.requests.insert(
+            0x6161,
+            InflightRequest {
+                to: address,
+                sent_at: Instant::now(),
+            },
+        );
+        let mut response = Message {
+            transaction_id: b"aa".to_vec().into(),
+            version: None,
+            requester_ip: None,
+            read_only: false,
+            message_type: MessageType::Response(ResponseSpecific::Ping(PingResponseArguments {
+                responder_id: Id::random(),
+            })),
+        };
+        assert!(!socket.is_expected_response(&response, &address));
+        assert!(socket.inflight(&0x6161));
+        response.transaction_id = 0x6161_u32.to_be_bytes().into();
+        assert!(socket.is_expected_response(&response, &address));
+        assert!(!socket.inflight(&0x6161));
+    }
+}
