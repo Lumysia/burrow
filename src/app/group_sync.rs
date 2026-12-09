@@ -53,13 +53,14 @@ impl App {
         let mut outgoing = Vec::new();
         let mut changed = Vec::new();
         let own = self.node.person().and_then(|me| self.person_with_keys(&groups, me).ok());
-        let keeper = self.node.own_list().and_then(|list| list.keeper()) == Some(self.node.id());
+        let keeper = self.node.own_list().and_then(|list| list.keeper());
+        let updates = keeper == Some(self.node.id()) || keeper.is_none_or(|keeper| !self.node.connected(&keeper));
         let moves = self.moves(&groups);
         let Groups { keys, groups: all, .. } = &mut *groups;
         for (id, group) in all.iter_mut().filter(|(_, group)| group.is_member()) {
             let before: BTreeSet<EndpointId> = group.devices().into_iter().collect();
             let mut entries = group.refresh_prekey(&self.ground.device, keys, now).unwrap_or_default();
-            if keeper && let Some(own) = &own {
+            if updates && let Some(own) = &own {
                 entries.extend(group.update_devices(&self.ground.device, keys, own.clone(), now).unwrap_or_default());
             }
             for member in group.members() {
