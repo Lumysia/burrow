@@ -24,6 +24,10 @@ pub enum BurrowError {
     Key(String),
     #[error("{0}")]
     Network(String),
+    #[error("{0}")]
+    TheyNeedUpdate(String),
+    #[error("{0}")]
+    WeNeedUpdate(String),
     #[error(transparent)]
     Inner(crate::Error),
 }
@@ -33,6 +37,8 @@ impl From<crate::Error> for BurrowError {
         use crate::Error::*;
         match error {
             Network(_) | Connect(_) | ConnectWithOpts(_) | Connecting(_) | Connection(_) => BurrowError::Network(error.to_string()),
+            Outdated(crate::session::Compat::WeNeedUpdate) => BurrowError::WeNeedUpdate(error.to_string()),
+            Outdated(_) => BurrowError::TheyNeedUpdate(error.to_string()),
             error => BurrowError::Inner(error),
         }
     }

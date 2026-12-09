@@ -9,6 +9,8 @@ use std::{
 
 use futures_lite::StreamExt;
 use iroh::{EndpointAddr, EndpointId, endpoint::ConnectionError};
+
+use crate::session::Compat;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 use tokio::{
@@ -44,6 +46,7 @@ const MAX_CONTROL: usize = 64 * 1024;
 const MAX_NAME: usize = 32;
 const CLOSED: u32 = 16;
 const DENIED: u32 = 17;
+const OUTDATED: &[u8] = b"update the app to join this room";
 const KICKED: &[u8] = b"kicked by the host";
 
 const UNI_CONTROL: u8 = 0;
@@ -214,6 +217,11 @@ impl Room {
         let session = Arc::new(node.dial_room(host.clone(), Some(&record_key(&secret))).await.map_err(|error| {
             Error::Handshake(format!("could not reach the host ({error}); it may be away, or not hosting with that secret"))
         })?);
+        let compat = session.peer().compat();
+        if compat != Compat::Compatible {
+            session.close(CLOSED, OUTDATED);
+            return Err(Error::Outdated(compat));
+        }
         let room = Self::start(node.clone(), false, name, secret, EVERYONE)?;
         if let Err(unproven) = room.shared.prove(&session).await {
             session.close(DENIED, unproven.reason());
@@ -443,6 +451,10 @@ impl Shared {
         let (person, device) = (session.peer().person().expect("the node only admits people"), session.remote());
         if self.kicked.lock().expect("kicked").contains(&device) {
             session.close(DENIED, KICKED);
+            return;
+        }
+        if session.peer().compat() != Compat::Compatible {
+            session.close(DENIED, OUTDATED);
             return;
         }
         let (slot, back) = {

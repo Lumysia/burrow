@@ -132,6 +132,23 @@ impl Node {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn speak_wire(&self, wire: Option<(u16, u16)>) {
+        let mut capabilities = crate::session::capabilities();
+        capabilities.remove("wire");
+        capabilities.remove("wire-oldest");
+        if let Some((wire, oldest)) = wire {
+            capabilities.extend([("wire".to_string(), wire), ("wire-oldest".to_string(), oldest)]);
+        }
+        self.shared.local.write().expect("local").capabilities = capabilities;
+    }
+
+    pub fn compat(&self, devices: impl IntoIterator<Item = EndpointId>) -> Option<crate::session::Compat> {
+        let known = self.shared.compat.lock().expect("compat");
+        let all: Vec<crate::session::Compat> = devices.into_iter().filter_map(|device| known.get(&device).copied()).collect();
+        all.iter().copied().find(|c| *c == crate::session::Compat::Compatible).or_else(|| all.first().copied())
+    }
+
     pub fn device_color(&self, device: &EndpointId) -> Option<String> {
         self.shared.circle.read().expect("circle").device_color(device).map(str::to_owned)
     }

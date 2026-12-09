@@ -59,5 +59,8 @@ final class ChatTests: XCTestCase {
         XCTAssertTrue(Friends.isNetwork(URLError(.timedOut)))
         XCTAssertFalse(Friends.isNetwork(BurrowError.Inner(message: "connection timed out, unreachable")), "words alone say nothing")
         XCTAssertFalse(Friends.isNetwork(BurrowError.Key(message: "bad key")))
+        XCTAssertEqual(Notice.of(BurrowError.TheyNeedUpdate(message: "older")), .theyNeedUpdate)
+        XCTAssertEqual(Notice.of(BurrowError.WeNeedUpdate(message: "newer")), .weNeedUpdate)
+        XCTAssertEqual(Notice.of(BurrowError.Inner(message: "full")), .failed("full"))
     }
 }

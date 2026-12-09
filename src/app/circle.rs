@@ -30,6 +30,7 @@ pub struct FriendInfo {
     pub notes: std::collections::HashMap<String, String>,
     pub presence: crate::Presence,
     pub last_seen: u64,
+    pub compat: Option<crate::session::Compat>,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -54,6 +55,7 @@ pub struct DeviceInfo {
     pub presence: crate::Presence,
     pub last_seen: u64,
     pub color: Option<String>,
+    pub compat: Option<crate::session::Compat>,
 }
 
 pub(crate) fn person(text: &str) -> Result<PersonId, Error> {
@@ -93,6 +95,7 @@ impl App {
                 this: e.device.endpoint == self.node.id(),
                 keeper: list.keeper() == Some(e.device.endpoint),
                 presence: self.device_presence(&e.device.endpoint),
+                compat: (e.device.endpoint != self.node.id()).then(|| self.node.compat([e.device.endpoint])).flatten(),
             })
             .collect()
     }
@@ -112,6 +115,7 @@ impl App {
                 muted: self.node.circle().muted(p),
                 notes: self.node.friend_notes(p),
                 presence: self.presence_of(&p.to_text(), &f.list),
+                compat: self.node.compat(f.list.devices().iter().map(|e| e.device.endpoint)),
             })
             .collect()
     }

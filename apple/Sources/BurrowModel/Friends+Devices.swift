@@ -15,9 +15,10 @@ public struct OwnDevice: Equatable, Sendable, Identifiable {
     public var lastSeen: UInt64 = 0
     public var color: String?
     public var presence: Presence = .offline
+    public var compat: Compat?
 
     public init(device: String, label: String, added: UInt64, this: Bool, keeper: Bool, lastSeen: UInt64 = 0, color: String? = nil,
-                presence: Presence = .offline) {
+                presence: Presence = .offline, compat: Compat? = nil) {
         self.device = device
         self.label = label
         self.added = added
@@ -26,11 +27,12 @@ public struct OwnDevice: Equatable, Sendable, Identifiable {
         self.lastSeen = lastSeen
         self.color = color
         self.presence = presence
+        self.compat = compat
     }
 
     init(_ info: DeviceInfo) {
         self.init(device: info.device, label: info.label, added: info.added, this: info.this, keeper: info.keeper, lastSeen: info.lastSeen,
-                  color: info.color, presence: info.presence)
+                  color: info.color, presence: info.presence, compat: info.compat)
     }
 
     public var id: String { device }

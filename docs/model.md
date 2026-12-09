@@ -15,6 +15,7 @@ What `apple/Sources/BurrowModel` does that its names alone do not say. The app p
 - **Avatar**: A picture when the profile has one, else the preset in its fields; nil when it has neither (a person on another app): the app draws its own.
 - **nickname**: The name this person gave the friend (a note, synced to their own devices), shown instead of the friend's own.
 - **lastSeen**: When one of the friend's devices was last connected to this one; nil if never.
+- **compat**: On `Person` and `OwnDevice`: whether their app speaks this one's wire version, nil until met since start. Show "needs an update" or "update this app" from it instead of a button that cannot work; `Notice.of(error)` turns a refused join into `.theyNeedUpdate` or `.weNeedUpdate`.
 - **Notice**: An open set: Burrow's own cases here, an app adds its own as `static let` in an extension. `failed` carries Burrow's reason.
 
 ## `Friends.swift`

@@ -40,6 +40,26 @@ async fn befriend(a: &Arc<Node>, b: &Arc<Node>, b_person: PersonId, a_person: Pe
 }
 
 #[tokio::test]
+async fn each_side_knows_whether_a_friends_app_speaks_its_wire_version() {
+    let (sakura, phone) = (Identity::generate(), Device::generate());
+    let (haru, tablet) = (Identity::generate(), Device::generate());
+    let on_phone =
+        Node::start(&phone, Saved::new(Some(sakura.list(vec![entry(&phone, "Phone")])), Circle::default()), &local()).await.unwrap();
+    let on_tablet =
+        Node::start(&tablet, Saved::new(Some(haru.list(vec![entry(&tablet, "Tablet")])), Circle::default()), &local()).await.unwrap();
+    on_tablet.speak_wire(None);
+    befriend(&on_phone, &on_tablet, haru.id(), sakura.id()).await;
+    use crate::session::Compat;
+    until("the new app sees the old one needs an update", || on_phone.compat([tablet.public().endpoint]) == Some(Compat::TheyNeedUpdate))
+        .await;
+    until("the old one, speaking newer code, sees it is behind", || {
+        on_tablet.compat([phone.public().endpoint]) == Some(Compat::Compatible)
+    })
+    .await;
+    assert_eq!(on_phone.compat([Device::generate().public().endpoint]), None, "a device never met is unknown");
+}
+
+#[tokio::test]
 async fn removing_a_device_gives_every_friend_new_keys() {
     let (sakura, phone, laptop) = (Identity::generate(), Device::generate(), Device::generate());
     let (haru, tablet) = (Identity::generate(), Device::generate());

@@ -94,6 +94,7 @@ Not goals: anonymity against a global observer (use Tor or Veilid), large public
 
 ### Rooms
 
+- **One wire version, separate from releases**: `WIRE` and `OLDEST_WIRE` travel as signed handshake capabilities, so a peer cannot be shown older or newer than it is by anyone but itself; apps compare ranges and say who needs the update. Older releases send no version and count as 1. Capabilities rather than a new message, because every release already sends and checks them at the handshake.
 - **Presence says what a person does as the app's bytes**: `Active { activity, room }`, 1 KiB in all; Burrow ranks and forwards it and never reads it, so no app's notion (a game, a song) is in the core. A new wire kind rather than a reinterpreted one, so an older peer skips it instead of misreading it.
 - **A room is named by a topic and passphrase** (Argon2id, salted with the topic). Friends' rooms skip the passphrase: an open room is in their presence.
 - **The host forwards everything**, so it sees the room's traffic. A guest proves the room secret bound to its session, so knowing the host's address is not enough.
