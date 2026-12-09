@@ -13,7 +13,11 @@ extension Friends {
         guard let url = Relays.address(text, kind) else { return .notAnAddress }
         if relays.contains(url, kind) { return .already }
         if !anyway, let burrow {
-            let probe = kind == .relay ? await burrow.probeRelay(url: url) : await burrow.probeBoard(url: url)
+            let probe = switch kind {
+            case .relay: await burrow.probeRelay(url: url)
+            case .board: await burrow.probeBoard(url: url)
+            case .pkarr: await burrow.probePkarrRelay(url: url)
+            }
             if !probe.reached { return .unreachable(probe.note) }
         }
         relays.set(relays.list(kind) + [url], kind)
@@ -34,6 +38,6 @@ extension Friends {
 
     private func applyRelays() async {
         guard let burrow else { return }
-        await work { try await burrow.setNetwork(relays: self.relays.list(.relay), nostr: self.relays.list(.board)) }
+        await work { try await burrow.setNetwork(relays: self.relays.list(.relay), nostr: self.relays.list(.board), pkarr: self.relays.list(.pkarr)) }
     }
 }
