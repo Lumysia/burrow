@@ -97,3 +97,4 @@ What `apple/Sources/BurrowModel` does that its names alone do not say. The app p
 ## `Friends+NetworkCheck.swift`
 
 - **networkCheck**: Burrow's view of the network as plain text a person can copy to whoever helps them. Takes up to about eight seconds.
+- **savedMessages**, **isSavedMessages(_:)**: the chat with yourself is the conversation whose id is your own person id; it is in `chatList` once it has a message, with no unread count and no delivery state.

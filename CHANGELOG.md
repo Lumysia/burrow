@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.44.0
+
+- Saved messages: a conversation with yourself, with your own person id as the conversation id. `send`, attachments, edits and deletions work as in any chat; the messages reach only your own devices, also one that is away (friends you both meet hold them). BurrowModel: `savedMessages`, `isSavedMessages(_:)`.
+
 ## 0.43.0
 
 - The default (`proxy` nil or `"auto"`) follows the system proxy as it changes instead of reading it once at start: relay, Nostr, push and mailbox connections switch over within 30 seconds or on `catchUp()`. Relay connections in this mode always go through Burrow's loopback bridge.

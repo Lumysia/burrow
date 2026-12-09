@@ -49,7 +49,8 @@ impl Shared {
     pub(super) fn held_by_friend(&self, holder: PersonId, ids: &[[u8; 16]]) -> bool {
         let marks: Vec<([u8; 16], PersonId)> = {
             let circle = self.circle.read().expect("circle");
-            ids.iter().filter_map(|id| Some((*id, circle.seeds.handed_to(id, &holder)?))).collect()
+            let me = self.local().list.map(|list| list.person());
+            ids.iter().filter_map(|id| Some((*id, circle.seeds.handed_to(id, &holder).filter(|to| Some(*to) != me)?))).collect()
         };
         self.held_for(marks)
     }

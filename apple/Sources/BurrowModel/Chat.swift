@@ -127,6 +127,10 @@ extension Friends {
 
     public var unreadMessages: Int { chatList.filter { !$0.muted }.reduce(0) { $0 + $1.unread } }
 
+    public var savedMessages: String? { me?.id }
+
+    public func isSavedMessages(_ conversation: String) -> Bool { conversation == me?.id }
+
     public func unread(from person: String) -> Int { chatList.first { $0.person == person }?.unread ?? 0 }
 
     public func messages(with person: String) -> [ChatMessage] { chats[person] ?? [] }
