@@ -20,6 +20,12 @@ final class ChatTests: XCTestCase {
         XCTAssertFalse(ChatMessage(entry(mine: false, edited: nil, retracted: false)).canChange, "only the author changes a message")
     }
 
+    func testAReplyNamesTheMessageItAnswers() {
+        let entry = InboxEntry(seq: 2, id: Data([3]), kind: .direct, author: "a", mine: false, sent: 1_700_000_000_000, received: 1_700_000_000_000,
+                               text: "yes", replyTo: Data([0x0a, 0xff]), attachments: [], delivered: true, edited: nil, retracted: false, held: false)
+        XCTAssertEqual(ChatMessage(entry).replyTo, "0aff")
+    }
+
     func testReadByCountsWhoReadAMessage() {
         let message = ChatMessage(id: "m", seq: 5, author: "me", mine: true, sent: Date(), text: "hi")
         let chat = ChatConversation(person: "group-1", unread: 0, last: nil, muted: false, readBy: ["ana": 7, "bo": 4, "cy": 5])

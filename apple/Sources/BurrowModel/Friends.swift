@@ -47,6 +47,12 @@ open class Friends: ObservableObject {
     @Published public var chatError: String?
     @Published public internal(set) var groups: [ChatGroup] = []
     @Published public internal(set) var chatTransfers: [String: ChatTransfer] = [:]
+    @Published public internal(set) var moments: [Moment] = []
+    @Published public internal(set) var momentsHaveEarlier = false
+    @Published public internal(set) var invites: [Invite] = []
+    @Published public internal(set) var mailboxes: [String] = []
+    @Published public internal(set) var volunteerLink: String?
+    @Published public internal(set) var push: [PushChoice] = []
 
     public let look: Look
     public let relays: Relays
@@ -154,7 +160,7 @@ open class Friends: ObservableObject {
         phase = .opening
         do {
             let config = BurrowConfig(scheme: look.scheme, network: relays.network,
-                                      data: folder.appendingPathComponent("burrow-data", isDirectory: true).path)
+                                      data: folder.appendingPathComponent("burrow-data", isDirectory: true).path, storageCap: storageCap)
             switch try await openBurrow(storage: try storage(), events: events, config: config) {
             case .ready(let burrow): adopt(burrow)
             case .needsSetup(let setup):
@@ -263,6 +269,7 @@ open class Friends: ObservableObject {
         me = nil; invite = ""; list = FriendList(); blocked = []; devices = []; keeper = false
         recoveryPhrase = nil; notice = nil; justLinked = false; presence = nil; friendsPresence = nil
         clearChats()
+        clearOwnState()
         cleared()
         phase = .closed
         place(folder: folder, service: service, offline: offline)
@@ -284,6 +291,7 @@ open class Friends: ObservableObject {
         try? FileManager.default.removeItem(at: pictures)
         try? FileManager.default.removeItem(at: chatFiles)
         clearChats()
+        clearOwnState()
         me = nil
         list = FriendList()
         blocked = []
@@ -327,7 +335,9 @@ open class Friends: ObservableObject {
         sendPresence()
         refresh()
         settingsSynced()
-        Task { await loadGroups(); await loadConversations() }
+        loadInvites()
+        loadPush()
+        Task { await loadGroups(); await loadConversations(); await loadMoments(); await loadMailboxes() }
         resumeDownloads()
         didOpen()
     }
@@ -380,8 +390,6 @@ open class Friends: ObservableObject {
             if presence != .offline { resumeDownloads(from: person) }
         case .profile(_, let profile):
             if let hash = profile.picture { Task { await keepPicture(hash) } }
-        case .synced:
-            settingsSynced()
         case .thisDeviceRemoved:
             phase = .removed
         case .message(let person, let entry, _):
@@ -400,10 +408,26 @@ open class Friends: ObservableObject {
             chatRetracted(in: person, id: id)
         case .read(let person, let reader, let upTo):
             chatRead(in: person, reader: reader, upTo: upTo)
+        case .moment(let moment):
+            momentChanged(moment)
+        case .momentDeleted(let moment):
+            momentDeleted(moment)
+        case .synced:
+            settingsSynced()
+            loadInvites()
         default:
             break
         }
         refresh()
+    }
+
+    func clearOwnState() {
+        moments = []
+        momentsHaveEarlier = false
+        invites = []
+        mailboxes = []
+        volunteerLink = nil
+        push = []
     }
 
     func showCode(_ code: String, link: String) {

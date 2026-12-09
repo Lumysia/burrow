@@ -149,12 +149,13 @@ extension Friends {
         await loadConversations()
     }
 
-    func deliver(_ text: String, attachments: [Attachment], to conversation: String) async throws -> InboxEntry {
+    func deliver(_ text: String, attachments: [Attachment], to conversation: String, replyTo: String?) async throws -> InboxEntry {
         guard let burrow else { throw CancellationError() }
+        let reply = replyTo.flatMap(Self.bytes(hex:))
         if let group = group(conversation) {
-            return try await burrow.sendToGroup(group: group.id, text: text, attachments: attachments, replyTo: nil)
+            return try await burrow.sendToGroup(group: group.id, text: text, attachments: attachments, replyTo: reply)
         }
-        return try await burrow.send(person: conversation, text: text, attachments: attachments, replyTo: nil)
+        return try await burrow.send(person: conversation, text: text, attachments: attachments, replyTo: reply)
     }
 
     func groupChanged() {
