@@ -9,7 +9,7 @@ use tokio::time::timeout;
 fn local() -> Settings {
     Settings {
         relays: Relays::None,
-        proxy: None,
+        proxy: Default::default(),
         direct_too: false,
         dht: false,
         bootstrap: Vec::new(),
@@ -64,7 +64,7 @@ async fn befriend(a: &Person, b: &Person) {
 fn a_relay_must_be_an_address() {
     let settings = Settings {
         relays: Relays::Own(vec!["not a url".into()]),
-        proxy: None,
+        proxy: Default::default(),
         direct_too: false,
         dht: false,
         bootstrap: Vec::new(),

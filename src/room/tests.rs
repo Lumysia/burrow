@@ -15,7 +15,7 @@ async fn node() -> Arc<Node> {
         Saved::new(Some(list), Circle::default()),
         &Settings {
             relays: Relays::None,
-            proxy: None,
+            proxy: Default::default(),
             direct_too: false,
             dht: false,
             bootstrap: Vec::new(),
@@ -195,7 +195,7 @@ async fn a_restarted_host_keeps_the_slots_and_its_guests_come_back() {
     let list = identity.list(vec![DeviceEntry { device: device.public(), label: "Phone".into(), added: 0 }]);
     let settings = Settings {
         relays: Relays::None,
-        proxy: None,
+        proxy: Default::default(),
         direct_too: false,
         dht: false,
         bootstrap: Vec::new(),
@@ -233,7 +233,7 @@ async fn a_stranger_finds_the_host_by_the_secret_alone() {
     let testnet = n0_mainline::Testnet::new(5).await.unwrap();
     let settings = Settings {
         relays: Relays::None,
-        proxy: None,
+        proxy: Default::default(),
         direct_too: false,
         dht: true,
         bootstrap: testnet.bootstrap.clone(),

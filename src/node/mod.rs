@@ -182,17 +182,19 @@ impl Node {
         let crate::Saved { list, history, mut circle } = saved;
         circle.set_own(list.as_ref());
         let known = MemoryLookup::new();
-        let proxy = settings.proxy.as_ref().filter(|_| !(settings.direct_too && settings.relays == Relays::None));
-        let (bridge, push_bridge) = match proxy {
-            Some(_) if settings.relays == Relays::None => {
-                return Err(Error::Refused("behind a proxy every connection goes through a relay; choose relays".into()));
-            }
-            Some(proxy) => (
-                Some(crate::proxy::Bridge::start(proxy.clone(), None).await?),
-                Some(crate::proxy::Bridge::start(proxy.clone(), Some(crate::push::public)).await?),
-            ),
-            None => (None, None),
+        let route = &settings.proxy;
+        if settings.relays == Relays::None && !settings.direct_too && route.proxy().is_some() {
+            return Err(Error::Refused("behind a proxy every connection goes through a relay; choose relays".into()));
+        }
+        let (bridge, push_bridge) = if route.used() && settings.relays != Relays::None {
+            (
+                Some(crate::proxy::Bridge::start(route.clone(), None).await?),
+                Some(crate::proxy::Bridge::start(route.clone(), Some(crate::push::public)).await?),
+            )
+        } else {
+            (None, None)
         };
+        tracing::info!(target: "burrow", proxy = %route, direct = bridge.is_none() || settings.direct_too, "network route");
         let mode = relay_mode(&settings.relays)?;
         let relay_map: RelayMap = mode.relay_map().relays::<Vec<Arc<RelayConfig>>>().into_iter().collect();
         let mut builder = Endpoint::builder(presets::Minimal)
@@ -208,7 +210,7 @@ impl Node {
         if !direct || relayed {
             builder = builder.clear_ip_transports().portmapper_config(PortmapperConfig::Disabled);
         }
-        let records = boards(settings, proxy, direct)?;
+        let records = boards(settings, direct)?;
         let endpoint = builder.bind().await?;
         let (sender, messages) = mpsc::channel(64);
         let blobs = blobs::Blobs::open(settings.data.as_deref(), settings.storage).await?;
@@ -257,7 +259,7 @@ impl Node {
         let node = Arc::new(Self {
             mailbox_host: Mutex::default(),
             deposited: std::sync::Mutex::default(),
-            settings: std::sync::RwLock::new(Settings { proxy: proxy.cloned(), direct_too: direct, ..settings.clone() }),
+            settings: std::sync::RwLock::new(Settings { direct_too: direct, ..settings.clone() }),
             relay_map,
             endpoint,
             lan: (settings.lan && direct).then(Arc::default),
@@ -290,6 +292,9 @@ impl Node {
         node.keep(owed(Arc::downgrade(&node)));
         node.keep(home::choose_home(Arc::downgrade(&node)));
         node.keep(keep::keep_friends(Arc::downgrade(&node), node.shared.keep.clone()));
+        if settings.proxy.follows() {
+            node.keep(network::follow_proxy(Arc::downgrade(&node)));
+        }
         if !node.circle().announcements(now()).is_empty() {
             let announcing = Arc::downgrade(&node);
             node.keep(async move {
@@ -513,13 +518,13 @@ mod home_tests;
 #[cfg(test)]
 mod recovery_tests;
 
-fn boards(settings: &Settings, proxy: Option<&crate::Proxy>, direct: bool) -> Result<Option<Arc<Records>>, Error> {
+fn boards(settings: &Settings, direct: bool) -> Result<Option<Arc<Records>>, Error> {
     let mut boards: Vec<Box<dyn crate::board::Board>> = Vec::new();
     if settings.dht && direct {
         boards.push(Box::new(crate::board::Dht::start(&settings.bootstrap)?));
     }
     if !settings.nostr.is_empty() {
-        boards.push(Box::new(crate::board::Nostr::new(&settings.nostr, proxy.cloned())?));
+        boards.push(Box::new(crate::board::Nostr::new(&settings.nostr, settings.proxy.clone())?));
     }
     Ok((!boards.is_empty()).then(|| Arc::new(Records::on(boards))))
 }

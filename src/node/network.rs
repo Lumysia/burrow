@@ -22,6 +22,14 @@ impl Node {
         super::diagnose::client(self._bridge.as_ref().map(|bridge| bridge.url()))
     }
 
+    pub async fn follow_proxy_now(&self) {
+        let route = self.settings().proxy;
+        if route.refresh() {
+            tracing::info!(target: "burrow", proxy = %route, "the system proxy changed");
+            self.endpoint.network_change().await;
+        }
+    }
+
     pub async fn probe_relay(&self, url: &str) -> Probe {
         let config = match settings::relay(url.trim()) {
             Ok(config) => config,
@@ -67,12 +75,22 @@ impl Node {
         (settings.relays, settings.nostr) = (relays, nostr);
         if boards_change {
             let direct = self._bridge.is_none() || settings.direct_too;
-            let records = super::boards(&settings, settings.proxy.as_ref(), direct)?;
+            let records = super::boards(&settings, direct)?;
             *self.records.write().expect("records") = records;
             self.shared.reboard.notify_one();
         }
         *self.settings.write().expect("settings") = settings;
         Ok(())
+    }
+}
+
+const PROXY_CHECK: Duration = Duration::from_secs(30);
+
+pub(super) async fn follow_proxy(node: std::sync::Weak<Node>) {
+    loop {
+        tokio::time::sleep(PROXY_CHECK).await;
+        let Some(node) = node.upgrade() else { return };
+        node.follow_proxy_now().await;
     }
 }
 

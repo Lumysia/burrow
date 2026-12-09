@@ -167,7 +167,7 @@ impl Records {
         Ok(Self::on(vec![Box::new(Dht::start(bootstrap)?)]))
     }
 
-    pub fn on_nostr(relays: &[String], proxy: Option<crate::Proxy>) -> Result<Self, Error> {
+    pub fn on_nostr(relays: &[String], proxy: crate::Route) -> Result<Self, Error> {
         Ok(Self::on(vec![Box::new(Nostr::new(relays, proxy)?)]))
     }
 

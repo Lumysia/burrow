@@ -39,7 +39,7 @@ pub use messages::{Fields, MAX_ACTIVITY, MAX_FIELDS, MAX_FIELDS_BYTES, MAX_PICTU
 pub use node::{
     FoundByCode, LETTER_AFTER, MAX_TEXT, MomentNote, Node, NoteWhat, Progress, Relays, Settings, default_boards, default_relays, recovered,
 };
-pub use proxy::Proxy;
+pub use proxy::{Proxy, Route};
 pub use push::{MAX_TARGETS, PushTarget};
 pub use records::{LETTERS, Letter, MAX_LETTER, PERIOD, RecordKey, Records, letter_item};
 pub use room::{EVERYONE, HOST, KEEP_PLACE, MAX_DATAGRAM, MAX_SAY, Member, Room, RoomEvent, RoomPath};

@@ -25,7 +25,7 @@ async fn idle_friends_link_again_after_a_restart_and_after_a_dropped_link() {
     relay.run().await.unwrap();
     let settings = Settings {
         relays: Relays::None,
-        proxy: None,
+        proxy: Default::default(),
         direct_too: false,
         dht: false,
         bootstrap: Vec::new(),
@@ -64,7 +64,7 @@ async fn idle_friends_link_again_after_a_restart_and_after_a_dropped_link() {
 async fn an_old_address_heard_for_a_friend_does_not_drop_a_working_session() {
     let settings = Settings {
         relays: Relays::None,
-        proxy: None,
+        proxy: Default::default(),
         direct_too: false,
         dht: false,
         bootstrap: Vec::new(),
@@ -99,7 +99,7 @@ async fn an_old_address_heard_for_a_friend_does_not_drop_a_working_session() {
 async fn friends_learn_each_others_receive_keys_and_messages_use_them() {
     let settings = Settings {
         relays: Relays::None,
-        proxy: None,
+        proxy: Default::default(),
         direct_too: false,
         dht: false,
         bootstrap: Vec::new(),

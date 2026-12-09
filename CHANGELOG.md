@@ -4,6 +4,12 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.43.0
+
+- The default (`proxy` nil or `"auto"`) follows the system proxy as it changes instead of reading it once at start: relay, Nostr, push and mailbox connections switch over within 30 seconds or on `catchUp()`. Relay connections in this mode always go through Burrow's loopback bridge.
+- `Diagnosis.proxy` says which proxy is in use; BurrowModel's `networkCheck()` shows it first. Failed Nostr connections are logged.
+- Rust: `Settings.proxy` is a `Route` (`Route::fixed`, `Route::system`, `Route::following`), `Proxy::pick` returns it.
+
 ## 0.42.0
 
 - Fix: a device could show a friend's old name for a while (the name given when the friendship was asked) although it had the current profile: the app layer kept its own copy of friends' profiles, filled only by some paths. `FriendInfo.profile` now always comes from the one profile each device keeps, which own devices sync; a profile heard before the friendship completes, or synced before the friend is known, is kept instead of dropped.

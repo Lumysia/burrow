@@ -13,10 +13,7 @@ pub(crate) struct Relayed {
 }
 
 pub(crate) async fn relayed(settings: &Settings, secret: SecretKey, serve: bool) -> Result<Relayed, Error> {
-    let bridge = match &settings.proxy {
-        Some(proxy) => Some(Bridge::start(proxy.clone(), None).await?),
-        None => None,
-    };
+    let bridge = if settings.proxy.used() { Some(Bridge::start(settings.proxy.clone(), None).await?) } else { None };
     let mut builder = Endpoint::builder(presets::Minimal)
         .crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .secret_key(secret)

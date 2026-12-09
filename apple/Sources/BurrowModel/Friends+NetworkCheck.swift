@@ -5,7 +5,7 @@ extension Friends {
     public func networkCheck() async -> String? {
         guard let burrow else { return nil }
         let found = await burrow.diagnose()
-        var lines: [String] = []
+        var lines = ["Proxy", "  " + found.proxy]
         func probes(_ title: String, _ list: [Probe]) {
             lines.append(title)
             if list.isEmpty { lines.append("  none") }

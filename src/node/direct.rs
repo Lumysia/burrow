@@ -212,6 +212,7 @@ impl Node {
     }
 
     pub async fn catch_up(self: &Arc<Self>) {
+        self.follow_proxy_now().await;
         self.reconnect();
         let friends: Vec<PersonId> = self.circle().friends().map(|(p, _)| *p).collect();
         let mut reaching = tokio::task::JoinSet::new();

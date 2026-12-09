@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, PersonId, Presence, Proxy, Relays, Saved, Settings};
+use burrow::{Circle, Device, DeviceEntry, Identity, Message, Node, PersonId, Presence, Proxy, Relays, Route, Saved, Settings};
 use fast_socks5::server::{DnsResolveHelper, Socks5ServerProtocol, run_tcp_proxy};
 use iroh_relay::server::{Access, AccessControl, ClientRequest, RelayConfig, RelayUrls, Server, ServerConfig};
 use tokio::time::timeout;
@@ -91,7 +91,7 @@ async fn next(node: &Node) -> (Option<PersonId>, Message) {
 async fn friends_behind_a_socks5_proxy_talk_through_a_relay_and_nothing_else() {
     let (_relay, url) = relay().await;
     let (proxy, tunnels) = socks().await;
-    let proxy = Some(Proxy::parse(&proxy).unwrap());
+    let proxy = Route::fixed(Some(Proxy::parse(&proxy).unwrap()));
     let stranger = Settings {
         relays: Relays::Own(vec![format!("{url}/?token=guess")]),
         proxy: proxy.clone(),
@@ -135,7 +135,7 @@ async fn a_picked_up_proxy_carries_the_relay_and_leaves_direct_paths_open() {
     let (proxy, tunnels) = socks().await;
     let settings = Settings {
         relays: Relays::Own(vec![format!("{url}/?token={TOKEN}")]),
-        proxy: Some(Proxy::parse(&proxy).unwrap()),
+        proxy: Route::fixed(Some(Proxy::parse(&proxy).unwrap())),
         direct_too: true,
         dht: false,
         nostr: Vec::new(),
@@ -158,10 +158,34 @@ async fn a_picked_up_proxy_carries_the_relay_and_leaves_direct_paths_open() {
 }
 
 #[tokio::test]
+async fn a_system_proxy_that_appears_later_carries_the_relay_from_then_on() {
+    let (_relay, url) = relay().await;
+    let (proxy, tunnels) = socks().await;
+    let system = Arc::new(std::sync::Mutex::new(None::<Proxy>));
+    let read = system.clone();
+    let settings = Settings {
+        relays: Relays::Own(vec![format!("{url}/?token={TOKEN}")]),
+        proxy: Route::following(move || read.lock().unwrap().clone()),
+        direct_too: true,
+        dht: false,
+        nostr: Vec::new(),
+        lan: false,
+        ..Settings::default()
+    };
+    let sakura = person(&settings).await;
+    relayed(&sakura.node).await;
+    assert_eq!(tunnels.load(Ordering::SeqCst), 0, "no system proxy yet: the relay is reached directly");
+    *system.lock().unwrap() = Some(Proxy::parse(&proxy).unwrap());
+    sakura.node.follow_proxy_now().await;
+    assert_eq!(sakura.node.settings().proxy.proxy(), Some(Proxy::parse(&proxy).unwrap()));
+    eventually(async || (tunnels.load(Ordering::SeqCst) > 0).then_some(())).await;
+}
+
+#[tokio::test]
 async fn a_proxy_without_relays_is_refused() {
     let settings = Settings {
         relays: Relays::None,
-        proxy: Some(Proxy::parse("socks5h://127.0.0.1:9").unwrap()),
+        proxy: Route::fixed(Some(Proxy::parse("socks5h://127.0.0.1:9").unwrap())),
         direct_too: false,
         nostr: Vec::new(),
         lan: false,
@@ -212,7 +236,7 @@ async fn friends_find_each_other_through_a_nostr_relay_with_the_dht_off() {
 async fn an_address_on_a_nostr_relay_is_found_only_with_the_secret() {
     let relay = nostr_sdk::local_relay::LocalRelay::new();
     relay.run().await.unwrap();
-    let records = burrow::Records::on_nostr(&[relay.url().await.to_string()], None).unwrap();
+    let records = burrow::Records::on_nostr(&[relay.url().await.to_string()], Default::default()).unwrap();
     let device = Device::generate();
     let addr = iroh::EndpointAddr::new(device.endpoint()).with_ip_addr("192.0.2.7:4433".parse().unwrap());
     records.publish_address(&[1; 32], &addr).await.unwrap();
@@ -285,7 +309,7 @@ async fn junk_events_under_a_record_tag_do_not_bury_it() {
     let relay = nostr_sdk::local_relay::LocalRelay::new();
     relay.run().await.unwrap();
     let url = relay.url().await.to_string();
-    let records = burrow::Records::on_nostr(std::slice::from_ref(&url), None).unwrap();
+    let records = burrow::Records::on_nostr(std::slice::from_ref(&url), Default::default()).unwrap();
     let device = Device::generate();
     let addr = iroh::EndpointAddr::new(device.endpoint()).with_ip_addr("192.0.2.7:4433".parse().unwrap());
     records.publish_address(&[1; 32], &addr).await.unwrap();
