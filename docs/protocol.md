@@ -187,6 +187,7 @@ Taking an item: only over a session with a friend's or own device, drop an id al
 | 1, direct message | `Direct { text, reply_to, attachments }`, text at most 16 KiB, at most 16 attachments. Sealed for the friend's devices and the sender's other devices, which queue it for the friend too. Queued at most 30 days and 256 per device, dropped for a removed friend. Attachments come from the sender's devices, then own devices, then friends who have them |
 | 2, moment notes | `Note { body: NoteBody { moment (16 bytes), owner, by, device, sent, what }, signature }`, at most 24 KiB per item, `what` = `Post { text, attachments }`, `Comment`, `Like`, `Unlike`, `Delete`. A reader takes a note only if the item's sender is its `by` or `owner`, `Post` and `Delete` only from the owner, and only if it can check the signature against a list it has (own or a friend's) |
 | 3, change | `Change { on (16-byte id of a direct message), text }`: `text` replaces the message's text (at most 16 KiB), none retracts it. Sealed like a direct message, own devices included. The app applies it only if the message's author is the item's sender; one that comes before its message waits (at most 256 per conversation, 45 days) |
+| 5, own state | `postcard(Vec<Part>)`, `Part` = `Page(Page)` (the own-device snapshot pages: bonds parts and bonded friends) or `Notes(Notes)` (wire 36's content); from and to this person, sealed for the person's other devices only, split into items of at most 47 KiB. Merged like the live messages it repeats; carried by friends as seeds |
 | 4, read | the 16-byte id of the newest message read in the conversation, sealed for the friend's devices only. Sent about a second after reading stops, only when the position advances, and only with read receipts on |
 
 ## Seeding
@@ -198,6 +199,7 @@ Code: `src/seeds.rs`, `src/node/seed.rs`.
 - A holder keeps it in its blob store if policy allows: per friend at most 64 items and 4 MiB of items, attachments within the per-friend cap, expiry at most 14 days. Over limits the friend's oldest go first; at 4096 items in all the friend holding most loses its oldest. It fetches the attachments from the sender over `Blobs`.
 - On meeting a friend, a device sends `SeedWanted` with the tags of all its other friendships for the days since it last asked that friend (at most 14). The asker checks each `Seeded` item as if from the sender.
 - When every recipient device answered `Took`, the sender owes each holder a `Drop`, sent on next meeting.
+- Own state (item kind 5): on meeting a friend, and whenever the own state changes while friends are live, a device hands that friend the current own-state items under the tag `derive(suite, "seed tag", [derive_key("burrow own seed", finding secret), day])`, after a `Drop` of what it handed that friend before; again after 7 days if unchanged. Every `SeedWanted` also carries the own tags for the asked days.
 
 ## Attachments
 

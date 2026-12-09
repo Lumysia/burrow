@@ -305,3 +305,61 @@ async fn junk_events_under_a_record_tag_do_not_bury_it() {
     }
     assert_eq!(records.find_address(&[1; 32], &device.endpoint()).await, Some(addr));
 }
+
+#[tokio::test]
+async fn my_own_devices_on_one_network_link_with_nothing_else() {
+    let settings = Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: true, ..Settings::default() };
+    let (identity, mac, ipad) = (Identity::generate(), Device::generate(), Device::generate());
+    let list = identity.list(vec![
+        DeviceEntry { device: mac.public(), label: "Mac".into(), added: 0 },
+        DeviceEntry { device: ipad.public(), label: "iPad".into(), added: 0 },
+    ]);
+    let circle = Circle::default();
+    let on_mac = Node::start(&mac, Saved::new(Some(list.clone()), circle.clone()), &settings).await.unwrap();
+    let on_ipad = Node::start(&ipad, Saved::new(Some(list), circle), &settings).await.unwrap();
+    eventually(async || {
+        on_mac.catch_up().await;
+        on_ipad.catch_up().await;
+        (on_mac.connected(&ipad.endpoint()) && on_ipad.connected(&mac.endpoint())).then_some(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn my_own_devices_find_each_other_through_a_friend_with_nothing_else() {
+    let settings = Settings { relays: Relays::None, dht: false, nostr: Vec::new(), lan: false, ..Settings::default() };
+    let (identity, mac, ipad) = (Identity::generate(), Device::generate(), Device::generate());
+    let list = identity.list(vec![
+        DeviceEntry { device: mac.public(), label: "Mac".into(), added: 0 },
+        DeviceEntry { device: ipad.public(), label: "iPad".into(), added: 0 },
+    ]);
+    let on_mac = Node::start(&mac, Saved::new(Some(list.clone()), Circle::default()), &settings).await.unwrap();
+    let on_ipad = Node::start(&ipad, Saved::new(Some(list.clone()), Circle::default()), &settings).await.unwrap();
+    on_mac.learn(on_ipad.addr());
+    on_ipad.learn(on_mac.addr());
+    let livia = Person { identity, node: on_mac.clone() };
+    let haru = person(&settings).await;
+    befriend(&livia, &haru).await;
+    eventually(async || {
+        on_ipad.catch_up().await;
+        on_ipad.circle().friend(&haru.identity.id()).is_some().then_some(())
+    })
+    .await;
+    let (mac_saved, ipad_saved) = (on_mac.saved(), on_ipad.saved());
+    on_mac.close().await;
+    on_ipad.close().await;
+    drop(livia);
+
+    let on_mac = Node::start(&mac, mac_saved, &settings).await.unwrap();
+    let on_ipad = Node::start(&ipad, ipad_saved, &settings).await.unwrap();
+    for node in [&on_mac, &on_ipad] {
+        node.learn(haru.node.addr());
+        haru.node.learn(node.addr());
+    }
+    eventually(async || {
+        on_mac.catch_up().await;
+        on_ipad.catch_up().await;
+        (on_mac.connected(&ipad.endpoint()) && on_ipad.connected(&mac.endpoint())).then_some(())
+    })
+    .await;
+}

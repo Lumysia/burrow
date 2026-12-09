@@ -283,6 +283,10 @@ impl Shared {
         let received = self.circle.read().expect("circle").receive.secrets(&local.device.endpoint());
         let opened = item.open(&local.device, &received, |p, e| self.sender_device(own, p, e)).ok()?;
         let mine = opened.from == me;
+        if opened.kind == super::carry::OWN {
+            let fresh = mine && opened.to == me && self.surfaced.lock().expect("surfaced").insert(opened.id);
+            return (fresh && self.take_own(&opened.content)).then_some(Message::Synced);
+        }
         if !mine && opened.to != me {
             return None;
         }

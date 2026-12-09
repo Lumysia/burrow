@@ -16,6 +16,7 @@ use tokio::sync::{Mutex, mpsc};
 
 mod background;
 mod blobs;
+mod carry;
 mod code;
 mod diagnose;
 mod dialing;
@@ -146,6 +147,7 @@ struct Shared {
     met: tokio::sync::broadcast::Sender<EndpointId>,
     home: std::sync::Mutex<home::Home>,
     reboard: tokio::sync::Notify,
+    carried: std::sync::Mutex<carry::Carried>,
 }
 
 const MAX_STRANGERS: usize = 256;
@@ -244,6 +246,7 @@ impl Node {
             met: tokio::sync::broadcast::channel(64).0,
             home: std::sync::Mutex::default(),
             reboard: tokio::sync::Notify::new(),
+            carried: std::sync::Mutex::default(),
         });
         let tasks = vec![
             tokio::spawn(accept(endpoint.clone(), sender.clone(), shared.clone())).abort_handle(),

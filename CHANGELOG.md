@@ -4,6 +4,11 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.36.0
+
+- `setLog(path:filter:)` and `defaultLogFilter()`: Burrow writes its log to a file the app chooses, rolled over at 4 MiB to one older file; `path: nil` stops it. Apps should point it into their log folder so connection problems can be read later.
+- Own-device state (friends and their keys, removals, own profile, notes and settings) now reaches an own device that is never online at the same time as the others: friends they both meet hold a sealed copy, the same way they hold messages. Nothing for apps to do; `.synced` fires when such a copy changes something.
+
 ## 0.35.0
 
 - **Breaking**: `BurrowError` gains `.Network(message)` for failures of the network itself: a device, relay or mailbox that did not answer, a broken or reset connection, a board that took nothing. Apps can tell "try again later" apart from a refusal by the case instead of reading the message. Such errors used to arrive as `.Inner`.

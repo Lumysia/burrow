@@ -117,7 +117,8 @@ pub(super) async fn ask(session: &Session, shared: &Shared, holder: &PersonId) {
         let pairs: Vec<[u8; 32]> = circle.pairs().filter(|(p, _)| *p != *holder).map(|(_, pair)| pair).collect();
         (circle.seeds.days_to_ask(holder, today), pairs)
     };
-    let tags: Vec<[u8; 32]> = pairs.iter().flat_map(|pair| days.clone().map(move |day| tag(pair, day))).collect();
+    let own = days.clone().map(|day| shared.own_tag(day));
+    let tags: Vec<[u8; 32]> = pairs.iter().flat_map(|pair| days.clone().map(move |day| tag(pair, day))).chain(own).collect();
     for part in tags.chunks(MAX_TAGS) {
         if write(session, &Wire::SeedWanted(part.to_vec())).await.is_err() {
             return;
