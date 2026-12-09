@@ -53,6 +53,7 @@ open class Friends: ObservableObject {
     @Published public internal(set) var mailboxes: [String] = []
     @Published public internal(set) var volunteerLink: String?
     @Published public internal(set) var push: [PushChoice] = []
+    @Published public internal(set) var historySync: HistorySync?
 
     public let look: Look
     public let relays: Relays
@@ -69,6 +70,7 @@ open class Friends: ObservableObject {
     var chatHasEarlier: [String: Bool] = [:]
     var openChat: String?
     var ringsAsked: Set<String> = []
+    var namingThisDevice = false
     var linkAnswer: CheckedContinuation<Bool, Never>?
     var setup: BurrowSetup?
     private let live: Bool
@@ -400,8 +402,11 @@ open class Friends: ObservableObject {
             chatHeld(for: person, ids: ids)
         case .groupChanged:
             groupChanged()
-        case .history(let person, _):
+        case .history(let person, let added):
+            historyArrived(added)
             chatHistoryChanged(person)
+        case .syncing(_, let conversations, let messages):
+            historyComing(conversations: conversations, messages: messages)
         case .edited(let person, let entry):
             chatEdited(in: person, entry)
         case .retracted(let person, let id):
@@ -428,6 +433,7 @@ open class Friends: ObservableObject {
         mailboxes = []
         volunteerLink = nil
         push = []
+        historySync = nil
     }
 
     func showCode(_ code: String, link: String) {

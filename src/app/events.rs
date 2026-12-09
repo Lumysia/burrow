@@ -36,6 +36,7 @@ pub enum BurrowEvent {
     NotKept { person: String, id: Vec<u8>, attachment: String, reason: String },
     Trouble { reason: String },
     History { person: String, added: u64 },
+    Syncing { device: String, conversations: u64, messages: u64 },
     Retracted { person: String, id: Vec<u8> },
     Edited { person: String, entry: InboxEntry },
     Read { person: String, reader: String, up_to: u64 },

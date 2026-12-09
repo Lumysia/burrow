@@ -111,6 +111,9 @@ fn describe(event: &BurrowEvent) -> Value {
             shown
         }
         BurrowEvent::History { person, added } => json!({ "event": "history", "person": person, "added": added }),
+        BurrowEvent::Syncing { device, conversations, messages } => {
+            json!({ "event": "syncing", "device": device, "conversations": conversations, "messages": messages })
+        }
     }
 }
 

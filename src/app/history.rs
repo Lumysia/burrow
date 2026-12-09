@@ -65,12 +65,25 @@ impl App {
     }
 
     async fn offer_history(&self, device: EndpointId, answer: bool) -> Result<(), Error> {
-        self.tell_reads(device, self.inbox.read_ids().await?).await?;
-        for (person, forgotten) in self.inbox.forgotten().await? {
+        let joined = self.groups_joined().await;
+        let shared = |conversation: &String| !super::groups::is_group(conversation) || joined.contains(conversation);
+        self.tell_reads(device, self.inbox.read_ids().await?.into_iter().filter(|(c, _)| shared(c)).collect()).await?;
+        for (person, forgotten) in self.inbox.forgotten().await?.into_iter().filter(|(c, _)| shared(c)) {
             self.tell_forgotten(device, person, forgotten).await?;
         }
-        let digests = self.inbox.digests().await?;
+        let digests = self.inbox.digests().await?.into_iter().filter(|(c, _, _)| shared(c)).collect();
         self.tell_history(device, History::Digests { digests, answer }).await
+    }
+
+    async fn groups_joined(&self) -> HashSet<String> {
+        let Some(me) = self.node.person() else { return HashSet::new() };
+        let groups = self.groups.lock().await;
+        groups
+            .groups
+            .iter()
+            .filter(|(_, group)| group.is_member() && group.role(&me).is_some())
+            .map(|(id, _)| super::groups::conversation(*id))
+            .collect()
     }
 
     async fn ask_for(&self, device: EndpointId, person: String) -> Result<(), Error> {
@@ -161,6 +174,9 @@ impl App {
         let theirs: HashMap<String, (u64, [u8; 16])> = theirs.into_iter().map(|(p, c, d)| (p, (c, d))).collect();
         let differing: HashSet<&String> =
             theirs.iter().filter(|(person, digest)| mine.get(*person) != Some(digest)).map(|(person, _)| person).collect();
+        let messages =
+            differing.iter().map(|person| theirs[*person].0.saturating_sub(mine.get(*person).map_or(0, |(count, _)| *count))).sum();
+        self.emit(BurrowEvent::Syncing { device: device.to_z32(), conversations: differing.len() as u64, messages });
         for person in differing {
             self.ask_for(device, person.clone()).await?;
         }

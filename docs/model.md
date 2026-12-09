@@ -56,6 +56,10 @@ What `apple/Sources/BurrowModel` does that its names alone do not say. The app p
 
 - **replyTo**: The hex id of the message this one answers, in the same conversation; `send(..., replyTo:)` takes it. The answered message may not be loaded or may be gone.
 
+## `HistorySync.swift`
+
+- **historySync**: Set while another own device's history is arriving (a newly linked device, or one that was away); `expected` is the most any one device offered, since devices offering the same history are answered once. Nil when nothing is pending.
+
 ## `Moments.swift`
 
 - **moments**: Newest first, loaded when the circle opens and kept current by `.moment` (sent again whole on every comment or like) and `.momentDeleted`. `loadEarlierMoments` pages back; Burrow keeps 30 days.

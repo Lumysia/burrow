@@ -1,6 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
-use burrow::app::{App, InboxEntry, MemoryStorage, Opening, Retention};
+use burrow::app::{App, BurrowEvent, InboxEntry, MemoryStorage, Opening, Retention};
 use tokio::time::timeout;
 
 mod common;
@@ -72,7 +72,14 @@ async fn a_device_linked_later_gets_the_conversations_from_before() {
     haru.send(&sakura, "second, from Haru".into(), None, Vec::new()).await.unwrap();
     eventually_has(&phone, &haru_id, "the phone got the second", "second, from Haru").await;
 
-    let (_, laptop, _) = second_device(&phone).await;
+    let (_, laptop, mut laptop_heard) = second_device(&phone).await;
+    let expected = laptop_heard
+        .until(|event| match event {
+            BurrowEvent::Syncing { conversations, messages, .. } if *conversations > 0 => Some((*conversations, *messages)),
+            _ => None,
+        })
+        .await;
+    assert_eq!(expected, (1, 2), "the new device learns how much is coming before it arrives");
     eventually_has(&laptop, &haru_id, "the new device got the older conversation", "second, from Haru").await;
     let history: Vec<(String, bool)> =
         laptop.messages(&haru_id, None, 10).await.unwrap().into_iter().rev().map(|e| (e.text, e.mine)).collect();
@@ -87,4 +94,39 @@ async fn a_device_linked_later_gets_the_conversations_from_before() {
     laptop.close().await.unwrap();
     phone.close().await.unwrap();
     haru.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_group_the_person_left_is_not_handed_to_a_device_linked_later() {
+    let (_, phone, mut phone_heard) = person("Sakura").await;
+    let (_, haru, mut haru_heard) = person("Haru").await;
+    introduce(&[&phone, &haru]);
+    befriend(&phone, &haru, &mut haru_heard, &mut phone_heard).await;
+    let (sakura, haru_id) = (phone.me().unwrap().person, haru.me().unwrap().person);
+    let group = timeout(Duration::from_secs(30), async {
+        loop {
+            match haru.create_group("Book club".into(), vec![sakura.clone()]).await {
+                Ok(info) => return info.group,
+                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+            }
+        }
+    })
+    .await
+    .expect("friends shared their group keys");
+    phone_heard.until(|event| matches!(event, BurrowEvent::GroupJoined { group: g } if *g == group).then_some(())).await;
+    haru.send_to_group(&group, "before she left".into(), None, Vec::new()).await.unwrap();
+    let conversation = format!("group-{group}");
+    eventually_has(&phone, &conversation, "the member got the group message", "before she left").await;
+    phone.leave_group(&group).await.unwrap();
+    haru.send(&sakura, "a direct one".into(), None, Vec::new()).await.unwrap();
+    eventually_has(&phone, &haru_id, "the phone got the direct message", "a direct one").await;
+
+    let (_, laptop, _) = second_device(&phone).await;
+    eventually_has(&laptop, &haru_id, "the new device got the direct conversation", "a direct one").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let listed: Vec<String> = laptop.conversations().await.unwrap().into_iter().map(|c| c.person).collect();
+    assert!(!listed.contains(&conversation), "a group left before linking stays off the new device: {listed:?}");
+    for app in [phone, haru, laptop] {
+        app.close().await.unwrap();
+    }
 }

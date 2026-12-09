@@ -176,8 +176,22 @@ extension Friends {
         let wanted = defaults.string(forKey: Self.wantedLabelKey)
         guard mine.label.isEmpty || mine.label == Self.placeholderLabel || wanted != nil else { return }
         let label = Self.uniqueLabel(wanted ?? Self.deviceLabel, taken: known.filter { !$0.this }.map(\.label))
-        defaults.removeObject(forKey: Self.wantedLabelKey)
-        guard label != mine.label, let burrow else { return }
-        Task { _ = try? await burrow.renameDevice(device: mine.device, label: label); self.refresh() }
+        guard label != mine.label else {
+            defaults.removeObject(forKey: Self.wantedLabelKey)
+            return
+        }
+        guard let burrow, !namingThisDevice else { return }
+        namingThisDevice = true
+        Task {
+            do {
+                try await burrow.renameDevice(device: mine.device, label: label)
+                self.defaults.removeObject(forKey: Self.wantedLabelKey)
+                self.namingThisDevice = false
+                self.refresh()
+            } catch {
+                self.namingThisDevice = false
+                self.log("friends", "naming this device \(label): \(Self.reason(error)); trying again on the next change")
+            }
+        }
     }
 }
