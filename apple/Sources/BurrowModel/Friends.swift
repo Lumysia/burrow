@@ -110,7 +110,7 @@ open class Friends: ObservableObject {
     public var name: String { me?.name ?? "" }
     public var avatar: Avatar? { me?.avatar }
     public var isLive: Bool { live }
-    public var notOpenReason: String { offline ? "this profile plays offline" : "the online player is not open (\(phase))" }
+    public var notOpenReason: String { offline ? "this identity stays offline" : "the circle is not open (\(phase))" }
 
     public func opened(_ action: String) -> Burrow? {
         if let burrow { return burrow }
@@ -232,7 +232,16 @@ open class Friends: ObservableObject {
         self.presence = presence
         friendsPresence = friends
         me?.presence = presence
-        burrow?.setPresence(presence: presence, friends: friends)
+        sendPresence()
+    }
+
+    private func sendPresence() {
+        guard let burrow, let presence else { return }
+        do {
+            try burrow.setPresence(presence: presence, friends: friendsPresence)
+        } catch {
+            notice = .failed(Self.reason(error))
+        }
     }
 
     public func rebind(folder: URL, service: String?, offline: Bool = false) async {
@@ -242,7 +251,7 @@ open class Friends: ObservableObject {
         let request = rebinds
         if let opening { await opening.value }
         guard request == rebinds else { return }
-        log("profiles", "switching the online player\(offline ? " (offline profile)" : "")")
+        log("profiles", "switching identity\(offline ? " (offline)" : "")")
         await closing()
         guard request == rebinds else { return }
         if let burrow { try? await burrow.close() }
@@ -315,7 +324,7 @@ open class Friends: ObservableObject {
         setup = nil
         phase = .ready
         invite = (try? burrow.invite()) ?? ""
-        if let presence { burrow.setPresence(presence: presence, friends: friendsPresence) }
+        sendPresence()
         refresh()
         settingsSynced()
         Task { await loadGroups(); await loadConversations() }

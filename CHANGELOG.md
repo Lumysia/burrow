@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.40.0
+
+- **Breaking**: `Presence.playing(titleId:game:room:)` is now `.active(activity:room:)`: what a person is doing is the app's own bytes, opaque to Burrow (encode the app's fields into `activity`), with an optional room; `activity` and `room` are at most 1 KiB together. `setPresence` throws for a larger one. On the wire presence is kind 40; kind 5 from 0.39 and older is ignored, so a peer on an older release shows as online. BurrowModel: `Person.Status.playing` is `.active`, `Friends.setPresence` shows a refusal as `notice`.
+
 ## 0.39.0
 
 - **Breaking**: BurrowModel's `send(_:to:)` and `send(files:caption:to:)` return the sent `ChatMessage?` instead of a `Bool` (test with `!= nil`), so an app can find its message again. `edit(id:to:in:)` edits one of the person's own messages by id.

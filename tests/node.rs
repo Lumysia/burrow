@@ -85,9 +85,9 @@ async fn friends_talk_and_strangers_are_not_heard() {
     assert_eq!(sakura.node.circle().friend(&haru.identity.id()).map(|f| f.name.clone()), Some("Haru".into()));
     assert_eq!(haru.node.circle().friend(&sakura.identity.id()).map(|f| f.name.clone()), Some("Sakura".into()));
 
-    let playing = Message::Presence(Presence::Playing { title_id: 7, game: "Kart".into(), room: None });
-    sakura.node.send(haru.identity.id(), &playing).await.unwrap();
-    assert_eq!(next(&haru.node).await, (Some(sakura.identity.id()), playing));
+    let active = Message::Presence(Presence::Active { activity: b"kart night".to_vec(), room: None });
+    sakura.node.send(haru.identity.id(), &active).await.unwrap();
+    assert_eq!(next(&haru.node).await, (Some(sakura.identity.id()), active));
 
     introduce(&[&stranger.node, &haru.node]);
     assert!(stranger.node.send(haru.identity.id(), &Message::Presence(Presence::Online)).await.is_err(), "not a friend of theirs");

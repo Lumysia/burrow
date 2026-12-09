@@ -35,15 +35,15 @@ fn sync_exports_run_without_a_runtime() {
         (burrow, room)
     });
     let calling = burrow.clone();
-    let presence = Presence::Playing { title_id: 1, game: "Kart".into(), room: Some("Lobby".into()) };
+    let presence = Presence::Active { activity: b"kart night".to_vec(), room: Some("Lobby".into()) };
     off_runtime(move || {
         let burrow = calling;
         burrow.me().unwrap();
         burrow.friends();
         burrow.requests();
         burrow.sent_requests();
-        burrow.set_presence(presence, Some(Presence::Online));
-        burrow.set_presence(Presence::Online, None);
+        burrow.set_presence(presence, Some(Presence::Online)).unwrap();
+        burrow.set_presence(Presence::Online, None).unwrap();
         burrow.devices();
         let _ = burrow.invite();
         burrow.invites();

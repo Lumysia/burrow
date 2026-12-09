@@ -10,7 +10,7 @@ The decisions behind Burrow, why, and what was rejected, then the threat model a
 - Small enough to read. Seams only where a real second option exists.
 - A stable API, breaking changes announced in the changelog.
 
-Not goals: anonymity against a global observer (use Tor or Veilid), large public groups, storing things for strangers, voice in rooms, public lobbies. Game nights and screenshot sharing are for apps to build on groups and attachments.
+Not goals: anonymity against a global observer (use Tor or Veilid), large public groups, storing things for strangers, voice in rooms, public lobbies. Shared activities and screenshot sharing are for apps to build on presence, groups and attachments.
 
 ## Decisions
 
@@ -91,6 +91,7 @@ Not goals: anonymity against a global observer (use Tor or Veilid), large public
 
 ### Rooms
 
+- **Presence says what a person does as the app's bytes**: `Active { activity, room }`, 1 KiB in all; Burrow ranks and forwards it and never reads it, so no app's notion (a game, a song) is in the core. A new wire kind rather than a reinterpreted one, so an older peer skips it instead of misreading it.
 - **A room is named by a topic and passphrase** (Argon2id, salted with the topic). Friends' rooms skip the passphrase: an open room is in their presence.
 - **The host forwards everything**, so it sees the room's traffic. A guest proves the room secret bound to its session, so knowing the host's address is not enough.
 - **A room is a plain datagram and stream API with slots**, plus short text lines; virtual-LAN bridging is for apps. Lines are in Burrow because only the host can give everyone one order and a late joiner the last ones.
@@ -147,7 +148,7 @@ For strangers. Hosting or joining one is the person's choice, and apps ask first
 - **Writes settle per key** (250 ms, equal values skipped); ordered steps (setup, each link step, an inbox write before confirming its messages) write at once.
 - **Setup is a separate object** (`BurrowSetup`), so nothing that needs a person exists too early.
 - **Linking is one call per side** with the UI as callbacks. The keeper names the new device.
-- **Rooms**: datagrams and streams stay on the room, since a game owns that channel.
+- **Rooms**: datagrams and streams stay on the room, since the app owns that channel.
 - **Sync exports enter the node's Tokio runtime** (held by the node, the room keeps one too): apps call them from threads with no runtime, and a panic in a non-throwing export is a `try!` trap in Swift. `src/ffi/tests.rs` calls each one from a plain thread.
 
 - **Burrow carries app data, it does not interpret it**: a profile is a name, an optional picture and the app's own fields (`<app>.<name>` keys, 32 at most, 1 KiB in all); per-friend notes and person settings are opaque key-value maps too. Burrow checks only sizes and key shape, signs and delivers them, so a new app concept (an animal, a colour, a nickname, what friends see) needs no Burrow release. They live in the circle with a stamp per entry and go to own devices on every session and change (wire 36), newest stamp wins; a profile is told to each of a friend's devices and remembered per device, so a device that was away still gets it. Rejected: named fields in Burrow (every app change becomes a Burrow change).

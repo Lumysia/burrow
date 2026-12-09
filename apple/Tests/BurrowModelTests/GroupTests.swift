@@ -14,16 +14,16 @@ final class GroupTests: XCTestCase {
     }
 
     func testFriendsListPlayingThenOnlineThenOfflineAndEveryGroupStillIn() {
-        let list = FriendList(friends: [friend("ana", .online), friend("bo", .offline), friend("cy", .playing(titleId: 1, game: "", room: nil)), friend("di", .online)],
+        let list = FriendList(friends: [friend("ana", .online), friend("bo", .offline), friend("cy", .active(activity: Data(), room: nil)), friend("di", .online)],
                               requests: [friend("eve", .online)])
         let groups = [ChatGroup(id: "g1", conversation: "c1", name: "Kart", role: .member, members: 3),
                       ChatGroup(id: "g2", conversation: "c2", name: "Old", role: nil, members: 2),
                       ChatGroup(id: "g3", conversation: "c3", name: "Animal", role: .admin, members: 4)]
         let directory = FriendsDirectory(list: list, groups: groups, chats: [chat("di", at: 20), chat("c1", at: 30)])
         XCTAssertEqual(directory.requests.map(\.username), ["eve"])
-        XCTAssertEqual(directory.online.map(\.username), ["cy", "di", "ana"], "playing first, then the latest conversation, then by name")
+        XCTAssertEqual(directory.online.map(\.username), ["cy", "di", "ana"], "active first, then the latest conversation, then by name")
         XCTAssertEqual(directory.offline.map(\.username), ["bo"])
-        XCTAssertEqual(directory.groups.map(\.name), ["Kart", "Animal"], "a group the player left is gone")
+        XCTAssertEqual(directory.groups.map(\.name), ["Kart", "Animal"], "a group the person left is gone")
     }
 
     @MainActor func testAGroupMessageTurnsDeliveredWhenMembersHoldIt() {

@@ -69,7 +69,7 @@ extension Friends {
     }
 
     public func create(name: String? = nil) async {
-        guard let setup else { log("friends", "create: ignored, \(phase == .ready ? "a player is already open" : "setup is not ready (\(phase))")"); return }
+        guard let setup else { log("friends", "create: ignored, \(phase == .ready ? "a person is already open" : "setup is not ready (\(phase))")"); return }
         await work {
             let done = try await setup.create(label: Self.deviceLabel)
             self.recoveryPhrase = done.recoveryPhrase

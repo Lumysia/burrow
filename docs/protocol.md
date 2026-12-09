@@ -131,7 +131,6 @@ One message per unidirectional stream, one frame: `Envelope { id: u64, kind: u16
 | 2 | Accept | 4 | `(name, finding: Keyed, half: Keyed, recovery)` |
 | 3 | Decline | 1 | empty |
 | 4 | Remove | 1 | empty |
-| 5 | Presence | 1 | `Offline`, `Online`, `Playing { title_id, game, room }` |
 | 6 | Profile | 1 | `(name, Avatar)`, avatar `Animal { name }` or `Picture { hash }`; read only, as no fields (sent by 0.32 and older) |
 | 7 | PictureAsk | 1 | BLAKE3 hash |
 | 8 | Picture | 1 | `(hash, bytes)`, at most 64 KiB |
@@ -163,6 +162,7 @@ One message per unidirectional stream, one frame: `Envelope { id: u64, kind: u16
 | 35 | Mailboxes | 1 | the sender's mailboxes for this friend, at most 8: `{ link, boxes: [(day, box id)] for 30 days, token key }`; an empty list withdraws them. Sent to friends on every session and when the list changes |
 | 36 | Notes | 1 | to own devices only, on every session and on each change: own profile fields `(stamp, fields)`, per friend and key `(stamp, value?)`, each friend's profile as last heard `{ stamp, name, picture?, fields }`, and app settings `key -> (stamp, value?)` (at most 64, 4 KiB each); newest stamp wins per entry |
 | 38 | Sent | 1 | to own devices only, on every session and when a mark is raised: `(item id, { with, reach: Held \| Delivered, at })`, at most 256, newest kept; a mark only moves up. Also carried in own state (item kind 5) |
+| 40 | Presence | 1 | `Offline`, `Online`, `Active { activity, room }`: `activity` is the app's bytes, opaque to Burrow; `activity` and `room` at most 1 KiB together (`MAX_ACTIVITY`), larger is dropped. Kind 5 (`Playing { title_id, game, room }`, 0.39 and older) is no longer read |
 | 39 | Holding | 1 | item ids a holder (a friend that took a `Hold`) has stored; the sender marks them held for the friend it handed them for |
 | 37 | Profile | 1 | `(name, picture hash?, fields)`; fields are `<app>.<name>` keys, at most 32, 1 KiB in all. Replaces kind 6 `(name, Avatar)`, which is still read (as no fields) |
 | 29 | PointersWanted | 1 | record keys, at most 32, answered with `Pointers`. A device that cannot reach someone asks connected friends for today's and yesterday's keys and waits 2 s while also asking the boards |
