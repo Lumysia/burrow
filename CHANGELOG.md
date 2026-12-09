@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.44.2
+
+- Fix: a Nostr relay that refused a connection (a proxy answering 503 while its own route flaps) made public-room watches back off for up to a minute and left a listing off that relay until the next refresh; a refusal is now tried again every second within the usual 8 s wait, for listings, watches and record lookups.
+
 ## 0.44.1
 
 - Fix: a guest who left a room on purpose showed on the host as away, its place kept for a minute; the host now lets it go at once (`.left`) and the place is free. A guest whose link drops is still kept as away.
