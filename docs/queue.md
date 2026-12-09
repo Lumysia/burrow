@@ -44,3 +44,4 @@ Known gaps and rare issues, in no particular order. Limits that are by design ar
 - Email: items already waiting when the email path first becomes ready are mailed on the next catch-up (at most 15 minutes in the app), not at once.
 - Email: IMAP through a proxy holds one long-lived connection per device; a proxy that drops idle connections before 20 minutes makes IDLE reconnect each time (it recovers, with backoff).
 - Email: any refused IMAP login of a created chatmail address makes a new address, also a refusal that was only temporary; the new address reaches friends like any change.
+- `pgp` (the OpenPGP layer of email) pulls in `rsa` 0.9, flagged for the Marvin timing attack (GHSA-c38w-74pg-36hr, no fixed release). Burrow only encrypts and decrypts with a password (SKESK + SEIPD) and never holds an RSA key, so the affected code never runs; it goes away when rpgp moves to a fixed `rsa` or lets RSA be left out.
