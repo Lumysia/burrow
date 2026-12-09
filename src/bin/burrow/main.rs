@@ -97,7 +97,7 @@ impl Options {
             urls => urls.to_vec(),
         };
         let mail_relays = match self.values("--mail").as_slice() {
-            [] => burrow::MAIL_RELAYS.iter().map(|relay| relay.to_string()).collect(),
+            [] => burrow::ffi::default_mail_relays(),
             [none] if none == "none" => Vec::new(),
             relays => relays.to_vec(),
         };
