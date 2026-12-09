@@ -58,8 +58,14 @@ impl Burrow {
         Ok(Arc::new(BurrowLobbyWatch { watch: self.app.public_watch(&topic)? }))
     }
 
-    pub async fn public_host(&self, topic: Vec<u8>, places: u16, payload: Vec<u8>, name: String) -> Result<Arc<BurrowRoom>, BurrowError> {
-        Ok(BurrowRoom::new(self.app.public_host(&topic, places, payload, name).await?))
+    pub async fn public_host(
+        &self,
+        topics: Vec<Vec<u8>>,
+        places: u16,
+        payload: Vec<u8>,
+        name: String,
+    ) -> Result<Arc<BurrowRoom>, BurrowError> {
+        Ok(BurrowRoom::new(self.app.public_host(&topics, places, payload, name).await?))
     }
 
     pub async fn public_join(&self, listing: BurrowListing, name: String) -> Result<Arc<BurrowRoom>, BurrowError> {

@@ -151,7 +151,8 @@ impl Daemon {
                 Ok(json!({ "topic": topic, "listings": listings }))
             }
             Request::LobbyHost { topic, places, payload, name } => {
-                let room = app.public_host(topic.as_bytes(), places, payload.into_bytes(), name).await.map_err(text)?;
+                let topics: Vec<Vec<u8>> = topic.split(',').map(|t| t.as_bytes().to_vec()).collect();
+                let room = app.public_host(&topics, places, payload.into_bytes(), name).await.map_err(text)?;
                 let id = room.members().first().map(|m| m.device.to_z32()).unwrap_or_default();
                 self.enter_public(room).await;
                 Ok(json!({ "hosting": id, "topic": topic, "places": places }))

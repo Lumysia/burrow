@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.34.0
+
+- **Breaking**: `publicHost(topics:places:payload:name:)` takes a list of topics (1 to 8; duplicates count once) and lists the same room under each of them on the DHT and Nostr, refreshing and withdrawing them together. Pass `[topic]` for one. It throws unless every topic got listed on at least one board. CLI: `lobby host <topic>[,<topic>...]`.
+
 ## 0.33.1
 
 - `apple.sh` builds only the slices named in `APPLE_PLATFORMS` (`macos`, `ios`, `ios-sim`, space-separated; an unknown name fails); unset or empty builds all three as before. No library change.
