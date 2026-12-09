@@ -63,7 +63,7 @@ impl Shared {
         }
     }
 
-    pub(super) fn open_chat(&self, slot: u16, session: Arc<Session>) {
+    pub(super) fn open_chat(&self, slot: u16, session: Arc<Session>, rostered: Option<oneshot::Receiver<()>>) {
         let (writer, mut lines) = mpsc::unbounded_channel();
         {
             let mut chat = self.chat.lock().expect("chat");
@@ -73,6 +73,9 @@ impl Shared {
             chat.writers.insert(slot, writer);
         }
         tokio::spawn(async move {
+            if let Some(rostered) = rostered {
+                let _ = rostered.await;
+            }
             let Ok(mut stream) = session.open_uni().await else { return };
             if stream.send(&[UNI_CHAT]).await.is_err() {
                 return;

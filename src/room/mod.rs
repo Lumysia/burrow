@@ -11,7 +11,10 @@ use futures_lite::StreamExt;
 use iroh::{EndpointAddr, EndpointId, endpoint::ConnectionError};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
-use tokio::{sync::mpsc, task::JoinSet};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::JoinSet,
+};
 
 mod carry;
 mod chat;
@@ -373,16 +376,19 @@ impl Shared {
         members
     }
 
-    fn publish(&self) {
+    fn publish(&self) -> HashMap<u16, oneshot::Receiver<()>> {
         let members = self.roster();
         *self.members.lock().expect("members") = members.clone();
         let sessions: Vec<(u16, Arc<Session>)> =
             self.guests.lock().expect("guests").iter().filter_map(|(slot, g)| Some((*slot, g.session.clone()?))).collect();
-        for (slot, session) in sessions {
-            let token = host_token(&self.secret, &session);
-            let host = self.list.clone().map(Box::new);
-            send_control(session, Control::Roster { members: members.clone(), you: slot, token, host });
-        }
+        sessions
+            .into_iter()
+            .map(|(slot, session)| {
+                let token = host_token(&self.secret, &session);
+                let host = self.list.clone().map(Box::new);
+                (slot, send_control(session, Control::Roster { members: members.clone(), you: slot, token, host }))
+            })
+            .collect()
     }
 
     fn datagram(&self, from: u16, to: u16, data: &[u8], came_from: Option<u16>) {
@@ -455,8 +461,8 @@ impl Shared {
             (slot, kept.is_some())
         };
         self.tell(if back { RoomEvent::Back { slot, name: name.clone() } } else { RoomEvent::Joined { slot, name: name.clone() } });
-        self.publish();
-        self.open_chat(slot, session.clone());
+        let mut rostered = self.publish();
+        self.open_chat(slot, session.clone(), rostered.remove(&slot));
         self.carry(session.clone(), slot).await;
         let gone = {
             let mut guests = self.guests.lock().expect("guests");

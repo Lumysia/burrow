@@ -333,3 +333,19 @@ async fn a_guest_that_vanishes_without_leaving_is_let_go_after_its_place_is_kept
     assert_eq!(name, "Kaito");
     assert_eq!(host.members().len(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn the_roster_is_the_first_stream_a_host_opens_to_a_new_guest() {
+    let host_node = node().await;
+    let _host = Room::host(host_node.clone(), "Mio".into(), SECRET).await.unwrap();
+    for name in ["Kaito", "Rin", "Sora"] {
+        let guest = node().await;
+        let session = Arc::new(guest.dial_room(host_node.addr(), None).await.unwrap());
+        send_control(session.clone(), Control::Hello { name: name.into(), token: token(&SECRET, &session) });
+        let first = timeout(Duration::from_secs(10), async { session.accept_uni().await.unwrap().recv().await.unwrap().unwrap() });
+        let first = first.await.expect("the host opened a stream");
+        let roster =
+            matches!(first.split_first(), Some((&UNI_CONTROL, rest)) if matches!(crate::strict(rest), Some(Control::Roster { .. })));
+        assert!(roster, "the first stream to {name} is the roster, not the chat stream that never ends");
+    }
+}

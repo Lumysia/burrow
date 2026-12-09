@@ -107,13 +107,15 @@ pub(super) async fn pipe(mut from: Receiver, mut to: Sender) {
     }
 }
 
-pub(super) fn send_control(session: Arc<Session>, control: Control) {
+pub(super) fn send_control(session: Arc<Session>, control: Control) -> oneshot::Receiver<()> {
     let bytes = [[UNI_CONTROL].as_slice(), &encode(&control)].concat();
+    let (opened, wait) = oneshot::channel();
     tokio::spawn(async move {
-        if let Ok(mut stream) = session.open_uni().await
-            && stream.send(&bytes).await.is_ok()
-        {
+        let Ok(mut stream) = session.open_uni().await else { return };
+        let _ = opened.send(());
+        if stream.send(&bytes).await.is_ok() {
             let _ = stream.finish().await;
         }
     });
+    wait
 }
