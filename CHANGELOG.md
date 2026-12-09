@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.39.0
+
+- **Breaking**: BurrowModel's `send(_:to:)` and `send(files:caption:to:)` return the sent `ChatMessage?` instead of a `Bool` (test with `!= nil`), so an app can find its message again. `edit(id:to:in:)` edits one of the person's own messages by id.
+
 ## 0.38.0
 
 - New Swift product `BurrowModel`: the observable state an app builds its screens on (`Friends`: the circle's lifecycle, own devices and linking, profile, friends and requests, notes, synced settings, chats with attachments and delivery states, groups, friend codes, relays and boards, the network check). It depends on BurrowKit only; the app passes its taste in as a `Look` (link scheme, profile field names, avatar presets, colours, made-up names) and its own log. Subclass `Friends` to add app state; the `open` hooks (`prepare`, `didOpen`, `closing`, `cleared`, `refresh`, `handle`, `catchUp`) say when.

@@ -161,36 +161,36 @@ extension Friends {
     }
 
     @discardableResult
-    public func send(_ text: String, to person: String) async -> Bool {
+    public func send(_ text: String, to person: String) async -> ChatMessage? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, opened("send") != nil else { return false }
-        var sent = false
+        guard !text.isEmpty, opened("send") != nil else { return nil }
+        var sent: ChatMessage?
         await chatWork {
-            let entry = try await self.deliver(text, attachments: [], to: person)
-            self.append(ChatMessage(entry), to: person)
-            sent = true
+            let message = ChatMessage(try await self.deliver(text, attachments: [], to: person))
+            self.append(message, to: person)
+            sent = message
         }
         await loadConversations()
         return sent
     }
 
     @discardableResult
-    public func send(picture file: URL, caption: String = "", to person: String) async -> Bool {
+    public func send(picture file: URL, caption: String = "", to person: String) async -> ChatMessage? {
         await send(files: [file], caption: caption, to: person)
     }
 
     @discardableResult
-    public func send(files: [URL], caption: String = "", to person: String) async -> Bool {
-        guard let burrow = opened("send"), !files.isEmpty, files.count <= Self.chatFilesPerMessage else { return false }
-        var sent = false
+    public func send(files: [URL], caption: String = "", to person: String) async -> ChatMessage? {
+        guard let burrow = opened("send"), !files.isEmpty, files.count <= Self.chatFilesPerMessage else { return nil }
+        var sent: ChatMessage?
         await chatWork {
             var attachments: [Attachment] = []
             for file in files {
                 attachments.append(try await burrow.attachFile(path: file.path, name: file.lastPathComponent, mime: "", progress: nil))
             }
-            let entry = try await self.deliver(caption.trimmingCharacters(in: .whitespacesAndNewlines), attachments: attachments, to: person)
-            self.append(ChatMessage(entry), to: person)
-            sent = true
+            let message = ChatMessage(try await self.deliver(caption.trimmingCharacters(in: .whitespacesAndNewlines), attachments: attachments, to: person))
+            self.append(message, to: person)
+            sent = message
         }
         await loadConversations()
         return sent
@@ -324,8 +324,14 @@ extension Friends {
 
     @discardableResult
     public func edit(_ message: ChatMessage, to text: String, in conversation: String) async -> Bool {
+        guard message.canChange else { return false }
+        return await edit(id: message.id, to: text, in: conversation)
+    }
+
+    @discardableResult
+    public func edit(id message: String, to text: String, in conversation: String) async -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard message.canChange, !text.isEmpty, let burrow = opened("edit"), let id = Self.bytes(hex: message.id) else { return false }
+        guard !text.isEmpty, let burrow = opened("edit"), let id = Self.bytes(hex: message) else { return false }
         var done = false
         await chatWork {
             let entry = try await burrow.editMessage(conversation: conversation, id: id, text: text)
