@@ -149,27 +149,35 @@ impl App {
     }
 
     pub(super) fn person_with_keys(&self, groups: &Groups, who: PersonId) -> Result<Person, Error> {
+        self.person_with_keys_in(&groups.keys, &groups.bundles, &who)
+    }
+
+    pub(super) fn person_with_keys_in(
+        &self,
+        keys: &GroupKeys,
+        known: &BTreeMap<EndpointId, Bundle>,
+        who: &PersonId,
+    ) -> Result<Person, Error> {
+        let who = *who;
         let list = if Some(who) == self.node.person() {
             self.node.own_list()
         } else {
             self.node.circle().friend(&who).map(|friend| friend.list.clone())
         };
-        let list = list.ok_or_else(|| Error::Refused(format!("{} is not a friend", who.to_text())))?;
+        let list = list.ok_or_else(|| {
+            let name = self.profile_of(&who.to_text()).map(|profile| profile.name).unwrap_or_else(|| "this person".into());
+            Error::Refused(format!("{name} is not a friend"))
+        })?;
         let me = self.node.id();
         let bundles = list
             .devices()
             .iter()
-            .map(|entry| {
+            .filter_map(|entry| {
                 let endpoint = entry.device.endpoint;
-                let bundle = if endpoint == me { Some(groups.keys.bundle()) } else { groups.bundles.get(&endpoint).cloned() };
-                bundle.map(|bundle| (endpoint, bundle)).ok_or_else(|| {
-                    Error::Refused(format!(
-                        "a device of {} has not shared its group keys yet; it does the next time you are both online",
-                        who.to_text()
-                    ))
-                })
+                let bundle = if endpoint == me { Some(keys.bundle()) } else { known.get(&endpoint).cloned() };
+                bundle.map(|bundle| (endpoint, bundle))
             })
-            .collect::<Result<Vec<_>, Error>>()?;
+            .collect();
         Ok(Person { list, bundles })
     }
 

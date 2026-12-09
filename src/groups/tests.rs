@@ -340,3 +340,36 @@ fn a_group_survives_being_saved_and_loaded() {
 }
 
 mod seats;
+
+#[test]
+fn a_group_starts_without_devices_that_shared_no_keys_and_takes_them_in_later() {
+    let mut ada = Someone::new(1);
+    let mut bo = Someone::new(2);
+    let mut cy = Someone::new(1);
+    let me = ada.person();
+    let bo_phone_only = Person { list: bo.list.clone(), bundles: bo.person().bundles.into_iter().take(1).collect() };
+    let cy_nothing = Person { list: cy.list.clone(), bundles: Vec::new() };
+    let phone = &mut ada.phones[0];
+    let (group, _) =
+        Group::create(&phone.device, &phone.keys, me, vec![(bo_phone_only, Role::Member), (cy_nothing, Role::Member)], "Cats", now())
+            .expect("creates with the devices that are ready");
+    phone.group = Some(group);
+    ada.phones[0].say("before the tablet and cy");
+    sync(every(vec![&mut ada, &mut bo, &mut cy]));
+    assert_eq!(bo.phones[0].texts(), vec!["before the tablet and cy"]);
+    assert!(bo.phones[1].group.is_none() && cy.phones[0].group.is_none());
+
+    let (bo_all, cy_all) = (bo.person(), cy.person());
+    let entries = ada.phones[0].act(|group, device, keys| group.update_devices(device, keys, cy_all, now())).expect("adds cy");
+    assert!(!entries.is_empty());
+    let entries = bo.phones[0].act(|group, device, keys| group.update_devices(device, keys, bo_all, now())).expect("adds the tablet");
+    assert!(!entries.is_empty());
+    sync(every(vec![&mut ada, &mut bo, &mut cy]));
+    assert_eq!(bo.phones[1].texts(), vec!["before the tablet and cy"]);
+    assert_eq!(cy.phones[0].texts(), vec!["before the tablet and cy"]);
+    cy.phones[0].say("hi from cy");
+    sync(every(vec![&mut ada, &mut bo, &mut cy]));
+    assert_eq!(bo.phones[1].texts().last().map(String::as_str), Some("hi from cy"));
+    let again = cy.person();
+    assert!(ada.phones[0].act(|group, device, keys| group.update_devices(device, keys, again, now())).unwrap().is_empty());
+}

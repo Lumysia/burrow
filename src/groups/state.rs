@@ -80,7 +80,7 @@ impl Group {
         let mut group = Self::empty(id, person, device.endpoint(), keys);
         let mut members = vec![(me, Role::Admin)];
         members.extend(others);
-        let devices: BTreeSet<DeviceId> = members.iter().flat_map(|(person, _)| devices_of(&person.list)).collect();
+        let devices: BTreeSet<DeviceId> = members.iter().flat_map(|(person, _)| bundled(person)).collect();
         let mut entries = vec![group.author(device, keys, Change::Create { nonce, members }, Plan::Rotate(devices), now)?];
         let (_, info) = group.send(device, keys, &Payload::Info { name: name.to_string() }, now)?;
         entries.extend(info);
@@ -162,12 +162,7 @@ impl Group {
     }
 
     pub fn devices(&self) -> Vec<EndpointId> {
-        self.core
-            .roles()
-            .keys()
-            .filter_map(|person| self.core.people.get(person))
-            .flat_map(|list| list.devices().iter().map(|entry| entry.device.endpoint))
-            .collect()
+        self.core.devices().into_iter().filter_map(|device| EndpointId::from_bytes(&device.0).ok()).collect()
     }
 
     pub fn add(&mut self, device: &Device, keys: &GroupKeys, person: Person, role: Role, now: u64) -> Result<Vec<Entry>, GroupError> {
@@ -175,7 +170,7 @@ impl Group {
         if !(mine.may_manage() || (mine.may_add() && role <= Role::Member)) {
             return Err(GroupError::NotAllowed);
         }
-        let added = devices_of(&person.list);
+        let added = bundled(&person);
         let mut devices = self.core.devices();
         devices.extend(added.iter().copied());
         self.author_all(device, keys, Change::Add { person, role }, Plan::Welcome(added, devices), now)
@@ -212,19 +207,24 @@ impl Group {
         self.author_all(device, keys, Change::Role { person: seat, role, seen }, Plan::Keep, now)
     }
 
-    pub fn update_devices(&mut self, device: &Device, keys: &GroupKeys, me: Person, now: u64) -> Result<Vec<Entry>, GroupError> {
+    pub fn update_devices(&mut self, device: &Device, keys: &GroupKeys, person: Person, now: u64) -> Result<Vec<Entry>, GroupError> {
         self.my_role()?;
-        let seat = self.seat().ok_or(GroupError::NotMember)?;
+        let seat = self.core.seat_of(&person.list.person());
         let known = self.core.people.get(&seat).ok_or(GroupError::NotMember)?;
-        if me.list.person() != known.person() || me.list.version() <= known.version() {
+        if person.list.person() != known.person() || person.list.version() < known.version() {
             return Ok(Vec::new());
         }
-        let old: BTreeSet<DeviceId> = devices_of(known).into_iter().collect();
-        let new: BTreeSet<DeviceId> = devices_of(&me.list).into_iter().collect();
-        let added: Vec<DeviceId> = new.difference(&old).copied().collect();
-        let devices: BTreeSet<DeviceId> = self.core.devices().difference(&old).chain(new.iter()).copied().collect();
+        let current = self.core.devices();
+        let old: BTreeSet<DeviceId> = devices_of(known).into_iter().filter(|d| current.contains(d)).collect();
+        let new: BTreeSet<DeviceId> =
+            devices_of(&person.list).into_iter().filter(|d| current.contains(d)).chain(bundled(&person)).collect();
+        if person.list.version() == known.version() && new.is_subset(&old) {
+            return Ok(Vec::new());
+        }
+        let added: Vec<DeviceId> = new.difference(&current).copied().collect();
+        let devices: BTreeSet<DeviceId> = current.difference(&old).chain(new.iter()).copied().collect();
         let plan = if old.difference(&new).next().is_some() { Plan::WelcomeRotate(added, devices) } else { Plan::Welcome(added, devices) };
-        self.author_all(device, keys, Change::Devices { person: me }, plan, now)
+        self.author_all(device, keys, Change::Devices { person }, plan, now)
     }
 
     pub fn move_seat(
@@ -240,7 +240,7 @@ impl Group {
         let seat = self.core.seat_of(&from);
         let held = self.core.people.get(&seat).filter(|held| held.person() == from).ok_or(GroupError::NotAllowed)?;
         let old: BTreeSet<DeviceId> = devices_of(held).into_iter().collect();
-        let new: BTreeSet<DeviceId> = devices_of(&person.list).into_iter().collect();
+        let new: BTreeSet<DeviceId> = bundled(&person).into_iter().collect();
         let devices: BTreeSet<DeviceId> = self.core.devices().difference(&old).chain(new.iter()).copied().collect();
         let added = new.difference(&self.core.devices()).copied().collect();
         self.author_all(device, keys, Change::Moved { seat, chain, person }, Plan::WelcomeRotate(added, devices), now)
@@ -471,6 +471,13 @@ enum Plan {
     Rotate(BTreeSet<DeviceId>),
     Welcome(Vec<DeviceId>, BTreeSet<DeviceId>),
     WelcomeRotate(Vec<DeviceId>, BTreeSet<DeviceId>),
+}
+
+fn bundled(person: &Person) -> Vec<DeviceId> {
+    devices_of(&person.list)
+        .into_iter()
+        .filter(|device| person.bundles.iter().any(|(endpoint, _)| DeviceId::from(*endpoint) == *device))
+        .collect()
 }
 
 fn devices_of(list: &DeviceList) -> Vec<DeviceId> {

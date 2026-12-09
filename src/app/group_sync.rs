@@ -52,16 +52,17 @@ impl App {
         }
         let mut outgoing = Vec::new();
         let mut changed = Vec::new();
-        let own = self.node.person().and_then(|me| self.person_with_keys(&groups, me).ok());
-        let keeper = self.node.own_list().and_then(|list| list.keeper());
-        let updates = keeper == Some(self.node.id()) || keeper.is_none_or(|keeper| !self.node.connected(&keeper));
         let moves = self.moves(&groups);
-        let Groups { keys, groups: all, .. } = &mut *groups;
+        let Groups { keys, groups: all, bundles } = &mut *groups;
         for (id, group) in all.iter_mut().filter(|(_, group)| group.is_member()) {
             let before: BTreeSet<EndpointId> = group.devices().into_iter().collect();
             let mut entries = group.refresh_prekey(&self.ground.device, keys, now).unwrap_or_default();
-            if updates && let Some(own) = &own {
-                entries.extend(group.update_devices(&self.ground.device, keys, own.clone(), now).unwrap_or_default());
+            for member in group.members() {
+                if let Ok(person) = self.person_with_keys_in(keys, bundles, &member.person)
+                    && self.writes_devices_of(&person.list, &before)
+                {
+                    entries.extend(group.update_devices(&self.ground.device, keys, person, now).unwrap_or_default());
+                }
             }
             for member in group.members() {
                 if let Some((chain, person)) = moves.get(&member.person) {
@@ -89,6 +90,18 @@ impl App {
         for out in outgoing {
             self.send_out(out);
         }
+    }
+
+    fn writes_devices_of(&self, list: &DeviceList, ready: &BTreeSet<EndpointId>) -> bool {
+        let me = self.node.id();
+        let present: Vec<EndpointId> = list.devices().iter().map(|entry| entry.device.endpoint).filter(|d| ready.contains(d)).collect();
+        if present.is_empty() {
+            return true;
+        }
+        if list.find(&me).is_none() {
+            return false;
+        }
+        list.keeper().is_none_or(|keeper| keeper == me || !present.contains(&keeper) || !self.node.connected(&keeper))
     }
 
     fn moves(&self, groups: &Groups) -> BTreeMap<PersonId, (Vec<(Rollover, DeviceList)>, Person)> {
@@ -226,6 +239,9 @@ impl App {
                     self.send_out(Outgoing { to: others, wires: vec![GroupWire::Have(have)], dial: true });
                 }
                 self.take_group_events(id, received.events).await;
+                if joined {
+                    self.keep_groups().await;
+                }
             }
             Some(GroupWire::Hello { .. }) => {}
         }

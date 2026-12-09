@@ -169,6 +169,7 @@ impl Core {
             .keys()
             .filter_map(|person| self.people.get(person))
             .flat_map(|list| list.devices().iter().map(|entry| DeviceId::from(entry.device.endpoint)))
+            .filter(|device| self.published(device).is_some())
             .collect()
     }
 
@@ -185,8 +186,8 @@ impl Core {
                 members.iter().find(|(person, _)| person.list.person() == author).and_then(|(person, _)| listed(&person.list))
             }
             Some(Change::Devices { person }) => {
-                let known = self.people.get(&author).filter(|known| known.person() == person.list.person())?;
-                listed(known).or_else(|| listed(&person.list))
+                let own = self.people.get(&author).is_some_and(|known| known.person() == person.list.person());
+                self.people.get(&author).and_then(listed).or_else(|| if own { listed(&person.list) } else { None })
             }
             Some(Change::Moved { seat, person, .. }) if *seat == author => {
                 self.people.get(&author).and_then(listed).or_else(|| listed(&person.list))
@@ -292,7 +293,9 @@ impl Core {
             }
         }
         match &op.change {
-            Change::Devices { .. } if next.devices() != devices_before => changed.push(Changed::Devices { seat: entry.author() }),
+            Change::Devices { person } if next.devices() != devices_before => {
+                changed.push(Changed::Devices { seat: self.seat_of(&person.list.person()) })
+            }
             Change::Moved { seat, .. } if self.people.contains_key(seat) && !next.people.contains_key(seat) => {
                 changed.push(Changed::Emptied { seat: *seat })
             }
@@ -365,18 +368,23 @@ impl Core {
                 }
             }
             Change::Devices { person } => {
-                let known = self.people.get(&author)?;
-                if person.list.person() != known.person() || person.list.version() <= known.version() {
+                let seat = self.seat_of(&person.list.person());
+                let known = self.people.get(&seat)?;
+                if person.list.person() != known.person() || person.list.version() < known.version() {
                     return None;
                 }
                 self.role_at(&entry.body.deps, &author)?;
+                self.role_at(&entry.body.deps, &seat)?;
                 let dropped: Vec<DeviceId> = known
                     .devices()
                     .iter()
                     .filter(|old| person.list.find(&old.device.endpoint).is_none())
                     .map(|old| DeviceId::from(old.device.endpoint))
                     .collect();
-                next.take_list(author, person)?;
+                if person.list.version() == known.version() && person.bundles.is_empty() {
+                    return None;
+                }
+                next.take_list(seat, person)?;
                 next.gone.extend(dropped);
                 return Some(next);
             }
@@ -429,12 +437,9 @@ impl Core {
     pub fn take_bundles(&mut self, person: &Person) -> Option<()> {
         let list = &person.list;
         list.verify().ok()?;
-        if person.bundles.len() != list.devices().len() {
-            return None;
-        }
         let mut pki = self.dcgka.pki.clone();
-        for entry in list.devices() {
-            let (_, bundle) = person.bundles.iter().find(|(endpoint, _)| *endpoint == entry.device.endpoint)?;
+        for (endpoint, bundle) in &person.bundles {
+            let entry = list.find(endpoint)?;
             if bundle.identity_key() != &identity_key(&entry.device) || bundle.verify().is_err() {
                 return None;
             }
