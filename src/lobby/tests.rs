@@ -58,8 +58,11 @@ async fn strangers_find_a_listing_join_through_the_relay_and_see_it_go() {
     let Net { settings, _relay, _nostr } = net().await;
     let watch = Watch::start(&settings, b"puzzle:3").unwrap();
     let elsewhere = Watch::start(&settings, b"puzzle:4").unwrap();
-    let host = host(&settings, None, b"puzzle:3", 3, b"cozy table".to_vec(), "Mio".into()).await.unwrap();
+    let also = Watch::start(&settings, b"puzzle:3-deluxe").unwrap();
+    let topics = [b"puzzle:3".to_vec(), b"puzzle:3-deluxe".to_vec(), b"puzzle:3".to_vec()];
+    let host = host(&settings, None, &topics, 3, b"cozy table".to_vec(), "Mio".into()).await.unwrap();
     assert!(host.is_public());
+    assert_eq!(listed(&also).await.id, host.members()[0].device, "the same room under its other topic");
 
     let listing = listed(&watch).await;
     assert_eq!(
@@ -111,6 +114,11 @@ async fn strangers_find_a_listing_join_through_the_relay_and_see_it_go() {
             Change::Listed(_) => {}
         }
     }
+    loop {
+        if next(&also).await == Change::Gone(listing.id) {
+            break;
+        }
+    }
     assert!(timeout(Duration::from_millis(300), elsewhere.next()).await.is_err(), "another topic hears nothing");
 }
 
@@ -120,12 +128,15 @@ const HOST_SLOT: u16 = crate::HOST;
 async fn a_public_room_needs_relays_and_nostr_and_sane_places() {
     let Net { settings, _relay, _nostr } = net().await;
     let no_relays = Settings { relays: Relays::None, ..settings.clone() };
-    assert!(matches!(host(&no_relays, None, b"t", 4, Vec::new(), "Mio".into()).await, Err(Error::Refused(_))));
+    assert!(matches!(host(&no_relays, None, &[b"t".to_vec()], 4, Vec::new(), "Mio".into()).await, Err(Error::Refused(_))));
     let no_nostr = Settings { nostr: Vec::new(), ..settings.clone() };
-    assert!(matches!(host(&no_nostr, None, b"t", 4, Vec::new(), "Mio".into()).await, Err(Error::Refused(_))));
+    assert!(matches!(host(&no_nostr, None, &[b"t".to_vec()], 4, Vec::new(), "Mio".into()).await, Err(Error::Refused(_))));
     assert!(Watch::start(&no_nostr, b"t").is_err());
-    assert!(host(&settings, None, b"t", 1, Vec::new(), "Mio".into()).await.is_err());
-    assert!(host(&settings, None, b"t", 4, vec![0; MAX_PAYLOAD + 1], "Mio".into()).await.is_err());
+    assert!(host(&settings, None, &[b"t".to_vec()], 1, Vec::new(), "Mio".into()).await.is_err());
+    assert!(host(&settings, None, &[], 4, Vec::new(), "Mio".into()).await.is_err(), "at least one topic");
+    let many: Vec<Vec<u8>> = (0..=MAX_TOPICS).map(|n| vec![n as u8]).collect();
+    assert!(host(&settings, None, &many, 4, Vec::new(), "Mio".into()).await.is_err(), "at most MAX_TOPICS");
+    assert!(host(&settings, None, &[b"t".to_vec()], 4, vec![0; MAX_PAYLOAD + 1], "Mio".into()).await.is_err());
 }
 
 fn listing(id: EndpointId, updated: u64) -> Listing {
@@ -180,15 +191,19 @@ async fn without_nostr_a_room_is_listed_on_the_dht_and_found_there() {
     let testnet = n0_mainline::Testnet::new(5).await.unwrap();
     let settings = Settings { dht: true, bootstrap: testnet.bootstrap.clone(), nostr: Vec::new(), ..settings };
     let watch = Watch::start(&settings, b"chess").unwrap();
-    let host = host(&settings, None, b"chess", 2, b"blitz".to_vec(), "Mio".into()).await.unwrap();
+    let also = Watch::start(&settings, b"chess960").unwrap();
+    let host = host(&settings, None, &[b"chess".to_vec(), b"chess960".to_vec()], 2, b"blitz".to_vec(), "Mio".into()).await.unwrap();
     let listing = listed(&watch).await;
+    assert_eq!(listed(&also).await.id, listing.id, "listed under both topics on the DHT");
     assert_eq!((listing.id, listing.payload.as_slice()), (host.members()[0].device, &b"blitz"[..]));
     let kaito = join(&settings, &listing.ticket, "Kaito".into()).await.unwrap();
     until("Kaito in the roster", || host.members().len() == 2).await;
     host.close();
-    loop {
-        if next(&watch).await == Change::Gone(listing.id) {
-            break;
+    for watching in [&watch, &also] {
+        loop {
+            if next(watching).await == Change::Gone(listing.id) {
+                break;
+            }
         }
     }
     kaito.close();

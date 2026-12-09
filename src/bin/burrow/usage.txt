@@ -72,7 +72,7 @@ Rooms
   burrow room <folder> events [--follow]
   burrow room <folder> leave
   burrow lobby <folder> list <topic>
-  burrow lobby <folder> host <topic> [--places <n>] [--payload <text>] [--name <name>]
+  burrow lobby <folder> host <topic>[,<topic>...] [--places <n>] [--payload <text>] [--name <name>]
   burrow lobby <folder> join <topic> <listing> [--name <name>]   room commands then act on it
 
 Other

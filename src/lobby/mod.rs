@@ -26,6 +26,7 @@ use crate::{
 pub const MAX_PAYLOAD: usize = 1024;
 pub const MIN_PLACES: u16 = 2;
 pub const MAX_PLACES: u16 = 64;
+pub const MAX_TOPICS: usize = 8;
 const KIND: u16 = 30078;
 const POW: u8 = if cfg!(test) { 8 } else { 16 };
 const EXPIRY: u64 = 600;
@@ -100,6 +101,16 @@ pub(crate) fn topic_tag(topic: &[u8]) -> [u8; 16] {
     hash[..16].try_into().expect("16 bytes")
 }
 
+fn topic_tags(topics: &[Vec<u8>]) -> Result<Vec<[u8; 16]>, Error> {
+    let mut tags: Vec<[u8; 16]> = topics.iter().map(|topic| topic_tag(topic)).collect();
+    tags.sort_unstable();
+    tags.dedup();
+    if tags.is_empty() || tags.len() > MAX_TOPICS {
+        return Err(Error::Refused(format!("a public room is listed under 1 to {MAX_TOPICS} topics")));
+    }
+    Ok(tags)
+}
+
 fn check(places: u16, payload: &[u8]) -> Result<(), Error> {
     if !(MIN_PLACES..=MAX_PLACES).contains(&places) {
         return Err(Error::Refused(format!("a public room has {MIN_PLACES} to {MAX_PLACES} places")));
@@ -170,7 +181,7 @@ struct Lister {
     dht: Option<Arc<n0_mainline::Dht>>,
     keys: Keys,
     host: iroh::SecretKey,
-    topic: [u8; 16],
+    topics: Vec<[u8; 16]>,
     relay: String,
     secret: [u8; 32],
     places: u16,
@@ -189,19 +200,28 @@ impl Stamps {
 }
 
 impl Lister {
-    fn body(&self, free: u16, open: bool, payload: Vec<u8>) -> Body {
-        Body {
-            topic: self.topic,
-            author: self.keys.public_key().to_bytes(),
-            host: self.host.public(),
-            relay: Some(self.relay.clone()),
-            secret: self.secret,
-            places: self.places,
-            free,
-            open,
-            created: self.stamps.next(crate::now()),
-            payload,
-        }
+    fn bodies(&self, free: u16, open: bool, payload: Vec<u8>) -> Vec<Body> {
+        let created = self.stamps.next(crate::now());
+        self.topics
+            .iter()
+            .map(|topic| Body {
+                topic: *topic,
+                author: self.keys.public_key().to_bytes(),
+                host: self.host.public(),
+                relay: Some(self.relay.clone()),
+                secret: self.secret,
+                places: self.places,
+                free,
+                open,
+                created,
+                payload: payload.clone(),
+            })
+            .collect()
+    }
+
+    async fn say(self: &Arc<Self>, free: u16, open: bool, payload: Vec<u8>) -> Result<(), Error> {
+        let said = futures_util::future::join_all(self.bodies(free, open, payload).into_iter().map(|body| self.publish(body))).await;
+        said.into_iter().collect()
     }
 
     fn signed(&self, body: Body) -> Signed {
@@ -242,7 +262,7 @@ impl Lister {
     async fn to_nostr(&self, nostr: &Nostr, body: Body) -> Result<(), Error> {
         let content = BASE64.encode(&postcard::to_stdvec(&self.signed(body.clone())).expect("encodes"));
         let tags = vec![
-            Tag::identifier(HEXLOWER.encode(body.host.as_bytes())),
+            Tag::identifier(HEXLOWER.encode(&[body.host.as_bytes().as_slice(), &body.topic].concat())),
             Tag::hashtag(HEXLOWER.encode(&body.topic)),
             Tag::expiration(Timestamp::from(body.created + EXPIRY)),
         ];
@@ -263,12 +283,13 @@ fn free(room: &Room, places: u16) -> u16 {
 pub async fn host(
     settings: &Settings,
     near: Option<String>,
-    topic: &[u8],
+    topics: &[Vec<u8>],
     places: u16,
     payload: Vec<u8>,
     name: String,
 ) -> Result<Arc<Room>, Error> {
     check(places, &payload)?;
+    let topics = topic_tags(topics)?;
     let (nostr, dht) = boards(settings)?;
     let (node, device) = throwaway(settings, near).await?;
     let Some(relay) = home_relay(&node).await else {
@@ -288,14 +309,13 @@ pub async fn host(
         dht,
         keys: Keys::generate(),
         host: device.endpoint_secret().clone(),
-        topic: topic_tag(topic),
+        topics,
         relay: relay.to_string(),
         secret,
         places,
         stamps: Stamps::default(),
     });
-    let first = lister.body(free(&room, places), true, payload.clone());
-    if let Err(error) = lister.publish(first).await {
+    if let Err(error) = lister.say(free(&room, places), true, payload.clone()).await {
         room.close();
         return Err(error);
     }
@@ -303,8 +323,7 @@ pub async fn host(
     let (sender, mut payloads) = tokio::sync::watch::channel(payload);
     let leaving = lister.clone();
     let farewell: Farewell = Box::pin(async move {
-        let body = leaving.body(0, false, Vec::new());
-        let _ = tokio::time::timeout(SAY_GOODBYE, leaving.publish(body)).await;
+        let _ = tokio::time::timeout(SAY_GOODBYE, leaving.say(0, false, Vec::new())).await;
     });
     room.make_public(Public { payload: std::sync::Mutex::new(Some(sender)), farewell: std::sync::Mutex::new(Some(farewell)) }, places);
     let weak = Arc::downgrade(&room);
@@ -319,7 +338,7 @@ pub async fn host(
             let now = (free(&room, places), payloads.borrow().clone());
             drop(room);
             if last.elapsed() >= REFRESH || (now != said && last.elapsed() >= SOONEST) {
-                let _ = lister.publish(lister.body(now.0, true, now.1.clone())).await;
+                let _ = lister.say(now.0, true, now.1.clone()).await;
                 (last, said) = (tokio::time::Instant::now(), now);
             }
         }

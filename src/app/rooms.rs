@@ -72,8 +72,8 @@ impl App {
         crate::lobby::Watch::start(&self.node.settings(), topic)
     }
 
-    pub async fn public_host(&self, topic: &[u8], places: u16, payload: Vec<u8>, name: String) -> Result<Arc<Room>, Error> {
-        crate::lobby::host(&self.node.settings(), crate::lobby::near(&self.node), topic, places, payload, name).await
+    pub async fn public_host(&self, topics: &[Vec<u8>], places: u16, payload: Vec<u8>, name: String) -> Result<Arc<Room>, Error> {
+        crate::lobby::host(&self.node.settings(), crate::lobby::near(&self.node), topics, places, payload, name).await
     }
 
     pub async fn public_join(&self, ticket: &crate::lobby::Ticket, name: String) -> Result<Arc<Room>, Error> {
