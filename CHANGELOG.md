@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.51.4
+
+- Rooms heal a lost direct path instead of ending: room connections ping every path each second, so the relay path stays open as a backup while a direct path carries the game and takes over at once when the direct path dies; a room connection now ends after 30 s without hearing anything instead of 15; and while a device is reachable only through a relay, a direct path is tried again after 5 s, doubling up to a minute (iroh tried once a minute), and from 5 s again after a network change. No API change.
+
 ## 0.51.3
 
 - Room links are logged at debug level, so a dropped room can be read back from both devices: every path change (relay or direct) with its round-trip time, a link that goes quiet for 3 s and how long the gap was when it's heard again, a summary every 30 s, and why the link closed. Peer IP addresses are not logged. No API change.

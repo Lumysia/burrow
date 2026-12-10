@@ -85,6 +85,9 @@ const GATE_TIME: Duration = Duration::from_secs(2);
 
 const STILL_THERE: Duration = Duration::from_secs(16);
 const SUPERSEDED_GRACE: Duration = Duration::from_secs(5);
+/// While a remote is reachable only through a relay, iroh tries a direct path again after this,
+/// doubling up to its regular minute.
+const RELAYED_UPGRADE: Duration = Duration::from_secs(5);
 const REPUBLISH: Duration = Duration::from_secs(45 * 60);
 const OWED_RETRY: Duration = Duration::from_secs(60);
 const HISTORY: usize = 64;
@@ -211,6 +214,7 @@ impl Node {
             .secret_key(device.endpoint_secret().clone())
             .alpns(vec![ALPN.to_vec()])
             .relay_mode(mode)
+            .relayed_upgrade_interval(RELAYED_UPGRADE)
             .address_lookup(known.clone());
         let direct = bridge.is_none() || settings.direct_too;
         if let Some(bridge) = &bridge {
