@@ -228,6 +228,19 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
                     Some(Message::Delivered { ids: ids.iter().map(|id| id.to_vec()).collect() })
                 }
             }
+            Wire::RoomAsk(ask) => {
+                if shared.knows(&peer)
+                    && let Some(node) = shared.node.get().and_then(std::sync::Weak::upgrade)
+                {
+                    let session = session.clone();
+                    tokio::spawn(async move {
+                        if let Some(host) = node.room_offer(&ask).await {
+                            let _ = write(&session, &Wire::RoomAt(ask, host)).await;
+                        }
+                    });
+                }
+                None
+            }
             Wire::Hold { tag, item, blobs } => {
                 if let Some(person) = peer.person().filter(|p| shared.circle.read().expect("circle").knows(p, &peer.device)) {
                     let id = item.id;

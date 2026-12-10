@@ -456,3 +456,34 @@ async fn closing_stops_the_background_work_while_the_node_is_still_held() {
     until("the boards are let go", || records.upgrade().is_none()).await;
     assert!(!node.has_dht());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_room_is_found_through_friends_when_no_board_has_it() {
+    let start = |identity: &Identity, device: &Device| {
+        let list = identity.list(vec![entry(device, "Device")]);
+        let device = device.clone();
+        async move { Node::start(&device, Saved::new(Some(list), Circle::default()), &local()).await.unwrap() }
+    };
+    let (mio, mio_phone) = (Identity::generate(), Device::generate());
+    let (kai, kai_phone) = (Identity::generate(), Device::generate());
+    let (rin, rin_phone) = (Identity::generate(), Device::generate());
+    let (on_mio, on_kai, on_rin) = (start(&mio, &mio_phone).await, start(&kai, &kai_phone).await, start(&rin, &rin_phone).await);
+    befriend(&on_mio, &on_kai, kai.id(), mio.id()).await;
+    befriend(&on_kai, &on_rin, rin.id(), kai.id()).await;
+    assert!(on_kai.records().is_none(), "no board at all");
+    let key = crate::RecordKey::room("chess", "blue otter");
+    let wrong = crate::RecordKey::room("chess", "red otter");
+
+    let host = crate::room::Room::host(on_mio.clone(), "Mio".into(), key.secret()).await.unwrap();
+    assert_eq!(on_kai.find_room(&key).await, Some(on_mio.id()), "the host answers its friend");
+    assert_eq!(on_kai.find_room(&wrong).await, None);
+    let kaito = crate::room::Room::join(on_kai.clone(), on_mio.id(), "Kaito".into(), key.secret()).await.unwrap();
+    assert_eq!(on_rin.find_room(&key).await, Some(on_mio.id()), "a member answers for the host");
+    let rinne = crate::room::Room::join(on_rin.clone(), on_mio.id(), "Rin".into(), key.secret()).await.unwrap();
+    until("Rin in the roster", || host.members().len() == 3).await;
+
+    for room in [&rinne, &kaito, &host] {
+        room.close();
+    }
+    assert_eq!(on_rin.find_room(&key).await, None, "a closed room is not offered");
+}
