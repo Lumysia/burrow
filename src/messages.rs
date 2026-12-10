@@ -190,6 +190,7 @@ pub(crate) enum Wire {
     Mailboxes(Vec<crate::mailbox::Offer>),
     Notes(Box<crate::circle::notes::Notes>),
     Sent(Vec<([u8; 16], crate::circle::sent::SentMark)>),
+    Seen(Vec<(iroh::EndpointId, u64)>),
     Holding(Vec<[u8; 16]>),
     Mail(Vec<crate::mail::MailEntry>),
 }
@@ -250,6 +251,7 @@ impl Wire {
             Wire::Sent(marks) => (38, encoded(marks)),
             Wire::Holding(ids) => (39, encoded(ids)),
             Wire::Mail(entries) => (41, encoded(entries)),
+            Wire::Seen(marks) => (42, encoded(marks)),
         };
         let version = if [15, 26].contains(&kind) {
             2
@@ -298,6 +300,9 @@ impl Wire {
         }
         if version == 1 && kind == 21 {
             return Some(Wire::Push(crate::strict(&body)?));
+        }
+        if version == 1 && kind == 42 {
+            return Some(Wire::Seen(crate::strict(&body)?));
         }
         if version == 1 && kind == 41 {
             return Some(Wire::Mail(crate::strict(&body)?));

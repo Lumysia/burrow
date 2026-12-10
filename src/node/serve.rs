@@ -99,6 +99,7 @@ pub(super) async fn serve(session: Arc<Session>, sender: mpsc::Sender<(Peer, Mes
             let notes = shared.circle.read().expect("circle").notes().clone();
             let _ = write(&session, &Wire::Notes(Box::new(notes))).await;
             let _ = write(&session, &Wire::Sent(shared.sent_marks())).await;
+            let _ = write(&session, &Wire::Seen(shared.seen_marks())).await;
         }
         let waiting = shared.circle.read().expect("circle").items.waiting_for(&session.remote(), now());
         super::direct::hand_over(&session, &shared, waiting).await;

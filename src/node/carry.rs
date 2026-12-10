@@ -20,6 +20,7 @@ enum Part {
     Page(Page),
     Notes(Box<Notes>),
     Sent(Vec<([u8; 16], crate::circle::sent::SentMark)>),
+    Seen(Vec<(iroh::EndpointId, u64)>),
 }
 
 #[derive(Default)]
@@ -44,6 +45,8 @@ impl Shared {
         if !sent.is_empty() {
             batches.push(vec![Part::Sent(sent)]);
         }
+        drop(circle);
+        batches.push(vec![Part::Seen(self.carried_seen())]);
         batches
     }
 
@@ -107,6 +110,16 @@ impl Shared {
 
     pub(super) fn take_own(&self, content: &[u8]) -> bool {
         let Some(parts) = crate::strict::<Vec<Part>>(content) else { return false };
+        let parts: Vec<Part> = parts
+            .into_iter()
+            .filter_map(|part| match part {
+                Part::Seen(marks) => {
+                    self.take_seen(marks);
+                    None
+                }
+                part => Some(part),
+            })
+            .collect();
         self.change_if(|circle| {
             let before = circle.revision();
             for part in parts {
@@ -122,6 +135,7 @@ impl Shared {
                     Part::Sent(marks) => {
                         circle.mark_sent(marks, now());
                     }
+                    Part::Seen(_) => {}
                 }
             }
             circle.revision() != before
