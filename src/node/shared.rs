@@ -391,6 +391,12 @@ impl Shared {
             }
             Wire::Hold { .. } => None,
             Wire::Sent(marks) => self.take_sent(peer, marks).then_some(Message::Reached),
+            Wire::Seen(marks) => {
+                if self.own_device(peer) {
+                    self.take_seen(marks);
+                }
+                None
+            }
             Wire::Holding(ids) => {
                 let known = self.circle.read().expect("circle").knows(&person, &peer.device);
                 (known && self.held_by_friend(person, &ids)).then_some(Message::Reached)

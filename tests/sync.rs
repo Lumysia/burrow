@@ -179,3 +179,25 @@ async fn a_new_name_reaches_a_friend_through_a_common_friend_without_the_two_mee
     sakura.close().await.unwrap();
     kai.close().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_own_device_knows_when_another_was_last_seen_from_the_devices_that_saw_it() {
+    let (_, phone, _) = person("Sakura").await;
+    let (laptop_storage, laptop, _) = second_device(&phone).await;
+    laptop.close().await.unwrap();
+    drop(laptop);
+    let (_, tablet, _) = second_device(&phone).await;
+    let tablet_id = tablet.devices().into_iter().find(|d| d.this).unwrap().device;
+    let seen_on = |app: &App| app.devices().into_iter().find(|d| d.device == tablet_id).map_or(0, |d| d.last_seen);
+    eventually("the phone sees the tablet", async || seen_on(&phone) > 0).await;
+    tablet.close().await.unwrap();
+    let closed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+
+    let laptop = reopen(&laptop_storage).await;
+    introduce(&[&phone, &laptop]);
+    laptop.catch_up().await;
+    eventually("the laptop learned it from the phone", async || seen_on(&laptop) + 120 >= closed).await;
+    for app in [phone, laptop] {
+        app.close().await.unwrap();
+    }
+}

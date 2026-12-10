@@ -193,10 +193,11 @@ impl App {
         let profiles = profiles::Profiles::load(&ground.store).await?;
         let groups = groups::Groups::load(&ground.store, &ground.device).await?;
         let moments = moments::Moments::load(&ground.store).await?;
-        let seen = match ground.store.get(keys::SEEN).await? {
+        let seen: std::collections::BTreeMap<String, u64> = match ground.store.get(keys::SEEN).await? {
             Some(bytes) => crate::strict(&bytes).ok_or_else(|| Error::Storage("v1/seen does not read".into()))?,
             None => std::collections::BTreeMap::new(),
         };
+        node.saw(seen.iter().filter_map(|(device, at)| Some((iroh::EndpointId::from_z32(device).ok()?, *at))).collect());
         let burrow = Arc::new(Self {
             ground,
             node,

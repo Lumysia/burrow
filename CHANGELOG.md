@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.51.1
+
+- Fix: `devices()` showed another own device as "not seen" or hours old when this device had not been connected to it itself, even if it was online all day. Own devices now share when they last saw each device (live, and through friends for a device that is away), and `lastSeen` is the newest of those. Friends' `lastSeen` gains the same.
+
 ## 0.51.0
 
 - **Breaking** (BurrowModel): one avatar for every Burrow app. The animal and colour a person shows live in the shared profile fields `Look.Fields.animal` (`avatar.animal`) and `Look.Fields.color` (`avatar.color`), not in each app's own keys. The default animal for someone without one is `Look.animal(forKey:)` from the shared `Look.defaultAnimals`, and `Look.animals` names every animal any app may show, so two apps never draw the same person differently. A picture still wins. What to do: `Look.Fields(preset:color:nickname:favorite:)` is now `Look.Fields(nickname:favorite:formerAnimal:formerColor:)`; pass your old animal and colour keys as `former…`, and each device moves its own profile's values to the shared keys when it opens. `Look(otherPresets:)` and `look.preset(forKey:)` are gone; use `Look.animals` and `Look.animal(forKey:)`. `presets` stays: it is what your picker offers.
