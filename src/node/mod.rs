@@ -39,8 +39,10 @@ mod notes;
 mod own;
 mod receive;
 mod recovery;
+mod room_ask;
 mod seed;
 mod seen;
+pub(crate) use room_ask::room_ask;
 mod sent;
 mod serve;
 mod settings;
@@ -140,6 +142,8 @@ struct Shared {
     letters: std::sync::Mutex<HashMap<[u8; 16], (PersonId, EndpointId, u64)>>,
     presence: std::sync::Mutex<Option<(crate::Presence, crate::Presence)>>,
     seen: std::sync::Mutex<HashMap<EndpointId, u64>>,
+    offered_rooms: std::sync::Mutex<HashMap<[u8; 32], Option<EndpointId>>>,
+    room_answers: tokio::sync::broadcast::Sender<([u8; 32], EndpointAddr)>,
     compat: std::sync::Mutex<HashMap<EndpointId, crate::session::Compat>>,
     looked: std::sync::Mutex<HashMap<PersonId, std::time::Instant>>,
     linking_slot: Arc<tokio::sync::Semaphore>,
@@ -248,6 +252,8 @@ impl Node {
             letters: std::sync::Mutex::default(),
             presence: std::sync::Mutex::default(),
             seen: std::sync::Mutex::default(),
+            offered_rooms: std::sync::Mutex::default(),
+            room_answers: tokio::sync::broadcast::channel(16).0,
             compat: std::sync::Mutex::default(),
             looked: std::sync::Mutex::default(),
             linking_slot: Arc::new(tokio::sync::Semaphore::new(1)),
@@ -404,7 +410,19 @@ impl Node {
     }
 
     pub async fn find_room(&self, room: &RecordKey) -> Option<EndpointId> {
-        let host = self.records()?.find_room(room).await?;
+        let boards = async {
+            match self.records() {
+                Some(records) => records.find_room(room).await,
+                None => None,
+            }
+        };
+        let friends = self.ask_for_room(room_ask(&room.secret()));
+        tokio::pin!(boards, friends);
+        let host = tokio::select! {
+            Some(host) = &mut boards => host,
+            Some(host) = &mut friends => host,
+            else => return None,
+        };
         let id = host.id;
         self.learn(host);
         Some(id)

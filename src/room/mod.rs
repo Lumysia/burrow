@@ -154,6 +154,7 @@ impl Room {
 
     pub async fn host_again(node: Arc<Node>, name: String, secret: [u8; 32], places: Vec<Member>) -> Result<Arc<Self>, Error> {
         let room = Self::start(node.clone(), true, name, secret, HOST)?;
+        node.offer_room(&secret, None);
         {
             let mut guests = room.shared.guests.lock().expect("guests");
             for member in places.into_iter().filter(|m| m.slot != HOST && m.slot != EVERYONE) {
@@ -227,6 +228,7 @@ impl Room {
             session.close(DENIED, unproven.reason());
             return Err(Error::Handshake(String::from_utf8_lossy(unproven.reason()).into_owned()));
         }
+        node.offer_room(&secret, Some(host.id));
         room.tasks.lock().expect("tasks").spawn(room.shared.clone().guest_side(node, host, session));
         Ok(room)
     }
@@ -335,6 +337,7 @@ impl Room {
     }
 
     pub fn close(&self) {
+        self.node.withdraw_room(&self.shared.secret);
         if self.shared.hosting {
             self.node.take_rooms(None);
         }

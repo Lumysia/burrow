@@ -391,6 +391,11 @@ impl Shared {
             }
             Wire::Hold { .. } => None,
             Wire::Sent(marks) => self.take_sent(peer, marks).then_some(Message::Reached),
+            Wire::RoomAsk(_) => None,
+            Wire::RoomAt(ask, host) => {
+                self.room_answered(peer, ask, host);
+                None
+            }
             Wire::Seen(marks) => {
                 if self.own_device(peer) {
                     self.take_seen(marks);

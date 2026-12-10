@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.51.2
+
+- Fix: joining a friend's room by link could fail with no room found, while the two devices could reach each other, when no board had the room's record for the guest (a host on a network that blocks Nostr and the pkarr relays, a guest whose DHT was down after a network change). `findRoom` now also asks friends and own devices over their open sessions, and the host or any member answers. No API change.
+
 ## 0.51.1
 
 - Fix: `devices()` showed another own device as "not seen" or hours old when this device had not been connected to it itself, even if it was online all day. Own devices now share when they last saw each device (live, and through friends for a device that is away), and `lastSeen` is the newest of those. Friends' `lastSeen` gains the same.
