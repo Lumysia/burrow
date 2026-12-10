@@ -23,6 +23,7 @@ mod chat;
 mod guest;
 mod paths;
 mod public;
+mod watch;
 
 pub use chat::MAX_SAY;
 use guest::{pipe, send_control};

@@ -2,6 +2,7 @@ use super::*;
 
 impl Shared {
     pub(super) async fn carry(self: &Arc<Self>, session: Arc<Session>, link: u16) {
+        tokio::spawn(super::watch::watch_link(session.clone(), link));
         let datagrams = async {
             while let Ok(packet) = session.read_datagram().await {
                 self.packet(link, &packet);
