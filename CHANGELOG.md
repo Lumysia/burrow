@@ -4,6 +4,10 @@ Every release is a git tag. One line per change; **Breaking** says what to do.
 
 ## Unreleased
 
+## 0.51.3
+
+- Room links are logged at debug level, so a dropped room can be read back from both devices: every path change (relay or direct) with its round-trip time, a link that goes quiet for 3 s and how long the gap was when it's heard again, a summary every 30 s, and why the link closed. Peer IP addresses are not logged. No API change.
+
 ## 0.51.2
 
 - Fix: joining a friend's room by link could fail with no room found, while the two devices could reach each other, when no board had the room's record for the guest (a host on a network that blocks Nostr and the pkarr relays, a guest whose DHT was down after a network change). `findRoom` now also asks friends and own devices over their open sessions, and the host or any member answers. No API change.
