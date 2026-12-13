@@ -49,3 +49,19 @@ The dialer opens the first bidirectional stream. On every stream, a message is a
 Nothing else is sent or read before both `ready`s. A refusal closes the connection with application code 1; code 2 means the listener keeps its own dial to the dialer instead (see `docs/design.md`); code 0 is a normal close.
 
 After the handshake every new stream is a channel: the opener sends `channel-header` `{name, tag}` and then messages. Datagrams are the channel's tag as a big-endian u32 followed by the payload. A channel message is at most 16 MiB.
+
+## Boards
+
+A slot is a 32-byte secret; each board derives its own key from it with the purposes below. Values are at most 960 bytes.
+
+| Board | Record |
+|---|---|
+| Mainline DHT | BEP44 mutable item, Ed25519 seed Derive(`"board dht key"`, slot), no salt, `seq` as given |
+| pkarr | the pkarr relay format (64-byte signature, big-endian i64 `seq`, DNS packet with one NULL record, type 10, holding the value), Ed25519 seed Derive(`"board pkarr key"`, slot) |
+| Nostr | kind 30078, author secret Derive(`"board nostr key"`, slot), tag `d` = hex Derive(`"board nostr tag"`, slot), content base64 of big-endian i64 `seq` ‖ value |
+
+Public-room announcements are Nostr events of kind 30078 by a one-time key: tags `d` (room), `expiration` (unix seconds, NIP-40), one `t` per topic (hex Digest(`"announcement topic"`, topic)) and a NIP-13 `nonce`; content is base64 of at most 1 KiB of app bytes. Readers ignore events whose id has fewer leading zero bits than they require (20 by default) or whose expiry has passed.
+
+## Mail
+
+A mail is PGP/MIME (`multipart/encrypted`): the second part is an ASCII-armored OpenPGP message, SEIPD v1 with AES-256, its session key protected by a password (iterated S2K, SHA-256) that is the caller's 32-byte key. Subject is `[...]`; nothing else in the headers says what is inside.
