@@ -1,0 +1,56 @@
+import BurrowCore
+import Foundation
+
+enum FuzzTarget {
+    static func run(_ data: Data) {
+        roundTrip(Suite.self, data)
+        roundTrip(PersonID.self, data)
+        roundTrip(Signature.self, data)
+        roundTrip(VerifyingKey.self, data)
+        roundTrip(SealingKey.self, data)
+        roundTrip(Sealed.self, data)
+        roundTrip(Digest.self, data)
+        roundTrip(Scope.self, data)
+        roundTrip(MessageID.self, data)
+        roundTrip(AppPayload.self, data)
+        roundTrip(KindDescriptor.self, data)
+        roundTrip([String: [PersonID: Set<String>]].self, data)
+        roundTrip([Int: [Double?]].self, data)
+        roundTrip(Int128.self, data)
+        if let time = roundTrip(HybridTime.self, data) { witness(time) }
+    }
+
+    @discardableResult
+    static func roundTrip<Value: Codable>(_ type: Value.Type, _ data: Data) -> Value? {
+        let limit = 1 << 16
+        guard let value = try? Wire.decode(type, from: data, limit: limit) else { return nil }
+        guard let once = try? Wire.encode(value), let again = try? Wire.decode(type, from: once, limit: limit), let twice = try? Wire.encode(again), once == twice else {
+            preconditionFailure("\(type) does not survive a second round trip")
+        }
+        return value
+    }
+
+    static func witness(_ remote: HybridTime) {
+        let clock = HybridClock(device: try! DeviceID(bytes: Data(count: 32))) { 1_000_000 }
+        guard (try? clock.witness(remote)) != nil else { return }
+        let first = clock.now()
+        precondition(first > remote && clock.now() > first, "the clock went backwards after witnessing \(remote)")
+    }
+}
+
+#if FUZZING
+@_cdecl("LLVMFuzzerTestOneInput")
+public func fuzz(_ start: UnsafePointer<UInt8>, _ count: Int) -> CInt {
+    FuzzTarget.run(Data(bytes: start, count: count))
+    return 0
+}
+#else
+@main
+enum Replay {
+    static func main() throws {
+        for path in CommandLine.arguments.dropFirst() {
+            FuzzTarget.run(try Data(contentsOf: URL(fileURLWithPath: path)))
+        }
+    }
+}
+#endif

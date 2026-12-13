@@ -113,12 +113,14 @@ public struct BurrowConfiguration: Sendable {
     public var secrets: SecretStorage
     public var identityName: String
     public var network: NetworkOptions
+    public var fileRoots: [String: URL]
 
-    public init(folder: URL, secrets: SecretStorage, identityName: String = "default", network: NetworkOptions = NetworkOptions()) {
+    public init(folder: URL, secrets: SecretStorage, identityName: String = "default", network: NetworkOptions = NetworkOptions(), fileRoots: [String: URL] = [:]) {
         self.folder = folder
         self.secrets = secrets
         self.identityName = identityName
         self.network = network
+        self.fileRoots = fileRoots
     }
 }
 

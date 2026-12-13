@@ -1,0 +1,33 @@
+import Foundation
+import Testing
+@testable import BurrowCore
+
+struct WireSchemaTests {
+    static let types: [String: any Codable.Type] = [
+        "suite": Suite.self,
+        "identifier": PersonID.self,
+        "signature": Signature.self,
+        "verifying-key": VerifyingKey.self,
+        "sealing-key": SealingKey.self,
+        "sealed": Sealed.self,
+        "digest": Digest.self,
+        "scope": Scope.self,
+        "message-id": MessageID.self,
+        "hybrid-time": HybridTime.self,
+        "app-payload": AppPayload.self,
+    ]
+
+    @Test func everyRuleHasAFixtureThatTheCodeReadsBackExactly() throws {
+        let schema = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "../../docs/wire.cddl"), encoding: .utf8)
+        let rules = schema.split(separator: "\n").compactMap { line -> String? in
+            guard !line.hasPrefix(";"), let name = line.split(separator: " ").first, line.contains(" = ") else { return nil }
+            return String(name)
+        }
+        #expect(Set(rules) == Set(Self.types.keys))
+        let folder = try Vectors.url("suite-1").deletingLastPathComponent().appending(path: "wire")
+        for (rule, type) in Self.types {
+            let bytes = try Data(contentsOf: folder.appending(path: "\(rule).cbor"))
+            #expect(try Wire.encode(Wire.decode(type, from: bytes, limit: 1 << 16)) == bytes, "\(rule)")
+        }
+    }
+}
