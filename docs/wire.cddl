@@ -1,5 +1,5 @@
 ; Burrow's wire objects in CDDL (RFC 8610). Every rule has a fixture in
-; Tests/BurrowCoreTests/Vectors/wire/<rule>.cbor that CI validates against it.
+; Tests/<module>Tests/Vectors/wire/<rule>.cbor that CI validates against it.
 
 suite = uint .le 65535
 identifier = bstr .size 32
@@ -31,3 +31,8 @@ signed-device-list = { "body": bstr, "root": verifying-key, "signature": signatu
 device-label = { "name": tstr, ? "color": tstr }
 receiving-key = { "key": sealing-key, "issued": uint }
 device-end = { "person": identifier, "device": identifier, "through": uint }
+peer-device = { "person": identifier, "device": identifier }
+hello = { "oldest": uint .le 4294967295, "newest": uint .le 4294967295, "suites": [* suite], "device": peer-device, "signer": verifying-key, "credential": bstr }
+transcript = { "role": 0 / 1, "dialer": bstr, "listener": bstr, "version": uint .le 4294967295, "suite": suite, "binding": bstr .size 32 }
+ready = { "version": uint .le 4294967295 }
+channel-header = { "name": tstr, "tag": uint .le 4294967295 }

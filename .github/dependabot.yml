@@ -8,3 +8,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  - package-ecosystem: cargo
+    directory: /shim
+    schedule:
+      interval: weekly
+    groups:
+      iroh:
+        patterns: ['iroh', 'iroh-*']

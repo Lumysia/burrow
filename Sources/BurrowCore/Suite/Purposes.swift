@@ -28,4 +28,9 @@ extension Purpose {
     package static let deviceID = Purpose("device id")
     package static let deviceList = Purpose("device list")
     package static let deviceListID = Purpose("device list id")
+    package static let boardDHTKey = Purpose("board dht key")
+    package static let boardPkarrKey = Purpose("board pkarr key")
+    package static let boardNostrKey = Purpose("board nostr key")
+    package static let boardNostrTag = Purpose("board nostr tag")
+    package static let announcementTopic = Purpose("announcement topic")
 }
