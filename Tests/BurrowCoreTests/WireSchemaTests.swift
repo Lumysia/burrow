@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import BurrowCore
+import BurrowSync
 
 struct WireSchemaTests {
     static let types: [String: any Codable.Type] = [
@@ -15,6 +16,17 @@ struct WireSchemaTests {
         "message-id": MessageID.self,
         "hybrid-time": HybridTime.self,
         "app-payload": AppPayload.self,
+        "log-scope": LogScope.self,
+        "dot": Dot.self,
+        "record-change": RecordChange.self,
+        "entry-content": EntryContent.self,
+        "entry-body": EntryBody.self,
+        "signed-entry": SignedEntry.self,
+        "holding": Holding.self,
+        "sync-frame": SyncFrame.self,
+        "sealed-sender-key": SealedSenderKey.self,
+        "envelope": Envelope.self,
+        "parcel": Parcel.self,
     ]
 
     @Test func everyRuleHasAFixtureThatTheCodeReadsBackExactly() throws {

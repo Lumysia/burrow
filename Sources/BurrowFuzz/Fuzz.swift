@@ -1,4 +1,5 @@
 import BurrowCore
+import BurrowSync
 import Foundation
 
 enum FuzzTarget {
@@ -13,6 +14,9 @@ enum FuzzTarget {
         roundTrip(Scope.self, data)
         roundTrip(MessageID.self, data)
         roundTrip(AppPayload.self, data)
+        roundTrip(SyncFrame.self, data)
+        roundTrip(Parcel.self, data)
+        if let entry = roundTrip(SignedEntry.self, data) { _ = entry.decoded() }
         roundTrip(KindDescriptor.self, data)
         roundTrip([String: [PersonID: Set<String>]].self, data)
         roundTrip([Int: [Double?]].self, data)

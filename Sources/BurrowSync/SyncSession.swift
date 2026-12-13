@@ -1,7 +1,7 @@
 import BurrowCore
 import Foundation
 
-enum SyncFrame: Hashable, Sendable, Codable {
+package enum SyncFrame: Hashable, Sendable, Codable {
     case holdings(LogScope, [Holding])
     case entries([SignedEntry])
 

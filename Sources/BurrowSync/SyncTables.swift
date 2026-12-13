@@ -24,7 +24,7 @@ struct LogPosition: Hashable, Sendable {
     let forked: Bool
 }
 
-struct Holding: Hashable, Sendable, Codable {
+package struct Holding: Hashable, Sendable, Codable {
     let author: DeviceID
     let contiguous: UInt64
     let highest: UInt64
