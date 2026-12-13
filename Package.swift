@@ -25,6 +25,7 @@ let package = Package(
         ),
         .target(name: "BurrowFake", dependencies: ["BurrowCore"]),
         .target(name: "BurrowTestSupport", dependencies: ["BurrowCore"]),
+        .executableTarget(name: "BurrowFuzz", dependencies: ["BurrowCore"]),
         .testTarget(
             name: "BurrowCoreTests",
             dependencies: ["BurrowCore", "BurrowTestSupport", .product(name: "SwiftCBOR", package: "SwiftCBOR")],

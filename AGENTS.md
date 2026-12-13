@@ -24,13 +24,14 @@ One Swift package (`Package.swift` at the root). Each work package is one module
 ## Checks
 
 - `swift build` and `swift test` on Linux (Swift 6.4, `libsqlite3-dev`; 6.2.1 is too old for swift-crypto 5) and on macOS 26 with Xcode 26.
-- CI runs both, plus an iOS build (`xcodebuild build -scheme Burrow-Package -destination 'generic/platform=iOS Simulator'`); Markdown-only changes run nothing.
+- `.github/scripts/check-wire-schema.sh` checks the wire fixtures against `docs/wire.cddl`; the fuzzer builds with `swift build -c release --product BurrowFuzz -Xswiftc -sanitize=fuzzer,address -Xswiftc -DFUZZING` (Linux).
+- CI runs all of these, plus an iOS build (`xcodebuild build -scheme Burrow-Package -destination 'generic/platform=iOS Simulator'`); Markdown-only changes run nothing.
 
 ## Design rules
 
 - The public API is what apps depend on: every change to it adds one line to `CHANGELOG.md` in the same pull request, breaking ones marked **Breaking** with what to do. The owner of an interface changes it and every caller in one go, and says so on the team's board.
 - Every kind of synced data, Burrow's own included, is registered once (`KindDescriptor`): name, category, readers, merge rule, size limit, retention. Nothing gets its own sync path. Merge rules are the fixed list in `MergeRule`; apps never bring their own.
-- A wire change updates `docs/protocol.md` in the same pull request, and an incompatible one bumps the protocol version, so apps can say "needs an update" instead of failing.
+- A new or changed wire object gets its rule in `docs/wire.cddl`, a fixture in `Tests/BurrowCoreTests/Vectors/wire/` and a line in `WireSchemaTests` and the fuzz target. A wire change updates `docs/protocol.md` in the same pull request, and an incompatible one bumps the protocol version, so apps can say "needs an update" instead of failing.
 - Cryptography comes only from CryptoKit (swift-crypto on Linux), composed in `Suite/`; no other module calls an algorithm directly and no primitive is written here. Every purpose label is in `Suite/Purposes.swift`; a module that needs one asks B1. New suites come with test vectors, and the vectors in `Tests/BurrowCoreTests/Vectors` must keep passing in every release.
 - Trust never rests on one classical algorithm: what is signed is signed with both halves of a hybrid key (ML-DSA-65 and Ed25519), and what is secret is keyed through X-Wing.
 - Signatures cover the exact bytes that travel; nothing is re-encoded before verifying.

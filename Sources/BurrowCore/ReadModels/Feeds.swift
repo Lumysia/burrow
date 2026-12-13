@@ -20,6 +20,7 @@ public final class MomentFeed {
     public private(set) var moments: [Moment] = []
     public private(set) var hasOlder = true
     public private(set) var isLoadingOlder = false
+    @ObservationIgnored private var oldestPaged: Moment?
     @ObservationIgnored private let loadPage: PageLoader
 
     package init(loadPage: @escaping PageLoader) {
@@ -30,12 +31,14 @@ public final class MomentFeed {
         guard hasOlder, !isLoadingOlder else { return }
         isLoadingOlder = true
         defer { isLoadingOlder = false }
-        let page = try await loadPage(moments.last, Self.pageSize)
+        let page = try await loadPage(oldestPaged, Self.pageSize)
         hasOlder = page.hasOlder
+        oldestPaged = page.moments.max(by: Self.newestFirst) ?? oldestPaged
         merge(page.moments)
     }
 
     package func apply(_ moment: Moment) {
+        if hasOlder, let oldestPaged, Self.newestFirst(oldestPaged, moment) { return }
         merge([moment])
     }
 
@@ -46,9 +49,11 @@ public final class MomentFeed {
     private func merge(_ incoming: [Moment]) {
         var byID = Dictionary(moments.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
         for moment in incoming { byID[moment.id] = moment }
-        moments = byID.values.sorted { lhs, rhs in
-            lhs.postedAt != rhs.postedAt ? lhs.postedAt > rhs.postedAt : lhs.id < rhs.id
-        }
+        moments = byID.values.sorted(by: Self.newestFirst)
+    }
+
+    private static func newestFirst(_ lhs: Moment, _ rhs: Moment) -> Bool {
+        lhs.postedAt != rhs.postedAt ? lhs.postedAt > rhs.postedAt : lhs.id < rhs.id
     }
 }
 

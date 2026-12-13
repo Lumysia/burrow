@@ -7,14 +7,17 @@ package struct Purpose: Hashable, Sendable {
 }
 
 extension Purpose {
-    static let mlDSASeed = Purpose("ml-dsa-65 seed")
-    static let ed25519Seed = Purpose("ed25519 seed")
-    static let xWingSeed = Purpose("x-wing seed")
-    static let envelopeKey = Purpose("envelope key")
-    static let hybridSignature = Purpose("hybrid signature")
-    static let sealing = Purpose("sealing")
-    static let verifyingKeyID = Purpose("verifying key id")
-    static let sealingKeyID = Purpose("sealing key id")
-    static let envelopeKeyID = Purpose("envelope key id")
-    static let comparisonWords = Purpose("comparison words")
+    package static let mlDSASeed = Purpose("ml-dsa-65 seed")
+    package static let ed25519Seed = Purpose("ed25519 seed")
+    package static let xWingSeed = Purpose("x-wing seed")
+    package static let envelopeKey = Purpose("envelope key")
+    package static let hybridSignature = Purpose("hybrid signature")
+    package static let sealing = Purpose("sealing")
+    package static let verifyingKeyID = Purpose("verifying key id")
+    package static let sealingKeyID = Purpose("sealing key id")
+    package static let envelopeKeyID = Purpose("envelope key id")
+    package static let comparisonWords = Purpose("comparison words")
+    package static let linkHandshake = Purpose("link handshake")
+    package static let endpointKey = Purpose("endpoint key")
+    package static let tlsExporter = Purpose("tls exporter")
 }

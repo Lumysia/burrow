@@ -32,11 +32,12 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 
 - Register every kind at startup with `burrow.data.register(_:)`, before use; using an unregistered kind throws `.unregisteredKind`. Registering the same name with a different descriptor throws `.invalid`.
 - Records merge by the rule their type names; statuses expire after their `expiry` and reach only `readers`. Values a newer app wrote that this one can't decode are skipped, not thrown.
+- Record keys and set elements are compared by an identity encoding: strings in Unicode NFC, -0.0 as 0.0, NaN as one NaN. A custom key type must encode equal values to equal bytes.
 - `MessageKind.decode` tells a newer version (`newerVersion`, show "needs an update") from another kind and from malformed bytes.
 
 ## Files
 
-A `FileRef` is the root digest of the file's chunk list plus its size, so the same bytes always give the same id. Files added `inPlace` stay where the app keeps them; Burrow stops offering one that changes or disappears.
+A `FileRef` is the root digest of the file's chunk list plus its size, so the same bytes always give the same id. Files added `inPlace` stay where the app keeps them, named as a `FileLocation` (a root the app names in `BurrowConfiguration.fileRoots` plus a relative path), so they survive the app's container moving; Burrow stops offering one that changes or disappears. Fetch destinations are `FileLocation`s too.
 
 ## Rooms and channels
 

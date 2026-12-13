@@ -19,18 +19,20 @@ extension FakeBurrow: Live {
     }
 
     public func openRoom(access: RoomAccess, guestLimit: Int?) async throws(BurrowError) -> any FriendRoom {
-        let room = try FakeRoom(host: PeerDevice(person: me, device: thisDevice), owner: self, access: access, guestLimit: guestLimit, listing: nil)
+        let room = try FakeRoom(id: .random(), host: PeerDevice(person: me, device: thisDevice), owner: self, access: access, guestLimit: guestLimit, listing: nil)
         rooms[room.id] = room
         return room
     }
 
     public func join(_ ticket: RoomTicket) async throws(BurrowError) -> any JoinedRoom {
         guard !ticket.bytes.isEmpty, !retiredTickets.contains(ticket) else { throw .notAllowed }
-        let host = rooms.values.first { $0.ticket == ticket }?.host ?? PeerDevice(person: .random(), device: .random())
-        if let room = rooms.values.first(where: { $0.ticket == ticket }) {
-            try room.enter(PeerDevice(person: me, device: thisDevice))
+        guard let room = rooms.values.first(where: { $0.ticket == ticket }) else {
+            let host = PeerDevice(person: .random(), device: .random())
+            return FakeJoinedRoom(id: .random(), host: host, channel: LoopbackChannel(name: "room", peer: host))
         }
-        return FakeJoinedRoom(id: .random(), host: host, channel: LoopbackChannel(name: "room", peer: host))
+        let guest = PeerDevice(person: me, device: thisDevice)
+        try room.enter(guest)
+        return FakeJoinedRoom(id: room.id, host: room.host, channel: LoopbackChannel(name: "room", peer: room.host), room: room, guest: guest)
     }
 
     public nonisolated func publicRooms(in topics: [RoomTopic]) -> AsyncStream<[PublicRoom]> {
@@ -50,7 +52,7 @@ extension FakeBurrow: Live {
     public func openPublicRoom(topics: [RoomTopic], details: Data, guestLimit: Int?) async throws(BurrowError) -> any PublicRoomHost {
         guard details.count <= Limits.roomDetailsBytes else { throw .tooLarge(limit: Limits.roomDetailsBytes) }
         let listing = PublicRoom(id: .random(), topics: topics, details: details, guests: 0, guestLimit: guestLimit, expires: Date().addingTimeInterval(600), ticket: RoomTicket(bytes: Randomness.bytes(48)))
-        let room = try FakeRoom(host: PeerDevice(person: .random(), device: .random()), owner: self, access: .inviteOnly, guestLimit: guestLimit, listing: listing)
+        let room = try FakeRoom(id: listing.id, host: PeerDevice(person: .random(), device: .random()), owner: self, access: .inviteOnly, guestLimit: guestLimit, listing: listing)
         rooms[room.id] = room
         list(listing)
         return room
@@ -60,7 +62,7 @@ extension FakeBurrow: Live {
         guard let current = listings.first(where: { $0.id == room.id }) else { throw .notFound }
         if let limit = current.guestLimit, current.guests >= limit { throw .full }
         let host = PeerDevice(person: .random(), device: .random())
-        return FakeJoinedRoom(id: room.id, host: host, channel: LoopbackChannel(name: "room", peer: host))
+        return FakeJoinedRoom(id: room.id, host: host, channel: LoopbackChannel(name: "room", peer: host, relayOnly: true))
     }
 
     func listings(in topics: [RoomTopic]) -> [PublicRoom] {
@@ -78,7 +80,7 @@ extension FakeBurrow: NetworkControl {
     public func settings() async -> NetworkSettings {
         NetworkSettings(
             options: networkOptions,
-            servers: servers.mapValues { list in list.map { Server(url: $0.url, isDefault: $0.isDefault, hasToken: serverTokens[$0.url] != nil) } },
+            servers: Dictionary(uniqueKeysWithValues: servers.map { list, entries in (list, entries.map { Server(url: $0.url, isDefault: $0.isDefault, hasToken: serverTokens[list]?[$0.url] != nil) }) }),
             mailAddress: networkOptions.mail ? mailAddress : nil
         )
     }
@@ -96,18 +98,18 @@ extension FakeBurrow: NetworkControl {
         guard case .reachable = await probe(url, for: list, token: token) else { throw .invalid }
         guard !servers[list, default: []].contains(where: { $0.url == url }) else { return }
         servers[list, default: []].append(Server(url: url, isDefault: false))
-        serverTokens[url] = token
+        serverTokens[list, default: [:]][url] = token
     }
 
     public func remove(_ url: URL, from list: ServerList) async throws(BurrowError) {
         guard servers[list, default: []].contains(where: { $0.url == url }) else { throw .notFound }
         if list == .relays, servers[list, default: []].count == 1 { throw .notAllowed }
         servers[list]?.removeAll { $0.url == url }
-        serverTokens[url] = nil
+        serverTokens[list]?[url] = nil
     }
 
     public func restoreDefaults(_ list: ServerList) async throws(BurrowError) {
-        for server in servers[list, default: []] where !server.isDefault { serverTokens[server.url] = nil }
+        serverTokens[list] = nil
         servers[list] = Self.defaultServers[list]
     }
 

@@ -4,7 +4,9 @@ Wire facts another implementation needs. Everything not listed here is not on th
 
 ## Encoding
 
-CBOR (RFC 8949) of the Swift `Codable` shape, in the deterministic form: definite lengths, shortest integers and lengths, map keys sorted by their encoded bytes, sets and dictionaries whose keys aren't strings as arrays sorted by each element's (each key's) encoded bytes. A decoder checks the size limit first, reads exactly one item at most 64 levels deep, rejects duplicate keys, trailing bytes and any encoding but the deterministic one, and rejects integers out of the field's range.
+Shapes are in [wire.cddl](wire.cddl) (CDDL, RFC 8610), with a fixture per rule that CI checks against both the schema and the code.
+
+CBOR (RFC 8949), deterministic form: definite lengths, shortest integers, map keys sorted by encoded bytes. Only string-keyed dictionaries are maps; a dictionary with any other key type is an array `[k1, v1, k2, v2, …]` and a set an array, both sorted by the encoded key or element. A decoder checks the size limit first, reads one item at most 64 deep, and rejects duplicates, unsorted entries, trailing bytes, any other encoding, and integers outside the field's range. Unknown map keys are ignored.
 
 ## Identifiers
 

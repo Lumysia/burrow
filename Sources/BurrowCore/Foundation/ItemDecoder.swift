@@ -8,6 +8,10 @@ struct ItemDecoder: Decoder {
 
     static func value<T: Decodable>(_ type: T.Type, from item: CBOR, at path: [any CodingKey] = []) throws -> T {
         if let value = try primitive(type, from: item, at: path) { return value }
+        if let unordered = T.self as? any UnorderedDecodable.Type, let value = try unordered.decodeUnordered(from: item, at: path) {
+            guard let typed = value as? T else { throw mismatch(type, path) }
+            return typed
+        }
         return try T(from: ItemDecoder(item: item, codingPath: path))
     }
 
@@ -42,7 +46,7 @@ struct ItemDecoder: Decoder {
         case .unsignedInt(let unsigned):
             if let value = I(exactly: unsigned) { return value }
         case .negativeInt(let magnitude):
-            if let magnitude = Int64(exactly: magnitude), let value = I(exactly: -1 - magnitude) { return value }
+            if I.isSigned, let magnitude = I(exactly: magnitude) { return -1 - magnitude }
         default:
             break
         }
@@ -78,6 +82,42 @@ struct ItemDecoder: Decoder {
 
     func singleValueContainer() throws -> any SingleValueDecodingContainer {
         SingleItemDecoder(item: item, codingPath: codingPath)
+    }
+}
+
+protocol UnorderedDecodable {
+    static func decodeUnordered(from item: CBOR, at path: [any CodingKey]) throws -> Self?
+}
+
+extension Set: UnorderedDecodable where Element: Decodable {
+    static func decodeUnordered(from item: CBOR, at path: [any CodingKey]) throws -> Self? {
+        guard case .array(let items) = item else { throw ItemDecoder.mismatch(Self.self, path) }
+        try ItemDecoder.requireStrictOrder(items, path)
+        return Set(try items.enumerated().map { try ItemDecoder.value(Element.self, from: $1, at: path + [ItemKey(index: $0)]) })
+    }
+}
+
+extension Dictionary: UnorderedDecodable where Key: Decodable, Value: Decodable {
+    static func decodeUnordered(from item: CBOR, at path: [any CodingKey]) throws -> Self? {
+        if Key.self == String.self { return nil }
+        guard case .array(let items) = item, items.count.isMultiple(of: 2) else { throw ItemDecoder.mismatch(Self.self, path) }
+        let keys = stride(from: 0, to: items.count, by: 2).map { items[$0] }
+        try ItemDecoder.requireStrictOrder(keys, path)
+        var result: Self = [:]
+        for index in stride(from: 0, to: items.count, by: 2) {
+            let key = try ItemDecoder.value(Key.self, from: items[index], at: path + [ItemKey(index: index)])
+            result[key] = try ItemDecoder.value(Value.self, from: items[index + 1], at: path + [ItemKey(index: index + 1)])
+        }
+        guard result.count == keys.count else { throw ItemDecoder.mismatch(Self.self, path) }
+        return result
+    }
+}
+
+extension ItemDecoder {
+    static func requireStrictOrder(_ items: [CBOR], _ path: [any CodingKey]) throws {
+        for (earlier, later) in zip(items, items.dropFirst()) where !CBOR.canonicalOrder(earlier, later) {
+            throw DecodingError.dataCorrupted(.init(codingPath: path, debugDescription: "unordered or repeated elements"))
+        }
     }
 }
 

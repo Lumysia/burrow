@@ -19,6 +19,14 @@ package enum Wire {
         }
     }
 
+    package static func identity(_ value: some Encodable) throws(WireError) -> Data {
+        do {
+            return Data(try ItemEncoder.item(for: value, forIdentity: true).encode(options: options))
+        } catch {
+            throw .unencodable
+        }
+    }
+
     package static func decode<Value: Decodable>(_ type: Value.Type, from data: Data, limit: Int) throws(WireError) -> Value {
         guard data.count <= limit else { throw .tooLarge(limit: limit) }
         do {

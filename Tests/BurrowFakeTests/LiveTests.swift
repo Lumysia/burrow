@@ -46,7 +46,8 @@ struct LiveTests {
             try await room.update(details: Data(count: Limits.roomDetailsBytes + 1))
         }
         await room.close()
-        #expect(await listings.next() == [])
+        var afterClose = fake.burrow.live.publicRooms(in: [topic]).makeAsyncIterator()
+        #expect(await afterClose.next() == [])
     }
 
     @Test func serverListsKeepTheirDefaultsAndTheLastRelay() async throws {

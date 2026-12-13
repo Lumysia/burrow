@@ -131,8 +131,10 @@ extension FakeBurrow: Moments {
 
 extension FakeBurrow: Files {
     public func add(_ source: FileSource, readers: FileReaders) async throws(BurrowError) -> FileRef {
-        let url = switch source {
-        case .copy(let url), .inPlace(let url): url
+        let url: URL
+        switch source {
+        case .copy(let copied): url = copied
+        case .inPlace(let location): url = try resolve(location)
         }
         guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber else { throw .notFound }
         let file = FileRef(id: .random(), size: size.uint64Value)
@@ -140,11 +142,16 @@ extension FakeBurrow: Files {
         return file
     }
 
-    public nonisolated func fetch(_ file: FileRef, to destination: URL) -> any FileFetch {
+    public nonisolated func fetch(_ file: FileRef, to destination: FileLocation) -> any FileFetch {
         FakeFetch(file: file) { [weak self] in
-            guard let source = await self?.storedFiles[file.id] else { return false }
-            return (try? FileManager.default.copyItem(at: source, to: destination)) != nil
+            guard let self, let source = await storedFiles[file.id], let target = try? await resolve(destination) else { return false }
+            return (try? FileManager.default.copyItem(at: source, to: target)) != nil
         }
+    }
+
+    func resolve(_ location: FileLocation) throws(BurrowError) -> URL {
+        guard let root = fileRoots[location.root], !location.path.split(separator: "/").contains("..") else { throw .notFound }
+        return root.appending(path: location.path)
     }
 
     public func stopOffering(_ file: FileRef) async {

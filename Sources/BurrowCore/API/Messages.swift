@@ -151,9 +151,19 @@ public struct Message: Identifiable, Hashable, Sendable {
     }
 }
 
+public struct FileLocation: Hashable, Sendable, Codable {
+    public let root: String
+    public let path: String
+
+    public init(root: String, path: String) {
+        self.root = root
+        self.path = path
+    }
+}
+
 public enum FileSource: Hashable, Sendable {
     case copy(URL)
-    case inPlace(URL)
+    case inPlace(FileLocation)
 }
 
 public enum FileReaders: Hashable, Sendable, Codable {

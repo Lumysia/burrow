@@ -41,3 +41,23 @@ jobs:
           key: apple-${{ hashFiles('Package.resolved') }}
       - run: swift test
       - run: xcodebuild build -scheme Burrow-Package -destination 'generic/platform=iOS Simulator' -quiet
+
+  wire:
+    name: wire schema and fuzzing (Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.4-noble
+    steps:
+      - uses: actions/checkout@v7
+      - run: apt-get update && apt-get install -y libsqlite3-dev curl
+      - run: .github/scripts/check-wire-schema.sh
+      - uses: actions/cache@v6
+        with:
+          path: .build
+          key: fuzz-${{ hashFiles('Package.resolved') }}
+      - run: swift build -c release --product BurrowFuzz -Xswiftc -sanitize=fuzzer,address -Xswiftc -DFUZZING
+      - run: mkdir -p corpus crashes && .build/release/BurrowFuzz corpus Tests/BurrowCoreTests/Vectors/wire -max_total_time=60 -max_len=4096 -artifact_prefix=crashes/
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-crashes
+          path: crashes/

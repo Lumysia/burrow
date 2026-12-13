@@ -1,0 +1,14 @@
+; Burrow's wire objects in CDDL (RFC 8610). Every rule has a fixture in
+; Tests/BurrowCoreTests/Vectors/wire/<rule>.cbor that CI validates against it.
+
+suite = uint .le 65535
+identifier = bstr .size 32
+signature = { "suite": suite, "mlDSA": bstr .size 3309, "ed25519": bstr .size 64 }
+verifying-key = { "suite": suite, "mlDSA": bstr .size 1952, "ed25519": bstr .size 32 }
+sealing-key = { "suite": suite, "bytes": bstr .size 1216 }
+sealed = { "suite": suite, "encapsulated": bstr .size 1120, "ciphertext": bstr }
+digest = { "suite": suite, "bytes": bstr .size 32 }
+scope = { "own": {} } / { "pair": { "_0": identifier } } / { "group": { "_0": identifier } }
+message-id = { "scope": scope, "author": identifier, "sequence": uint }
+hybrid-time = { "milliseconds": uint, "counter": uint .le 4294967295, "device": identifier }
+app-payload = { "kind": tstr, "version": uint .le 4294967295, "bytes": bstr }
