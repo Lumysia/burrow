@@ -24,6 +24,11 @@ struct LogPosition: Hashable, Sendable {
     let forked: Bool
 }
 
+struct LogKey: Hashable, Sendable {
+    let scope: LogScope
+    let author: DeviceID
+}
+
 package struct Holding: Hashable, Sendable, Codable {
     let author: DeviceID
     let contiguous: UInt64
@@ -70,6 +75,11 @@ extension Database {
     func entries(_ scope: LogScope, _ author: DeviceID, after sequence: UInt64, through last: UInt64) throws -> [SignedEntry] {
         try Data.fetchAll(self, sql: "SELECT signed FROM sync_entries WHERE scope = ? AND author = ? AND sequence > ? AND sequence <= ? AND applied = 1 ORDER BY sequence", arguments: [scope.key, author.bytes, Int64(clamping: sequence), Int64(clamping: last)])
             .compactMap { try? Wire.decode(SignedEntry.self, from: $0, limit: SignedEntry.maximumBytes) }
+    }
+
+    func page(_ scope: LogScope, _ author: DeviceID, after sequence: UInt64, through last: UInt64, limit: Int) throws -> [(sequence: UInt64, entry: SignedEntry)] {
+        try Row.fetchAll(self, sql: "SELECT sequence, signed FROM sync_entries WHERE scope = ? AND author = ? AND sequence > ? AND sequence <= ? AND applied = 1 ORDER BY sequence LIMIT ?", arguments: [scope.key, author.bytes, Int64(clamping: sequence), Int64(clamping: last), limit])
+            .compactMap { row in (try? Wire.decode(SignedEntry.self, from: row["signed"], limit: SignedEntry.maximumBytes)).map { (UInt64(row["sequence"] as Int64), $0) } }
     }
 
     func highestStored(_ scope: LogScope, _ author: DeviceID) throws -> UInt64 {

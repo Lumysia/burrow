@@ -7,6 +7,8 @@ package enum SyncFrame: Hashable, Sendable, Codable {
 
     static let channel: ChannelName = "sync"
     static let batchBytes = SignedEntry.maximumBytes
+    static let sendBudget = 4 * batchBytes
+    static let pageSize = 64
     static let maximumBytes = 2 * SignedEntry.maximumBytes + 64 * 1024
 }
 
@@ -120,14 +122,7 @@ extension SyncEngine {
             sessions[session.id]?.known[scope, default: [:]].merge(holdings.map { ($0.author, $0.contiguous) }, uniquingKeysWith: max)
             send(scope, to: session.id)
         case .entries(let entries):
-            var touched = Set<LogScope>()
-            var devices: [LogScope: [ScopeDevice]] = [:]
-            for signed in entries {
-                guard let scope = signed.decoded()?.scope, session.scopes.contains(scope) else { continue }
-                if devices[scope] == nil { devices[scope] = await membership.devices(in: scope) }
-                if let scope = try? receive(signed, devices: devices[scope] ?? []) { touched.insert(scope) }
-            }
-            publishRecordChanges()
+            let touched = await receive(entries, in: session.scopes)
             for scope in touched.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
                 if let holdings = try? database({ db in try db.holdings(scope) }) {
                     session.send(.holdings(scope, holdings))
@@ -156,27 +151,32 @@ extension SyncEngine {
 
     private func send(_ scope: LogScope, to id: UUID) {
         guard let state = sessions[id], let known = state.known[scope] else { return }
-        let batches: [(DeviceID, UInt64, [SignedEntry])] = (try? database { db in
-            try db.authors(in: scope).compactMap { author in
-                let mine = try db.log(scope, author).contiguous
-                let theirs = known[author] ?? 0
-                guard mine > theirs else { return nil }
-                return (author, mine, try db.entries(scope, author, after: theirs, through: mine))
-            }
-        }) ?? []
+        let positions = (try? database { db in try db.authors(in: scope).map { ($0, try db.log(scope, $0).contiguous) } }) ?? []
+        var budget = SyncFrame.sendBudget
         var batch: [SignedEntry] = []
         var size = 0
-        for (author, mine, entries) in batches {
-            for entry in entries {
-                if size + entry.body.count > SyncFrame.batchBytes, !batch.isEmpty {
-                    state.session.send(.entries(batch))
-                    batch = []
-                    size = 0
+        for (author, mine) in positions {
+            var theirs = known[author] ?? 0
+            while theirs < mine, budget > 0 {
+                let page = (try? database { db in try db.page(scope, author, after: theirs, through: mine, limit: SyncFrame.pageSize) }) ?? []
+                guard !page.isEmpty else {
+                    theirs = mine
+                    break
                 }
-                batch.append(entry)
-                size += entry.body.count + 4 * 1024
+                for (sequence, entry) in page where budget > 0 {
+                    let cost = entry.body.count + 4 * 1024
+                    if size + cost > SyncFrame.batchBytes, !batch.isEmpty {
+                        state.session.send(.entries(batch))
+                        batch = []
+                        size = 0
+                    }
+                    batch.append(entry)
+                    size += cost
+                    budget -= cost
+                    theirs = sequence
+                }
             }
-            sessions[id]?.known[scope, default: [:]][author] = mine
+            sessions[id]?.known[scope, default: [:]][author] = theirs
         }
         if !batch.isEmpty { state.session.send(.entries(batch)) }
     }

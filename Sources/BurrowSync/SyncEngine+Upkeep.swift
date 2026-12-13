@@ -31,12 +31,18 @@ extension SyncEngine {
                 let position = try db.log(scope, me.peer.device)
                 guard position.contiguous > 0 else { return }
                 var expired: [UInt64] = []
-                for signed in try db.entries(scope, me.peer.device, after: 0, through: position.contiguous) {
-                    guard let body = signed.decoded(), case .message(let payload) = body.content,
-                          case .days(let days) = registry.kinds[payload.kind]?.retention,
-                          body.time.milliseconds + UInt64(max(0, days)) * 86_400_000 < nowMilliseconds
-                    else { continue }
-                    expired.append(body.sequence)
+                var after: UInt64 = 0
+                while true {
+                    let page = try db.page(scope, me.peer.device, after: after, through: position.contiguous, limit: SyncFrame.pageSize)
+                    guard let last = page.last else { break }
+                    after = last.sequence
+                    for (sequence, signed) in page {
+                        guard let body = signed.decoded(), case .message(let payload) = body.content,
+                              case .days(let days) = registry.kinds[payload.kind]?.retention,
+                              body.time.milliseconds + UInt64(max(0, days)) * 86_400_000 < nowMilliseconds
+                        else { continue }
+                        expired.append(sequence)
+                    }
                 }
                 let ranges = Self.ranges(expired)
                 guard !ranges.isEmpty else { return }

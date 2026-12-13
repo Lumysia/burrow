@@ -114,7 +114,7 @@ extension SyncEngine {
                 }
             }
         }
-        publishRecordChanges()
+        await drainAdvances()
         for scope in touched { await spread(scope) }
         await refreshHistory()
     }

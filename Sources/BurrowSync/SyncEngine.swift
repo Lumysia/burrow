@@ -11,6 +11,8 @@ package struct LoggedMessage: Hashable, Sendable {
 }
 
 package actor SyncEngine {
+    private let executor = QueueExecutor(label: "burrow.sync")
+    package nonisolated var unownedExecutor: UnownedSerialExecutor { executor.asUnownedSerialExecutor() }
     let me: LocalDevice
     let store: Store
     let membership: any Membership
@@ -24,6 +26,8 @@ package actor SyncEngine {
     var publishedGaps: [HistoryGap] = []
     var handed: [DeviceID: [LogScope: [DeviceID: UInt64]]] = [:]
     var owedReceipts: Set<DeviceID> = []
+    var pendingAdvances: Set<LogKey> = []
+    static let advanceChunk = 64
     private var recordWatchers: [KindName: [UUID: AsyncStream<RecordState>.Continuation]] = [:]
     private var messageWatchers: [UUID: AsyncStream<LoggedMessage>.Continuation] = [:]
     private var listener: Task<Void, Never>?
@@ -133,17 +137,52 @@ package actor SyncEngine {
                 }
             }
             try db.storeEntry(signed, body, applied: false)
-            try advance(body.scope, author: author, sameAuthor: sameAuthor, db)
+            if try advance(body.scope, author: author, sameAuthor: sameAuthor, db) {
+                pendingAdvances.insert(LogKey(scope: body.scope, author: body.author))
+            }
             return body.scope
         }
     }
 
-    private func advance(_ scope: LogScope, author: ScopeDevice, sameAuthor: Set<DeviceID>, _ db: Database) throws {
+    package func receive(_ entries: [SignedEntry], in scopes: Set<LogScope>? = nil) async -> Set<LogScope> {
+        var touched = Set<LogScope>()
+        var devices: [LogScope: [ScopeDevice]] = [:]
+        for signed in entries {
+            guard let scope = signed.decoded()?.scope, scopes?.contains(scope) ?? true else { continue }
+            if devices[scope] == nil { devices[scope] = await membership.devices(in: scope) }
+            if let scope = try? receive(signed, devices: devices[scope] ?? []) { touched.insert(scope) }
+        }
+        await drainAdvances()
+        return touched
+    }
+
+    func drainAdvances() async {
+        publishRecordChanges()
+        while let key = pendingAdvances.first {
+            let devices = await membership.devices(in: key.scope)
+            guard let author = devices.first(where: { $0.peer.device == key.author }) else {
+                pendingAdvances.remove(key)
+                continue
+            }
+            let sameAuthor = Set(devices.filter { $0.peer.person == author.peer.person }.map(\.peer.device))
+            let more = (try? database { db in try advance(key.scope, author: author, sameAuthor: sameAuthor, db) }) ?? false
+            if !more { pendingAdvances.remove(key) }
+            publishRecordChanges()
+            await Task.yield()
+        }
+    }
+
+    private func advance(_ scope: LogScope, author: ScopeDevice, sameAuthor: Set<DeviceID>, _ db: Database) throws -> Bool {
         let start = try db.log(scope, author.peer.device)
         var contiguous = start.contiguous
         var head = start.head
         let pruned = try db.pruned(scope, author.peer.device)
+        var applied = 0
         while contiguous < author.lastSequence ?? .max {
+            guard applied < Self.advanceChunk else {
+                try db.setPosition(contiguous, head: head, scope, author.peer.device)
+                return true
+            }
             let next = contiguous + 1
             if let range = pruned.first(where: { $0.range.contains(next) })?.range {
                 contiguous = range.upperBound
@@ -153,14 +192,16 @@ package actor SyncEngine {
             guard let stored = try db.storedEntry(scope, author.peer.device, next), let body = stored.signed.decoded() else { break }
             if let head, body.previous != head {
                 try db.markForked(scope, author.peer.device)
-                return
+                return false
             }
             try effects(of: body, author: author.peer.person, sameAuthor: sameAuthor, db)
             try db.markApplied(scope, author.peer.device, next)
             contiguous = next
             head = stored.signed.digest
+            applied += 1
         }
         try db.setPosition(contiguous, head: head, scope, author.peer.device)
+        return false
     }
 
     private func effects(of body: EntryBody, author: PersonID, sameAuthor: Set<DeviceID>?, _ db: Database) throws {

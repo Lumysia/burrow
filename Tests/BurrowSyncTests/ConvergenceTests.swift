@@ -33,7 +33,6 @@ struct SplitMix: RandomNumberGenerator {
             devices.append(device)
         }
         let scope = LogScope.own(person)
-        let members = world.devices(in: scope)
         for _ in 0..<8 {
             for device in devices {
                 for _ in 0..<Int.random(in: 1...3, using: &random) {
@@ -44,13 +43,13 @@ struct SplitMix: RandomNumberGenerator {
             for _ in 0..<2 {
                 let pair = devices.shuffled(using: &random).prefix(2)
                 let offered = try await held(by: pair.first!, in: scope).filter { _ in Bool.random(using: &random) }.shuffled(using: &random)
-                for entry in offered { _ = try await pair.last!.engine.receive(entry, devices: members) }
+                _ = await pair.last!.engine.receive(offered)
             }
         }
         var everything: [SignedEntry] = []
         for device in devices { everything += try await held(by: device, in: scope) }
         for device in devices {
-            for entry in everything.shuffled(using: &random) { _ = try await device.engine.receive(entry, devices: members) }
+            _ = await device.engine.receive(everything.shuffled(using: &random))
         }
         let first = try await snapshot(devices[0])
         for device in devices.dropFirst() {

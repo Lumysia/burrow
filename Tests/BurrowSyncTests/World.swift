@@ -157,11 +157,7 @@ extension Device {
     }
 
     func deliver(_ entries: [SignedEntry]) async throws {
-        for entry in entries {
-            guard let scope = entry.decoded()?.scope else { continue }
-            _ = try await engine.receive(entry, devices: world.devices(in: scope))
-        }
-        await engine.publishRecordChanges()
+        _ = await engine.receive(entries)
     }
 
     func recordState(_ kind: KindName, _ rule: MergeRule, in scope: LogScope, of person: PersonID) async throws -> RecordState {
