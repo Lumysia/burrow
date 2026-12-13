@@ -44,12 +44,12 @@ final class World: Sendable {
         return try await device(peer, key: key, store: Store.inMemory(schemas: [SyncTables.schema]))
     }
 
-    func device(_ peer: PeerDevice, key: SigningKey, store: Store) async throws -> Device {
+    func device(_ peer: PeerDevice, key: SigningKey, store: Store, network node: MemoryNode? = nil) async throws -> Device {
         let history = await MainActor.run { HistoryStatus() }
         let clock = HybridClock(device: peer.device) { [self] in self.state.withLock { $0.now + ($0.skew[peer.device] ?? 0) } }
         let engine = SyncEngine(
             me: LocalDevice(peer: peer, signingKey: key), store: store, membership: WorldMembership(world: self, me: peer),
-            network: network.node(for: peer), clock: clock, hub: EventHub(), history: history
+            network: node ?? network.node(for: peer), clock: clock, hub: EventHub(), history: history
         )
         await engine.start()
         return Device(peer: peer, key: key, store: store, engine: engine, history: history, world: self)
@@ -123,7 +123,7 @@ struct Device: Sendable {
 
     func restarted() async throws -> Device {
         await engine.close()
-        return try await world.device(peer, key: key, store: store)
+        return try await world.device(peer, key: key, store: store, network: world.network.restart(peer))
     }
 
     @MainActor func gaps() -> [HistoryGap] { history.gaps }

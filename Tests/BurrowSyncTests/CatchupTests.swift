@@ -232,4 +232,18 @@ import Testing
         await laptop.engine.catchUp()
         #expect(try await eventually { try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 24 })
     }
+
+    @Test func aRestartedDeviceLinksAgainAndCatchesUp() async throws {
+        let (_, devices) = try await person(devices: 2)
+        let (phone, laptop) = (devices[0], devices[1])
+        let scope = LogScope.own(phone.peer.person)
+        try await write("before", on: phone)
+        await laptop.engine.catchUp()
+        #expect(try await eventually { try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 1 })
+        let restarted = try await laptop.restarted()
+        try await restarted.data.register([note])
+        try await write("after", on: phone)
+        await restarted.engine.catchUp()
+        #expect(try await eventually(.seconds(5)) { try await restarted.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 2 })
+    }
 }
