@@ -27,7 +27,11 @@ final class IrohLink: Link {
         self.version = version
         self.connection = connection
         (incoming, accept) = AsyncStream.makeStream()
-        state.withLock { $0.nextTag = role == .dialer ? 0 : 1 }
+        let paths = connection.paths().map(NetworkPath.init)
+        state.withLock { state in
+            state.nextTag = role == .dialer ? 0 : 1
+            state.paths = paths
+        }
     }
 
     func start(onClose: @escaping @Sendable (IrohLink) async -> Void) {
