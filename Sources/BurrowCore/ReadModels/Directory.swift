@@ -55,7 +55,7 @@ public final class FriendDirectory {
 
     public func name(of id: PersonID) -> PersonName {
         if id == me { return .me }
-        guard let person = people[id] else { return .stranger(shortCode: id.friendCode.shortCode) }
+        guard let person = people[id] else { return .stranger(shortCode: id.shortCode) }
         return person.relation == .friend ? .friend(person.displayName) : .known(person.displayName)
     }
 

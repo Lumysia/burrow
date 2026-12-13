@@ -23,7 +23,7 @@ struct ReadModelTests {
         #expect(!fake.list.items.contains { $0.id == .group(quiet) })
         let stranger = PersonID.random()
         fake.receive(.text("hello?"), from: stranger)
-        #expect(fake.list.items.first { $0.id == .pair(stranger) }?.title == .person(.stranger(shortCode: stranger.friendCode.shortCode)))
+        #expect(fake.list.items.first { $0.id == .pair(stranger) }?.title == .person(.stranger(shortCode: stranger.shortCode)))
         #expect(fake.list.title(of: .group(.random())) == .unknownGroup)
     }
 

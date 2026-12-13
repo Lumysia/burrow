@@ -76,8 +76,10 @@ public struct FriendCode: Hashable, Sendable, CustomStringConvertible {
 
     public let text: String
 
-    public init(_ person: PersonID) {
-        text = String(Base32.encode(person.bytes).uppercased().prefix(Self.characters))
+    package static let saltBytes = 16
+
+    package init(person: PersonID, salt: Data) {
+        text = String(Base32.encode(Suite.one.digest(.friendCode, person.bytes, salt).bytes).uppercased().prefix(Self.characters))
     }
 
     public init?(_ typed: String) {
@@ -86,20 +88,18 @@ public struct FriendCode: Hashable, Sendable, CustomStringConvertible {
         text = compact.uppercased()
     }
 
-    public func matches(_ person: PersonID) -> Bool { FriendCode(person) == self }
+    package func matches(_ person: PersonID, salt: Data) -> Bool { FriendCode(person: person, salt: salt) == self }
 
-    public var shortCode: String { grouped(text.prefix(Self.groupLength * 2)) }
-
-    public var description: String { grouped(text[...]) }
-
-    private func grouped(_ characters: Substring) -> String {
-        stride(from: 0, to: characters.count, by: Self.groupLength).map { start in
-            let from = characters.index(characters.startIndex, offsetBy: start)
-            return String(characters[from..<characters.index(from, offsetBy: Self.groupLength)])
-        }.joined(separator: "-")
-    }
+    public var description: String { grouped(text[...], every: Self.groupLength) }
 }
 
 extension PersonID {
-    public var friendCode: FriendCode { FriendCode(self) }
+    public var shortCode: String { grouped(Base32.encode(bytes).uppercased().prefix(FriendCode.groupLength * 2), every: FriendCode.groupLength) }
+}
+
+private func grouped(_ characters: Substring, every length: Int) -> String {
+    stride(from: 0, to: characters.count, by: length).map { start in
+        let from = characters.index(characters.startIndex, offsetBy: start)
+        return String(characters[from..<characters.index(from, offsetBy: length)])
+    }.joined(separator: "-")
 }

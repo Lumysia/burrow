@@ -33,15 +33,20 @@ package struct Friendship: Hashable, Sendable, Comparable {
     }
 }
 
+package enum Way: Hashable, Sendable, Codable {
+    case invite(Ticket)
+    case code(salt: Data)
+}
+
 package struct FriendNote: Hashable, Sendable, Codable {
     package let profile: Profile
     package let reply: Data
-    package let ticket: Ticket?
+    package let way: Way?
 
-    package init(profile: Profile, reply: Data, ticket: Ticket?) {
+    package init(profile: Profile, reply: Data, way: Way?) {
         self.profile = profile
         self.reply = reply
-        self.ticket = ticket
+        self.way = way
     }
 }
 
@@ -100,6 +105,7 @@ package enum FriendKinds {
 
 package enum FriendSetting: String, Sendable {
     case findableByCode = "findable-by-code"
+    case codeSalt = "code-salt"
 
     var key: Data { Data(rawValue.utf8) }
 }

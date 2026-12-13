@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import BurrowCore
 import BurrowFriends
+import BurrowNetwork
 import BurrowPeople
 import BurrowSync
 
@@ -49,6 +50,11 @@ struct WireSchemaTests {
         "friend-note": FriendNote.self,
         "invite-terms": InviteTerms.self,
         "invite-use": InviteUse.self,
+        "way": Way.self,
+        "friend-request": FriendRequest.self,
+        "friend-frame": FriendFrame.self,
+        "device-address": DeviceAddress.self,
+        "invite-link": InviteLink.self,
     ]
 
     @Test func everyRuleHasAFixtureThatTheCodeReadsBackExactly() throws {

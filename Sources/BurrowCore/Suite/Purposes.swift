@@ -36,4 +36,5 @@ extension Purpose {
     package static let linkCode = Purpose("link code")
     package static let keeperHandover = Purpose("keeper handover")
     package static let rootChange = Purpose("root change")
+    package static let friendCode = Purpose("friend code")
 }

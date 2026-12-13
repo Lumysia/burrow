@@ -73,8 +73,15 @@ Shapes: `listed-device`, `device-listing`, `signed-device-list`, `device-label`,
 
 | Fact | Value |
 |---|---|
-| Kinds | all records of the person's own scope: `burrow.friendship` (maximum; key the person id bytes, value `epoch << 3 \| stage`, stage 1 received, 2 sent, 3 friend, 4 ended; a new start after an end raises the epoch), `burrow.friend-note` (latest per key; key the person id bytes, value `friend-note`), `burrow.blocked` and `burrow.muted` (add-remove sets of person id bytes), `burrow.nickname` (latest per key; person id bytes to UTF-8), `burrow.friend-settings` (latest per key; `findable-by-code` to a CBOR bool), `burrow.invite` (latest per key; invite id to `invite-terms`), `burrow.invite-use` (grow-only set of `invite-use`), `burrow.invite-revoked` (grow-only set of invite ids) |
+| Kinds | all records of the person's own scope: `burrow.friendship` (maximum; key the person id bytes, value `epoch << 3 \| stage`, stage 1 received, 2 sent, 3 friend, 4 ended; a new start after an end raises the epoch), `burrow.friend-note` (latest per key; key the person id bytes, value `friend-note`), `burrow.blocked` and `burrow.muted` (add-remove sets of person id bytes), `burrow.nickname` (latest per key; person id bytes to UTF-8), `burrow.friend-settings` (latest per key; `findable-by-code` to a CBOR bool, `code-salt` to 16 bytes), `burrow.invite` (latest per key; invite id to `invite-terms`), `burrow.invite-use` (grow-only set of `invite-use`), `burrow.invite-revoked` (grow-only set of invite ids) |
 | Friend | stage 3 and not blocked; each friend adds the pair scope of the two person ids |
+| Friend code | the first 80 bits of Digest(`"friend code"`, person id, code salt) in Crockford base32, 16 characters; a reset writes a new salt |
+| Invite link | `burrow:invite/` followed by the Crockford base32 of an `invite-link` |
+| Channel | `friends`, opened by either side of a link; the opener sends one `friend-frame` (at most 32 KiB) and reads one answer, waiting at most 10 s |
+| Introduction | `hello` with the way (an invite ticket or the code salt); the answer is `introduce` with the profile when the way admits, else `unknown` |
+| Admitting | an invite ticket whose id is known, secret equal, not revoked or expired, used by fewer other people than `uses`; a code salt equal to the current one while findable. At most 10 new requests per 10 minutes per device |
+| Stages | each side tells its stage toward the other: sent as `asked` with a `friend-request`, received as `heard`, friend as `friends`, ended as `ended`. An admitted `asked` becomes a received request; `asked` or `friends` from someone this side asked makes them friends; `ended` ends any stage. The receiver answers with its own stage, `answer` true, and an answer is never answered |
+| Telling | a device tells a person while its stage isn't what they last told it (sent until they say `heard` or `friends`, friend until `friends`, ended while they still say otherwise), on every link to one of their devices and on catching up |
 
 ## Links
 

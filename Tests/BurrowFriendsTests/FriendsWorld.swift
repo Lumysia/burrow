@@ -18,6 +18,7 @@ final class MemorySecrets: SecretStore {
 final class FriendsWorld: Sendable {
     let network = MemoryNetwork()
     private let clock = Mutex<UInt64>(1_800_000_000_000)
+    private let nodes = Mutex<[Node]>([])
 
     var now: UInt64 { clock.withLock { $0 } }
 
@@ -29,6 +30,7 @@ final class FriendsWorld: Sendable {
         let peer: PeerDevice
         let people: People
         let circle: Circle
+        let talk: FriendTalk
         let engine: SyncEngine
         let directory: FriendDirectory
         let events: AsyncStream<BurrowEvent>
@@ -36,7 +38,15 @@ final class FriendsWorld: Sendable {
 
         func setOnline(_ online: Bool) async {
             await world.network.setOnline(online, peer)
-            if online { await engine.catchUp() }
+            if online {
+                await engine.catchUp()
+                await talk.catchUp()
+            }
+        }
+
+        func invite(uses: Int? = nil) async throws -> InviteLink {
+            let (ticket, _) = try await circle.makeInvite(uses: uses, validFor: .seconds(3600))
+            return InviteLink(person: peer.person, ticket: ticket, device: peer.device, address: nil)
         }
 
         func list() async throws -> SignedDeviceList {
@@ -52,7 +62,7 @@ final class FriendsWorld: Sendable {
         }
     }
 
-    static let schemas = [SyncTables.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema]
+    static let schemas = [SyncTables.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema, ToldBook.schema]
 
     func person(named name: String) async throws -> Node {
         let created = try LocalPerson.create(at: now)
@@ -83,13 +93,20 @@ final class FriendsWorld: Sendable {
         let directory = await MainActor.run { FriendDirectory(me: peer.person) }
         let clock = HybridClock(device: peer.device) { [self] in now }
         let local = LocalDevice(peer: peer, signer: person.signer)
-        let engine = SyncEngine(me: local, store: store, membership: membership, network: network.node(for: peer), clock: clock, hub: hub, history: history)
+        let router = ChannelRouter(network.node(for: peer))
+        let engine = SyncEngine(me: local, store: store, membership: membership, network: router.network(for: [SyncFrame.channel]), clock: clock, hub: hub, history: history)
         let people = People(person: person, secrets: secrets, book: book, ends: ends, opening: opening, engine: engine, membership: membership, hub: hub, devices: devices) { [self] in now }
         let circle = Circle(people: people, engine: engine, membership: membership, hub: hub, directory: directory) { [self] in now }
+        let talk = FriendTalk(circle: circle, people: people, network: router.network(for: [FriendFrame.channel]), told: ToldBook(store: store))
+        router.start()
         await engine.start()
         try await people.start()
         try await circle.start()
-        return Node(peer: peer, people: people, circle: circle, engine: engine, directory: directory, events: events, world: self)
+        await talk.start()
+        let node = Node(peer: peer, people: people, circle: circle, talk: talk, engine: engine, directory: directory, events: events, world: self)
+        nodes.withLock { $0.append(node) }
+        try await meet(nodes.withLock { $0 })
+        return node
     }
 
     func meet(_ nodes: [Node]) async throws {
@@ -102,11 +119,10 @@ final class FriendsWorld: Sendable {
     }
 
     func befriend(_ one: Node, _ other: Node) async throws {
-        try await meet([one, other])
-        try await one.circle.move(other.peer.person, to: .sent)
-        try await other.circle.move(one.peer.person, to: .received)
+        try await one.talk.sendRequest(to: try await one.talk.lookUp(try await other.invite()))
+        #expect(try await eventually { await other.relation(of: one.peer.person) == .requestReceived })
         try await other.circle.move(one.peer.person, to: .friend)
-        try await one.circle.move(other.peer.person, to: .friend)
+        #expect(try await eventually { await one.relation(of: other.peer.person) == .friend })
     }
 }
 

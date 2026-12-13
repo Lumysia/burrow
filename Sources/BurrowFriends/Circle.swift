@@ -11,6 +11,7 @@ package struct CircleState: Hashable, Sendable {
     package var muted: Set<PersonID> = []
     package var nicknames: [PersonID: String] = [:]
     package var findableByCode = true
+    package var codeSalt: Data?
     package var invites: [Data: InviteTerms] = [:]
     package var inviteUses: Set<InviteUse> = []
     package var revoked: Set<Data> = []
@@ -63,6 +64,8 @@ package actor Circle {
     let now: @Sendable () -> UInt64
     private var watchers: [Task<Void, Never>] = []
     private var refreshing: Task<Void, Never>?
+    package nonisolated let changes: AsyncStream<Set<PersonID>>
+    private let changed: AsyncStream<Set<PersonID>>.Continuation
 
     package init(people: People, engine: SyncEngine, membership: PeopleMembership, hub: EventHub, directory: FriendDirectory, now: @escaping @Sendable () -> UInt64) {
         me = membership.me
@@ -71,6 +74,7 @@ package actor Circle {
         self.hub = hub
         self.directory = directory
         self.now = now
+        (changes, changed) = AsyncStream.makeStream()
         membership.circle.attach(snapshot)
     }
 
@@ -97,11 +101,13 @@ package actor Circle {
             },
         ]
         await refresh()
+        if snapshot.current.codeSalt == nil { _ = try await resetCode() }
     }
 
     package func close() {
         for watcher in watchers { watcher.cancel() }
         watchers = []
+        changed.finish()
     }
 
     package nonisolated var state: CircleState { snapshot.current }
@@ -125,6 +131,8 @@ package actor Circle {
             .union(old.muted.symmetricDifference(new.muted)).union(Set(old.nicknames.keys).union(new.nicknames.keys))
         await show(touched)
         for person in touched { announce(person, from: old, to: new) }
+        let moved = Set(touched.filter { old.friendships[$0] != new.friendships[$0] || old.blocked.contains($0) != new.blocked.contains($0) })
+        if !moved.isEmpty { changed.yield(moved) }
     }
 
     private func announce(_ person: PersonID, from old: CircleState, to new: CircleState) {
@@ -163,6 +171,10 @@ package actor Circle {
         if case .latest(let values) = try await engine.state(of: FriendKinds.settings.name),
            let findable = values[FriendSetting.findableByCode.key].flatMap({ Self.decoded(Bool.self, $0, FriendKinds.settings) }) {
             state.findableByCode = findable
+        }
+        if case .latest(let values) = try await engine.state(of: FriendKinds.settings.name),
+           let salt = values[FriendSetting.codeSalt.key].flatMap({ Self.decoded(Data.self, $0, FriendKinds.settings) }), salt.count == FriendCode.saltBytes {
+            state.codeSalt = salt
         }
         if case .latest(let values) = try await engine.state(of: FriendKinds.invite.name) {
             for (key, value) in values {
@@ -263,6 +275,59 @@ package actor Circle {
     package func setFindableByCode(_ findable: Bool) async throws(BurrowError) {
         try await engine.apply(.set(key: FriendSetting.findableByCode.key, value: try Self.encoded(findable)), to: FriendKinds.settings.name)
         await refresh()
+    }
+
+    package nonisolated func code() -> FriendCode? {
+        snapshot.current.codeSalt.map { FriendCode(person: me.person, salt: $0) }
+    }
+
+    package func resetCode() async throws(BurrowError) -> FriendCode {
+        let salt = Randomness.bytes(FriendCode.saltBytes)
+        try await engine.apply(.set(key: FriendSetting.codeSalt.key, value: try Self.encoded(salt)), to: FriendKinds.settings.name)
+        await refresh()
+        return FriendCode(person: me.person, salt: salt)
+    }
+
+    package func makeInvite(uses: Int?, validFor: Duration) async throws(BurrowError) -> (Ticket, InviteTerms) {
+        guard uses.map({ $0 > 0 && $0 <= Int(UInt32.max) }) ?? true, validFor > .zero else { throw .invalid }
+        let ticket = Ticket.random()
+        let terms = InviteTerms(secret: ticket.secret, uses: uses.map { UInt32($0) }, expires: now() + UInt64(validFor / .milliseconds(1)))
+        try await engine.apply(.set(key: ticket.id, value: try Self.encoded(terms)), to: FriendKinds.invite.name)
+        await refresh()
+        return (ticket, terms)
+    }
+
+    package func revokeInvite(_ id: Data) async throws(BurrowError) {
+        guard snapshot.current.invites[id] != nil else { throw .notFound }
+        try await engine.apply(.insert(id), to: FriendKinds.inviteRevoked.name)
+        await refresh()
+    }
+
+    package nonisolated func openInvites() -> [(id: Data, terms: InviteTerms, usesLeft: Int?)] {
+        let state = snapshot.current
+        return state.invites.compactMap { id, terms in
+            guard !state.revoked.contains(id), terms.expires > now() else { return nil }
+            let left = terms.uses.map { max(0, Int($0) - state.uses(of: id).count) }
+            return left == 0 ? nil : (id, terms, left)
+        }.sorted { $0.terms.expires < $1.terms.expires }
+    }
+
+    package func use(_ invite: Data, by person: PersonID) async throws(BurrowError) {
+        try await engine.apply(.insert(try Self.encoded(InviteUse(invite: invite, person: person))), to: FriendKinds.inviteUse.name)
+    }
+
+    package nonisolated func admits(_ way: Way?, from person: PersonID) -> Bool {
+        let state = snapshot.current
+        switch way {
+        case .invite(let ticket):
+            guard let terms = state.invites[ticket.id], terms.secret == ticket.secret, !state.revoked.contains(ticket.id), terms.expires > now() else { return false }
+            guard let uses = terms.uses else { return true }
+            return state.uses(of: ticket.id).subtracting([person]).count < Int(uses)
+        case .code(let salt):
+            return state.findableByCode && salt == state.codeSalt
+        case nil:
+            return false
+        }
     }
 
     static func decoded<Value: Decodable>(_ type: Value.Type, _ bytes: Data, _ kind: KindDescriptor) -> Value? {

@@ -31,15 +31,17 @@ struct FoundationTests {
         #expect(try Wire.decode(PersonID.self, from: try Wire.encode(person), limit: 64) == person)
     }
 
-    @Test func friendCodesAreTheFirstEightyBits() throws {
+    @Test func friendCodesAreEightyBitsOfThePersonAndASalt() throws {
         let person = try PersonID(bytes: Data((0..<32).map { UInt8($0) }))
-        let code = person.friendCode
-        #expect(code.description == "000G-40R4-0M30-E209")
-        #expect(code.shortCode == "000G-40R4")
-        #expect(FriendCode("ooog 4or4 om3o e2o9") == code)
-        #expect(FriendCode("000G-40R4-0M30-E20") == nil)
-        #expect(code.matches(person))
-        #expect(!code.matches(.random()))
+        let salt = Data(repeating: 7, count: FriendCode.saltBytes)
+        let code = FriendCode(person: person, salt: salt)
+        #expect(code.description == "6Z3X-D4SP-VKPX-CP9B")
+        #expect(FriendCode(code.description.lowercased().replacingOccurrences(of: "-", with: " ")) == code)
+        #expect(FriendCode(String(code.description.dropLast())) == nil)
+        #expect(code.matches(person, salt: salt))
+        #expect(!code.matches(person, salt: Data(repeating: 8, count: FriendCode.saltBytes)))
+        #expect(!code.matches(.random(), salt: salt))
+        #expect(person.shortCode == "000G-40R4")
     }
 
     @Test func wireRejectsTrailingBytesAndOversizedInput() throws {

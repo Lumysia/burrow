@@ -103,7 +103,7 @@ extension FakeBurrow: Friends {
     }
 
     public func lookUp(code: FriendCode) async throws(BurrowError) -> Introduction {
-        guard let known = directory.people.values.first(where: { code.matches($0.id) }) else { throw .notFound }
+        guard let known = directory.people.values.first(where: { Self.friendCode(of: $0.id) == code }) else { throw .notFound }
         return Introduction(person: known.id, profile: known.profile)
     }
 
@@ -152,6 +152,19 @@ extension FakeBurrow: Friends {
 
     public func setFindableByFriendCode(_ findable: Bool) async throws(BurrowError) {
         findableByFriendCode = findable
+    }
+
+    public nonisolated static func friendCode(of person: PersonID) -> FriendCode {
+        FriendCode(person: person, salt: Data(person.bytes.prefix(FriendCode.saltBytes)))
+    }
+
+    public func friendCode() async -> FriendCode {
+        FriendCode(person: me, salt: friendCodeSalt)
+    }
+
+    public func resetFriendCode() async throws(BurrowError) -> FriendCode {
+        friendCodeSalt = Randomness.bytes(FriendCode.saltBytes)
+        return await friendCode()
     }
 }
 

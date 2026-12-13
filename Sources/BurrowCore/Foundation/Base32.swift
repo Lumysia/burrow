@@ -1,10 +1,10 @@
 import Foundation
 
-enum Base32 {
+package enum Base32 {
     private static let alphabet = Array("0123456789abcdefghjkmnpqrstvwxyz")
     private static let values: [Character: UInt8] = Dictionary(uniqueKeysWithValues: alphabet.enumerated().map { ($1, UInt8($0)) })
 
-    static func encode(_ data: Data) -> String {
+    package static func encode(_ data: Data) -> String {
         var text = ""
         var buffer: UInt32 = 0
         var bits = 0
@@ -32,7 +32,7 @@ enum Base32 {
         })
     }
 
-    static func decode(_ text: String) -> Data? {
+    package static func decode(_ text: String) -> Data? {
         var data = Data()
         var buffer: UInt32 = 0
         var bits = 0
