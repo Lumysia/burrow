@@ -30,33 +30,12 @@ package enum Wire {
     package static func decode<Value: Decodable>(_ type: Value.Type, from data: Data, limit: Int) throws(WireError) -> Value {
         guard data.count <= limit else { throw .tooLarge(limit: limit) }
         do {
-            let input = WholeInput(data)
-            guard let item = try CBORDecoder(stream: input, options: options).decodeItem(), input.bytes.isEmpty,
-                  item.encode(options: options).elementsEqual(data)
-            else { throw WireError.malformed }
+            let item = try CBORReader.item(from: data)
+            guard item.encode(options: options).elementsEqual(data) else { throw WireError.malformed }
             return try ItemDecoder.value(type, from: item)
         } catch {
             throw .malformed
         }
-    }
-}
-
-private final class WholeInput: CBORInputStream {
-    var bytes: ArraySlice<UInt8>
-
-    init(_ data: Data) {
-        bytes = ArraySlice(data)
-    }
-
-    func popByte() throws -> UInt8 {
-        guard let byte = bytes.popFirst() else { throw CBORError.unfinishedSequence }
-        return byte
-    }
-
-    func popBytes(_ count: Int) throws -> ArraySlice<UInt8> {
-        guard count <= bytes.count else { throw CBORError.unfinishedSequence }
-        defer { bytes = bytes.dropFirst(count) }
-        return bytes.prefix(count)
     }
 }
 
