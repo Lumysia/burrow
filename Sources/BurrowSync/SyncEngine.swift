@@ -122,7 +122,12 @@ package actor SyncEngine {
             guard body.sequence > position.contiguous else { return nil }
             if case .pruned(let ranges) = body.content {
                 for range in ranges where range.upperBound < body.sequence {
-                    try db.recordPruned(range, unseen: range.upperBound > position.contiguous, body.scope, body.author)
+                    if range.lowerBound <= position.contiguous {
+                        try db.recordPruned(range.lowerBound...min(range.upperBound, position.contiguous), unseen: false, body.scope, body.author)
+                    }
+                    if range.upperBound > position.contiguous {
+                        try db.recordPruned(max(range.lowerBound, position.contiguous + 1)...range.upperBound, unseen: true, body.scope, body.author)
+                    }
                 }
             }
             try db.storeEntry(signed, body, applied: false)
@@ -168,7 +173,7 @@ package actor SyncEngine {
             let joined = try db.joined(body.scope, at: clock.now())
             pendingMessages.append(LoggedMessage(scope: body.scope, dot: body.dot, time: body.time, payload: payload, arrival: body.time.milliseconds < joined ? .backfill : .live))
         case .pruned(let ranges):
-            for range in ranges where range.upperBound < body.sequence {
+            for range in ranges where body.author == me.peer.device && range.upperBound < body.sequence {
                 try db.recordPruned(range, unseen: false, body.scope, body.author)
             }
         case .senderKey:

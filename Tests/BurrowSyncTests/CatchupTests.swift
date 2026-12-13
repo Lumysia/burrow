@@ -175,4 +175,21 @@ import Testing
         world.state.withLock { $0.members[tablet.peer.device]?.receivingKeyIsStale = true }
         #expect(try await phone.engine.parcel(for: tablet.peer) == nil)
     }
+
+    @Test func onlyThePartOfAPrunedRangeThisDeviceNeverHadIsMissing() async throws {
+        let (world, devices) = try await person(devices: 2)
+        let (phone, laptop) = (devices[0], devices[1])
+        let scope = LogScope.own(phone.peer.person)
+        try await write("seen", on: phone)
+        try await write("never seen", on: phone)
+        let early = try await entries(of: phone, in: scope)
+        try await laptop.deliver([early[0]])
+        world.advance(days: 8)
+        try await write("recent", on: phone)
+        try await phone.engine.applyRetention(now: Date(timeIntervalSince1970: Double(world.state.withLock { $0.now }) / 1000))
+        try await laptop.deliver(entries(of: phone, in: scope))
+        await laptop.engine.refreshHistory()
+        #expect(try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 4)
+        #expect(await MainActor.run { laptop.history.gaps.map(\.sequences) } == [2...2])
+    }
 }
