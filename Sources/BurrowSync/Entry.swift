@@ -39,6 +39,16 @@ package struct Dot: Hashable, Comparable, Sendable, Codable {
     }
 }
 
+package struct Origin: Hashable, Sendable, Codable {
+    package let dot: Dot
+    package let time: HybridTime
+
+    package init(dot: Dot, time: HybridTime) {
+        self.dot = dot
+        self.time = time
+    }
+}
+
 package enum RecordChange: Hashable, Sendable, Codable {
     case set(key: Data, value: Data?, replaces: [Dot])
     case insert(Data)
@@ -55,7 +65,7 @@ package enum RecordChange: Hashable, Sendable, Codable {
 }
 
 package enum EntryContent: Hashable, Sendable, Codable {
-    case record(kind: KindName, rule: MergeRule, change: RecordChange)
+    case record(kind: KindName, rule: MergeRule, change: RecordChange, origin: Origin?)
     case message(AppPayload)
     case pruned([ClosedRange<UInt64>])
     case senderKey(id: Digest, readers: [DeviceID])

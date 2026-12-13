@@ -12,14 +12,20 @@ extension SyncEngine: RecordEngine {
     package func apply(_ operation: RecordOperation, to kind: KindName) async throws(BurrowError) {
         let (rule, readers) = try registry.record(kind).get()
         guard Self.operation(operation, fits: rule) else { throw .wrongCategory(kind) }
-        for scope in await membership.scopes(for: readers) {
-            let basis = await membership.basis(of: scope)
-            try database { db in
-                let slot = RecordSlot(kind: kind, rule: rule, scope: scope, person: me.peer.person)
-                _ = try write(.record(kind: kind, rule: rule, change: try Self.change(for: operation, in: slot, db)), to: scope, basis: basis, db)
-            }
-            await spread(scope)
+        let own = LogScope.own(me.peer.person)
+        var bases: [LogScope: Digest?] = [own: await membership.basis(of: own)]
+        for scope in await membership.scopes(for: readers) where scope != own {
+            bases[scope] = await membership.basis(of: scope)
         }
+        try database { db in
+            let change = try Self.change(for: operation, in: ownSlot(kind, rule), db)
+            let original = try write(.record(kind: kind, rule: rule, change: change, origin: nil), to: own, basis: bases[own] ?? nil, db)
+            let origin = Origin(dot: original.dot, time: original.time)
+            for (scope, basis) in bases where scope != own {
+                try write(.record(kind: kind, rule: rule, change: change, origin: origin), to: scope, basis: basis, db)
+            }
+        }
+        for scope in bases.keys { await spread(scope) }
         publishRecordChanges()
     }
 
@@ -42,8 +48,8 @@ extension SyncEngine: RecordEngine {
             try database { db in
                 let target = RecordSlot(kind: descriptor.name, rule: rule, scope: scope, person: me.peer.person)
                 guard try Records.isEmpty(target, db) else { return }
-                for change in Self.seedChanges(from: try Records.state(of: ownSlot(descriptor.name, rule), db), me: me.peer.device) {
-                    _ = try write(.record(kind: descriptor.name, rule: rule, change: change), to: scope, basis: basis, db)
+                for row in try Records.rows(of: ownSlot(descriptor.name, rule), db) {
+                    try write(.record(kind: descriptor.name, rule: rule, change: Self.seedChange(row, rule), origin: Origin(dot: row.dot, time: row.time)), to: scope, basis: basis, db)
                 }
             }
         }
@@ -67,12 +73,12 @@ extension SyncEngine: RecordEngine {
         }
     }
 
-    static func seedChanges(from state: RecordState, me: DeviceID) -> [RecordChange] {
-        switch state {
-        case .latest(let values): values.sorted { $0.key.lexicographicallyPrecedes($1.key) }.map { .set(key: $0.key, value: $0.value, replaces: []) }
-        case .set(let elements): elements.sorted { $0.lexicographicallyPrecedes($1) }.map { .insert($0) }
-        case .perDevice(let values): values[me].map { [.setOwn($0)] } ?? []
-        case .maximum(let values): values.sorted { $0.key.lexicographicallyPrecedes($1.key) }.map { .raise(key: $0.key, to: $0.value) }
+    static func seedChange(_ row: RecordRow, _ rule: MergeRule) -> RecordChange {
+        switch rule {
+        case .latestPerKey: .set(key: row.item, value: row.value, replaces: [])
+        case .addRemoveSet, .growOnlySet: .insert(row.item)
+        case .perDevice: .setOwn(row.value ?? Data())
+        case .maximum: .raise(key: row.item, to: row.number ?? 0)
         }
     }
 }

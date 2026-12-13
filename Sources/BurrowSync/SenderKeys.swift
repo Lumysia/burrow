@@ -115,9 +115,9 @@ extension SyncEngine {
                 return (key, statement)
             }
             let key = EnvelopeKey.generate()
-            let dot = try write(.senderKey(id: key.digest, readers: readers), to: scope, basis: basis, db)
+            let statement = try write(.senderKey(id: key.digest, readers: readers), to: scope, basis: basis, db)
             try storeSenderKey(id: key.digest, seed: key.seed, scope: scope, author: me.peer.device, readers: readers, created: now.milliseconds, db)
-            return (key, try db.storedEntry(scope, me.peer.device, dot.sequence)?.signed)
+            return (key, try db.storedEntry(scope, me.peer.device, statement.sequence)?.signed)
         }
     }
 

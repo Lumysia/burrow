@@ -74,9 +74,9 @@ package actor SyncEngine {
         let descriptor = try registry.message(payload.kind).get()
         guard payload.bytes.count <= descriptor.maximumBytes else { throw .tooLarge(limit: descriptor.maximumBytes) }
         let basis = await membership.basis(of: scope)
-        let dot = try database { db in try write(.message(payload), to: scope, basis: basis, db) }
+        let body = try database { db in try write(.message(payload), to: scope, basis: basis, db) }
         await spread(scope)
-        return dot
+        return body.dot
     }
 
     package func messages() -> AsyncStream<LoggedMessage> {
@@ -91,7 +91,8 @@ package actor SyncEngine {
         messageWatchers[id] = nil
     }
 
-    func write(_ content: EntryContent, to scope: LogScope, basis: Digest?, _ db: Database) throws -> Dot {
+    @discardableResult
+    func write(_ content: EntryContent, to scope: LogScope, basis: Digest?, _ db: Database) throws -> EntryBody {
         let position = try db.log(scope, me.peer.device)
         let body = EntryBody(scope: scope, author: me.peer.device, sequence: position.contiguous + 1, previous: position.head, basis: basis, time: clock.now(), content: content)
         let signed = try SignedEntry(body, signedBy: me.signingKey)
@@ -99,7 +100,7 @@ package actor SyncEngine {
         try db.storeEntry(signed, body, applied: true)
         try effects(of: body, author: me.peer.person, sameAuthor: nil, db)
         try db.setPosition(body.sequence, head: signed.digest, scope, me.peer.device)
-        return body.dot
+        return body
     }
 
     func receive(_ signed: SignedEntry, devices: [ScopeDevice]) throws -> LogScope? {
@@ -157,10 +158,11 @@ package actor SyncEngine {
 
     private func effects(of body: EntryBody, author: PersonID, sameAuthor: Set<DeviceID>?, _ db: Database) throws {
         switch body.content {
-        case .record(let kind, let rule, let change):
-            guard change.fits(rule) else { return }
+        case .record(let kind, let rule, let change, let origin):
+            guard change.fits(rule), origin.map({ sameAuthor?.contains($0.dot.device) ?? true }) ?? true else { return }
             let slot = RecordSlot(kind: kind, rule: rule, scope: body.scope, person: author)
-            try Records.apply(change, at: body.dot, time: body.time, in: slot, sameAuthor: sameAuthor, db)
+            let placement = Placement(dot: origin?.dot ?? body.dot, time: origin?.time ?? body.time, isCopy: origin != nil)
+            try Records.apply(change, at: placement, in: slot, sameAuthor: sameAuthor, db)
             if author == me.peer.person, body.scope == .own(me.peer.person) { changedKinds.insert(kind) }
         case .message(let payload):
             let joined = try db.joined(body.scope, at: clock.now())

@@ -146,3 +146,25 @@ func eventually(_ timeout: Duration = .seconds(30), _ condition: @Sendable () as
     }
     return try await condition()
 }
+
+extension Device {
+    func held(in scope: LogScope, by author: Device? = nil) async throws -> [SignedEntry] {
+        try await engine.database { db in
+            try db.authors(in: scope).filter { author == nil || $0 == author?.peer.device }.flatMap { author in
+                try db.entries(scope, author, after: 0, through: try db.log(scope, author).contiguous)
+            }
+        }
+    }
+
+    func deliver(_ entries: [SignedEntry]) async throws {
+        for entry in entries {
+            guard let scope = entry.decoded()?.scope else { continue }
+            _ = try await engine.receive(entry, devices: world.devices(in: scope))
+        }
+        await engine.publishRecordChanges()
+    }
+
+    func recordState(_ kind: KindName, _ rule: MergeRule, in scope: LogScope, of person: PersonID) async throws -> RecordState {
+        try await engine.database { db in try Records.state(of: RecordSlot(kind: kind, rule: rule, scope: scope, person: person), db) }
+    }
+}
