@@ -707,7 +707,7 @@ dependencies = [
  "n0-watcher",
  "nostr",
  "pgp",
- "rand 0.8.8",
+ "rand 0.10.5",
  "reqwest",
  "rustls",
  "serde",
