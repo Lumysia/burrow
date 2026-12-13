@@ -1,0 +1,210 @@
+import BurrowCore
+import Foundation
+import GRDB
+
+package struct LoggedMessage: Hashable, Sendable {
+    package let scope: LogScope
+    package let dot: Dot
+    package let time: HybridTime
+    package let payload: AppPayload
+    package let arrival: Arrival
+}
+
+package actor SyncEngine {
+    let me: LocalDevice
+    let store: Store
+    let membership: any Membership
+    let network: any Network
+    let clock: HybridClock
+    let hub: EventHub
+    let history: HistoryStatus
+    var registry = Registry()
+    var sessions: [PeerDevice: SessionState] = [:]
+    var fetching: [LogScope: [DeviceID: UInt64]] = [:]
+    var publishedGaps: [HistoryGap] = []
+    private var recordWatchers: [KindName: [UUID: AsyncStream<RecordState>.Continuation]] = [:]
+    private var messageWatchers: [UUID: AsyncStream<LoggedMessage>.Continuation] = [:]
+    private var listener: Task<Void, Never>?
+
+    package init(me: LocalDevice, store: Store, membership: any Membership, network: any Network, clock: HybridClock, hub: EventHub, history: HistoryStatus) {
+        self.me = me
+        self.store = store
+        self.membership = membership
+        self.network = network
+        self.clock = clock
+        self.hub = hub
+        self.history = history
+    }
+
+    package func start() {
+        guard listener == nil else { return }
+        let links = network.incoming
+        listener = Task { [weak self] in
+            for await link in links { await self?.adopt(link) }
+        }
+    }
+
+    package func close() async {
+        listener?.cancel()
+        listener = nil
+        for state in sessions.values { await state.session.close() }
+        sessions = [:]
+        for watchers in recordWatchers.values { for watcher in watchers.values { watcher.finish() } }
+        for watcher in messageWatchers.values { watcher.finish() }
+        recordWatchers = [:]
+        messageWatchers = [:]
+    }
+
+    func database<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
+        do {
+            let result = try store.database.write(body)
+            let messages = pendingMessages
+            pendingMessages = []
+            for message in messages { for watcher in messageWatchers.values { watcher.yield(message) } }
+            return result
+        } catch {
+            pendingMessages = []
+            changedKinds = []
+            if let error = error as? BurrowError { throw error }
+            throw .store(.unreadable(String(describing: error)))
+        }
+    }
+
+    package func append(_ payload: AppPayload, to scope: LogScope) async throws(BurrowError) -> Dot {
+        let descriptor = try registry.message(payload.kind).get()
+        guard payload.bytes.count <= descriptor.maximumBytes else { throw .tooLarge(limit: descriptor.maximumBytes) }
+        let basis = await membership.basis(of: scope)
+        let dot = try database { db in try write(.message(payload), to: scope, basis: basis, db) }
+        await spread(scope)
+        return dot
+    }
+
+    package nonisolated func messages() -> AsyncStream<LoggedMessage> {
+        let (stream, continuation) = AsyncStream<LoggedMessage>.makeStream()
+        let id = UUID()
+        Task { await self.watchMessages(continuation, id: id) }
+        continuation.onTermination = { _ in Task { await self.unwatchMessages(id) } }
+        return stream
+    }
+
+    private func watchMessages(_ continuation: AsyncStream<LoggedMessage>.Continuation, id: UUID) {
+        messageWatchers[id] = continuation
+    }
+
+    private func unwatchMessages(_ id: UUID) {
+        messageWatchers[id] = nil
+    }
+
+    func write(_ content: EntryContent, to scope: LogScope, basis: Digest?, _ db: Database) throws -> Dot {
+        let position = try db.log(scope, me.peer.device)
+        let body = EntryBody(scope: scope, author: me.peer.device, sequence: position.contiguous + 1, previous: position.head, basis: basis, time: clock.now(), content: content)
+        let signed = try SignedEntry(body, signedBy: me.signingKey)
+        _ = try db.joined(scope, at: body.time)
+        try db.storeEntry(signed, body, applied: true)
+        try effects(of: body, author: me.peer.person, sameAuthor: [me.peer.device], db)
+        try db.setPosition(body.sequence, head: signed.digest, scope, me.peer.device)
+        return body.dot
+    }
+
+    func receive(_ signed: SignedEntry, devices: [ScopeDevice]) throws -> LogScope? {
+        guard let body = signed.decoded(),
+              let author = devices.first(where: { $0.peer.device == body.author }),
+              author.lastSequence.map({ body.sequence <= $0 }) ?? true,
+              body.sequence > 0,
+              signed.isSigned(by: author.verifyingKey)
+        else { return nil }
+        try? clock.witness(body.time)
+        let sameAuthor = Set(devices.filter { $0.peer.person == author.peer.person }.map(\.peer.device))
+        return try database { db in
+            let position = try db.log(body.scope, body.author)
+            guard !position.forked else { return nil }
+            if let stored = try db.storedEntry(body.scope, body.author, body.sequence) {
+                if stored.signed.digest != signed.digest { try db.markForked(body.scope, body.author) }
+                return nil
+            }
+            guard body.sequence > position.contiguous else { return nil }
+            if case .pruned(let ranges) = body.content {
+                for range in ranges where range.upperBound < body.sequence {
+                    try db.recordPruned(range, unseen: range.upperBound > position.contiguous, body.scope, body.author)
+                }
+            }
+            try db.storeEntry(signed, body, applied: false)
+            try advance(body.scope, author: author, sameAuthor: sameAuthor, db)
+            return body.scope
+        }
+    }
+
+    private func advance(_ scope: LogScope, author: ScopeDevice, sameAuthor: Set<DeviceID>, _ db: Database) throws {
+        let start = try db.log(scope, author.peer.device)
+        var contiguous = start.contiguous
+        var head = start.head
+        let pruned = try db.pruned(scope, author.peer.device)
+        while contiguous < author.lastSequence ?? .max {
+            let next = contiguous + 1
+            if let range = pruned.first(where: { $0.range.contains(next) })?.range {
+                contiguous = range.upperBound
+                head = nil
+                continue
+            }
+            guard let stored = try db.storedEntry(scope, author.peer.device, next), let body = stored.signed.decoded() else { break }
+            if let head, body.previous != head {
+                try db.markForked(scope, author.peer.device)
+                return
+            }
+            try effects(of: body, author: author.peer.person, sameAuthor: sameAuthor, db)
+            try db.markApplied(scope, author.peer.device, next)
+            contiguous = next
+            head = stored.signed.digest
+        }
+        try db.setPosition(contiguous, head: head, scope, author.peer.device)
+    }
+
+    private func effects(of body: EntryBody, author: PersonID, sameAuthor: Set<DeviceID>, _ db: Database) throws {
+        switch body.content {
+        case .record(let kind, let rule, let change):
+            guard change.fits(rule) else { return }
+            let slot = RecordSlot(kind: kind, rule: rule, scope: body.scope, person: author)
+            try Records.apply(change, at: body.dot, time: body.time, in: slot, sameAuthor: sameAuthor, db)
+            if author == me.peer.person, body.scope == .own(me.peer.person) { changedKinds.insert(kind) }
+        case .message(let payload):
+            let joined = try db.joined(body.scope, at: clock.now())
+            pendingMessages.append(LoggedMessage(scope: body.scope, dot: body.dot, time: body.time, payload: payload, arrival: body.time.milliseconds < joined ? .backfill : .live))
+        case .pruned(let ranges):
+            for range in ranges where range.upperBound < body.sequence {
+                try db.recordPruned(range, unseen: false, body.scope, body.author)
+            }
+        }
+    }
+
+    var changedKinds: Set<KindName> = []
+    private var pendingMessages: [LoggedMessage] = []
+
+    func publishRecordChanges() {
+        let kinds = changedKinds
+        changedKinds = []
+        for kind in kinds {
+            if let watchers = recordWatchers[kind], !watchers.isEmpty, let state = try? stateOfRegistered(kind) {
+                for watcher in watchers.values { watcher.yield(state) }
+            }
+            hub.publish(.recordsChanged(kind))
+        }
+    }
+
+    func ownSlot(_ kind: KindName, _ rule: MergeRule) -> RecordSlot {
+        RecordSlot(kind: kind, rule: rule, scope: .own(me.peer.person), person: me.peer.person)
+    }
+
+    func watchRecords(_ kind: KindName, _ continuation: AsyncStream<RecordState>.Continuation, id: UUID) {
+        recordWatchers[kind, default: [:]][id] = continuation
+        if let state = try? stateOfRegistered(kind) { continuation.yield(state) }
+    }
+
+    func unwatchRecords(_ kind: KindName, _ id: UUID) {
+        recordWatchers[kind]?[id] = nil
+    }
+
+    func stateOfRegistered(_ kind: KindName) throws(BurrowError) -> RecordState {
+        let (rule, _) = try registry.record(kind).get()
+        return try database { db in try Records.state(of: ownSlot(kind, rule), db) }
+    }
+}

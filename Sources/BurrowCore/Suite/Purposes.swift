@@ -21,3 +21,10 @@ extension Purpose {
     package static let endpointKey = Purpose("endpoint key")
     package static let tlsExporter = Purpose("tls exporter")
 }
+
+extension Purpose {
+    package static let logEntry = Purpose("log entry")
+    package static let logEntryID = Purpose("log entry id")
+    package static let senderKey = Purpose("sender key")
+    package static let entryEnvelope = Purpose("entry envelope")
+}

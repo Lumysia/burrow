@@ -1,0 +1,58 @@
+import BurrowCore
+import Foundation
+import GRDB
+
+extension SyncEngine {
+    package func membershipChanged() async {
+        for (peer, state) in sessions {
+            var scopes = Set<LogScope>()
+            for scope in await membership.scopes(sharedWith: peer.person) where await membership.devices(in: scope).contains(where: { $0.peer == peer && $0.isActive }) {
+                scopes.insert(scope)
+            }
+            if scopes != state.session.scopes {
+                sessions[peer] = nil
+                await state.session.close()
+            }
+        }
+        for scope in await membership.scopes(for: .ownAndFriends) where scope != .own(me.peer.person) {
+            try? await seed(scope)
+        }
+        await catchUp()
+    }
+
+    package func applyRetention(now: Date) async throws(BurrowError) {
+        let nowMilliseconds = UInt64(max(0, now.timeIntervalSince1970 * 1000))
+        let scopes = try database { db in try db.knownScopes() }
+        for scope in scopes {
+            let basis = await membership.basis(of: scope)
+            try database { db in
+                let position = try db.log(scope, me.peer.device)
+                guard position.contiguous > 0 else { return }
+                var expired: [UInt64] = []
+                for signed in try db.entries(scope, me.peer.device, after: 0, through: position.contiguous) {
+                    guard let body = signed.decoded(), case .message(let payload) = body.content,
+                          case .days(let days) = registry.kinds[payload.kind]?.retention,
+                          body.time.milliseconds + UInt64(max(0, days)) * 86_400_000 < nowMilliseconds
+                    else { continue }
+                    expired.append(body.sequence)
+                }
+                let ranges = Self.ranges(expired)
+                guard !ranges.isEmpty else { return }
+                _ = try write(.pruned(ranges), to: scope, basis: basis, db)
+            }
+            await spread(scope)
+        }
+    }
+
+    static func ranges(_ sequences: [UInt64]) -> [ClosedRange<UInt64>] {
+        var ranges: [ClosedRange<UInt64>] = []
+        for sequence in sequences.sorted() {
+            if let last = ranges.last, last.upperBound + 1 == sequence {
+                ranges[ranges.count - 1] = last.lowerBound...sequence
+            } else {
+                ranges.append(sequence...sequence)
+            }
+        }
+        return ranges
+    }
+}
