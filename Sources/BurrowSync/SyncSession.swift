@@ -59,10 +59,8 @@ extension SyncEngine {
                 peers.insert(device.peer)
             }
         }
-        let linked = Set(sessions.values.map(\.session.peer))
-        for peer in peers.subtracting(linked) {
-            guard let link = try? await network.link(to: peer) else { continue }
-            await adopt(link)
+        for peer in peers {
+            _ = try? await network.link(to: peer)
         }
         await refreshHistory()
     }

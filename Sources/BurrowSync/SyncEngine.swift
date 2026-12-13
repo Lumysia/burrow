@@ -38,7 +38,7 @@ package actor SyncEngine {
 
     package func start() {
         guard listener == nil else { return }
-        let links = network.incoming
+        let links = network.links
         listener = Task { [weak self] in
             for await link in links { await self?.adopt(link) }
         }
