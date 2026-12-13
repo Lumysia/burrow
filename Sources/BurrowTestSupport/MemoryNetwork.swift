@@ -4,6 +4,7 @@ import Synchronization
 
 package final class MemoryNetwork: Sendable {
     private let nodes = Mutex<[PeerDevice: MemoryNode]>([:])
+    private let open = Mutex<[Set<PeerDevice>: MemoryLink]>([:])
 
     package init() {}
 
@@ -17,45 +18,52 @@ package final class MemoryNetwork: Sendable {
     }
 
     package func setOnline(_ online: Bool, _ peer: PeerDevice) async {
-        await node(for: peer).setOnline(online)
+        let node = node(for: peer)
+        node.online.withLock { $0 = online }
+        guard !online else { return }
+        let dropped = open.withLock { open in
+            let pairs = open.keys.filter { $0.contains(peer) }
+            return pairs.compactMap { open.removeValue(forKey: $0) }
+        }
+        for link in dropped { await link.close() }
     }
 
-    fileprivate func reachable(_ peer: PeerDevice) -> MemoryNode? {
-        nodes.withLock { $0[peer] }.flatMap { $0.isOnline ? $0 : nil }
+    fileprivate func link(from near: MemoryNode, to far: PeerDevice) throws(ChannelError) -> any Link {
+        guard near.isOnline, let remote = nodes.withLock({ $0[far] }), remote.isOnline else { throw .unreachable }
+        let (link, created) = open.withLock { open in
+            let pair: Set = [near.peer, far]
+            if let existing = open[pair], !existing.isClosed {
+                return (existing.side(for: near.peer), nil as (MemoryLink, MemoryLink)?)
+            }
+            let (nearSide, farSide) = MemoryLink.pair(near: near.peer, far: far)
+            open[pair] = nearSide
+            return (nearSide, (nearSide, farSide))
+        }
+        if let (nearSide, farSide) = created {
+            near.announce.yield(nearSide)
+            remote.announce.yield(farSide)
+        }
+        return link
     }
 }
 
 package final class MemoryNode: Network {
     package let peer: PeerDevice
-    package let incoming: AsyncStream<any Link>
-    private let accept: AsyncStream<any Link>.Continuation
+    package let links: AsyncStream<any Link>
+    fileprivate let announce: AsyncStream<any Link>.Continuation
+    fileprivate let online = Mutex(true)
     private let network: MemoryNetwork
-    private let state = Mutex<(online: Bool, links: [MemoryLink])>((true, []))
 
     fileprivate init(peer: PeerDevice, network: MemoryNetwork) {
         self.peer = peer
         self.network = network
-        (incoming, accept) = AsyncStream.makeStream()
+        (links, announce) = AsyncStream.makeStream()
     }
 
-    var isOnline: Bool { state.withLock { $0.online } }
-
-    fileprivate func setOnline(_ online: Bool) async {
-        let dropped = state.withLock { state in
-            state.online = online
-            defer { if !online { state.links = [] } }
-            return online ? [] : state.links
-        }
-        for link in dropped { await link.close() }
-    }
+    var isOnline: Bool { online.withLock { $0 } }
 
     package func link(to other: PeerDevice) async throws(ChannelError) -> any Link {
-        guard isOnline, let remote = network.reachable(other) else { throw .unreachable }
-        let (near, far) = MemoryLink.pair(near: peer, far: other)
-        state.withLock { $0.links.append(near) }
-        remote.state.withLock { $0.links.append(far) }
-        remote.accept.yield(far)
-        return near
+        try network.link(from: self, to: other)
     }
 }
 
@@ -78,6 +86,12 @@ final class MemoryLink: Link {
         nearLink.state.withLock { $0.other = farLink }
         farLink.state.withLock { $0.other = nearLink }
         return (nearLink, farLink)
+    }
+
+    var isClosed: Bool { state.withLock { $0.closed } }
+
+    func side(for device: PeerDevice) -> MemoryLink {
+        device == me ? self : state.withLock { $0.other } ?? self
     }
 
     func open(_ name: ChannelName) async throws(ChannelError) -> any Channel {

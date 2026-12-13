@@ -41,7 +41,7 @@ public struct AppData: Sendable {
     }
 
     public func set<Key, Value>(_ value: Value?, for key: Key, in kind: LatestRecords<Key, Value>) async throws(BurrowError) {
-        try await apply(.set(key: encoded(key, for: kind), value: try value.map { value throws(BurrowError) in try encoded(value, for: kind) }), to: kind)
+        try await apply(.set(key: identified(key, for: kind), value: try value.map { value throws(BurrowError) in try encoded(value, for: kind) }), to: kind)
     }
 
     public func values<Key, Value>(in kind: LatestRecords<Key, Value>) async throws(BurrowError) -> [Key: Value] {
@@ -53,11 +53,11 @@ public struct AppData: Sendable {
     }
 
     public func insert<Element>(_ element: Element, into kind: RecordSet<Element>) async throws(BurrowError) {
-        try await apply(.insert(encoded(element, for: kind)), to: kind)
+        try await apply(.insert(identified(element, for: kind)), to: kind)
     }
 
     public func remove<Element>(_ element: Element, from kind: RecordSet<Element>) async throws(BurrowError) {
-        try await apply(.remove(encoded(element, for: kind)), to: kind)
+        try await apply(.remove(identified(element, for: kind)), to: kind)
     }
 
     public func elements<Element>(in kind: RecordSet<Element>) async throws(BurrowError) -> Set<Element> {
@@ -69,7 +69,7 @@ public struct AppData: Sendable {
     }
 
     public func insert<Element>(_ element: Element, into kind: GrowingSet<Element>) async throws(BurrowError) {
-        try await apply(.insert(encoded(element, for: kind)), to: kind)
+        try await apply(.insert(identified(element, for: kind)), to: kind)
     }
 
     public func elements<Element>(in kind: GrowingSet<Element>) async throws(BurrowError) -> Set<Element> {
@@ -93,7 +93,7 @@ public struct AppData: Sendable {
     }
 
     public func raise<Key>(_ key: Key, to value: UInt64, in kind: MaximumRecords<Key>) async throws(BurrowError) {
-        try await apply(.raise(key: encoded(key, for: kind), to: value), to: kind)
+        try await apply(.raise(key: identified(key, for: kind), to: value), to: kind)
     }
 
     public func values<Key>(in kind: MaximumRecords<Key>) async throws(BurrowError) -> [Key: UInt64] {
@@ -121,7 +121,15 @@ public struct AppData: Sendable {
     }
 
     private func encoded(_ value: some Encodable, for kind: some DataKind) throws(BurrowError) -> Data {
-        guard let bytes = try? Wire.encode(value) else { throw .invalid }
+        try limited(try? Wire.encode(value), kind)
+    }
+
+    private func identified(_ value: some Encodable, for kind: some DataKind) throws(BurrowError) -> Data {
+        try limited(try? Wire.identity(value), kind)
+    }
+
+    private func limited(_ bytes: Data?, _ kind: some DataKind) throws(BurrowError) -> Data {
+        guard let bytes else { throw .invalid }
         guard bytes.count <= kind.descriptor.maximumBytes else { throw .tooLarge(limit: kind.descriptor.maximumBytes) }
         return bytes
     }

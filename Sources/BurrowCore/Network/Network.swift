@@ -66,6 +66,6 @@ package protocol Link: Sendable {
 }
 
 package protocol Network: Sendable {
-    var incoming: AsyncStream<any Link> { get }
+    var links: AsyncStream<any Link> { get }
     func link(to peer: PeerDevice) async throws(ChannelError) -> any Link
 }

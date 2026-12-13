@@ -27,7 +27,7 @@ public final class FakeBurrow: Sendable {
     var activity: Data?
     var networkOptions = NetworkOptions()
     var servers = FakeBurrow.defaultServers
-    var serverTokens: [URL: String] = [:]
+    var serverTokens: [ServerList: [URL: String]] = [:]
     var mailAddress: String? = "a1b2c3@chatmail.example.net"
     var storedFiles: [FileID: URL] = [:]
     var storageLimit: UInt64?

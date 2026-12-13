@@ -13,13 +13,14 @@ final class LoopbackChannel: Channel {
     private let pathUpdates: AsyncStream<[NetworkPath]>.Continuation
     private let closed = Mutex(false)
 
-    init(name: ChannelName, peer: PeerDevice) {
+    init(name: ChannelName, peer: PeerDevice, relayOnly: Bool = false) {
         self.name = name
         self.peer = peer
         (messages, messageInbox) = AsyncThrowingStream.makeStream()
         (datagrams, datagramInbox) = AsyncStream.makeStream()
         (paths, pathUpdates) = AsyncStream.makeStream()
-        pathUpdates.yield([NetworkPath(route: .direct, latency: .milliseconds(12), isSelected: true), NetworkPath(route: .relay("relay.example.net"), latency: .milliseconds(80), isSelected: false)])
+        let relay = NetworkPath(route: .relay("relay.example.net"), latency: .milliseconds(80), isSelected: relayOnly)
+        pathUpdates.yield(relayOnly ? [relay] : [NetworkPath(route: .direct, latency: .milliseconds(12), isSelected: true), relay])
     }
 
     func send(_ message: Data) async throws(ChannelError) {
@@ -51,7 +52,7 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
         var listing: PublicRoom?
     }
 
-    let id = RoomID.random()
+    let id: RoomID
     let host: PeerDevice
     let arrivals: AsyncStream<RoomMember>
     let guests: AsyncStream<[PeerDevice]>
@@ -62,8 +63,9 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
     private let state: Mutex<State>
     private weak let owner: FakeBurrow?
 
-    init(host: PeerDevice, owner: FakeBurrow, access: RoomAccess, guestLimit: Int?, listing: PublicRoom?) throws(BurrowError) {
+    init(id: RoomID, host: PeerDevice, owner: FakeBurrow, access: RoomAccess, guestLimit: Int?, listing: PublicRoom?) throws(BurrowError) {
         if let guestLimit, guestLimit < 1 { throw .invalid }
+        self.id = id
         self.host = host
         self.owner = owner
         state = Mutex(State(ticket: listing?.ticket ?? RoomTicket(bytes: Randomness.bytes(48)), access: access, guestLimit: guestLimit, listing: listing))
@@ -92,13 +94,22 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
             if !state.guests.contains(guest) { state.guests.append(guest) }
             return state.guests
         }
-        arrivalInbox.yield(RoomMember(peer: guest, channel: LoopbackChannel(name: "room", peer: guest)))
+        arrivalInbox.yield(RoomMember(peer: guest, channel: LoopbackChannel(name: "room", peer: guest, relayOnly: isPublic)))
+        announce(current)
+    }
+
+    func depart(_ guest: PeerDevice) {
+        let current = state.withLock { state in
+            state.guests.removeAll { $0 == guest }
+            return state.guests
+        }
         announce(current)
     }
 
     func setGuestLimit(_ limit: Int?) async throws(BurrowError) {
         if let limit, limit < 1 { throw .invalid }
         state.withLock { $0.guestLimit = limit }
+        await republish()
     }
 
     func setAccess(_ access: RoomAccess) async throws(BurrowError) {
@@ -126,13 +137,9 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
 
     func update(details: Data) async throws(BurrowError) {
         guard details.count <= Limits.roomDetailsBytes else { throw .tooLarge(limit: Limits.roomDetailsBytes) }
-        let listing = state.withLock { state -> PublicRoom? in
-            guard let old = state.listing else { return nil }
-            state.listing = PublicRoom(id: old.id, topics: old.topics, details: details, guests: state.guests.count, guestLimit: state.guestLimit, expires: old.expires, ticket: old.ticket)
-            return state.listing
-        }
-        guard let listing else { throw .notAllowed }
-        await owner?.list(listing)
+        guard isPublic else { throw .notAllowed }
+        state.withLock { $0.listing = $0.listing.map { PublicRoom(id: $0.id, topics: $0.topics, details: details, guests: $0.guests, guestLimit: $0.guestLimit, expires: $0.expires, ticket: $0.ticket) } }
+        await republish()
     }
 
     func remove(_ guest: PeerDevice) async {
@@ -142,6 +149,7 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
             return state.guests
         }
         announce(current)
+        await republish()
     }
 
     func block(_ member: PeerDevice) async {
@@ -150,7 +158,7 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
 
     func close() async {
         let listing = state.withLock { state in
-            defer { state.guests = [] }
+            defer { (state.guests, state.listing) = ([], nil) }
             return state.listing
         }
         if let listing { await owner?.list(nil, removing: listing.id) }
@@ -163,6 +171,16 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
     private func announce(_ current: [PeerDevice]) {
         guestUpdates.yield(current)
         Task { @MainActor [owner, id] in owner?.hub.publish(.roomGuestsChanged(id, current)) }
+        Task { await republish() }
+    }
+
+    private func republish() async {
+        let listing = state.withLock { state -> PublicRoom? in
+            state.listing = state.listing.map { PublicRoom(id: $0.id, topics: $0.topics, details: $0.details, guests: state.guests.count, guestLimit: state.guestLimit, expires: $0.expires, ticket: $0.ticket) }
+            return state.listing
+        }
+        guard let listing else { return }
+        await owner?.list(listing)
     }
 }
 
@@ -170,11 +188,14 @@ struct FakeJoinedRoom: JoinedRoom {
     let id: RoomID
     let host: PeerDevice
     let channel: any Channel
+    var room: FakeRoom? = nil
+    var guest: PeerDevice? = nil
     var members: AsyncStream<[PeerDevice]> { AsyncStream { $0.yield([host]) } }
 
     func block(_ member: PeerDevice) async {}
 
     func leave() async {
+        if let room, let guest { room.depart(guest) }
         await channel.close()
     }
 }

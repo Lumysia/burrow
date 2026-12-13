@@ -55,7 +55,7 @@ extension Set: CanonicalUnordered where Element: Encodable {
 
 extension Dictionary: CanonicalUnordered where Key: Encodable, Value: Encodable {
     func canonicalItems(_ encode: (any Encodable) throws -> CBOR) throws -> [CBOR]? {
-        if Key.self == String.self || Key.self == Int.self || Key.self is any CodingKeyRepresentable.Type { return nil }
+        if Key.self == String.self { return nil }
         return try map { (try encode($0.key), try encode($0.value)) }
             .sorted { CBOR.canonicalOrder($0.0, $1.0) }
             .flatMap { [$0.0, $0.1] }
@@ -71,19 +71,28 @@ extension CBOR {
 struct ItemEncoder: Encoder {
     let slot: Slot
     let codingPath: [any CodingKey]
+    let forIdentity: Bool
     var userInfo: [CodingUserInfoKey: Any] { [:] }
 
-    static func item(for value: some Encodable) throws -> CBOR {
+    static func item(for value: some Encodable, forIdentity: Bool = false) throws -> CBOR {
         let slot = Slot()
-        try ItemEncoder(slot: slot, codingPath: []).put(value, into: slot, at: [])
+        try ItemEncoder(slot: slot, codingPath: [], forIdentity: forIdentity).put(value, into: slot, at: [])
         return slot.item()
+    }
+
+    func name(_ key: some CodingKey) -> String {
+        forIdentity ? key.stringValue.precomposedStringWithCanonicalMapping : key.stringValue
+    }
+
+    func nested(_ slot: Slot, at path: [any CodingKey]) -> ItemEncoder {
+        ItemEncoder(slot: slot, codingPath: path, forIdentity: forIdentity)
     }
 
     func put(_ value: some Encodable, into slot: Slot, at path: [any CodingKey]) throws {
         guard path.count < Wire.maximumDepth else {
             throw EncodingError.invalidValue(value, .init(codingPath: path, debugDescription: "nested too deeply"))
         }
-        if let item = try Self.primitive(value, at: path) {
+        if let item = try Self.primitive(value, at: path, forIdentity: forIdentity) {
             slot.content = .item(item)
         } else if let unordered = value as? any CanonicalUnordered,
                   let items = try unordered.canonicalItems({ element in
@@ -93,20 +102,24 @@ struct ItemEncoder: Encoder {
                   }) {
             slot.content = .item(.array(items))
         } else {
-            try value.encode(to: ItemEncoder(slot: slot, codingPath: path))
+            try value.encode(to: nested(slot, at: path))
         }
     }
 
-    static func primitive(_ value: Any, at path: [any CodingKey]) throws -> CBOR? {
+    static func primitive(_ value: Any, at path: [any CodingKey], forIdentity: Bool) throws -> CBOR? {
         switch value {
         case let data as Data: return .byteString([UInt8](data))
         case let bool as Bool: return .boolean(bool)
-        case let string as String: return .utf8String(string)
-        case let double as Double: return .double(double)
-        case let float as Float: return .float(float)
+        case let string as String: return .utf8String(forIdentity ? string.precomposedStringWithCanonicalMapping : string)
+        case let double as Double: return .double(forIdentity ? identity(double) : double)
+        case let float as Float: return .float(forIdentity ? identity(float) : float)
         case let integer as any FixedWidthInteger: return try Self.integer(integer, at: path)
         default: return nil
         }
+    }
+
+    static func identity<F: BinaryFloatingPoint>(_ value: F) -> F {
+        value.isNaN ? .nan : value == 0 ? 0 : value
     }
 
     static func integer<I: FixedWidthInteger>(_ value: I, at path: [any CodingKey]) throws -> CBOR {
@@ -134,7 +147,7 @@ struct KeyedItemEncoder<Key: CodingKey>: KeyedEncodingContainerProtocol {
     let encoder: ItemEncoder
     var codingPath: [any CodingKey] { encoder.codingPath }
 
-    mutating func encodeNil(forKey key: Key) throws { encoder.slot.child(key.stringValue).content = .item(.null) }
+    mutating func encodeNil(forKey key: Key) throws { encoder.slot.child(encoder.name(key)).content = .item(.null) }
     mutating func encode(_ value: Bool, forKey key: Key) throws { try put(value, key) }
     mutating func encode(_ value: String, forKey key: Key) throws { try put(value, key) }
     mutating func encode(_ value: Double, forKey key: Key) throws { try put(value, key) }
@@ -164,11 +177,11 @@ struct KeyedItemEncoder<Key: CodingKey>: KeyedEncodingContainerProtocol {
     mutating func superEncoder(forKey key: Key) -> any Encoder { nested(key) }
 
     private func put(_ value: some Encodable, _ key: some CodingKey) throws {
-        try encoder.put(value, into: encoder.slot.child(key.stringValue), at: codingPath + [key])
+        try encoder.put(value, into: encoder.slot.child(encoder.name(key)), at: codingPath + [key])
     }
 
     private func nested(_ key: some CodingKey) -> ItemEncoder {
-        ItemEncoder(slot: encoder.slot.child(key.stringValue), codingPath: codingPath + [key])
+        encoder.nested(encoder.slot.child(encoder.name(key)), at: codingPath + [key])
     }
 }
 
@@ -210,7 +223,7 @@ struct UnkeyedItemEncoder: UnkeyedEncodingContainer {
 
     private func nested() -> ItemEncoder {
         let path = codingPath + [ItemKey(index: count)]
-        return ItemEncoder(slot: encoder.slot.appended(), codingPath: path)
+        return encoder.nested(encoder.slot.appended(), at: path)
     }
 }
 
