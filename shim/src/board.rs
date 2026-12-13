@@ -72,13 +72,19 @@ fn nostr_keys(secret: &[u8]) -> Result<Keys, ShimError> {
     Ok(Keys::new(nostr::prelude::SecretKey::from_slice(secret).map_err(ShimError::invalid)?))
 }
 
-fn urls(texts: &[String], schemes: &[&str]) -> Result<Vec<Url>, ShimError> {
+struct Server {
+    text: String,
+    url: Url,
+}
+
+fn servers(texts: &[String], schemes: &[&str]) -> Result<Vec<Server>, ShimError> {
     texts
         .iter()
         .map(|text| {
             Url::parse(text)
                 .ok()
                 .filter(|url| schemes.contains(&url.scheme()) && url.host_str().is_some())
+                .map(|url| Server { text: text.clone(), url })
                 .ok_or_else(|| ShimError::invalid(format!("not a server address: {text}")))
         })
         .collect()
@@ -136,7 +142,7 @@ impl Dht {
 
 #[derive(uniffi::Object)]
 pub struct Pkarr {
-    relays: Vec<Url>,
+    relays: Vec<Server>,
     client: reqwest::Client,
 }
 
@@ -149,14 +155,14 @@ impl Pkarr {
             builder = builder.proxy(reqwest::Proxy::all(proxy).map_err(ShimError::invalid)?);
         }
         let client = builder.build().map_err(ShimError::failed)?;
-        Ok(Arc::new(Self { relays: urls(&relays, &["http", "https"])?, client }))
+        Ok(Arc::new(Self { relays: servers(&relays, &["http", "https"])?, client }))
     }
 
     pub async fn put(&self, seed: Vec<u8>, seq: i64, value: Vec<u8>) -> Result<u32, ShimError> {
         let key = signing_key(&seed)?;
         let body = signed_packet(&key, seq, &value).ok_or(ShimError::TooLarge { limit: MAX_PACKET as u64 })?;
         let public = key.verifying_key().to_bytes();
-        let sent = join_all(self.relays.iter().filter_map(|relay| address(relay, &public)).map(|url| {
+        let sent = join_all(self.relays.iter().filter_map(|relay| address(&relay.url, &public)).map(|url| {
             let request = self.client.put(url).body(body.clone()).send();
             async move { request.await.is_ok_and(|response| response.status().is_success()) }
         }))
@@ -168,7 +174,7 @@ impl Pkarr {
     pub async fn get(&self, public: Vec<u8>) -> Vec<Found> {
         let Ok(public) = verifying_key(&public) else { return Vec::new() };
         let Ok(key) = VerifyingKey::from_bytes(&public) else { return Vec::new() };
-        join_all(self.relays.iter().filter_map(|relay| address(relay, &public)).map(|url| async {
+        join_all(self.relays.iter().filter_map(|relay| address(&relay.url, &public)).map(|url| async {
             let response = self.client.get(url).send().await.ok().filter(|response| response.status().is_success())?;
             read_packet(&key, &response.bytes().await.ok()?)
         }))
@@ -181,11 +187,11 @@ impl Pkarr {
     pub async fn probe(&self) -> Vec<Probe> {
         join_all(self.relays.iter().map(|relay| async move {
             let started = Instant::now();
-            let answered = match address(relay, &[0; 32]) {
+            let answered = match address(&relay.url, &[0; 32]) {
                 Some(url) => self.client.get(url).send().await.is_ok(),
                 None => false,
             };
-            Probe { target: relay.to_string(), reached: answered, millis: started.elapsed().as_millis() as u64 }
+            Probe { target: relay.text.clone(), reached: answered, millis: started.elapsed().as_millis() as u64 }
         }))
         .await
     }
@@ -255,7 +261,7 @@ pub struct NostrTagFilter {
 
 #[derive(uniffi::Object)]
 pub struct Nostr {
-    relays: Vec<Url>,
+    relays: Vec<Server>,
     proxy: Option<Proxy>,
     tls: tokio_rustls::TlsConnector,
 }
@@ -265,7 +271,7 @@ impl Nostr {
     #[uniffi::constructor]
     pub fn new(relays: Vec<String>, proxy: Option<String>) -> Result<Arc<Self>, ShimError> {
         let proxy = proxy.as_deref().map(Proxy::parse).transpose()?;
-        Ok(Arc::new(Self { relays: urls(&relays, &["ws", "wss"])?, proxy, tls: Arc::new(web_tls()).into() }))
+        Ok(Arc::new(Self { relays: servers(&relays, &["ws", "wss"])?, proxy, tls: Arc::new(web_tls()).into() }))
     }
 
     pub async fn publish(&self, secret: Vec<u8>, kind: u16, tags: Vec<Vec<String>>, content: String, created_at: u64, work: u8) -> Result<u32, ShimError> {
@@ -283,13 +289,13 @@ impl Nostr {
             }
         }
         .map_err(ShimError::failed)?;
-        let accepted = join_all(self.relays.iter().map(|url| self.publish_to(url, &event))).await.iter().filter(|ok| **ok).count() as u32;
+        let accepted = join_all(self.relays.iter().map(|relay| self.publish_to(&relay.url, &event))).await.iter().filter(|ok| **ok).count() as u32;
         if accepted > 0 { Ok(accepted) } else { Err(ShimError::unreachable("no Nostr relay took the event")) }
     }
 
     pub async fn query(&self, filter: NostrFilter) -> Result<Vec<NostrEvent>, ShimError> {
         let filter = nostr_filter(&filter)?;
-        let answers = join_all(self.relays.iter().map(|url| self.query_one(url, &filter))).await;
+        let answers = join_all(self.relays.iter().map(|relay| self.query_one(&relay.url, &filter))).await;
         let mut seen = std::collections::HashSet::new();
         Ok(answers
             .into_iter()
@@ -307,10 +313,10 @@ impl Nostr {
     }
 
     pub async fn probe(&self) -> Vec<Probe> {
-        join_all(self.relays.iter().map(|url| async move {
+        join_all(self.relays.iter().map(|relay| async move {
             let started = Instant::now();
-            let opened = timeout(WAIT, self.open(url)).await.ok().flatten().is_some();
-            Probe { target: url.to_string(), reached: opened, millis: started.elapsed().as_millis() as u64 }
+            let opened = timeout(WAIT, self.open(&relay.url)).await.ok().flatten().is_some();
+            Probe { target: relay.text.clone(), reached: opened, millis: started.elapsed().as_millis() as u64 }
         }))
         .await
     }

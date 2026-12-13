@@ -3911,6 +3911,21 @@ public func defaultRelays() -> [String]  {
     )
 })
 }
+public func probeRelay(url: String, proxy: String?)async  -> Probe  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_func_probe_relay(FfiConverterString.lower(url),FfiConverterOptionString.lower(proxy)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
+            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
+            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeProbe_lift,
+            errorHandler: nil
+            
+        )
+}
 
 private enum InitializationResult {
     case ok
@@ -3934,6 +3949,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_func_default_relays() != 33637) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_func_probe_relay() != 55312) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_dht_get() != 39036) {

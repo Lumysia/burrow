@@ -146,3 +146,22 @@ pub(crate) fn endpoint_addr(address: &EndpointAddress) -> Result<EndpointAddr, S
     let direct = address.direct.iter().map(|ip| ip.parse().map(TransportAddr::Ip).map_err(ShimError::invalid));
     Ok(EndpointAddr::from_parts(id, relays.chain(direct).collect::<Result<Vec<_>, _>>()?))
 }
+
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn probe_relay(url: String, proxy: Option<String>) -> crate::Probe {
+    let started = std::time::Instant::now();
+    let reached = async {
+        let ping = url::Url::parse(&url).ok()?.join("ping").ok()?;
+        let tls = rustls::ClientConfig::builder_with_provider(post_quantum_only())
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .ok()?
+            .with_root_certificates(rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() })
+            .with_no_client_auth();
+        let mut builder = reqwest::Client::builder().tls_backend_preconfigured(tls).timeout(Duration::from_secs(8));
+        if let Some(proxy) = proxy {
+            builder = builder.proxy(reqwest::Proxy::all(proxy).ok()?);
+        }
+        builder.build().ok()?.get(ping).send().await.ok().map(|response| response.status().is_success())
+    };
+    crate::Probe { target: url.clone(), reached: reached.await.unwrap_or(false), millis: started.elapsed().as_millis() as u64 }
+}

@@ -5,7 +5,7 @@ mod proxy;
 mod testnet;
 
 pub use connection::{Connection, PathInfo, MessageStream};
-pub use endpoint::{Endpoint, EndpointAddress, EndpointConfig, Relay, default_relays};
+pub use endpoint::{Endpoint, EndpointAddress, EndpointConfig, Relay, default_relays, probe_relay};
 pub use board::{Dht, Found, Nostr, NostrEvent, NostrFilter, NostrTagFilter, Pkarr, Probe, ed25519_public_key, nostr_public_key};
 pub use proxy::{LocalSocksProxy, ProxyBridge};
 pub use testnet::{ClassicalPeer, LocalBoardServer, LocalDht, LocalRelay};

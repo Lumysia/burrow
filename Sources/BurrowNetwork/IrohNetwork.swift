@@ -59,8 +59,8 @@ package final class IrohNetwork: Network {
         DeviceAddress(await endpoint.addressChanged(known: known.shim, withinMs: UInt64(limit / .milliseconds(1))))
     }
 
-    package func paths(to peer: PeerDevice) async -> [NetworkPath] {
-        await table.live(peer)?.paths ?? []
+    package func linkedPaths() async -> [PeerDevice: [NetworkPath]] {
+        await table.liveLinks().reduce(into: [:]) { $0[$1.peer] = $1.paths }
     }
 
     package func link(to peer: PeerDevice) async throws(ChannelError) -> any Link {
@@ -136,6 +136,10 @@ actor LinkTable {
 
     func live(_ peer: PeerDevice) -> IrohLink? {
         links[peer].flatMap { $0.isClosed ? nil : $0 }
+    }
+
+    func liveLinks() -> [IrohLink] {
+        links.values.filter { !$0.isClosed }
     }
 
     func dial(_ peer: PeerDevice, _ start: @escaping @Sendable () async throws -> IrohLink) -> Task<IrohLink, any Error> {
