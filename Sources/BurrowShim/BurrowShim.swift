@@ -1840,6 +1840,8 @@ public protocol LocalMailServerProtocol: AnyObject, Sendable {
     
     func account(address: String)  -> MailAccount
     
+    func deliver(address: String, raw: Data) 
+    
     func held(address: String)  -> UInt32
     
     func stop() 
@@ -1921,6 +1923,16 @@ open func account(address: String) -> MailAccount  {
         FfiConverterString.lower(address),uniffiCallStatus
     )
 })
+}
+    
+open func deliver(address: String, raw: Data)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_localmailserver_deliver(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(address),
+        FfiConverterData.lower(raw),uniffiCallStatus
+    )
+}
 }
     
 open func held(address: String) -> UInt32  {
@@ -2299,7 +2311,7 @@ public protocol MailboxProtocol: AnyObject, Sendable {
     
     func delete(uids: [UInt32]) async throws 
     
-    func fetch(limit: UInt32) async throws  -> [FetchedMail]
+    func fetch(limit: UInt32) async throws  -> MailPage
     
     func probe() async  -> Probe
     
@@ -2385,7 +2397,7 @@ open func delete(uids: [UInt32])async throws   {
         )
 }
     
-open func fetch(limit: UInt32)async throws  -> [FetchedMail]  {
+open func fetch(limit: UInt32)async throws  -> MailPage  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
@@ -2396,7 +2408,7 @@ open func fetch(limit: UInt32)async throws  -> [FetchedMail]  {
             pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
             completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
             freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterSequenceTypeFetchedMail.lift,
+            liftFunc: FfiConverterTypeMailPage_lift,
             errorHandler: FfiConverterTypeShimError_lift
         )
 }
@@ -3435,6 +3447,60 @@ public func FfiConverterTypeMailAccount_lift(_ buf: RustBuffer) throws -> MailAc
 #endif
 @Sendable public func FfiConverterTypeMailAccount_lower(_ value: MailAccount) -> RustBuffer {
     return FfiConverterTypeMailAccount.lower(value)
+}
+
+
+public struct MailPage: Equatable, Hashable {
+    public var mails: [FetchedMail]
+    public var skipped: [UInt32]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(mails: [FetchedMail], skipped: [UInt32]) {
+        self.mails = mails
+        self.skipped = skipped
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MailPage: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMailPage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MailPage {
+        return
+            try MailPage(
+                mails: FfiConverterSequenceTypeFetchedMail.read(from: &buf), 
+                skipped: FfiConverterSequenceUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MailPage, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeFetchedMail.write(value.mails, into: &buf)
+        FfiConverterSequenceUInt32.write(value.skipped, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMailPage_lift(_ buf: RustBuffer) throws -> MailPage {
+    return try FfiConverterTypeMailPage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMailPage_lower(_ value: MailPage) -> RustBuffer {
+    return FfiConverterTypeMailPage.lower(value)
 }
 
 
@@ -4589,6 +4655,13 @@ public func createChatmailAccount(relay: String, proxy: String?)async throws  ->
             errorHandler: FfiConverterTypeShimError_lift
         )
 }
+public func mailLimit() -> UInt64  {
+    return try!  FfiConverterUInt64.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_func_mail_limit(uniffiCallStatus
+    )
+})
+}
 public func openMail(raw: Data, key: Data) -> Data?  {
     return try!  FfiConverterOptionData.lift(try! rustCall() {
         uniffiCallStatus in
@@ -4639,6 +4712,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_func_create_chatmail_account() != 4607) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_func_mail_limit() != 36045) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_func_open_mail() != 34299) {
@@ -4740,7 +4816,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_mailbox_delete() != 35431) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_mailbox_fetch() != 57323) {
+    if (uniffi_burrow_shim_checksum_method_mailbox_fetch() != 12301) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_mailbox_probe() != 17121) {
@@ -4750,6 +4826,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_localmailserver_account() != 16634) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_localmailserver_deliver() != 5864) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_localmailserver_held() != 31352) {

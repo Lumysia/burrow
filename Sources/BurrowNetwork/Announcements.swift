@@ -6,6 +6,7 @@ package struct Announcement: Hashable, Sendable {
     package let author: Data
     package let room: String
     package let content: Data
+    package let published: Date
     package let expires: Date
 }
 
@@ -51,15 +52,25 @@ package struct AnnouncementBoard: Sendable {
             limit: 64
         )
         let events = (try? await nostr.query(filter: filter)) ?? []
-        return events.compactMap { event in
+        let valid = events.compactMap { event -> (id: String, announcement: Announcement)? in
             guard Self.leadingZeroBits(event.id) >= work,
                   let room = event.tags.first(where: { $0.first == "d" && $0.count > 1 })?[1],
                   let expiry = event.tags.first(where: { $0.first == "expiration" && $0.count > 1 }).flatMap({ TimeInterval($0[1]) }),
                   expiry > now.timeIntervalSince1970,
                   let content = Data(base64Encoded: event.content), content.count <= Self.contentLimit
             else { return nil }
-            return Announcement(author: event.author, room: room, content: content, expires: Date(timeIntervalSince1970: expiry))
+            let published = Date(timeIntervalSince1970: TimeInterval(event.createdAt))
+            return (event.id, Announcement(author: event.author, room: room, content: content, published: published, expires: Date(timeIntervalSince1970: expiry)))
         }
+        let newest = Dictionary(grouping: valid) { RoomKey(author: $0.announcement.author, room: $0.announcement.room) }.values.compactMap { versions in
+            versions.max { ($0.announcement.published, $0.id) < ($1.announcement.published, $1.id) }?.announcement
+        }
+        return newest.sorted { ($0.published, $0.room) > ($1.published, $1.room) }
+    }
+
+    private struct RoomKey: Hashable {
+        let author: Data
+        let room: String
     }
 
     static func tag(_ topic: Data) -> String {
