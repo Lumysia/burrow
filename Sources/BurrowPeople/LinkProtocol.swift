@@ -49,6 +49,11 @@ package enum LinkFrame: Hashable, Sendable, Codable {
         return bytes
     }
 
+    static func next(from frames: inout AsyncStream<LinkFrame>.Iterator) async throws(BurrowError) -> LinkFrame {
+        guard let frame = await frames.next() else { throw .closed }
+        return frame
+    }
+
     static func next(from messages: inout AsyncThrowingStream<Data, any Error>.Iterator) async throws(BurrowError) -> LinkFrame {
         guard let bytes = try? await messages.next(), let frame = try? Wire.decode(LinkFrame.self, from: bytes, limit: maximumBytes) else { throw .closed }
         return frame

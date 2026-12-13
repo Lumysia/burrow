@@ -68,6 +68,7 @@ package actor People {
             try await engine.apply(.setOwn(try encoded(fresh)), to: PeopleKinds.receivingKey.name)
         }
         try opening.forgetOld(at: time)
+        try await offerPendingHandover()
         try await reportForks()
     }
 

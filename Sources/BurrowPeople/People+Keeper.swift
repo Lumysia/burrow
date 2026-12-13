@@ -1,19 +1,45 @@
 import BurrowCore
 import BurrowSync
 import Foundation
+import GRDB
 
 extension People {
     package func handOver(to target: DeviceID) async throws(BurrowError) {
+        if let pending = try pendingHandover(), pending.target == target { return try await offer(pending.list, to: target) }
         let current = try keeperList()
         guard target != me.device, current.listing.device(target) != nil else { throw .notFound }
         guard let root else { throw .notAllowed }
-        guard let receiving = await membership.sealingKey(of: PeerDevice(person: me.person, device: target)) else { throw .unreachable }
+        guard await membership.sealingKey(of: PeerDevice(person: me.person, device: target)) != nil else { throw .unreachable }
         let next = try root.list(after: current.signed, keeper: target, devices: current.listing.devices, at: now())
-        guard let sealed = try? receiving.seal(root.seed, for: .keeperHandover, authenticating: try Self.handoverData(next.digest, receiving.digest)) else { throw .invalid }
         try await publish(next)
         try await learn(next)
-        try await post(PeopleKinds.keeperHandover, HandoverNote.offered(list: next.digest, recipient: receiving.digest, sealed: sealed), in: .own(me.person))
+        try await offer(next.digest, to: target)
         hub.publish(.devicesChanged)
+    }
+
+    func offerPendingHandover() async throws(BurrowError) {
+        guard let pending = try pendingHandover() else { return }
+        guard pending.offered + OpeningKeys.renewal <= now() else { return }
+        try await offer(pending.list, to: pending.target)
+    }
+
+    private func pendingHandover() throws(BurrowError) -> (list: Digest, target: DeviceID, offered: UInt64)? {
+        guard root != nil, let current = try book.current(of: me.person) else { return nil }
+        let row = try book.store.reading { db in
+            try Row.fetchOne(db, sql: "SELECT target, offered FROM people_handover WHERE list = ?", arguments: [try Wire.encode(current.digest)])
+        }
+        guard let row, let target = try? DeviceID(bytes: row["target"]), current.listing?.keeper == target else { return nil }
+        return (current.digest, target, UInt64(row["offered"] as Int64))
+    }
+
+    private func offer(_ list: Digest, to target: DeviceID) async throws(BurrowError) {
+        guard let root else { throw .notAllowed }
+        guard let receiving = await membership.sealingKey(of: PeerDevice(person: me.person, device: target)) else { throw .unreachable }
+        guard let sealed = try? receiving.seal(root.seed, for: .keeperHandover, authenticating: try Self.handoverData(list, receiving.digest)) else { throw .invalid }
+        try book.store.writing { db in
+            try db.execute(sql: "INSERT OR REPLACE INTO people_handover (list, target, offered) VALUES (?, ?, ?)", arguments: [try Wire.encode(list), target.bytes, Int64(now())])
+        }
+        try await post(PeopleKinds.keeperHandover, HandoverNote.offered(list: list, recipient: receiving.digest, sealed: sealed), in: .own(me.person))
     }
 
     package func takeOver(with phrase: RecoveryPhrase) async throws(BurrowError) {
@@ -43,6 +69,7 @@ extension People {
                   let named = try? book.listing(of: me.person, withID: list), named.keeper == message.dot.device, named.keeper != me.device
             else { return }
             try? secrets.deleting(LocalPerson.rootSecret)
+            _ = try? book.store.writing { db in try db.execute(sql: "DELETE FROM people_handover") }
             root = nil
         }
     }

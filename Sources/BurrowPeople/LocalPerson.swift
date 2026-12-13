@@ -12,6 +12,7 @@ package struct LocalPerson: Sendable {
 
     package static let schema = Schema(owner: "people self", statements: [
         "CREATE TABLE people_self (person BLOB NOT NULL, device BLOB NOT NULL, published BLOB)",
+        "CREATE TABLE people_handover (list BLOB PRIMARY KEY, target BLOB NOT NULL, offered INTEGER NOT NULL)",
     ])
 
     package init(person: PersonID, signer: SigningKey, root: RootKey?) {
