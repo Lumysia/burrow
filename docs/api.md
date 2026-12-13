@@ -22,7 +22,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 
 - `DeviceList`, `FriendDirectory`, `ChatList`, `ConversationView`, `MomentFeed` and `HistoryStatus` are `@MainActor` and `@Observable`; bind screens to them directly. The display rules live in them: which chats are listed and in what order, titles (`ChatTitle`, `PersonName`, a stranger by short code), unread totals without muted chats, message status from delivery and receipts.
 - `ConversationView` and `MomentFeed` start empty; `loadOlder()` pages back. New and changed messages appear in an open view by themselves.
-- `HistoryStatus` says per conversation and per gap whether history is complete, being fetched (from which device, how many, total only when known), waiting for a device that has it, or missing (past retention, or no device kept it). An expired carrier or mail copy is never a reason for missing.
+- `HistoryStatus` says per conversation and per gap whether history is complete, being fetched (from which device, how many, total only when known), waiting for a device that has it, or missing (past retention, or no device kept it). An expired carrier or mail copy is never a reason for missing. `overall` is fetching while any gap is, else waiting while any gap waits, else missing if a gap is missing, else complete.
 
 ## Message status
 
@@ -31,6 +31,9 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 ## App data
 
 - Register every kind at startup with `burrow.data.register(_:)`, before use; using an unregistered kind throws `.unregisteredKind`. Registering the same name with a different descriptor throws `.invalid`.
+- A kind's merge rule and readers are its identity on this device for good: registering a stored name with another rule or readers throws `.invalid` on every later run, so an update that changes them uses a new name. `maximumBytes` (up to 120 KiB, so a key and its value fit one entry; more throws `.tooLarge`), a `MessageKind` version and retention may change in an update. Burrow stores and passes on every value whatever its size or version; each device reads only what fits its own descriptor (bigger values are skipped, newer versions decode as `.newerVersion`) until it updates.
+- Concurrent changes to one key from devices that hadn't seen each other settle by hybrid time on every device alike; a change made after seeing another always wins. A remove takes away only what the removing device had seen, so an add made elsewhere at the same time stays.
+- A message kind with `.days(n)` retention is removed by its author's device n days after writing and then by everyone holding a copy; records keep their history.
 - Records merge by the rule their type names; statuses expire after their `expiry` and reach only `readers`. Values a newer app wrote that this one can't decode are skipped, not thrown.
 - Record keys and set elements are compared by an identity encoding: strings in Unicode NFC, -0.0 as 0.0, NaN as one NaN. A custom key type must encode equal values to equal bytes.
 - `MessageKind.decode` tells a newer version (`newerVersion`, show "needs an update") from another kind and from malformed bytes.

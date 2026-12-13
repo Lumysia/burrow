@@ -4,3 +4,14 @@ Known gaps, most likely to matter first.
 
 - `KeychainSecrets` has no automated test: the data-protection keychain needs a signed app with a keychain access group, which `swift test` doesn't have. Check it in the first signed app build.
 - There is no real `Burrow.open(_:)` yet; it arrives with the assembly once the network, sync and social modules exist. Until then apps open `FakeBurrow`.
+- Record entries are never pruned and a new device replays all of them; snapshots (state plus the dots they cover) would let new devices start from one entry. Their test: a record at 1, a message at 2, a removal at 3, a snapshot covering 1 and 3; 2 must still arrive, the old add stay removed, and a new concurrent add survive.
+- Tombstones of retired origins in friends' copies are kept for good (one row per removed or replaced value per friend); dropping them needs to know every device of the writer has seen the removal.
+- What a device handed to a carrier is remembered in memory only; after a restart the next parcel starts from the last report, so some entries travel twice.
+- Every record change is its own signed entry (about 3.4 KB of signature); batching changes made together into one entry would cut that for read positions and delivery marks.
+- Logs aren't split into reader segments yet: every member device of a scope gets every entry of it. Groups need it (someone who joined later or left for a while); it arrives with B6's membership history through `Membership`.
+- Apps can't read a friend's `ownAndFriends` records yet: the engine has them per pair scope, but `AppData` has no call for another person's values.
+- A forked log (one author, one number, two entries) stops that log and is recorded, but nothing tells the person yet; B4 decides how.
+- Device removal needs B4 to pin each removed device's last accepted sequence per scope (`ScopeDevice.lastSequence`); entries past it are refused and the device is no longer served.
+- A hostile peer can report a huge `highest` in its holdings and keep a gap "waiting" forever.
+- Devices other than the author keep entries past retention until the author's prune note reaches them.
+- The `fetching` state isn't covered by a test: the in-memory network delivers before it can be seen. B2's test network can slow a link down.

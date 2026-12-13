@@ -1,0 +1,183 @@
+import BurrowCore
+import Foundation
+
+package enum SyncFrame: Hashable, Sendable, Codable {
+    case holdings(LogScope, [Holding])
+    case entries([SignedEntry])
+
+    static let channel: ChannelName = "sync"
+    static let batchBytes = SignedEntry.maximumBytes
+    static let sendBudget = 4 * batchBytes
+    static let pageSize = 64
+    static let maximumBytes = 2 * SignedEntry.maximumBytes + 64 * 1024
+}
+
+final class SyncSession: Sendable {
+    let id = UUID()
+    let channel: any Channel
+    let scopes: Set<LogScope>
+    private let outbox: AsyncStream<Data>.Continuation
+    private let sender: Task<Void, Never>
+
+    init(channel: any Channel, scopes: Set<LogScope>) {
+        self.channel = channel
+        self.scopes = scopes
+        let (stream, outbox) = AsyncStream<Data>.makeStream()
+        self.outbox = outbox
+        sender = Task {
+            for await frame in stream {
+                do { try await channel.send(frame) } catch { break }
+            }
+        }
+    }
+
+    var peer: PeerDevice { channel.peer }
+
+    func send(_ frame: SyncFrame) {
+        guard let bytes = try? Wire.encode(frame) else { return }
+        outbox.yield(bytes)
+    }
+
+    func close() async {
+        outbox.finish()
+        sender.cancel()
+        await channel.close()
+    }
+}
+
+struct SessionState: Sendable {
+    let session: SyncSession
+    var known: [LogScope: [DeviceID: UInt64]] = [:]
+}
+
+extension SyncEngine {
+    package func catchUp() async {
+        var peers = Set<PeerDevice>()
+        let scopes = await membership.scopes()
+        let now = clock.now()
+        try? database { db in for scope in scopes { _ = try db.joined(scope, at: now) } }
+        for scope in scopes {
+            for device in await membership.devices(in: scope) where device.isActive && device.peer.device != me.peer.device {
+                peers.insert(device.peer)
+            }
+        }
+        for peer in peers {
+            _ = try? await network.link(to: peer)
+        }
+        await refreshHistory()
+    }
+
+    func adopt(_ link: any Link) async {
+        if me.peer.device < link.peer.device {
+            guard let channel = try? await link.open(SyncFrame.channel) else { return }
+            await attach(channel)
+        } else {
+            let channels = link.incoming
+            Task { [weak self] in
+                for await channel in channels where channel.name == SyncFrame.channel {
+                    await self?.attach(channel)
+                }
+            }
+        }
+    }
+
+    func attach(_ channel: any Channel) async {
+        let peer = channel.peer
+        var scopes = Set<LogScope>()
+        for scope in await membership.scopes(sharedWith: peer.person) where await membership.devices(in: scope).contains(where: { $0.peer == peer && $0.isActive }) {
+            scopes.insert(scope)
+        }
+        guard !scopes.isEmpty else { return await channel.close() }
+        let session = SyncSession(channel: channel, scopes: scopes)
+        sessions[session.id] = SessionState(session: session)
+        for scope in scopes.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
+            if let holdings = try? database({ db in try db.holdings(scope) }) {
+                session.send(.holdings(scope, holdings))
+            }
+        }
+        let frames = channel.messages
+        Task { [weak self] in
+            do {
+                for try await bytes in frames {
+                    guard let frame = try? Wire.decode(SyncFrame.self, from: bytes, limit: SyncFrame.maximumBytes) else { continue }
+                    await self?.handle(frame, from: session)
+                }
+            } catch {}
+            await self?.detach(session)
+        }
+    }
+
+    private func detach(_ session: SyncSession) async {
+        guard sessions.removeValue(forKey: session.id) != nil else { return }
+        await session.close()
+        await refreshHistory()
+    }
+
+    private func handle(_ frame: SyncFrame, from session: SyncSession) async {
+        guard sessions[session.id] != nil else { return }
+        switch frame {
+        case .holdings(let scope, let holdings):
+            guard session.scopes.contains(scope) else { return }
+            record(holdings, in: scope, from: session.peer.device)
+            sessions[session.id]?.known[scope, default: [:]].merge(holdings.map { ($0.author, $0.contiguous) }, uniquingKeysWith: max)
+            send(scope, to: session.id)
+        case .entries(let entries):
+            let touched = await receive(entries, in: session.scopes)
+            for scope in touched.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
+                if let holdings = try? database({ db in try db.holdings(scope) }) {
+                    session.send(.holdings(scope, holdings))
+                }
+                await spread(scope)
+            }
+        }
+        await refreshHistory()
+    }
+
+    func record(_ holdings: [Holding], in scope: LogScope, from reporter: DeviceID) {
+        try? database { db in
+            let reported = Dictionary(holdings.map { ($0.author, $0) }, uniquingKeysWith: { first, _ in first })
+            for author in Set(try db.authors(in: scope)).union(reported.keys) {
+                try db.report(reported[author] ?? Holding(author: author, contiguous: 0, highest: 0), from: reporter, in: scope)
+            }
+        }
+        handed[reporter]?[scope] = nil
+    }
+
+    func spread(_ scope: LogScope) async {
+        for (id, state) in sessions where state.session.scopes.contains(scope) {
+            send(scope, to: id)
+        }
+    }
+
+    private func send(_ scope: LogScope, to id: UUID) {
+        guard let state = sessions[id], let known = state.known[scope] else { return }
+        let positions = (try? database { db in try db.authors(in: scope).map { ($0, try db.log(scope, $0).contiguous) } }) ?? []
+        var budget = SyncFrame.sendBudget
+        var batch: [SignedEntry] = []
+        var size = 0
+        for (author, mine) in positions {
+            var theirs = known[author] ?? 0
+            while theirs < mine, budget > 0 {
+                let page = (try? database { db in try db.page(scope, author, after: theirs, through: mine, limit: SyncFrame.pageSize) }) ?? []
+                guard !page.isEmpty else {
+                    theirs = mine
+                    break
+                }
+                for (sequence, entry) in page where budget > 0 {
+                    let cost = entry.body.count + 4 * 1024
+                    if size + cost > SyncFrame.batchBytes, !batch.isEmpty {
+                        state.session.send(.entries(batch))
+                        batch = []
+                        size = 0
+                    }
+                    batch.append(entry)
+                    size += cost
+                    budget -= cost
+                    theirs = sequence
+                }
+            }
+            sessions[id]?.known[scope, default: [:]][author] = theirs
+        }
+        if !batch.isEmpty { state.session.send(.entries(batch)) }
+    }
+}
