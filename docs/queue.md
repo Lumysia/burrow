@@ -9,3 +9,4 @@ Known gaps, most likely to matter first.
 - Room links may want a 1 s keepalive (the old rooms used it) while ordinary links keep 5 s; iroh sets keepalive per endpoint, so this needs a per-connection transport setting.
 - `BurrowTestNetwork` is package-only; apps get it as a product once `Burrow.open` exists.
 - The `shim-v` release workflow has not run yet; the first tag exercises it.
+- Every consumer of the package downloads the shim binary, even one that only uses `BurrowCore` and `BurrowFake` (SwiftPM needs every binary target of a used package). Moving the binary target into its own small package repo lets SwiftPM prune it for those consumers (checked with throwaway packages); worth doing if app CI time suffers.

@@ -33,6 +33,7 @@ uniffi = { version = "0.33", features = ["tokio"] }
 lto = true
 codegen-units = 1
 opt-level = "s"
+strip = "debuginfo"
 
 [profile.ci]
 inherits = "release"
