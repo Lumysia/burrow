@@ -20,7 +20,8 @@ package final class MemoryNetwork: Sendable {
     package func restart(_ peer: PeerDevice) async -> MemoryNode {
         await setOnline(false, peer)
         let node = MemoryNode(peer: peer, network: self)
-        nodes.withLock { $0[peer] = node }
+        let old = nodes.withLock { $0.updateValue(node, forKey: peer) }
+        old?.announce.finish()
         return node
     }
 
