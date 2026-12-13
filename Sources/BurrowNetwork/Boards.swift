@@ -47,36 +47,41 @@ package struct BoardSettings: Hashable, Sendable {
     package var dhtBootstrap: [String]
     package var nostrRelays: [URL]
     package var pkarrRelays: [URL]
+    package var proxy: URL?
 
-    package init(mainlineDHT: Bool, dhtBootstrap: [String] = [], nostrRelays: [URL], pkarrRelays: [URL]) {
+    package init(mainlineDHT: Bool, dhtBootstrap: [String] = [], nostrRelays: [URL], pkarrRelays: [URL], proxy: URL? = nil) {
         self.mainlineDHT = mainlineDHT
         self.dhtBootstrap = dhtBootstrap
         self.nostrRelays = nostrRelays
         self.pkarrRelays = pkarrRelays
+        self.proxy = proxy
     }
 }
 
 package final class Boards: Sendable {
     package static let valueLimit = 960
     package let boards: [any Board]
+    private let bridge: ProxyBridge?
 
-    package init(_ boards: [any Board]) {
+    init(_ boards: [any Board], bridge: ProxyBridge?) {
         self.boards = boards
+        self.bridge = bridge
     }
 
     package static func start(_ settings: BoardSettings) async throws(BoardError) -> Boards {
         do {
+            let bridge = try await ProxyBridge.started(for: settings.proxy)
             var boards: [any Board] = []
-            if settings.mainlineDHT {
+            if settings.mainlineDHT, bridge == nil {
                 boards.append(DhtBoard(dht: try await Dht.start(bootstrap: settings.dhtBootstrap)))
             }
             if !settings.nostrRelays.isEmpty {
-                boards.append(NostrBoard(nostr: try Nostr(relays: settings.nostrRelays.map(\.absoluteString))))
+                boards.append(NostrBoard(nostr: try Nostr(relays: settings.nostrRelays.map(\.absoluteString), proxy: bridge?.url())))
             }
             if !settings.pkarrRelays.isEmpty {
-                boards.append(PkarrBoard(pkarr: try Pkarr(relays: settings.pkarrRelays.map(\.absoluteString))))
+                boards.append(PkarrBoard(pkarr: try Pkarr(relays: settings.pkarrRelays.map(\.absoluteString), proxy: bridge?.url())))
             }
-            return Boards(boards)
+            return Boards(boards, bridge: bridge)
         } catch {
             throw .unreachable
         }

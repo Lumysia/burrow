@@ -16,7 +16,10 @@ use simple_dns::{CLASS, Name, Packet, ResourceRecord, rdata::RData};
 use tokio_websockets::{ClientBuilder, Message};
 use url::Url;
 
-use crate::ShimError;
+use crate::{
+    ShimError,
+    proxy::{self, Proxy, Stream},
+};
 
 const WAIT: Duration = Duration::from_secs(8);
 const MAX_PACKET: usize = 1000;
@@ -140,8 +143,12 @@ pub struct Pkarr {
 #[uniffi::export(async_runtime = "tokio")]
 impl Pkarr {
     #[uniffi::constructor]
-    pub fn new(relays: Vec<String>) -> Result<Arc<Self>, ShimError> {
-        let client = reqwest::Client::builder().tls_backend_preconfigured(web_tls()).timeout(WAIT).build().map_err(ShimError::failed)?;
+    pub fn new(relays: Vec<String>, proxy: Option<String>) -> Result<Arc<Self>, ShimError> {
+        let mut builder = reqwest::Client::builder().tls_backend_preconfigured(web_tls()).timeout(WAIT);
+        if let Some(proxy) = proxy {
+            builder = builder.proxy(reqwest::Proxy::all(proxy).map_err(ShimError::invalid)?);
+        }
+        let client = builder.build().map_err(ShimError::failed)?;
         Ok(Arc::new(Self { relays: urls(&relays, &["http", "https"])?, client }))
     }
 
@@ -249,14 +256,16 @@ pub struct NostrTagFilter {
 #[derive(uniffi::Object)]
 pub struct Nostr {
     relays: Vec<Url>,
+    proxy: Option<Proxy>,
     tls: tokio_rustls::TlsConnector,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
 impl Nostr {
     #[uniffi::constructor]
-    pub fn new(relays: Vec<String>) -> Result<Arc<Self>, ShimError> {
-        Ok(Arc::new(Self { relays: urls(&relays, &["ws", "wss"])?, tls: Arc::new(web_tls()).into() }))
+    pub fn new(relays: Vec<String>, proxy: Option<String>) -> Result<Arc<Self>, ShimError> {
+        let proxy = proxy.as_deref().map(Proxy::parse).transpose()?;
+        Ok(Arc::new(Self { relays: urls(&relays, &["ws", "wss"])?, proxy, tls: Arc::new(web_tls()).into() }))
     }
 
     pub async fn publish(&self, secret: Vec<u8>, kind: u16, tags: Vec<Vec<String>>, content: String, created_at: u64, work: u8) -> Result<u32, ShimError> {
@@ -323,13 +332,20 @@ fn nostr_filter(filter: &NostrFilter) -> Result<Filter, ShimError> {
     Ok(built)
 }
 
-type Socket = tokio_websockets::WebSocketStream<tokio_websockets::MaybeTlsStream<tokio::net::TcpStream>>;
+type Socket = tokio_websockets::WebSocketStream<Box<dyn Stream>>;
 
 impl Nostr {
     async fn open(&self, url: &Url) -> Option<Socket> {
-        let uri = url.as_str().parse().ok()?;
-        let connector = tokio_websockets::Connector::Rustls(self.tls.clone());
-        let (socket, _) = ClientBuilder::from_uri(uri).connector(&connector).connect().await.ok()?;
+        let host = url.host_str()?.trim_start_matches('[').trim_end_matches(']');
+        let port = url.port_or_known_default()?;
+        let stream = proxy::connect(self.proxy.as_ref(), host, port).await.ok()?;
+        let stream: Box<dyn Stream> = if url.scheme() == "wss" {
+            let name = rustls::pki_types::ServerName::try_from(host.to_owned()).ok()?;
+            Box::new(self.tls.connect(name, stream).await.ok()?)
+        } else {
+            stream
+        };
+        let (socket, _) = ClientBuilder::from_uri(url.as_str().parse().ok()?).connect_on(stream).await.ok()?;
         Some(socket)
     }
 

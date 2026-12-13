@@ -43,8 +43,8 @@ struct BoardTests {
 
     @Test func announcementsAreListedByTopicUntilTheyExpire() async throws {
         let net = try await TestBoards.start()
-        let board = try AnnouncementBoard(relays: [net.nostrRelay], work: 8)
-        let lazy = try AnnouncementBoard(relays: [net.nostrRelay], work: 0)
+        let board = try await AnnouncementBoard(relays: [net.nostrRelay], work: 8)
+        let lazy = try await AnnouncementBoard(relays: [net.nostrRelay], work: 0)
         let host = Data(repeating: 9, count: 32)
         let topic = Data("game 51 v1".utf8)
         try await board.announce(Data("open room".utf8), room: "r1", topics: [topic], author: host, until: .now + 120)

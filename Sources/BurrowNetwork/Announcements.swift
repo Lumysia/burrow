@@ -15,11 +15,13 @@ package struct AnnouncementBoard: Sendable {
     static let kind: UInt16 = 30078
     static let lookBack: TimeInterval = 3600
     private let nostr: Nostr
+    private let bridge: ProxyBridge?
     private let work: UInt8
 
-    package init(relays: [URL], work: UInt8 = defaultWork) throws(BoardError) {
+    package init(relays: [URL], proxy: URL? = nil, work: UInt8 = defaultWork) async throws(BoardError) {
         do {
-            nostr = try Nostr(relays: relays.map(\.absoluteString))
+            bridge = try await ProxyBridge.started(for: proxy)
+            nostr = try Nostr(relays: relays.map(\.absoluteString), proxy: bridge?.url())
         } catch {
             throw .unreachable
         }

@@ -8,6 +8,7 @@ package enum TestNetworkError: Error, Equatable {
     case deviceFailed
     case noAddress
     case boardFailed
+    case proxyFailed
 }
 
 package final class TestNetwork: Sendable {
@@ -25,10 +26,10 @@ package final class TestNetwork: Sendable {
         return TestNetwork(relay: relay, relayURL: url)
     }
 
-    package func device(of person: PersonID = .random(), direct: Bool = true) async throws(TestNetworkError) -> TestDevice {
+    package func device(of person: PersonID = .random(), direct: Bool = true, proxy: URL? = nil) async throws(TestNetworkError) -> TestDevice {
         let local = LocalDevice(peer: PeerDevice(person: person, device: .random()), signer: .generate())
         await registry.enroll(local.peer, signer: local.signer.verifyingKey)
-        return try await start(local, direct: direct)
+        return try await start(local, direct: direct, proxy: proxy)
     }
 
     package func impostor(claiming peer: PeerDevice) async throws(TestNetworkError) -> TestDevice {
@@ -56,8 +57,8 @@ package final class TestNetwork: Sendable {
         await relay.stop()
     }
 
-    private func start(_ local: LocalDevice, direct: Bool) async throws(TestNetworkError) -> TestDevice {
-        let settings = EndpointSettings(relays: [RelayServer(url: relayURL)], direct: direct)
+    private func start(_ local: LocalDevice, direct: Bool, proxy: URL? = nil) async throws(TestNetworkError) -> TestDevice {
+        let settings = EndpointSettings(relays: [RelayServer(url: relayURL)], proxy: proxy, direct: direct)
         let network: IrohNetwork
         do {
             network = try await IrohNetwork.start(device: local, directory: TestDirectory(registry: registry), addresses: TestAddressBook(registry: registry), settings: settings)
@@ -75,17 +76,21 @@ package final class TestNetwork: Sendable {
         var address = network.address
         let deadline = ContinuousClock.now + .seconds(10)
         while address.relays.isEmpty, ContinuousClock.now < deadline {
-            address = await network.addressChanged(from: address)
+            address = await network.addressChanged(from: address, within: deadline - .now)
         }
-        guard !address.relays.isEmpty else { throw .noAddress }
+        guard !address.relays.isEmpty else {
+            await network.close()
+            throw .noAddress
+        }
         await registry.publish(device.peer, address)
         Task {
             var known = address
-            while true {
-                let next = await network.addressChanged(from: known)
-                guard next != known else { return }
-                await registry.publish(device.peer, next)
-                known = next
+            while !network.isClosed {
+                let next = await network.addressChanged(from: known, within: .seconds(60))
+                if next != known {
+                    await registry.publish(device.peer, next)
+                    known = next
+                }
             }
         }
     }
@@ -138,5 +143,26 @@ struct TestAddressBook: AddressBook {
 
     func address(of peer: PeerDevice) async -> DeviceAddress? {
         await registry.address(of: peer)
+    }
+}
+
+package final class TestProxy: Sendable {
+    package let url: URL
+    private let proxy: LocalSocksProxy
+
+    private init(proxy: LocalSocksProxy, url: URL) {
+        self.proxy = proxy
+        self.url = url
+    }
+
+    package static func start() async throws(TestNetworkError) -> TestProxy {
+        guard let proxy = try? await LocalSocksProxy.start(), let url = URL(string: proxy.url()) else { throw .proxyFailed }
+        return TestProxy(proxy: proxy, url: url)
+    }
+
+    package var tunnels: UInt32 { proxy.tunnels() }
+
+    package func stop() {
+        proxy.stop()
     }
 }

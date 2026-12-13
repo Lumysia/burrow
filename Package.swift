@@ -57,6 +57,8 @@ let package = Package(
                 .linkedLibrary("dl", .when(platforms: [.linux])),
                 .linkedFramework("Security", .when(platforms: [.macOS, .iOS])),
                 .linkedFramework("SystemConfiguration", .when(platforms: [.macOS, .iOS])),
+                .linkedFramework("Network", .when(platforms: [.macOS, .iOS])),
+                .linkedLibrary("resolv", .when(platforms: [.macOS, .iOS])),
             ]
         ),
         .target(name: "BurrowNetwork", dependencies: ["BurrowCore", "BurrowShim"]),

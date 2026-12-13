@@ -28,12 +28,13 @@ package final class TestBoards: Sendable {
         return try TestBoards(dht: dht, nostr: nostr, pkarr: pkarr)
     }
 
-    package func settings(only kinds: Set<BoardKind> = Set(BoardKind.allCases)) -> BoardSettings {
+    package func settings(only kinds: Set<BoardKind> = Set(BoardKind.allCases), proxy: URL? = nil) -> BoardSettings {
         BoardSettings(
             mainlineDHT: kinds.contains(.mainlineDHT),
             dhtBootstrap: dhtBootstrap,
             nostrRelays: kinds.contains(.nostr) ? [nostrRelay] : [],
-            pkarrRelays: kinds.contains(.pkarr) ? [pkarrRelay] : []
+            pkarrRelays: kinds.contains(.pkarr) ? [pkarrRelay] : [],
+            proxy: proxy
         )
     }
 

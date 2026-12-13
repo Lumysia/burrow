@@ -95,16 +95,19 @@ impl Endpoint {
         address(self.inner.addr())
     }
 
-    pub async fn address_changed(&self, known: EndpointAddress) -> EndpointAddress {
+    pub async fn address_changed(&self, known: EndpointAddress, within_ms: u64) -> EndpointAddress {
         let mut watcher = self.inner.watch_addr();
-        loop {
-            let current = address(watcher.get());
-            if current != known {
-                return current;
+        let changed = async {
+            loop {
+                let current = address(watcher.get());
+                if current != known || watcher.updated().await.is_err() {
+                    return current;
+                }
             }
-            if watcher.updated().await.is_err() {
-                return current;
-            }
+        };
+        match tokio::time::timeout(Duration::from_millis(within_ms), changed).await {
+            Ok(current) => current,
+            Err(_) => address(self.inner.addr()),
         }
     }
 

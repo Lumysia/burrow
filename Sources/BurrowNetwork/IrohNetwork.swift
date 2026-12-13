@@ -1,6 +1,7 @@
 import BurrowCore
 import BurrowShim
 import Foundation
+import Synchronization
 
 package final class IrohNetwork: Network {
     package let links: AsyncStream<any Link>
@@ -10,13 +11,16 @@ package final class IrohNetwork: Network {
     private let directory: any DeviceDirectory
     private let addresses: any AddressBook
     private let table = LinkTable()
+    private let bridge: ProxyBridge?
+    private let closed = Mutex(false)
 
     static let keepAlive: Duration = .seconds(5)
     static let idleTimeout: Duration = .seconds(30)
 
-    private init(device: LocalDevice, endpoint: Endpoint, directory: any DeviceDirectory, addresses: any AddressBook) {
+    private init(device: LocalDevice, endpoint: Endpoint, bridge: ProxyBridge?, directory: any DeviceDirectory, addresses: any AddressBook) {
         self.device = device
         self.endpoint = endpoint
+        self.bridge = bridge
         self.directory = directory
         self.addresses = addresses
         (links, announce) = AsyncStream.makeStream()
@@ -28,12 +32,13 @@ package final class IrohNetwork: Network {
         addresses: any AddressBook,
         settings: EndpointSettings
     ) async throws(ChannelError) -> IrohNetwork {
+        let bridge = try await ProxyBridge.started(for: settings.proxy)
         let config = EndpointConfig(
             secretKey: device.signer.suite.derive(.endpointKey, from: device.signer.seed),
             alpn: LinkProtocol.alpn,
             relays: settings.relays.map { Relay(url: $0.url.absoluteString, token: $0.token) },
-            proxyUrl: settings.proxy?.absoluteString,
-            direct: settings.direct,
+            proxyUrl: bridge?.url(),
+            direct: settings.direct && bridge == nil,
             keepAliveMs: UInt64(keepAlive / .milliseconds(1)),
             idleTimeoutMs: UInt64(idleTimeout / .milliseconds(1))
         )
@@ -43,15 +48,15 @@ package final class IrohNetwork: Network {
         } catch {
             throw .unreachable
         }
-        let network = IrohNetwork(device: device, endpoint: endpoint, directory: directory, addresses: addresses)
+        let network = IrohNetwork(device: device, endpoint: endpoint, bridge: bridge, directory: directory, addresses: addresses)
         Task { await network.acceptLinks() }
         return network
     }
 
     package var address: DeviceAddress { DeviceAddress(endpoint.address()) }
 
-    package func addressChanged(from known: DeviceAddress) async -> DeviceAddress {
-        DeviceAddress(await endpoint.addressChanged(known: known.shim))
+    package func addressChanged(from known: DeviceAddress, within limit: Duration) async -> DeviceAddress {
+        DeviceAddress(await endpoint.addressChanged(known: known.shim, withinMs: UInt64(limit / .milliseconds(1))))
     }
 
     package func paths(to peer: PeerDevice) async -> [NetworkPath] {
@@ -71,9 +76,13 @@ package final class IrohNetwork: Network {
         }
     }
 
+    package var isClosed: Bool { closed.withLock { $0 } }
+
     package func close() async {
+        closed.withLock { $0 = true }
         await endpoint.close()
         for link in await table.closeAll() { await link.close() }
+        bridge?.stop()
         announce.finish()
     }
 
@@ -191,5 +200,16 @@ extension DeviceAddress {
 
     var shim: EndpointAddress {
         EndpointAddress(id: endpoint, relays: relays, direct: direct)
+    }
+}
+
+extension ProxyBridge {
+    static func started(for proxy: URL?) async throws(ChannelError) -> ProxyBridge? {
+        guard let proxy else { return nil }
+        do {
+            return try await ProxyBridge.start(upstream: proxy.absoluteString)
+        } catch {
+            throw .unreachable
+        }
     }
 }
