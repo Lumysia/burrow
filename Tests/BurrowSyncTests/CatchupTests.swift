@@ -246,4 +246,27 @@ import Testing
         await restarted.engine.catchUp()
         #expect(try await eventually(.seconds(5)) { try await restarted.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 2 })
     }
+
+    @Test func messagesMissedWhileOfflineArriveAsLiveOnReturn() async throws {
+        let (world, devices) = try await person(devices: 2)
+        let (phone, laptop) = (devices[0], devices[1])
+        let arrived = Mutex<[(String, Arrival)]>([])
+        let stream = await laptop.engine.messages()
+        let watcher = Task {
+            for await message in stream {
+                if case .value(let text) = note.decode(message.payload) { arrived.withLock { $0.append((text, message.arrival)) } }
+            }
+        }
+        await laptop.engine.catchUp()
+        try await write("while online", on: phone)
+        #expect(try await eventually { arrived.withLock { $0.count } == 1 })
+        await laptop.setOnline(false)
+        world.advance(days: 1)
+        try await write("missed", on: phone)
+        world.advance(days: 5)
+        await laptop.setOnline(true)
+        #expect(try await eventually { arrived.withLock { $0.count } == 2 })
+        #expect(arrived.withLock { $0.map(\.1) } == [.live, .live])
+        watcher.cancel()
+    }
 }

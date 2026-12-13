@@ -44,9 +44,9 @@ Shapes: `entry-body`, `signed-entry`, `sync-frame`, `parcel` and their parts in 
 | Entry size | `signed-entry` at most 256 KiB, its body at most 248 KiB; sequences start at 1 and stay below 2^63 |
 | Fork | two different bodies for one scope, author and sequence, or a `previous` that doesn't match: the log stops there |
 | Pair scope | `log-scope` `pair` holds the two person ids in byte order |
-| Record change | its dot is (author, sequence) of its entry; `set.replaces` and `remove.observed` list dots of the writer's own person only |
+| Record change | its dot is `origin.dot` when present (a copy in a pair scope), else (author, sequence) of its entry, and its time likewise; `set.replaces` and `remove.observed` list dots of the writer's own person only, and an origin must be one too |
 | Channel | named `sync`, opened by the lower device id on a link; one `sync-frame` per channel message, at most 576 KiB |
 | Exchange | each side sends `holdings` for every scope it shares with the other; each pushes `entries` the other lacks, in sequence order, and answers received entries with fresh `holdings` |
 | Prune note | `pruned` lists sequence ranges below its own; holders delete those entries and count the ranges as held |
 | Sender key statement | `senderKey` with the envelope key id (`"envelope key id"` digest of the seed) and the reader devices; the seed is sealed with purpose `"sender key"` to the recipient's sealing key, additional data the CBOR array `[statement entry id, recipient sealing key id]` |
-| Envelope | ChaCha20-Poly1305 of a `signed-entry` under the sender key; additional data Digest(`"entry envelope"`, CBOR of the key id) bytes |
+| Envelope | ChaCha20-Poly1305 of a `parcel-item` under the sender key; additional data Digest(`"entry envelope"`, CBOR of the key id) bytes. A `holdings` item is the key author's report for the key's scope; an `entry` must belong to that scope |
