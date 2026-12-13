@@ -9,10 +9,10 @@ let shimArtifact = "BurrowShimFFI.xcframework"
 #endif
 
 let shimRelease: (tag: String, checksums: [String: String])? = (
-    tag: "shim-v0.1.1",
+    tag: "shim-v0.1.2",
     checksums: [
-        "BurrowShimFFI.artifactbundle": "e426fd3bb0e4a5598693419f50eea6e3822ce28e402a7f43b16bd4e5344913af",
-        "BurrowShimFFI.xcframework": "7824ac8857a36e7224a32403f58a29f16b1a4152d8899e763efe363c8e0adebd",
+        "BurrowShimFFI.artifactbundle": "91dee8ac8b1becb0ab17e9d6737190ba188075e28cfb12800ede16bbc0e1cef5",
+        "BurrowShimFFI.xcframework": "99539fe7d7953529e1b13afe09a814e6aee4be1f3580a67f225a455ac2be3b65",
     ]
 )
 

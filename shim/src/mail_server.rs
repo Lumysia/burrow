@@ -63,6 +63,10 @@ impl LocalMailServer {
         self.boxes.lock().expect("boxes").mail.get(&address.to_lowercase()).map_or(0, |mail| mail.len() as u32)
     }
 
+    pub fn deliver(&self, address: String, raw: Vec<u8>) {
+        deliver(&self.boxes, &address.to_lowercase(), raw);
+    }
+
     pub fn stop(&self) {
         self.tasks.iter().for_each(|task| task.abort());
     }
@@ -171,11 +175,16 @@ async fn serve_imap(stream: TcpStream, boxes: &Mutex<Boxes>) -> std::io::Result<
             }
             ("UID FETCH", Some(user)) => {
                 let wanted = uid_set(words.get(2).unwrap_or(&""));
+                let whole = rest.contains("BODY.PEEK[]");
                 let mut bytes = Vec::new();
                 for (seq, uid, mail) in listed(boxes, user).into_iter().filter(|(_, uid, _)| wanted(*uid)) {
-                    bytes.extend_from_slice(format!("* {seq} FETCH (UID {uid} BODY[] {{{}}}\r\n", mail.len()).as_bytes());
-                    bytes.extend_from_slice(&mail);
-                    bytes.extend_from_slice(b")\r\n");
+                    if whole {
+                        bytes.extend_from_slice(format!("* {seq} FETCH (UID {uid} BODY[] {{{}}}\r\n", mail.len()).as_bytes());
+                        bytes.extend_from_slice(&mail);
+                        bytes.extend_from_slice(b")\r\n");
+                    } else {
+                        bytes.extend_from_slice(format!("* {seq} FETCH (UID {uid} RFC822.SIZE {})\r\n", mail.len()).as_bytes());
+                    }
                 }
                 bytes.extend_from_slice(format!("{tag} OK fetched\r\n").as_bytes());
                 write.write_all(&bytes).await?;

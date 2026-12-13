@@ -57,4 +57,19 @@ struct BoardTests {
         #expect(await board.list(Data("another game".utf8)).isEmpty)
         await net.stop()
     }
+
+    @Test func aRefreshMissedByOneRelayStillListsTheRoomOnceWithItsNewestContent() async throws {
+        let first = try await TestBoards.start()
+        let second = try await TestBoards.start()
+        let both = try await AnnouncementBoard(relays: [first.nostrRelay, second.nostrRelay], work: 0)
+        let onlyFirst = try await AnnouncementBoard(relays: [first.nostrRelay], work: 0)
+        let host = Data(repeating: 7, count: 32)
+        let topic = Data("game 51 v1".utf8)
+        try await both.announce(Data("one player".utf8), room: "r1", topics: [topic], author: host, until: .now + 600)
+        try await Task.sleep(for: .milliseconds(1100))
+        try await onlyFirst.announce(Data("two players".utf8), room: "r1", topics: [topic], author: host, until: .now + 600)
+        #expect(await both.list(topic).map(\.content) == [Data("two players".utf8)])
+        await first.stop()
+        await second.stop()
+    }
 }

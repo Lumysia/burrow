@@ -42,12 +42,19 @@ package struct ReceivedMail: Hashable, Sendable {
     package let raw: Data
 }
 
+package struct MailPage: Hashable, Sendable {
+    package let mails: [ReceivedMail]
+    package let skipped: [UInt32]
+}
+
 package enum MailError: Error, Equatable {
     case unreachable
     case invalid
+    case tooLarge(limit: Int)
 }
 
 package final class MailTransport: Sendable {
+    package static let mailLimit = Int(BurrowShim.mailLimit())
     package let login: MailLogin
     private let mailbox: Mailbox
     private let bridge: ProxyBridge?
@@ -81,14 +88,17 @@ package final class MailTransport: Sendable {
         }
         do {
             try await mailbox.send(to: address, mail: sealed)
+        } catch ShimError.TooLarge {
+            throw .tooLarge(limit: Self.mailLimit)
         } catch {
             throw .unreachable
         }
     }
 
-    package func fetch(limit: Int = 64) async throws(MailError) -> [ReceivedMail] {
+    package func fetch(limit: Int = 64) async throws(MailError) -> MailPage {
         do {
-            return try await mailbox.fetch(limit: UInt32(clamping: limit)).map { ReceivedMail(uid: $0.uid, from: $0.from, raw: $0.raw) }
+            let page = try await mailbox.fetch(limit: UInt32(clamping: limit))
+            return MailPage(mails: page.mails.map { ReceivedMail(uid: $0.uid, from: $0.from, raw: $0.raw) }, skipped: page.skipped)
         } catch {
             throw .unreachable
         }
@@ -98,9 +108,9 @@ package final class MailTransport: Sendable {
         openMail(raw: mail.raw, key: key)
     }
 
-    package func delete(_ mails: [ReceivedMail]) async throws(MailError) {
+    package func delete(_ uids: [UInt32]) async throws(MailError) {
         do {
-            try await mailbox.delete(uids: mails.map(\.uid))
+            try await mailbox.delete(uids: uids)
         } catch {
             throw .unreachable
         }

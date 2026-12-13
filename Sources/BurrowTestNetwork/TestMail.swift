@@ -24,6 +24,10 @@ package final class TestMail: Sendable {
         server.held(address: address)
     }
 
+    package func deliver(_ raw: Data, to address: String) {
+        server.deliver(address: address, raw: raw)
+    }
+
     package func stop() {
         server.stop()
     }

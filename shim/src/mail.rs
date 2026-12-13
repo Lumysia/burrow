@@ -50,6 +50,17 @@ pub struct MailAccount {
 }
 
 #[derive(uniffi::Record, Clone, Debug)]
+pub struct MailPage {
+    pub mails: Vec<FetchedMail>,
+    pub skipped: Vec<u32>,
+}
+
+#[uniffi::export]
+pub fn mail_limit() -> u64 {
+    MAX_MAIL as u64
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
 pub struct FetchedMail {
     pub uid: u32,
     pub from: String,
@@ -137,6 +148,9 @@ impl Mailbox {
     }
 
     pub async fn send(&self, to: String, mail: Vec<u8>) -> Result<(), ShimError> {
+        if mail.len() > MAX_MAIL {
+            return Err(ShimError::TooLarge { limit: MAX_MAIL as u64 });
+        }
         let mut transport = self.smtp().await?;
         let address = |text: &str| async_smtp::EmailAddress::new(text.to_owned()).map_err(ShimError::invalid);
         let envelope = async_smtp::Envelope::new(Some(address(&self.account.address)?), vec![address(&to)?]).map_err(ShimError::invalid)?;
@@ -145,26 +159,36 @@ impl Mailbox {
         Ok(())
     }
 
-    pub async fn fetch(&self, limit: u32) -> Result<Vec<FetchedMail>, ShimError> {
+    pub async fn fetch(&self, limit: u32) -> Result<MailPage, ShimError> {
         let mut session = self.imap().await?;
         timed(session.select("INBOX")).await?;
-        let mut uids: Vec<u32> = timed(session.uid_search("ALL")).await?.into_iter().collect();
-        uids.sort_unstable();
-        uids.truncate(limit as usize);
-        let mut fetched = Vec::new();
-        if !uids.is_empty() {
-            let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        let mut page = MailPage { mails: Vec::new(), skipped: Vec::new() };
+        let sizes: Vec<_> = timed(async { session.uid_fetch("1:*", "(UID RFC822.SIZE)").await?.try_collect::<Vec<_>>().await }).await?;
+        let mut wanted = Vec::new();
+        for fetch in &sizes {
+            let Some(uid) = fetch.uid else { continue };
+            match fetch.size {
+                Some(size) if size as usize <= MAX_MAIL => wanted.push(uid),
+                _ => page.skipped.push(uid),
+            }
+        }
+        wanted.sort_unstable();
+        wanted.truncate(limit as usize);
+        if !wanted.is_empty() {
+            let set = wanted.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
             let bodies: Vec<_> = timed(async { session.uid_fetch(&set, "BODY.PEEK[]").await?.try_collect::<Vec<_>>().await }).await?;
             for body in &bodies {
                 let (Some(uid), Some(raw)) = (body.uid, body.body()) else { continue };
                 if raw.len() > MAX_MAIL {
+                    page.skipped.push(uid);
                     continue;
                 }
-                fetched.push(FetchedMail { uid, from: sender(raw).unwrap_or_default(), raw: raw.to_vec() });
+                page.mails.push(FetchedMail { uid, from: sender(raw).unwrap_or_default(), raw: raw.to_vec() });
             }
         }
+        page.skipped.sort_unstable();
         let _ = tokio::time::timeout(TIME, session.logout()).await;
-        Ok(fetched)
+        Ok(page)
     }
 
     pub async fn delete(&self, uids: Vec<u32>) -> Result<(), ShimError> {
