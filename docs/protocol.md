@@ -32,3 +32,20 @@ Every purpose label is listed in `Sources/BurrowCore/Suite/Purposes.swift`. `fra
 | Comparison words | the first 11-bit groups of Digest(`"comparison words"`, transcript), as BIP 39 English words |
 
 `Tests/BurrowCoreTests/Vectors/suite-1.json` holds a seed, the values derived from it, and a signature, sealed box and envelope that must keep verifying and opening.
+
+## Links
+
+Each device is an iroh endpoint (ALPN `burrow/1`) whose Ed25519 key is Derive(`"endpoint key"`, device signing seed). TLS 1.3 key exchange is X25519MLKEM768 only; there is no 0-RTT.
+
+The dialer opens the first bidirectional stream. On every stream, a message is a big-endian u32 length and that many bytes. The handshake runs on the first stream, each message a wire item:
+
+| # | From | Item |
+|---|---|---|
+| 1 | dialer | `hello`: `{oldest, newest, suites, device, signer, credential}`; protocol versions it accepts, its suites, its `PeerDevice`, its hybrid verifying key and an opaque credential the other side's device directory checks |
+| 2 | listener | `hello`, sent only once the dialer's hello names a device its directory admits |
+| 3 | both | a hybrid `signature` with purpose `"link handshake"` over the item `transcript`: `{role (0 dialer, 1 listener), dialer (hello bytes), listener (hello bytes), version, suite, binding}`, where version is the highest both accept, suite the best shared one, and binding 32 bytes of TLS keying material exported with label `"tls exporter"` and an empty context |
+| 4 | both | `ready`: `{version}`, sent once the other side's signature verifies; the dialer sends first |
+
+Nothing else is sent or read before both `ready`s. A refusal closes the connection with application code 1; code 2 means the listener keeps its own dial to the dialer instead (see `docs/design.md`); code 0 is a normal close.
+
+After the handshake every new stream is a channel: the opener sends `channel-header` `{name, tag}` and then messages. Datagrams are the channel's tag as a big-endian u32 followed by the payload. A channel message is at most 16 MiB.
