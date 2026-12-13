@@ -1,0 +1,117 @@
+import BurrowCore
+import BurrowFake
+import Foundation
+import Testing
+
+@MainActor
+struct ReadModelTests {
+    let fake = FakeBurrow(.sample)
+
+    var mira: Person { fake.directory.friends.first { $0.profile.name == "Mira" }! }
+    var tomas: Person { fake.directory.friends.first { $0.profile.name == "Tomas" }! }
+    var night: ChatGroup { fake.directory.myGroups[0] }
+
+    @Test func theChatListFollowsItsRules() async throws {
+        let items = fake.list.items
+        #expect(items.first?.id == .own)
+        #expect(items.map(\.id).contains(.group(night.id)))
+        #expect(items.first { $0.id == .pair(tomas.id) }?.title == .person(.friend("Tom")))
+        #expect(items.dropFirst().first?.id == .pair(mira.id))
+        let quiet = try await fake.burrow.groups.create(name: "Quiet", members: [])
+        #expect(fake.list.items.contains { $0.id == .group(quiet) && $0.last == nil })
+        try await fake.burrow.groups.leave(quiet)
+        #expect(!fake.list.items.contains { $0.id == .group(quiet) })
+        let stranger = PersonID.random()
+        fake.receive(.text("hello?"), from: stranger)
+        #expect(fake.list.items.first { $0.id == .pair(stranger) }?.title == .person(.stranger(shortCode: stranger.friendCode.shortCode)))
+    }
+
+    @Test func aHiddenChatComesBackOnlyWithANewerMessage() async throws {
+        try await fake.burrow.conversations.hide(.pair(tomas.id))
+        #expect(!fake.list.items.contains { $0.id == .pair(tomas.id) })
+        fake.receive(.text("still there?"), from: tomas.id)
+        #expect(fake.list.items.contains { $0.id == .pair(tomas.id) })
+    }
+
+    @Test func mutedChatsStayOutOfTheUnreadTotal() async throws {
+        let before = fake.list.unreadTotal
+        let juno = try #require(fake.directory.people.values.first { $0.profile.name == "Juno" })
+        fake.receive(.text("muted ping"), from: juno.id)
+        #expect(fake.list.items.first { $0.id == .pair(juno.id) }?.unread == 1)
+        #expect(fake.list.unreadTotal == before)
+        fake.receive(.text("loud ping"), from: mira.id)
+        #expect(fake.list.unreadTotal == before + 1)
+    }
+
+    @Test func aSentMessageGoesFromSendingToDelivered() async throws {
+        fake.deliveryStep = .milliseconds(10)
+        let view = await fake.burrow.conversations.open(.pair(tomas.id))
+        try await view.loadOlder()
+        let id = try await fake.burrow.conversations.send(Draft(.text("on my way")), to: .pair(tomas.id))
+        #expect(view.messages.last?.id == id)
+        #expect(view.messages.last?.status == .sending)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(view.messages.last?.status == .delivered)
+        await #expect(throws: BurrowError.tooLarge(limit: Limits.textBytes)) {
+            try await fake.burrow.conversations.send(Draft(.text(String(repeating: "x", count: Limits.textBytes + 1))), to: .own)
+        }
+    }
+
+    @Test func backfilledHistoryIsNotUnreadAndClearsItsGap() async throws {
+        let view = await fake.burrow.conversations.open(.pair(mira.id))
+        try await view.loadOlder()
+        let unread = fake.list.unreadTotal
+        let oldest = try #require(view.messages.first)
+        await fake.backfill(.pair(mira.id), from: PeerDevice(person: fake.me, device: .random()), messages: 3, step: .milliseconds(1))
+        #expect(view.messages.prefix(3).allSatisfy { $0.arrival == .backfill && $0.sentAt < oldest.sentAt })
+        #expect(fake.list.unreadTotal == unread)
+        #expect(view.backfill == .complete)
+    }
+
+    @Test func eventsCarryTheMutedFlag() async throws {
+        let juno = try #require(fake.directory.people.values.first { $0.profile.name == "Juno" })
+        var events = fake.burrow.events().makeAsyncIterator()
+        fake.receive(.text("psst"), from: juno.id)
+        guard case .messageReceived(let message, let isMuted, let isFromMe) = await events.next() else {
+            Issue.record("expected a message event")
+            return
+        }
+        #expect(message.sender == juno.id && isMuted && !isFromMe)
+    }
+}
+
+struct AppDataTests {
+    struct Score: Codable, Hashable, Sendable {
+        let title: String
+    }
+
+    let favorites = RecordSet<String>("library.favorites", readers: .own, maximumBytes: 256)
+    let playTime = PerDeviceRecords<Int>("play.time", readers: .own, maximumBytes: 64)
+    let notes = LatestRecords<String, String>("library.notes", readers: .own, maximumBytes: 64)
+    let invite = MessageKind<Score>("game.invite", version: 2, maximumBytes: 1024)
+
+    @Test func typedRecordsFollowTheirMergeRule() async throws {
+        let burrow = await FakeBurrow(.fresh("Ren")).burrow
+        await #expect(throws: BurrowError.unregisteredKind("library.favorites")) { try await burrow.data.insert("a", into: favorites) }
+        try await burrow.data.register([favorites, playTime, notes, invite])
+        try await burrow.data.insert("racer", into: favorites)
+        try await burrow.data.insert("puzzle", into: favorites)
+        try await burrow.data.remove("racer", from: favorites)
+        #expect(try await burrow.data.elements(in: favorites) == ["puzzle"])
+        try await burrow.data.set(42, in: playTime)
+        #expect(try await burrow.data.values(in: playTime).values.first == 42)
+        try await burrow.data.set("first", for: "racer", in: notes)
+        try await burrow.data.set("second", for: "racer", in: notes)
+        #expect(try await burrow.data.values(in: notes) == ["racer": "second"])
+        await #expect(throws: BurrowError.tooLarge(limit: 64)) { try await burrow.data.set(String(repeating: "x", count: 80), for: "racer", in: notes) }
+    }
+
+    @Test func messageKindsTellANewerVersionApart() throws {
+        let payload = try invite.payload(Score(title: "Racer"))
+        guard case .value(let score) = invite.decode(payload) else { Issue.record("expected a value"); return }
+        #expect(score.title == "Racer")
+        let newer = AppPayload(kind: "game.invite", version: 3, bytes: payload.bytes)
+        guard case .newerVersion(3) = invite.decode(newer) else { Issue.record("expected newerVersion"); return }
+        guard case .otherKind = invite.decode(AppPayload(kind: "game.result", version: 1, bytes: payload.bytes)) else { Issue.record("expected otherKind"); return }
+    }
+}

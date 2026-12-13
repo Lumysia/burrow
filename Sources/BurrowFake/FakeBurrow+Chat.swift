@@ -1,0 +1,157 @@
+import BurrowCore
+import Foundation
+
+extension FakeBurrow: Conversations {
+    public func open(_ scope: Scope) async -> ConversationView {
+        if let view = views[scope] { return view }
+        let view = ConversationView(scope: scope, list: list, history: historyStatus) { [weak self] before, limit throws(BurrowError) in
+            guard let self else { throw .closed }
+            return await self.pageOfMessages(in: scope, before: before, limit: limit)
+        }
+        views[scope] = view
+        return view
+    }
+
+    public func send(_ draft: Draft, to scope: Scope) async throws(BurrowError) -> MessageID {
+        try check(draft)
+        if case .pair(let person) = scope, try self.person(person).relation == .blocked { throw .notAllowed }
+        if case .group(let id) = scope, (try group(id).myRole ?? .reader) < .member { throw .notAllowed }
+        let id = makeMessageID(in: scope)
+        var attachments: [Attachment] = []
+        for draft in draft.attachments {
+            attachments.append(Attachment(file: try await add(draft.source, readers: .messageReaders), name: draft.name, mediaType: draft.mediaType, thumbnail: draft.thumbnail))
+        }
+        let message = Message(id: id, sender: me, sentAt: Date(), content: draft.content, attachments: attachments, replyTo: draft.replyTo, delivery: scope == .own ? .received : .local)
+        store(message)
+        if scope != .own { deliver(id) }
+        return id
+    }
+
+    public func edit(_ message: MessageID, to content: MessageContent) async throws(BurrowError) {
+        try check(Draft(content))
+        guard self.message(message)?.sender == me else { throw .notAllowed }
+        try change(message) { message in
+            guard message.content != .retracted else { return }
+            message.content = content
+            message.isEdited = true
+        }
+    }
+
+    public func retract(_ message: MessageID) async throws(BurrowError) {
+        guard self.message(message)?.sender == me else { throw .notAllowed }
+        try change(message) { message in
+            message.content = .retracted
+            message.attachments = []
+        }
+    }
+
+    public func deleteForMe(_ message: MessageID) async throws(BurrowError) {
+        guard self.message(message) != nil else { throw .notFound }
+        messages[message.scope]?.removeAll { $0.id == message }
+        views[message.scope]?.forget(message)
+        refresh(message.scope)
+    }
+
+    public func clear(_ scope: Scope) async throws(BurrowError) {
+        for message in messages[scope, default: []] { views[scope]?.forget(message.id) }
+        messages[scope] = []
+        refresh(scope)
+    }
+
+    public func hide(_ scope: Scope) async throws(BurrowError) {
+        hiddenAt[scope] = Date()
+        refresh(scope)
+    }
+
+    public func markRead(_ ids: [MessageID]) async throws(BurrowError) {
+        for id in ids where message(id)?.isRead == false {
+            try change(id) { $0.isRead = true }
+        }
+    }
+
+    public func search(_ text: String, in scope: Scope?) async throws(BurrowError) -> [Message] {
+        let scopes = scope.map { [$0] } ?? Array(messages.keys)
+        return scopes.flatMap { messages[$0, default: []] }.filter { message in
+            guard case .text(let body) = message.content else { return false }
+            return body.localizedStandardContains(text)
+        }
+    }
+
+    public func setReadReceipts(_ enabled: Bool) async throws(BurrowError) {
+        readReceipts = enabled
+    }
+
+    private func check(_ draft: Draft) throws(BurrowError) {
+        if case .text(let text) = draft.content, text.utf8.count > Limits.textBytes { throw .tooLarge(limit: Limits.textBytes) }
+        guard draft.attachments.count <= Limits.attachments else { throw .tooLarge(limit: Limits.attachments) }
+    }
+}
+
+extension FakeBurrow: Moments {
+    public func post(_ text: String, attachments: [AttachmentDraft], to audience: MomentAudience) async throws(BurrowError) -> MomentID {
+        guard attachments.count <= Limits.attachments else { throw .tooLarge(limit: Limits.attachments) }
+        var stored: [Attachment] = []
+        for draft in attachments {
+            stored.append(Attachment(file: try await add(draft.source, readers: .messageReaders), name: draft.name, mediaType: draft.mediaType, thumbnail: draft.thumbnail))
+        }
+        let moment = Moment(id: .random(), author: me, postedAt: Date(), text: text, attachments: stored, audience: audience)
+        moments[moment.id] = moment
+        feed.apply(moment)
+        hub.publish(.momentPosted(moment))
+        return moment.id
+    }
+
+    public func delete(_ moment: MomentID) async throws(BurrowError) {
+        guard moments[moment]?.author == me else { throw .notAllowed }
+        moments[moment] = nil
+        feed.forget(moment)
+        hub.publish(.momentChanged(moment))
+    }
+
+    public func comment(_ text: String, on moment: MomentID) async throws(BurrowError) {
+        try changeMoment(moment) { moment in
+            moment.comments.append(MomentComment(id: makeMessageID(in: .pair(moment.author)), author: me, postedAt: Date(), text: text))
+        }
+    }
+
+    public func setLiked(_ liked: Bool, _ moment: MomentID) async throws(BurrowError) {
+        try changeMoment(moment) { moment in
+            if liked { moment.likes.insert(me) } else { moment.likes.remove(me) }
+        }
+    }
+
+    private func changeMoment(_ id: MomentID, _ update: (inout Moment) -> Void) throws(BurrowError) {
+        guard var moment = moments[id] else { throw .notFound }
+        update(&moment)
+        moments[id] = moment
+        feed.apply(moment)
+        hub.publish(.momentChanged(id))
+    }
+}
+
+extension FakeBurrow: Files {
+    public func add(_ source: FileSource, readers: FileReaders) async throws(BurrowError) -> FileRef {
+        let url = switch source {
+        case .copy(let url), .inPlace(let url): url
+        }
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber else { throw .notFound }
+        let file = FileRef(id: .random(), size: size.uint64Value)
+        storedFiles[file.id] = url
+        return file
+    }
+
+    public nonisolated func fetch(_ file: FileRef, to destination: URL) -> any FileFetch {
+        FakeFetch(file: file) { [weak self] in
+            guard let source = await self?.storedFiles[file.id] else { return false }
+            return (try? FileManager.default.copyItem(at: source, to: destination)) != nil
+        }
+    }
+
+    public func stopOffering(_ file: FileRef) async {
+        storedFiles[file.id] = nil
+    }
+
+    public func setStorageLimit(_ bytes: UInt64?) async throws(BurrowError) {
+        storageLimit = bytes
+    }
+}

@@ -1,0 +1,109 @@
+import BurrowCore
+import Foundation
+
+extension FakeBurrow {
+    @discardableResult
+    public func receive(_ content: MessageContent, from person: PersonID, in scope: Scope? = nil, attachments: [Attachment] = []) -> Message {
+        let scope = scope ?? .pair(person)
+        let fromMe = person == me
+        let message = Message(
+            id: MessageID(scope: scope, author: .random(), sequence: 1),
+            sender: person,
+            sentAt: Date(),
+            content: content,
+            attachments: attachments,
+            delivery: fromMe ? .received : nil,
+            isRead: fromMe
+        )
+        store(message)
+        hub.publish(.messageReceived(message, isMuted: directory.isMuted(scope), isFromMe: fromMe))
+        return message
+    }
+
+    @discardableResult
+    public func requestFriendship(from profile: Profile) -> PersonID {
+        let person = PersonID.random()
+        directory.update(Person(id: person, profile: profile, relation: .requestReceived))
+        hub.publish(.friendRequestReceived(Introduction(person: person, profile: profile)))
+        return person
+    }
+
+    public func acceptOutgoingRequest(of person: PersonID) throws(BurrowError) {
+        var entry = try self.person(person)
+        guard entry.relation == .requestSent else { throw .notAllowed }
+        entry.relation = .friend
+        directory.update(entry)
+        hub.publish(.friendAccepted(person))
+    }
+
+    public func setPresence(_ presence: Presence, of person: PersonID) throws(BurrowError) {
+        var entry = try self.person(person)
+        entry.presence = presence
+        directory.update(entry)
+        hub.publish(.presenceChanged(person, presence))
+    }
+
+    public func changeIdentity(of person: PersonID, conflicting: Bool = false) throws(BurrowError) {
+        var entry = try self.person(person)
+        entry.identity = conflicting ? .conflicting : .changed(to: .random())
+        directory.update(entry)
+        hub.publish(conflicting ? .identityConflict(person) : .identityChanged(person))
+    }
+
+    @discardableResult
+    public func requestDevice(named name: String) -> DeviceRequest {
+        let request = DeviceRequest(name: name, via: deviceEntries.first { !$0.isThisDevice }?.id ?? thisDevice)
+        hub.publish(.deviceRequested(request))
+        return request
+    }
+
+    public func knock(on room: RoomID, from guest: PeerDevice) throws(BurrowError) {
+        guard let room = rooms[room] else { throw .notFound }
+        room.knock(guest)
+    }
+
+    public func setHistory(overall: BackfillState, gaps: [HistoryGap]) {
+        historyStatus.update(overall: overall, gaps: gaps)
+        hub.publish(.historyChanged)
+    }
+
+    public func backfill(_ scope: Scope, from source: PeerDevice, messages count: Int, step: Duration = .milliseconds(300)) async {
+        let author = DeviceID.random()
+        let oldest = messages[scope]?.first?.sentAt ?? Date()
+        let range: ClosedRange<UInt64> = 1...UInt64(max(count, 1))
+        setHistory(overall: historyStatus.overall, gaps: historyStatus.gaps + [HistoryGap(scope: scope, author: author, sequences: range, state: .waitingForSource)])
+        try? await Task.sleep(for: step)
+        for sequence in range {
+            let message = Message(
+                id: MessageID(scope: scope, author: author, sequence: sequence),
+                sender: source.person,
+                sentAt: oldest.addingTimeInterval(-Double(count - Int(sequence) + 1) * 60),
+                content: .text("Earlier message \(sequence)"),
+                arrival: .backfill
+            )
+            store(message)
+            setHistory(overall: historyStatus.overall, gaps: historyStatus.gaps.map { gap in
+                guard gap.author == author else { return gap }
+                var fetching = gap
+                fetching.state = .fetching(from: source, received: Int(sequence), total: count)
+                return fetching
+            })
+        }
+        setHistory(overall: historyStatus.overall, gaps: historyStatus.gaps.filter { $0.author != author })
+    }
+
+    @discardableResult
+    public func postMoment(_ text: String, from person: PersonID) -> Moment {
+        let moment = Moment(id: .random(), author: person, postedAt: Date(), text: text)
+        moments[moment.id] = moment
+        feed.apply(moment)
+        hub.publish(.momentPosted(moment))
+        return moment
+    }
+
+    public func setStatus(_ value: Data?, key: String = "", of kind: KindName, from peer: PeerDevice) {
+        statuses[kind, default: [:]]["\(peer.device)/\(key)"] = value.map { StatusEntry(peer: peer, key: key, value: $0, updated: Date()) }
+        let entries = Array(statuses[kind, default: [:]].values)
+        for watcher in statusWatchers[kind, default: [:]].values { watcher.yield(entries) }
+    }
+}
