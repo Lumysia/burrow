@@ -13,16 +13,6 @@ package struct DeviceAddress: Hashable, Sendable, Codable {
     }
 }
 
-package struct LocalDevice: Sendable {
-    package let peer: PeerDevice
-    package let signer: SigningKey
-
-    package init(peer: PeerDevice, signer: SigningKey) {
-        self.peer = peer
-        self.signer = signer
-    }
-}
-
 package protocol DeviceDirectory: Sendable {
     func credential() async -> Data
     func admits(_ peer: PeerDevice, signer: VerifyingKey, credential: Data) async -> Bool

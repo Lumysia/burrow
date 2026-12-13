@@ -102,7 +102,7 @@ package actor SyncEngine {
     func write(_ content: EntryContent, to scope: LogScope, basis: Digest?, _ db: Database) throws -> EntryBody {
         let position = try db.log(scope, me.peer.device)
         let body = EntryBody(scope: scope, author: me.peer.device, sequence: position.contiguous + 1, previous: position.head, basis: basis, time: clock.now(), content: content)
-        let signed = try SignedEntry(body, signedBy: me.signingKey)
+        let signed = try SignedEntry(body, signedBy: me.signer)
         _ = try db.joined(scope, at: body.time)
         try db.storeEntry(signed, body, applied: true)
         try effects(of: body, author: me.peer.person, sameAuthor: nil, db)
