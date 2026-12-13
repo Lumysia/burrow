@@ -32,3 +32,21 @@ Every purpose label is listed in `Sources/BurrowCore/Suite/Purposes.swift`. `fra
 | Comparison words | the first 11-bit groups of Digest(`"comparison words"`, transcript), as BIP 39 English words |
 
 `Tests/BurrowCoreTests/Vectors/suite-1.json` holds a seed, the values derived from it, and a signature, sealed box and envelope that must keep verifying and opening.
+
+## Sync
+
+Shapes: `entry-body`, `signed-entry`, `sync-frame`, `parcel` and their parts in [wire.cddl](wire.cddl).
+
+| Fact | Value |
+|---|---|
+| Entry signature | hybrid signature of the `entry-body` bytes, purpose `"log entry"`; the body travels as those exact bytes |
+| Entry id | Digest(`"log entry id"`, body bytes); `previous` is the id of the author's entry before it in that scope (absent for sequence 1) |
+| Entry size | `signed-entry` at most 256 KiB, its body at most 248 KiB; sequences start at 1 and stay below 2^63 |
+| Fork | two different bodies for one scope, author and sequence, or a `previous` that doesn't match: the log stops there |
+| Pair scope | `log-scope` `pair` holds the two person ids in byte order |
+| Record change | its dot is (author, sequence) of its entry; `set.replaces` and `remove.observed` list dots of the writer's own person only |
+| Channel | named `sync`, opened by the lower device id on a link; one `sync-frame` per channel message, at most 576 KiB |
+| Exchange | each side sends `holdings` for every scope it shares with the other; each pushes `entries` the other lacks, in sequence order, and answers received entries with fresh `holdings` |
+| Prune note | `pruned` lists sequence ranges below its own; holders delete those entries and count the ranges as held |
+| Sender key statement | `senderKey` with the envelope key id (`"envelope key id"` digest of the seed) and the reader devices; the seed is sealed with purpose `"sender key"` to the recipient's sealing key, additional data the CBOR array `[statement entry id, recipient sealing key id]` |
+| Envelope | ChaCha20-Poly1305 of a `signed-entry` under the sender key; additional data Digest(`"entry envelope"`, CBOR of the key id) bytes |

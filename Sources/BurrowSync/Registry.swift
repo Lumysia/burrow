@@ -5,7 +5,7 @@ import GRDB
 struct Registry: Sendable {
     private(set) var kinds: [KindName: KindDescriptor] = [:]
 
-    static let largestValue = SignedEntry.bodyBytes - 4 * 1024
+    static let largestValue = SignedEntry.bodyBytes / 2 - 4 * 1024
 
     mutating func register(_ descriptors: [KindDescriptor], _ db: Database) throws -> Result<Void, BurrowError> {
         for descriptor in descriptors {

@@ -15,7 +15,7 @@ struct SplitMix: RandomNumberGenerator {
     }
 }
 
-@Suite struct ConvergenceTests {
+@Suite(.serialized) struct ConvergenceTests {
     let settings = LatestRecords<String, String>("settings", readers: .own, maximumBytes: 256)
     let blocked = RecordSet<String>("blocked", readers: .own, maximumBytes: 256)
     let seen = GrowingSet<String>("seen", readers: .own, maximumBytes: 256)
