@@ -79,16 +79,12 @@ package actor SyncEngine {
         return dot
     }
 
-    package nonisolated func messages() -> AsyncStream<LoggedMessage> {
+    package func messages() -> AsyncStream<LoggedMessage> {
         let (stream, continuation) = AsyncStream<LoggedMessage>.makeStream()
         let id = UUID()
-        Task { await self.watchMessages(continuation, id: id) }
+        messageWatchers[id] = continuation
         continuation.onTermination = { _ in Task { await self.unwatchMessages(id) } }
         return stream
-    }
-
-    private func watchMessages(_ continuation: AsyncStream<LoggedMessage>.Continuation, id: UUID) {
-        messageWatchers[id] = continuation
     }
 
     private func unwatchMessages(_ id: UUID) {
@@ -101,7 +97,7 @@ package actor SyncEngine {
         let signed = try SignedEntry(body, signedBy: me.signingKey)
         _ = try db.joined(scope, at: body.time)
         try db.storeEntry(signed, body, applied: true)
-        try effects(of: body, author: me.peer.person, sameAuthor: [me.peer.device], db)
+        try effects(of: body, author: me.peer.person, sameAuthor: nil, db)
         try db.setPosition(body.sequence, head: signed.digest, scope, me.peer.device)
         return body.dot
     }
@@ -110,7 +106,7 @@ package actor SyncEngine {
         guard let body = signed.decoded(),
               let author = devices.first(where: { $0.peer.device == body.author }),
               author.lastSequence.map({ body.sequence <= $0 }) ?? true,
-              body.sequence > 0,
+              body.sequence > 0, body.sequence < UInt64(Int64.max),
               signed.isSigned(by: author.verifyingKey)
         else { return nil }
         try? clock.witness(body.time)
@@ -159,7 +155,7 @@ package actor SyncEngine {
         try db.setPosition(contiguous, head: head, scope, author.peer.device)
     }
 
-    private func effects(of body: EntryBody, author: PersonID, sameAuthor: Set<DeviceID>, _ db: Database) throws {
+    private func effects(of body: EntryBody, author: PersonID, sameAuthor: Set<DeviceID>?, _ db: Database) throws {
         switch body.content {
         case .record(let kind, let rule, let change):
             guard change.fits(rule) else { return }

@@ -34,7 +34,7 @@ extension SyncEngine {
                 if let source = sessions.keys.sorted(by: { $0.device < $1.device }).first(where: { holders[$0.device] != nil }) {
                     let start = fetching[scope]?[view.author] ?? contiguous
                     stillFetching[scope, default: [:]][view.author] = start
-                    state = .fetching(from: source, received: Int(contiguous - start), total: Int(view.highestKnown - start))
+                    state = .fetching(from: source, received: Int(clamping: contiguous - min(start, contiguous)), total: Int(clamping: view.highestKnown - min(start, contiguous)))
                 } else if !holders.isEmpty || !others.allSatisfy({ view.reports[$0.peer.device] != nil }) {
                     state = .waitingForSource
                 } else {

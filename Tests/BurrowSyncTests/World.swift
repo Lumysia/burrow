@@ -28,7 +28,7 @@ final class World: Sendable {
     }
 
     func advance(days: Double) {
-        state.withLock { $0.now += UInt64(days * 86_400_000) }
+        state.withLock { $0.now = UInt64(Int64($0.now) + Int64(days * 86_400_000)) }
     }
 
     func setSkew(_ device: Device, days: Double) {
@@ -63,7 +63,7 @@ final class World: Sendable {
         }
     }
 
-    fileprivate func devices(in scope: LogScope) -> [ScopeDevice] {
+    func devices(in scope: LogScope) -> [ScopeDevice] {
         let people: Set<PersonID> = switch scope {
         case .own(let person): [person]
         case .pair(let first, let second): [first, second]

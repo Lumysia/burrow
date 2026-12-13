@@ -51,7 +51,10 @@ struct SessionState: Sendable {
 extension SyncEngine {
     package func catchUp() async {
         var peers = Set<PeerDevice>()
-        for scope in await membership.scopes() {
+        let scopes = await membership.scopes()
+        let now = clock.now()
+        try? database { db in for scope in scopes { _ = try db.joined(scope, at: now) } }
+        for scope in scopes {
             for device in await membership.devices(in: scope) where device.isActive && device.peer.device != me.peer.device {
                 peers.insert(device.peer)
             }

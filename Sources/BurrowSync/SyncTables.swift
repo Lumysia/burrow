@@ -38,7 +38,7 @@ extension Database {
         try execute(sql: """
             INSERT INTO sync_logs (scope, author, contiguous, head, forked) VALUES (?, ?, ?, ?, 0)
             ON CONFLICT (scope, author) DO UPDATE SET contiguous = excluded.contiguous, head = excluded.head
-            """, arguments: [scope.key, author.bytes, Int64(contiguous), try head.map { try Wire.encode($0) }])
+            """, arguments: [scope.key, author.bytes, Int64(clamping: contiguous), try head.map { try Wire.encode($0) }])
     }
 
     func markForked(_ scope: LogScope, _ author: DeviceID) throws {
@@ -49,7 +49,7 @@ extension Database {
     }
 
     func storedEntry(_ scope: LogScope, _ author: DeviceID, _ sequence: UInt64) throws -> (signed: SignedEntry, applied: Bool)? {
-        guard let row = try Row.fetchOne(self, sql: "SELECT signed, digest, applied FROM sync_entries WHERE scope = ? AND author = ? AND sequence = ?", arguments: [scope.key, author.bytes, Int64(sequence)]),
+        guard let row = try Row.fetchOne(self, sql: "SELECT signed, digest, applied FROM sync_entries WHERE scope = ? AND author = ? AND sequence = ?", arguments: [scope.key, author.bytes, Int64(clamping: sequence)]),
               let signed = try? Wire.decode(SignedEntry.self, from: row["signed"], limit: SignedEntry.maximumBytes)
         else { return nil }
         return (signed, row["applied"])
@@ -57,16 +57,16 @@ extension Database {
 
     func storeEntry(_ signed: SignedEntry, _ body: EntryBody, applied: Bool) throws {
         try execute(sql: "INSERT OR IGNORE INTO sync_entries (scope, author, sequence, digest, signed, applied) VALUES (?, ?, ?, ?, ?, ?)", arguments: [
-            body.scope.key, body.author.bytes, Int64(body.sequence), signed.digest.bytes, try Wire.encode(signed), applied,
+            body.scope.key, body.author.bytes, Int64(clamping: body.sequence), signed.digest.bytes, try Wire.encode(signed), applied,
         ])
     }
 
     func markApplied(_ scope: LogScope, _ author: DeviceID, _ sequence: UInt64) throws {
-        try execute(sql: "UPDATE sync_entries SET applied = 1 WHERE scope = ? AND author = ? AND sequence = ?", arguments: [scope.key, author.bytes, Int64(sequence)])
+        try execute(sql: "UPDATE sync_entries SET applied = 1 WHERE scope = ? AND author = ? AND sequence = ?", arguments: [scope.key, author.bytes, Int64(clamping: sequence)])
     }
 
     func entries(_ scope: LogScope, _ author: DeviceID, after sequence: UInt64, through last: UInt64) throws -> [SignedEntry] {
-        try Data.fetchAll(self, sql: "SELECT signed FROM sync_entries WHERE scope = ? AND author = ? AND sequence > ? AND sequence <= ? AND applied = 1 ORDER BY sequence", arguments: [scope.key, author.bytes, Int64(sequence), Int64(last)])
+        try Data.fetchAll(self, sql: "SELECT signed FROM sync_entries WHERE scope = ? AND author = ? AND sequence > ? AND sequence <= ? AND applied = 1 ORDER BY sequence", arguments: [scope.key, author.bytes, Int64(clamping: sequence), Int64(clamping: last)])
             .compactMap { try? Wire.decode(SignedEntry.self, from: $0, limit: SignedEntry.maximumBytes) }
     }
 
@@ -91,15 +91,15 @@ extension Database {
     }
 
     func recordPruned(_ range: ClosedRange<UInt64>, unseen: Bool, _ scope: LogScope, _ author: DeviceID) throws {
-        try execute(sql: "INSERT OR IGNORE INTO sync_pruned (scope, author, first, last, unseen) VALUES (?, ?, ?, ?, ?)", arguments: [scope.key, author.bytes, Int64(range.lowerBound), Int64(range.upperBound), unseen])
-        try execute(sql: "DELETE FROM sync_entries WHERE scope = ? AND author = ? AND sequence >= ? AND sequence <= ?", arguments: [scope.key, author.bytes, Int64(range.lowerBound), Int64(range.upperBound)])
+        try execute(sql: "INSERT OR IGNORE INTO sync_pruned (scope, author, first, last, unseen) VALUES (?, ?, ?, ?, ?)", arguments: [scope.key, author.bytes, Int64(clamping: range.lowerBound), Int64(clamping: range.upperBound), unseen])
+        try execute(sql: "DELETE FROM sync_entries WHERE scope = ? AND author = ? AND sequence >= ? AND sequence <= ?", arguments: [scope.key, author.bytes, Int64(clamping: range.lowerBound), Int64(clamping: range.upperBound)])
     }
 
     func report(_ holding: Holding, from reporter: DeviceID, in scope: LogScope) throws {
         try execute(sql: """
             INSERT INTO sync_reports (scope, author, reporter, contiguous, highest) VALUES (?, ?, ?, ?, ?)
             ON CONFLICT (scope, author, reporter) DO UPDATE SET contiguous = excluded.contiguous, highest = excluded.highest
-            """, arguments: [scope.key, holding.author.bytes, reporter.bytes, Int64(holding.contiguous), Int64(holding.highest)])
+            """, arguments: [scope.key, holding.author.bytes, reporter.bytes, Int64(clamping: holding.contiguous), Int64(clamping: holding.highest)])
     }
 
     func reports(_ scope: LogScope, _ author: DeviceID) throws -> [DeviceID: Holding] {
@@ -112,7 +112,7 @@ extension Database {
     }
 
     func joined(_ scope: LogScope, at now: HybridTime) throws -> UInt64 {
-        try execute(sql: "INSERT OR IGNORE INTO sync_scopes (scope, joined) VALUES (?, ?)", arguments: [scope.key, Int64(now.milliseconds)])
+        try execute(sql: "INSERT OR IGNORE INTO sync_scopes (scope, joined) VALUES (?, ?)", arguments: [scope.key, Int64(clamping: now.milliseconds)])
         return UInt64(try Int64.fetchOne(self, sql: "SELECT joined FROM sync_scopes WHERE scope = ?", arguments: [scope.key]) ?? 0)
     }
 
