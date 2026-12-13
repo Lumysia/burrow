@@ -1,5 +1,6 @@
 import BurrowCore
 import Foundation
+import GRDB
 import Testing
 @testable import BurrowSync
 
@@ -103,6 +104,23 @@ import Testing
         await #expect(throws: BurrowError.invalid) { try await changed.data.register([LatestRecords<String, String>("settings", readers: .ownAndFriends, maximumBytes: 64)]) }
         await #expect(throws: BurrowError.unregisteredKind("other")) {
             try await changed.data.set("x", for: "y", in: LatestRecords<String, String>("other", readers: .own, maximumBytes: 64))
+        }
+    }
+
+    @Test func twoDevicesRemovingTheSameItemsLeaveNoMarkersBehind() async throws {
+        let (_, phone, laptop) = try await pair()
+        let items = (0..<10).map { "item \($0)" }
+        for item in items { try await phone.data.insert(item, into: blocked) }
+        try await laptop.deliver(phone.held(in: .own(phone.peer.person)))
+        for item in items {
+            try await phone.data.remove(item, from: blocked)
+            try await laptop.data.remove(item, from: blocked)
+        }
+        try await laptop.deliver(phone.held(in: .own(phone.peer.person)))
+        try await phone.deliver(laptop.held(in: .own(phone.peer.person)))
+        for device in [phone, laptop] {
+            #expect(try await device.data.elements(in: blocked).isEmpty)
+            #expect(try await device.engine.database { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sync_superseded") } == 0)
         }
     }
 }

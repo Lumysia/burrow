@@ -33,6 +33,6 @@ let package = Package(
             resources: [.copy("Vectors")]
         ),
         .testTarget(name: "BurrowFakeTests", dependencies: ["BurrowCore", "BurrowFake"]),
-        .testTarget(name: "BurrowSyncTests", dependencies: ["BurrowCore", "BurrowSync", "BurrowTestSupport"]),
+        .testTarget(name: "BurrowSyncTests", dependencies: ["BurrowCore", "BurrowSync", "BurrowTestSupport", .product(name: "GRDB", package: "GRDB.swift")]),
     ]
 )
