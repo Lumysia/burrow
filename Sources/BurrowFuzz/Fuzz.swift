@@ -25,6 +25,10 @@ enum FuzzTarget {
         roundTrip(DeviceLabel.self, data)
         roundTrip(ReceivingKey.self, data)
         roundTrip(DeviceEnd.self, data)
+        roundTrip(LinkOffer.self, data)
+        if case .hello(_, let list) = roundTrip(LinkFrame.self, data) { _ = list.verified() }
+        roundTrip(DeviceRequestNote.self, data)
+        roundTrip(HandoverNote.self, data)
         roundTrip(KindDescriptor.self, data)
         roundTrip(PeerDevice.self, data)
         roundTrip(Hello.self, data)

@@ -31,6 +31,8 @@ final class PeopleWorld: Sendable {
         let engine: SyncEngine
         let membership: PeopleMembership
         let devices: DeviceList
+        let secrets: MemorySecrets
+        let events: AsyncStream<BurrowEvent>
         let world: PeopleWorld
 
         func setOnline(_ online: Bool) async {
@@ -52,44 +54,44 @@ final class PeopleWorld: Sendable {
     }
 
     func founder(named name: String) async throws -> Node {
-        let root = RootKey.generate()
-        let key = SigningKey.generate()
-        let listed = ListedDevice(of: root.person, verifyingKey: key.verifyingKey)
-        let node = try await node(person: root.person, key: key, root: root, list: root.startChain(with: listed, at: now))
-        try await node.people.rename(listed.id, to: name, color: nil)
+        let created = try LocalPerson.create(at: now)
+        let node = try await node(created.person, list: created.list)
+        try await node.people.rename(node.peer.device, to: name, color: nil)
         return node
     }
 
     func joining(_ keeper: Node, named name: String) async throws -> Node {
-        let key = SigningKey.generate()
-        let listed = ListedDevice(of: keeper.peer.person, verifyingKey: key.verifyingKey)
-        try await keeper.people.add(listed)
+        let person = LocalPerson(person: keeper.peer.person, signer: .generate(), root: nil)
+        try await keeper.people.add(person.listed)
         let list = try await keeper.list()
         for other in nodes.withLock({ $0 }) where other.peer.person == keeper.peer.person {
             try await other.people.learn(list)
         }
-        let node = try await node(person: keeper.peer.person, key: key, root: nil, list: keeper.list())
-        try await node.people.rename(listed.id, to: name, color: nil)
+        let node = try await node(person, list: list)
+        try await node.people.rename(node.peer.device, to: name, color: nil)
         return node
     }
 
-    func node(person: PersonID, key: SigningKey, root: RootKey?, list: SignedDeviceList) async throws -> Node {
-        let peer = PeerDevice(person: person, device: ListedDevice(of: person, verifyingKey: key.verifyingKey).id)
-        let store = try Store.inMemory(schemas: [SyncTables.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema])
+    static let schemas = [SyncTables.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema]
+
+    func node(_ person: LocalPerson, list: SignedDeviceList, secrets: MemorySecrets = MemorySecrets()) async throws -> Node {
+        let peer = person.peer
+        let store = try Store.inMemory(schemas: Self.schemas)
+        try person.save(list, in: store, secrets: secrets)
         let book = DeviceBook(store: store)
         let ends = EndBook(store: store)
-        let opening = OpeningKeys(store: store, secrets: MemorySecrets())
+        let opening = OpeningKeys(store: store, secrets: secrets)
         let membership = PeopleMembership(me: peer, book: book, ends: ends, opening: opening, records: RecordReader()) { [self] in now }
         let hub = EventHub()
+        let events = hub.subscribe()
         let history = await MainActor.run { HistoryStatus() }
         let devices = await MainActor.run { DeviceList() }
         let clock = HybridClock(device: peer.device) { [self] in now }
-        let engine = SyncEngine(me: LocalDevice(peer: peer, signer: key), store: store, membership: membership, network: network.node(for: peer), clock: clock, hub: hub, history: history)
-        let people = People(me: peer, signer: key, root: root, book: book, ends: ends, opening: opening, engine: engine, membership: membership, hub: hub, devices: devices) { [self] in now }
-        try await people.learn(list)
+        let engine = SyncEngine(me: LocalDevice(peer: peer, signer: person.signer), store: store, membership: membership, network: network.node(for: peer), clock: clock, hub: hub, history: history)
+        let people = People(person: person, secrets: secrets, book: book, ends: ends, opening: opening, engine: engine, membership: membership, hub: hub, devices: devices) { [self] in now }
         await engine.start()
         try await people.start()
-        let node = Node(peer: peer, people: people, engine: engine, membership: membership, devices: devices, world: self)
+        let node = Node(peer: peer, people: people, engine: engine, membership: membership, devices: devices, secrets: secrets, events: events, world: self)
         nodes.withLock { $0.append(node) }
         return node
     }

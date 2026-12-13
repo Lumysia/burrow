@@ -6,6 +6,7 @@ package enum Learned: Hashable, Sendable {
     case rejected
     case unchanged
     case updated(DeviceListing)
+    case recorded(PersonID)
     case conflicting(PersonID)
 }
 
@@ -40,10 +41,11 @@ package final class DeviceBook: Sendable {
             guard let current = Self.listing(row["list"]) else { throw BurrowError.store(.unreadable("device list")) }
             let verdict = try listing.judged(digest: digest, against: current) { place in try Self.seen(listing.person, place, db) }
             if verdict != .conflict { try Self.see(listing, signed, digest, db) }
-            if verdict == .older { try Self.record(listing, db) }
             switch verdict {
-            case .known, .older:
+            case .known:
                 return .unchanged
+            case .older:
+                return try Self.record(listing, db) ? .recorded(listing.person) : .unchanged
             case .conflict:
                 if (row["rival"] as Data?) == nil {
                     try db.execute(sql: "UPDATE people_lists SET rival = ? WHERE person = ?", arguments: [try Wire.encode(signed), person])
@@ -96,6 +98,14 @@ package final class DeviceBook: Sendable {
         }.flatMap(Self.listing)
     }
 
+    package func published() throws(BurrowError) -> Digest? {
+        try store.reading { db in try Data.fetchOne(db, sql: "SELECT published FROM people_self") }.flatMap { try? Wire.decode(Digest.self, from: $0, limit: 1024) }
+    }
+
+    package func setPublished(_ digest: Digest) throws(BurrowError) {
+        try store.writing { db in try db.execute(sql: "UPDATE people_self SET published = ?", arguments: [try Wire.encode(digest)]) }
+    }
+
     package func owner(of device: DeviceID) throws(BurrowError) -> PersonID? {
         try store.reading { db in
             try Data.fetchOne(db, sql: "SELECT person FROM people_devices WHERE device = ?", arguments: [device.bytes]).flatMap { try? PersonID(bytes: $0) }
@@ -115,13 +125,17 @@ package final class DeviceBook: Sendable {
         )
     }
 
-    private static func record(_ listing: DeviceListing, _ db: Database) throws {
+    @discardableResult
+    private static func record(_ listing: DeviceListing, _ db: Database) throws -> Bool {
+        var added = false
         for device in listing.devices {
             try db.execute(
                 sql: "INSERT OR IGNORE INTO people_devices (person, device, key) VALUES (?, ?, ?)",
                 arguments: [listing.person.bytes, device.id.bytes, try Wire.encode(device.verifyingKey)]
             )
+            added = added || db.changesCount > 0
         }
+        return added
     }
 
     private static func seen(_ person: PersonID, _ place: ListPlace, _ db: Database) throws -> SeenList? {

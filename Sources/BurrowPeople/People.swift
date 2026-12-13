@@ -4,10 +4,11 @@ import Foundation
 
 package actor People {
     package let me: PeerDevice
-    let signer: SigningKey
+    package nonisolated let signer: SigningKey
     var root: RootKey?
+    let secrets: any SecretStore
     package nonisolated let book: DeviceBook
-    let ends: EndBook
+    package nonisolated let ends: EndBook
     let opening: OpeningKeys
     let engine: SyncEngine
     let membership: PeopleMembership
@@ -16,10 +17,14 @@ package actor People {
     let now: @Sendable () -> UInt64
     private var watchers: [Task<Void, Never>] = []
 
-    package init(me: PeerDevice, signer: SigningKey, root: RootKey?, book: DeviceBook, ends: EndBook, opening: OpeningKeys, engine: SyncEngine, membership: PeopleMembership, hub: EventHub, devices: DeviceList, now: @escaping @Sendable () -> UInt64) {
-        self.me = me
-        self.signer = signer
-        self.root = root
+    var pendingLinks: [Data: [CheckedContinuation<Bool, Never>]] = [:]
+    var asked: [Data: DeviceID] = [:]
+
+    package init(person: LocalPerson, secrets: any SecretStore, book: DeviceBook, ends: EndBook, opening: OpeningKeys, engine: SyncEngine, membership: PeopleMembership, hub: EventHub, devices: DeviceList, now: @escaping @Sendable () -> UInt64) {
+        me = person.peer
+        signer = person.signer
+        root = person.root
+        self.secrets = secrets
         self.book = book
         self.ends = ends
         self.opening = opening
@@ -44,7 +49,9 @@ package actor People {
             },
         ]
         try await upkeep()
+        try await publishCurrent()
         await showDevices()
+        try announcePendingRequests()
     }
 
     package func close() {
@@ -60,7 +67,9 @@ package actor People {
         try opening.forgetOld(at: time)
     }
 
-    package var isKeeper: Bool { root != nil }
+    package var isKeeper: Bool {
+        root != nil && (try? book.listing(of: me.person)?.keeper) == me.device
+    }
 
     package func admits(_ peer: PeerDevice, signer key: VerifyingKey, credential: Data) async -> Bool {
         if let offered = SignedDeviceList.decode(credential), offered.verified()?.person == peer.person {
@@ -80,6 +89,10 @@ package actor People {
         case .updated(let listing):
             try await freezeRemoved(of: listing.person)
             if listing.person == me.person { await showDevices() }
+            settleLinks()
+            await engine.membershipChanged()
+        case .recorded(let person):
+            try await freezeRemoved(of: person)
             await engine.membershipChanged()
         }
         return learned
@@ -105,18 +118,18 @@ package actor People {
         await showDevices()
     }
 
-    private func keeperList() throws(BurrowError) -> (signed: SignedDeviceList, listing: DeviceListing) {
+    func keeperList() throws(BurrowError) -> (signed: SignedDeviceList, listing: DeviceListing) {
         guard root != nil, let signed = try book.current(of: me.person), let listing = signed.listing, listing.keeper == me.device else { throw .notAllowed }
         guard try !book.isConflicting(me.person) else { throw .notAllowed }
         return (signed, listing)
     }
 
-    private func sign(keeper: DeviceID, devices: [ListedDevice], after current: SignedDeviceList) async throws(BurrowError) {
-        guard let root else { throw .notAllowed }
+    func sign(keeper: DeviceID, devices: [ListedDevice], after current: SignedDeviceList, by root: RootKey? = nil) async throws(BurrowError) {
+        guard let root = root ?? self.root else { throw .notAllowed }
         let next = try root.list(after: current, keeper: keeper, devices: devices, at: now())
         try await publish(next)
         switch try await learn(next) {
-        case .updated, .unchanged: break
+        case .updated, .unchanged, .recorded: break
         case .rejected, .conflicting: throw .invalid
         }
         hub.publish(.devicesChanged)
@@ -126,6 +139,12 @@ package actor People {
         for scope in await membership.scopes() {
             try await post(PeopleKinds.deviceList, list, in: scope)
         }
+        try book.setPublished(list.digest)
+    }
+
+    func publishCurrent() async throws(BurrowError) {
+        guard isKeeper, let current = try book.current(of: me.person), try book.published() != current.digest else { return }
+        try await publish(current)
     }
 
     private func freezeRemoved(of person: PersonID) async throws(BurrowError) {
@@ -146,21 +165,25 @@ package actor People {
     }
 
     private func take(_ message: LoggedMessage) async {
-        let kind = message.payload.kind
-        if kind == PeopleKinds.deviceList.name {
-            if let list = try? Wire.decode(SignedDeviceList.self, from: message.payload.bytes, limit: SignedDeviceList.maximumBytes) {
-                _ = try? await learn(list)
-            }
-            return
+        let payload = message.payload
+        switch payload.kind {
+        case PeopleKinds.deviceList.name:
+            if let list = Self.decoded(SignedDeviceList.self, payload, PeopleKinds.deviceList) { _ = try? await learn(list) }
+        case PeopleKinds.deviceEnd.name:
+            if let end = Self.decoded(DeviceEnd.self, payload, PeopleKinds.deviceEnd) { await takeEnd(end, message) }
+        case PeopleKinds.deviceHeld.name:
+            if let held = Self.decoded(DeviceEnd.self, payload, PeopleKinds.deviceHeld) { await takeHeld(held, message) }
+        case PeopleKinds.deviceRequest.name:
+            if let note = Self.decoded(DeviceRequestNote.self, payload, PeopleKinds.deviceRequest) { await takeRequest(note, message) }
+        case PeopleKinds.keeperHandover.name:
+            if let note = Self.decoded(HandoverNote.self, payload, PeopleKinds.keeperHandover) { await takeHandover(note, message) }
+        default:
+            break
         }
-        guard kind == PeopleKinds.deviceEnd.name || kind == PeopleKinds.deviceHeld.name,
-              let end = try? Wire.decode(DeviceEnd.self, from: message.payload.bytes, limit: PeopleKinds.deviceEnd.maximumBytes)
-        else { return }
-        if kind == PeopleKinds.deviceEnd.name {
-            await takeEnd(end, message)
-        } else {
-            await takeHeld(end, message)
-        }
+    }
+
+    static func decoded<Value: Decodable>(_ type: Value.Type, _ payload: AppPayload, _ kind: KindDescriptor) -> Value? {
+        try? Wire.decode(type, from: payload.bytes, limit: kind.maximumBytes)
     }
 
     private func takeEnd(_ end: DeviceEnd, _ message: LoggedMessage) async {
@@ -187,7 +210,7 @@ package actor People {
         try? await post(PeopleKinds.deviceEnd, held, in: message.scope)
     }
 
-    private func post(_ kind: KindDescriptor, _ value: some Encodable, in scope: LogScope) async throws(BurrowError) {
+    func post(_ kind: KindDescriptor, _ value: some Encodable, in scope: LogScope) async throws(BurrowError) {
         guard case .message(let version) = kind.category else { return }
         _ = try await engine.append(AppPayload(kind: kind.name, version: version, bytes: try encoded(value)), to: scope)
     }
@@ -205,7 +228,7 @@ package actor People {
         hub.publish(.devicesChanged)
     }
 
-    private func encoded(_ value: some Encodable) throws(BurrowError) -> Data {
+    func encoded(_ value: some Encodable) throws(BurrowError) -> Data {
         guard let bytes = try? Wire.encode(value) else { throw .invalid }
         return bytes
     }

@@ -1,0 +1,207 @@
+import BurrowCore
+@testable import BurrowSync
+import Foundation
+import Testing
+@testable import BurrowPeople
+
+struct SetupTests {
+    let world = PeopleWorld()
+
+    func newcomer(named name: String) -> NewDeviceLink {
+        let signer = SigningKey.generate()
+        let waiting = PeerDevice(person: .random(), device: .random())
+        return NewDeviceLink(named: name, signer: signer, network: world.network.node(for: waiting), at: waiting)
+    }
+
+    func words(_ steps: AsyncThrowingStream<LinkingStep, any Error>) async throws -> [String] {
+        for try await step in steps {
+            if case .compare(let words) = step { return words }
+        }
+        throw BurrowError.closed
+    }
+
+    func finish(_ steps: AsyncThrowingStream<LinkingStep, any Error>) async throws -> [LinkingStep] {
+        var seen: [LinkingStep] = []
+        for try await step in steps { seen.append(step) }
+        return seen
+    }
+
+    func joined(_ link: NewDeviceLink, named name: String) async throws -> PeopleWorld.Node {
+        let joined = try #require(link.joined)
+        let node = try await world.node(joined.person, list: joined.list)
+        try await node.people.rename(node.peer.device, to: name, color: nil)
+        return node
+    }
+
+    @Test func aSavedPersonLoadsBackWithItsRootOnlyOnTheKeeper() throws {
+        let store = try Store.inMemory(schemas: PeopleWorld.schemas)
+        let secrets = MemorySecrets()
+        let created = try LocalPerson.create(at: world.now)
+        try created.person.save(created.list, in: store, secrets: secrets)
+        let loaded = try #require(try LocalPerson.load(from: store, secrets: secrets))
+        #expect(loaded.peer == created.person.peer)
+        #expect(loaded.root?.person == created.person.peer.person)
+        #expect(try LocalPerson.load(from: Store.inMemory(schemas: PeopleWorld.schemas), secrets: secrets) == nil)
+    }
+
+    @Test func theKeeperLinksANewDeviceAfterBothSidesSeeTheSameWords() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let link = newcomer(named: "Phone")
+        var newSteps = link.steps.makeAsyncIterator()
+        guard case .showCode(let code) = try await newSteps.next() else { Issue.record("no code"); return }
+
+        let scanning = ExistingDeviceLink(people: mac.people, code: code, network: world.network.node(for: mac.peer))
+        let seenByMac = try await words(scanning.steps)
+        guard case .compare(let seenByPhone) = try await newSteps.next() else { Issue.record("no words"); return }
+        #expect(seenByMac == seenByPhone)
+        #expect(seenByMac.count == 4)
+
+        await scanning.confirm(wordsMatch: true)
+        await link.confirm(wordsMatch: true)
+        guard case .linked(let device) = try await newSteps.next() else { Issue.record("not linked"); return }
+        #expect(device.isThisDevice)
+        #expect(try await mac.list().listing?.device(device.id) != nil)
+
+        let phone = try await joined(link, named: "Phone")
+        try await world.meet([mac, phone])
+        #expect(try await eventually { try await mac.labels()[phone.peer.device] == "Phone" })
+    }
+
+    @Test func anotherDeviceAsksTheKeeperAndWaitsForItsAnswer() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let tablet = try await world.joining(mac, named: "Tablet")
+        try await world.meet([mac, tablet])
+        #expect(try await eventually { await MainActor.run { tablet.devices.keeper?.name } == "Mac" })
+
+        var events = mac.events.makeAsyncIterator()
+        for approved in [true, false] {
+            let link = newcomer(named: approved ? "Phone" : "Unknown")
+            var newSteps = link.steps.makeAsyncIterator()
+            guard case .showCode(let code) = try await newSteps.next() else { Issue.record("no code"); return }
+            let scanning = ExistingDeviceLink(people: tablet.people, code: code, network: world.network.node(for: tablet.peer))
+            _ = try await words(scanning.steps)
+            await scanning.confirm(wordsMatch: true)
+            await link.confirm(wordsMatch: true)
+            _ = try await newSteps.next()
+            guard case .waitingForKeeper(let keeper) = try await newSteps.next() else { Issue.record("not waiting"); return }
+            #expect(keeper == "Mac")
+
+            var request: DeviceRequest?
+            while request == nil, let event = await events.next() {
+                if case .deviceRequested(let asked) = event { request = asked }
+            }
+            let asked = try #require(request)
+            #expect(asked.name == (approved ? "Phone" : "Unknown"))
+            #expect(asked.via == tablet.peer.device)
+            if approved {
+                try await mac.people.approve(asked)
+                guard case .linked = try await newSteps.next() else { Issue.record("not linked"); return }
+            } else {
+                try await mac.people.deny(asked)
+                await #expect(throws: (any Error).self) { _ = try await newSteps.next() }
+                #expect(link.joined == nil)
+            }
+        }
+    }
+
+    @Test func theRecoveryPhraseApprovesOnAnyDeviceWhileTheKeeperIsAway() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let tablet = try await world.joining(mac, named: "Tablet")
+        try await world.meet([mac, tablet])
+        let phrase = try #require(await mac.people.root).phrase
+        await mac.setOnline(false)
+
+        let link = newcomer(named: "Phone")
+        var newSteps = link.steps.makeAsyncIterator()
+        guard case .showCode(let code) = try await newSteps.next() else { Issue.record("no code"); return }
+        let scanning = ExistingDeviceLink(people: tablet.people, code: code, network: world.network.node(for: tablet.peer))
+        _ = try await words(scanning.steps)
+        await scanning.confirm(wordsMatch: true)
+        await link.confirm(wordsMatch: true)
+        _ = try await newSteps.next()
+        _ = try await newSteps.next()
+        await #expect(throws: BurrowError.notAllowed) { try await scanning.approve(with: RecoveryPhrase(root: Randomness.bytes(32))) }
+        try await scanning.approve(with: phrase)
+        guard case .linked = try await newSteps.next() else { Issue.record("not linked"); return }
+        #expect(await tablet.people.root == nil)
+        #expect(try await tablet.list().listing?.keeper == mac.peer.device)
+    }
+
+    @Test func differentWordsEndTheLinkOnBothSides() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let link = newcomer(named: "Phone")
+        var newSteps = link.steps.makeAsyncIterator()
+        guard case .showCode(let code) = try await newSteps.next() else { Issue.record("no code"); return }
+        let scanning = ExistingDeviceLink(people: mac.people, code: code, network: world.network.node(for: mac.peer))
+        _ = try await words(scanning.steps)
+        _ = try await newSteps.next()
+        await scanning.confirm(wordsMatch: false)
+        await link.confirm(wordsMatch: true)
+        await #expect(throws: (any Error).self) { _ = try await newSteps.next() }
+        #expect(try await mac.list().listing?.devices.count == 1)
+    }
+
+    @Test func theKeeperHandsItsRootToAnotherDevice() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let phone = try await world.joining(mac, named: "Phone")
+        try await world.meet([mac, phone])
+        #expect(try await eventually { await mac.membership.sealingKey(of: phone.peer) != nil })
+
+        try await mac.people.handOver(to: phone.peer.device)
+        #expect(try await eventually { await phone.people.isKeeper })
+        #expect(try await eventually { await mac.people.root == nil })
+        #expect(try mac.secrets.read(LocalPerson.rootSecret) == nil)
+        #expect(try phone.secrets.read(LocalPerson.rootSecret) != nil)
+        await #expect(throws: BurrowError.notAllowed) { try await mac.people.remove(phone.peer.device) }
+        try await phone.people.remove(mac.peer.device)
+        #expect(try await phone.list().listing?.devices.map(\.id) == [phone.peer.device])
+    }
+
+    @Test func aLostKeeperIsReplacedWithThePhrase() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let phone = try await world.joining(mac, named: "Phone")
+        try await world.meet([mac, phone])
+        let phrase = try #require(await mac.people.root).phrase
+        #expect(try await eventually { try await phone.labels()[mac.peer.device] == "Mac" })
+        await mac.setOnline(false)
+
+        await #expect(throws: BurrowError.notAllowed) { try await phone.people.takeOver(with: RecoveryPhrase(root: Randomness.bytes(32))) }
+        try await phone.people.takeOver(with: phrase)
+        let listing = try #require(try await phone.list().listing)
+        #expect(listing.keeper == phone.peer.device)
+        #expect(listing.device(mac.peer.device) == nil)
+        #expect(await phone.people.isKeeper)
+
+        try await mac.people.rename(mac.peer.device, to: "Written by the lost Mac", color: nil)
+        await mac.setOnline(true)
+        try await world.meet([mac, phone])
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await phone.labels()[mac.peer.device] == "Mac")
+    }
+
+    @Test func aFreshStartKeepsThePersonAndEndsEveryOldDevice() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let phone = try await world.joining(mac, named: "Phone")
+        try await world.meet([mac, phone])
+        let old = try await mac.list()
+        let phrase = try #require(await mac.people.root).phrase
+
+        world.advance(days: 1)
+        let recovered = try LocalPerson.recover(RootKey(phrase), at: world.now)
+        #expect(recovered.person.peer.person == mac.peer.person)
+        let fresh = try await world.node(recovered.person, list: recovered.list)
+        try await fresh.people.learn(old)
+        for device in [mac.peer.device, phone.peer.device] {
+            let end = try fresh.people.ends.end(device, in: .own(mac.peer.person))
+            #expect(end.freeze == 0 && end.note == 0)
+        }
+        #expect(await fresh.membership.devices(in: .own(mac.peer.person)).filter(\.isActive).map(\.peer) == [fresh.peer])
+
+        let credential = try Wire.encode(recovered.list)
+        let oldCredential = try Wire.encode(old)
+        #expect(await !fresh.people.admits(phone.peer, signer: phone.people.signer.verifyingKey, credential: oldCredential))
+        _ = await phone.people.admits(fresh.peer, signer: SigningKey.generate().verifyingKey, credential: credential)
+        #expect(try await phone.list().listing?.chain == recovered.list.listing?.chain)
+        #expect(await MainActor.run { phone.devices.thisDevice } == nil)
+    }
+}

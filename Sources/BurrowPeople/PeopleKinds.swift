@@ -33,6 +33,16 @@ package struct DeviceEnd: Hashable, Sendable, Codable {
     }
 }
 
+package enum DeviceRequestNote: Hashable, Sendable, Codable {
+    case asked(id: Data, key: VerifyingKey, name: String, via: DeviceID)
+    case denied(id: Data)
+}
+
+package enum HandoverNote: Hashable, Sendable, Codable {
+    case offered(list: Digest, recipient: Digest, sealed: Sealed)
+    case received(list: Digest)
+}
+
 package enum PeopleKinds {
     package static let deviceLabel = KindDescriptor(name: "burrow.device-label", category: .record(.latestPerKey, .own), maximumBytes: 1024, retention: .forever)
     package static let receivingKey = KindDescriptor(name: "burrow.receiving-key", category: .record(.perDevice, .ownAndFriends), maximumBytes: 2048, retention: .forever)
@@ -40,5 +50,8 @@ package enum PeopleKinds {
     package static let deviceEnd = KindDescriptor(name: "burrow.device-end", category: .message(version: 1), maximumBytes: 256, retention: .forever)
     package static let deviceHeld = KindDescriptor(name: "burrow.device-held", category: .message(version: 1), maximumBytes: 256, retention: .forever)
 
-    package static let all = [deviceLabel, receivingKey, deviceList, deviceEnd, deviceHeld]
+    package static let deviceRequest = KindDescriptor(name: "burrow.device-request", category: .message(version: 1), maximumBytes: 4096, retention: .days(7))
+    package static let keeperHandover = KindDescriptor(name: "burrow.keeper-handover", category: .message(version: 1), maximumBytes: 4096, retention: .days(30))
+
+    package static let all = [deviceLabel, receivingKey, deviceList, deviceEnd, deviceHeld, deviceRequest, keeperHandover]
 }
