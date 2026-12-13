@@ -25,14 +25,16 @@ let package = Package(
         ),
         .target(name: "BurrowFake", dependencies: ["BurrowCore"]),
         .target(name: "BurrowTestSupport", dependencies: ["BurrowCore"]),
-        .executableTarget(name: "BurrowFuzz", dependencies: ["BurrowCore", "BurrowSync"]),
+        .executableTarget(name: "BurrowFuzz", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople"]),
         .target(name: "BurrowSync", dependencies: ["BurrowCore", .product(name: "GRDB", package: "GRDB.swift")]),
+        .target(name: "BurrowPeople", dependencies: ["BurrowCore", "BurrowSync", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(
             name: "BurrowCoreTests",
-            dependencies: ["BurrowCore", "BurrowSync", "BurrowTestSupport", .product(name: "SwiftCBOR", package: "SwiftCBOR")],
+            dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowTestSupport", .product(name: "SwiftCBOR", package: "SwiftCBOR")],
             resources: [.copy("Vectors")]
         ),
         .testTarget(name: "BurrowFakeTests", dependencies: ["BurrowCore", "BurrowFake"]),
+        .testTarget(name: "BurrowPeopleTests", dependencies: ["BurrowCore", "BurrowPeople", "BurrowSync", "BurrowTestSupport"]),
         .testTarget(name: "BurrowSyncTests", dependencies: ["BurrowCore", "BurrowSync", "BurrowTestSupport", .product(name: "GRDB", package: "GRDB.swift")]),
     ]
 )

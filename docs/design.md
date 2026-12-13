@@ -63,6 +63,26 @@ Each line is a choice made in code and the reason for it. A newer choice replace
 | A sender key changes when the readers change or after a day, and seeds are forgotten after 30 days | The design's forward secrecy bound. |
 | The author prunes its own expired message entries with a signed note naming exact ranges; other devices delete their copies on that note | Records and other entries in the same log stay, and a reader that never had the range sees it as past retention. |
 
+## People and devices
+
+What others do with device lists, recovery and identity checks, and what we take:
+
+| System | What it does | What we take, or why not |
+|---|---|---|
+| WhatsApp multi-device ([whitepaper](https://www.whatsapp.com/security/WhatsApp-Security-Whitepaper.pdf)) | The primary phone signs the list of companion devices; senders encrypt only to listed devices; the safety number covers every device key | Adopted: one keeper signs the list and nothing else counts. Its 35-day list expiry is not: a keeper that is offline for a month would cut its person off, and we have no server to re-sign from |
+| Matrix cross-signing ([MSC4153](https://github.com/matrix-org/matrix-spec-proposals/pull/4153)) | A master key signs a self-signing key that signs each device; devices not cross-signed are now excluded | Adopted: a device counts only when a root-signed list names it. Not its three-key hierarchy: the root lives on the keeper alone, which is what stops a stolen ordinary device from signing itself back in |
+| Keybase ([sigchain](https://book.keybase.io/docs/server), [per-user keys](https://book.keybase.io/docs/teams/puk)) | Any device may add or revoke devices; paper keys recover; revoking rotates the per-user key | Adopted: the list is a chain, each version naming the one before, so forks show. Not "any device signs": a stolen unlocked phone could add a device that outlives its own removal |
+| Signal ([safety numbers](https://signal.org/blog/safety-number-updates/)) | One code per pair of people, the same on both phones, shown as digits and a QR code | Adopted: the safety code is per pair and symmetric, read aloud as words or scanned |
+| Apple iMessage ([Contact Key Verification](https://security.apple.com/blog/imessage-contact-key-verification/)) | Key transparency, plus a code people compare in person | Adopted: comparing in person settles what signatures can't (a replaced root key, a conflict). Not key transparency: it needs a log server |
+
+| Choice | Why |
+|---|---|
+| The person id is the digest of the root key's public halves (`person id`), and the root is the seed of the root signing key | Anyone holding a list checks who signed it with no other lookup; the recovery phrase still names the same person after every device is lost. |
+| A list is accepted at any higher version of its chain, and a fresh start is a new chain dated when it started | Only knowing version 10 must not block version 83, and the device restoring from the phrase can't know the last version. |
+| Every version seen is remembered as (chain, version, id, previous); a person in conflict stays at the current list and keeps the rival for the person to settle | Forks show even when versions are skipped, and neither side wins by being heard first. |
+| Every device ever listed is kept with its key | Entries written before a removal keep verifying, and a fresh start doesn't erase what old devices wrote. |
+| The handshake credential is the device's current signed list, and admitting a peer first learns the list it brought | Lists spread on every connection, so a removal reaches whoever the person's devices meet. |
+
 ## What sync needs from people, friends and groups
 
 Sync learns who is in a scope only through `Membership` (`Sources/BurrowSync/Membership.swift`); B4 implements it for devices, B5 adds pair scopes, B6 groups.
