@@ -44,7 +44,14 @@ final class World: Sendable {
         return try await device(peer, key: key, store: Store.inMemory(schemas: [SyncTables.schema]))
     }
 
-    func device(_ peer: PeerDevice, key: SigningKey, store: Store, network node: MemoryNode? = nil) async throws -> Device {
+    func join(_ peer: PeerDevice, key: SigningKey, network: any Network, store: Store? = nil) async throws -> Device {
+        state.withLock { state in
+            if state.members[peer.device] == nil { state.members[peer.device] = Member(peer: peer, key: key, lastSequences: nil) }
+        }
+        return try await device(peer, key: key, store: store ?? Store.inMemory(schemas: [SyncTables.schema]), network: network)
+    }
+
+    func device(_ peer: PeerDevice, key: SigningKey, store: Store, network node: (any Network)? = nil) async throws -> Device {
         let history = await MainActor.run { HistoryStatus() }
         let clock = HybridClock(device: peer.device) { [self] in self.state.withLock { $0.now + ($0.skew[peer.device] ?? 0) } }
         let engine = SyncEngine(
