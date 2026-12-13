@@ -19,6 +19,7 @@ package actor People {
 
     var pendingLinks: [Data: [CheckedContinuation<Bool, Never>]] = [:]
     var asked: [Data: DeviceID] = [:]
+    var linkPeers: [PeerDevice: Digest] = [:]
 
     package init(person: LocalPerson, secrets: any SecretStore, book: DeviceBook, ends: EndBook, opening: OpeningKeys, engine: SyncEngine, membership: PeopleMembership, hub: EventHub, devices: DeviceList, now: @escaping @Sendable () -> UInt64) {
         me = person.peer
@@ -72,6 +73,7 @@ package actor People {
     }
 
     package func admits(_ peer: PeerDevice, signer key: VerifyingKey, credential: Data) async -> Bool {
+        if linkPeers[peer] == key.digest { return true }
         if let offered = SignedDeviceList.decode(credential), offered.verified()?.person == peer.person {
             _ = try? await learn(offered)
         }

@@ -31,6 +31,14 @@ extension People {
         try await sign(keeper: listing.keeper, devices: listing.devices + [device], after: current, by: root)
     }
 
+    func expectLink(from peer: PeerDevice, key: Digest) {
+        linkPeers[peer] = key
+    }
+
+    func endLink(from peer: PeerDevice) {
+        linkPeers[peer] = nil
+    }
+
     func ask(_ id: Data, for key: VerifyingKey, named name: String) async throws(BurrowError) {
         asked[id] = ListedDevice(of: me.person, verifyingKey: key).id
         try await post(PeopleKinds.deviceRequest, DeviceRequestNote.asked(id: id, key: key, name: name, via: me.device), in: .own(me.person))

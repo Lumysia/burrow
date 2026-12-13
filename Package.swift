@@ -52,7 +52,7 @@ let package = Package(
         .target(name: "BurrowTestSupport", dependencies: ["BurrowCore"]),
         .executableTarget(name: "BurrowFuzz", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowNetwork"]),
         .target(name: "BurrowSync", dependencies: ["BurrowCore", .product(name: "GRDB", package: "GRDB.swift")]),
-        .target(name: "BurrowPeople", dependencies: ["BurrowCore", "BurrowSync", .product(name: "GRDB", package: "GRDB.swift")]),
+        .target(name: "BurrowPeople", dependencies: ["BurrowCore", "BurrowSync", "BurrowNetwork", .product(name: "GRDB", package: "GRDB.swift")]),
         shim,
         .target(
             name: "BurrowShim",
@@ -77,7 +77,7 @@ let package = Package(
             resources: [.copy("Vectors")]
         ),
         .testTarget(name: "BurrowFakeTests", dependencies: ["BurrowCore", "BurrowFake"]),
-        .testTarget(name: "BurrowPeopleTests", dependencies: ["BurrowCore", "BurrowPeople", "BurrowSync", "BurrowTestSupport"]),
+        .testTarget(name: "BurrowPeopleTests", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowPeople", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport"]),
         .testTarget(name: "BurrowSyncTests", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(
             name: "BurrowNetworkTests",

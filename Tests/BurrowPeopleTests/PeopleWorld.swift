@@ -32,6 +32,7 @@ final class PeopleWorld: Sendable {
         let membership: PeopleMembership
         let devices: DeviceList
         let secrets: MemorySecrets
+        let network: any Network
         let events: AsyncStream<BurrowEvent>
         let world: PeopleWorld
 
@@ -74,7 +75,9 @@ final class PeopleWorld: Sendable {
 
     static let schemas = [SyncTables.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema]
 
-    func node(_ person: LocalPerson, list: SignedDeviceList, secrets: MemorySecrets = MemorySecrets()) async throws -> Node {
+    typealias Wiring = @Sendable (LocalDevice, PeopleDirectory) async throws -> any Network
+
+    func node(_ person: LocalPerson, list: SignedDeviceList, secrets: MemorySecrets = MemorySecrets(), on wiring: Wiring? = nil) async throws -> Node {
         let peer = person.peer
         let store = try Store.inMemory(schemas: Self.schemas)
         try person.save(list, in: store, secrets: secrets)
@@ -87,11 +90,15 @@ final class PeopleWorld: Sendable {
         let history = await MainActor.run { HistoryStatus() }
         let devices = await MainActor.run { DeviceList() }
         let clock = HybridClock(device: peer.device) { [self] in now }
-        let engine = SyncEngine(me: LocalDevice(peer: peer, signer: person.signer), store: store, membership: membership, network: network.node(for: peer), clock: clock, hub: hub, history: history)
+        let local = LocalDevice(peer: peer, signer: person.signer)
+        let directory = PeopleDirectory(book: book, me: peer.person)
+        let linked: any Network = try await wiring?(local, directory) ?? network.node(for: peer)
+        let engine = SyncEngine(me: local, store: store, membership: membership, network: linked, clock: clock, hub: hub, history: history)
         let people = People(person: person, secrets: secrets, book: book, ends: ends, opening: opening, engine: engine, membership: membership, hub: hub, devices: devices) { [self] in now }
+        directory.attach(people)
         await engine.start()
         try await people.start()
-        let node = Node(peer: peer, people: people, engine: engine, membership: membership, devices: devices, secrets: secrets, events: events, world: self)
+        let node = Node(peer: peer, people: people, engine: engine, membership: membership, devices: devices, secrets: secrets, network: linked, events: events, world: self)
         nodes.withLock { $0.append(node) }
         return node
     }
