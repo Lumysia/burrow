@@ -1,0 +1,237 @@
+import Foundation
+
+public enum Limits {
+    public static let textBytes = 16 * 1024
+    public static let attachments = 16
+    public static let activityBytes = 1024
+    public static let devices = 12
+    public static let groupMembers = 64
+}
+
+public struct KindName: Hashable, Comparable, Sendable, Codable, ExpressibleByStringLiteral, CustomStringConvertible {
+    public let rawValue: String
+
+    public init(_ rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(stringLiteral value: String) {
+        self.init(value)
+    }
+
+    public var description: String { rawValue }
+
+    public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+public struct AppPayload: Hashable, Sendable, Codable {
+    public let kind: KindName
+    public let version: UInt32
+    public let bytes: Data
+
+    public init(kind: KindName, version: UInt32, bytes: Data) {
+        self.kind = kind
+        self.version = version
+        self.bytes = bytes
+    }
+}
+
+public enum MessageContent: Hashable, Sendable, Codable {
+    case text(String)
+    case app(AppPayload)
+    case retracted
+}
+
+public struct FileRef: Hashable, Sendable, Codable {
+    public let id: FileID
+    public let size: UInt64
+
+    public init(id: FileID, size: UInt64) {
+        self.id = id
+        self.size = size
+    }
+}
+
+public struct Attachment: Hashable, Sendable, Codable {
+    public let file: FileRef
+    public var name: String
+    public var mediaType: String
+    public var thumbnail: Data?
+
+    public init(file: FileRef, name: String, mediaType: String, thumbnail: Data? = nil) {
+        self.file = file
+        self.name = name
+        self.mediaType = mediaType
+        self.thumbnail = thumbnail
+    }
+}
+
+public enum HeldBy: Int, Hashable, Sendable, Codable {
+    case ownDevice
+    case mutualFriend
+    case mail
+}
+
+public enum Delivery: Hashable, Comparable, Sendable, Codable {
+    case local
+    case held(HeldBy)
+    case received
+
+    private var rank: Int {
+        switch self {
+        case .local: 0
+        case .held: 1
+        case .received: 2
+        }
+    }
+
+    public static func < (lhs: Self, rhs: Self) -> Bool { lhs.rank < rhs.rank }
+}
+
+public enum Arrival: Hashable, Sendable {
+    case live
+    case backfill
+}
+
+public enum MessageStatus: Hashable, Sendable {
+    case sending
+    case held(HeldBy)
+    case delivered
+    case read
+}
+
+public struct Message: Identifiable, Hashable, Sendable {
+    public let id: MessageID
+    public let sender: PersonID
+    public let sentAt: Date
+    public var content: MessageContent
+    public var attachments: [Attachment]
+    public var replyTo: MessageID?
+    public var isEdited: Bool
+    public var delivery: Delivery?
+    public var readBy: Set<PersonID>
+    public var isRead: Bool
+    public var arrival: Arrival
+
+    public init(
+        id: MessageID,
+        sender: PersonID,
+        sentAt: Date,
+        content: MessageContent,
+        attachments: [Attachment] = [],
+        replyTo: MessageID? = nil,
+        isEdited: Bool = false,
+        delivery: Delivery? = nil,
+        readBy: Set<PersonID> = [],
+        isRead: Bool = true,
+        arrival: Arrival = .live
+    ) {
+        self.id = id
+        self.sender = sender
+        self.sentAt = sentAt
+        self.content = content
+        self.attachments = attachments
+        self.replyTo = replyTo
+        self.isEdited = isEdited
+        self.delivery = delivery
+        self.readBy = readBy
+        self.isRead = isRead
+        self.arrival = arrival
+    }
+
+    public var status: MessageStatus? {
+        guard let delivery else { return nil }
+        if !readBy.isEmpty { return .read }
+        switch delivery {
+        case .local: return .sending
+        case .held(let holder): return .held(holder)
+        case .received: return .delivered
+        }
+    }
+}
+
+public enum FileSource: Hashable, Sendable {
+    case copy(URL)
+    case inPlace(URL)
+}
+
+public enum FileReaders: Hashable, Sendable, Codable {
+    case ownDevices
+    case messageReaders
+}
+
+public struct AttachmentDraft: Hashable, Sendable {
+    public var source: FileSource
+    public var name: String
+    public var mediaType: String
+    public var thumbnail: Data?
+
+    public init(source: FileSource, name: String, mediaType: String, thumbnail: Data? = nil) {
+        self.source = source
+        self.name = name
+        self.mediaType = mediaType
+        self.thumbnail = thumbnail
+    }
+}
+
+public struct Draft: Hashable, Sendable {
+    public var content: MessageContent
+    public var attachments: [AttachmentDraft]
+    public var replyTo: MessageID?
+
+    public init(_ content: MessageContent, attachments: [AttachmentDraft] = [], replyTo: MessageID? = nil) {
+        self.content = content
+        self.attachments = attachments
+        self.replyTo = replyTo
+    }
+}
+
+public enum MomentAudience: Hashable, Sendable {
+    case friends(Set<PersonID>)
+    case group(GroupID)
+}
+
+public struct MomentComment: Identifiable, Hashable, Sendable {
+    public let id: MessageID
+    public let author: PersonID
+    public let postedAt: Date
+    public var text: String
+
+    public init(id: MessageID, author: PersonID, postedAt: Date, text: String) {
+        self.id = id
+        self.author = author
+        self.postedAt = postedAt
+        self.text = text
+    }
+}
+
+public struct Moment: Identifiable, Hashable, Sendable {
+    public let id: MomentID
+    public let author: PersonID
+    public let postedAt: Date
+    public var text: String
+    public var attachments: [Attachment]
+    public var audience: MomentAudience?
+    public var comments: [MomentComment]
+    public var likes: Set<PersonID>
+
+    public init(
+        id: MomentID,
+        author: PersonID,
+        postedAt: Date,
+        text: String,
+        attachments: [Attachment] = [],
+        audience: MomentAudience? = nil,
+        comments: [MomentComment] = [],
+        likes: Set<PersonID> = []
+    ) {
+        self.id = id
+        self.author = author
+        self.postedAt = postedAt
+        self.text = text
+        self.attachments = attachments
+        self.audience = audience
+        self.comments = comments
+        self.likes = likes
+    }
+}

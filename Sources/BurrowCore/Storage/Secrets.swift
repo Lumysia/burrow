@@ -1,0 +1,105 @@
+import Foundation
+#if canImport(Security)
+import Security
+#endif
+
+public enum SecretStorage: Sendable, Hashable {
+    case files
+    #if canImport(Security)
+    case keychain(accessGroup: String?)
+    #endif
+}
+
+package enum SecretError: Error, Equatable, Sendable {
+    case unavailable(String)
+}
+
+package protocol SecretStore: Sendable {
+    func read(_ name: String) throws(SecretError) -> Data?
+    func write(_ secret: Data, as name: String) throws(SecretError)
+    func delete(_ name: String) throws(SecretError)
+}
+
+extension SecretStorage {
+    package func store(namespace: String, folder: URL) -> any SecretStore {
+        switch self {
+        case .files:
+            FileSecrets(folder: folder.appending(path: "secrets").appending(path: namespace))
+        #if canImport(Security)
+        case .keychain(let accessGroup):
+            KeychainSecrets(service: "burrow.\(namespace)", accessGroup: accessGroup)
+        #endif
+        }
+    }
+}
+
+package struct FileSecrets: SecretStore {
+    let folder: URL
+
+    package func read(_ name: String) throws(SecretError) -> Data? {
+        let file = folder.appending(path: name)
+        guard FileManager.default.fileExists(atPath: file.path) else { return nil }
+        do { return try Data(contentsOf: file) } catch { throw .unavailable(String(describing: error)) }
+    }
+
+    package func write(_ secret: Data, as name: String) throws(SecretError) {
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+            let file = folder.appending(path: name)
+            try secret.write(to: file, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        } catch {
+            throw .unavailable(String(describing: error))
+        }
+    }
+
+    package func delete(_ name: String) throws(SecretError) {
+        let file = folder.appending(path: name)
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        do { try FileManager.default.removeItem(at: file) } catch { throw .unavailable(String(describing: error)) }
+    }
+}
+
+#if canImport(Security)
+package struct KeychainSecrets: SecretStore {
+    let service: String
+    let accessGroup: String?
+
+    private func query(_ name: String) -> [CFString: Any] {
+        var query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: name,
+            kSecAttrSynchronizable: false,
+            kSecUseDataProtectionKeychain: true,
+        ]
+        if let accessGroup { query[kSecAttrAccessGroup] = accessGroup }
+        return query
+    }
+
+    package func read(_ name: String) throws(SecretError) -> Data? {
+        var query = query(name)
+        query[kSecReturnData] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data else { throw .unavailable("OSStatus \(status)") }
+        return data
+    }
+
+    package func write(_ secret: Data, as name: String) throws(SecretError) {
+        try delete(name)
+        var query = query(name)
+        query[kSecValueData] = secret
+        query[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let status = SecItemAdd(query as CFDictionary, nil)
+        guard status == errSecSuccess else { throw .unavailable("OSStatus \(status)") }
+    }
+
+    package func delete(_ name: String) throws(SecretError) {
+        let status = SecItemDelete(query(name) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw .unavailable("OSStatus \(status)") }
+    }
+}
+#endif
