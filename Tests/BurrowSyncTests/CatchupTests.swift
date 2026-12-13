@@ -286,4 +286,25 @@ import Testing
         #expect(try await eventually { try await recovered.engine.database { db in try db.log(scope, lost.peer.device).contiguous } == 1 })
         #expect(try await eventually { await states(recovered).isEmpty })
     }
+
+    @Test func entriesRefusedUnderAnEarlierEndComeBackWhenTheEndRises() async throws {
+        let (world, devices) = try await person(devices: 3)
+        let (phone, laptop, tablet) = (devices[0], devices[1], devices[2])
+        let scope = LogScope.own(phone.peer.person)
+        await laptop.setOnline(false)
+        for text in ["one", "two", "three"] { try await write(text, on: phone) }
+        await tablet.engine.catchUp()
+        #expect(try await eventually { try await tablet.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 3 })
+        try await laptop.deliver([entries(of: phone, in: scope)[0]])
+        await phone.setOnline(false)
+        world.remove(phone, pinned: [scope: 1])
+        await laptop.setOnline(true)
+        await laptop.engine.membershipChanged()
+        await tablet.engine.membershipChanged()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 1)
+        world.remove(phone, pinned: [scope: 3])
+        await laptop.engine.membershipChanged()
+        #expect(try await eventually { try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 3 })
+    }
 }

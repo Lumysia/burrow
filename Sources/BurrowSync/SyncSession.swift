@@ -3,6 +3,7 @@ import Foundation
 
 package enum SyncFrame: Hashable, Sendable, Codable {
     case holdings(LogScope, [Holding])
+    case want(LogScope, [Holding])
     case entries([SignedEntry])
 
     static let channel: ChannelName = "sync"
@@ -120,6 +121,11 @@ extension SyncEngine {
             guard session.scopes.contains(scope) else { return }
             record(holdings, in: scope, from: session.peer.device)
             sessions[session.id]?.known[scope, default: [:]].merge(holdings.map { ($0.author, $0.contiguous) }, uniquingKeysWith: max)
+            send(scope, to: session.id)
+        case .want(let scope, let holdings):
+            guard session.scopes.contains(scope) else { return }
+            record(holdings, in: scope, from: session.peer.device)
+            sessions[session.id]?.known[scope] = Dictionary(holdings.map { ($0.author, $0.contiguous) }, uniquingKeysWith: max)
             send(scope, to: session.id)
         case .entries(let entries):
             let touched = await receive(entries, in: session.scopes)

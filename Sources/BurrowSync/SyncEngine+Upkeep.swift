@@ -18,7 +18,25 @@ extension SyncEngine {
         for scope in await membership.scopes(for: .ownAndFriends) where scope != .own(me.peer.person) {
             try? await seed(scope)
         }
+        let waiting = (try? database { db in
+            try Row.fetchAll(db, sql: "SELECT DISTINCT scope, author FROM sync_entries WHERE applied = 0").compactMap { row -> LogKey? in
+                guard let scope = try? Wire.decode(LogScope.self, from: row["scope"], limit: 1024), let author = try? DeviceID(bytes: row["author"]) else { return nil }
+                return LogKey(scope: scope, author: author)
+            }
+        }) ?? []
+        pendingAdvances.formUnion(waiting)
+        await drainAdvances()
+        for state in sessions.values {
+            for scope in state.session.scopes.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
+                if let holdings = try? database({ db in try db.holdings(scope) }) { state.session.send(.want(scope, holdings)) }
+            }
+        }
+        await refreshHistory()
         await catchUp()
+    }
+
+    package func records(of kind: KindName, rule: MergeRule, in scope: LogScope, of person: PersonID) throws(BurrowError) -> RecordState {
+        try database { db in try Records.state(of: RecordSlot(kind: kind, rule: rule, scope: scope, person: person), db) }
     }
 
     package func positions(of device: DeviceID) throws(BurrowError) -> [LogScope: UInt64] {

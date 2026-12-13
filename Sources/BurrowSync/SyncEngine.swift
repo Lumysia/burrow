@@ -6,6 +6,7 @@ package struct LoggedMessage: Hashable, Sendable {
     package let scope: LogScope
     package let dot: Dot
     package let time: HybridTime
+    package let basis: Digest?
     package let payload: AppPayload
     package let arrival: Arrival
 }
@@ -214,7 +215,7 @@ package actor SyncEngine {
             if author == me.peer.person, body.scope == .own(me.peer.person) { changedKinds.insert(kind) }
         case .message(let payload):
             let joined = try db.joined(body.scope, at: clock.now())
-            pendingMessages.append(LoggedMessage(scope: body.scope, dot: body.dot, time: body.time, payload: payload, arrival: body.time.milliseconds < joined ? .backfill : .live))
+            pendingMessages.append(LoggedMessage(scope: body.scope, dot: body.dot, time: body.time, basis: body.basis, payload: payload, arrival: body.time.milliseconds < joined ? .backfill : .live))
         case .pruned(let ranges):
             for range in ranges where body.author == me.peer.device && range.upperBound < body.sequence {
                 try db.recordPruned(range, unseen: false, body.scope, body.author)
