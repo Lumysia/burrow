@@ -33,6 +33,9 @@ struct WireSchemaTests {
         "listed-device": ListedDevice.self,
         "device-listing": DeviceListing.self,
         "signed-device-list": SignedDeviceList.self,
+        "device-label": DeviceLabel.self,
+        "receiving-key": ReceivingKey.self,
+        "device-end": DeviceEnd.self,
     ]
 
     @Test func everyRuleHasAFixtureThatTheCodeReadsBackExactly() throws {

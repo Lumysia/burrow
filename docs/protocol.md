@@ -53,7 +53,7 @@ Shapes: `entry-body`, `signed-entry`, `sync-frame`, `parcel` and their parts in 
 
 ## People
 
-Shapes: `listed-device`, `device-listing`, `signed-device-list` in [wire.cddl](wire.cddl).
+Shapes: `listed-device`, `device-listing`, `signed-device-list`, `device-label`, `receiving-key`, `device-end` in [wire.cddl](wire.cddl).
 
 | Fact | Value |
 |---|---|
@@ -65,3 +65,7 @@ Shapes: `listed-device`, `device-listing`, `signed-device-list` in [wire.cddl](w
 | Chain | `chain` is the time (ms) its version 1 was issued; each later version names the id of the one before as `previous`. A fresh start after losing every device is a new chain |
 | Accepting a list | a higher version of the current chain, or a new chain started after the current list was issued; versions in between aren't needed |
 | Conflict | two lists for one chain and version, a list whose `previous` differs from the version before it that was seen, or a new chain started no later than the current list, or a list of an older chain issued after the current chain started. The person is held at the current list until the conflict is settled |
+| Kinds | `burrow.device-label` (record, latest per key, own; key the device id bytes, value `device-label`), `burrow.receiving-key` (record, per device, own and friends; value `receiving-key`), `burrow.device-list` (message v1, a `signed-device-list`), `burrow.device-end` and `burrow.device-held` (message v1, a `device-end`); all kept forever |
+| Receiving key | renewed every 7 days; sealed to only while under 8 weeks old |
+| Removal | the keeper appends the new list, then a `burrow.device-end` per removed device with its own position, to every scope it is in. A device that holds more of the removed one in a scope appends `burrow.device-held` with its position; the keeper answers with a `burrow.device-end` at that position. A device's end in a scope is the highest valid `burrow.device-end`, or what this device held when it learned of the removal if that is higher |
+| Valid end note | its entry's `basis` is the id of a list of the device's person that names the entry's author as keeper and doesn't list the device |
