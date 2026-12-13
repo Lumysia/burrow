@@ -70,6 +70,70 @@ struct WireTests {
         #expect(try Wire.decode(Tags.self, from: first, limit: 1 << 16) == tags)
     }
 
+    /// Found by the fuzzer: map keys that are equal maps written in different
+    /// orders hash differently in SwiftCBOR, which trapped inside its dictionary
+    /// insert ("Duplicate keys of type CBOR were found in a Dictionary"). The
+    /// trap depends on hash seeds, so the vector is decoded many times.
+    @Test func mapsAsMapKeysAreRejectedNotTrapped() {
+        func text(_ string: String) -> [UInt8] { [0x60 + UInt8(string.utf8.count)] + Array(string.utf8) }
+        let letters = (0..<8).map { String(UnicodeScalar(UInt8(97 + $0))) }
+        var generator = SystemRandomNumberGenerator()
+        var entries: [[UInt8]] = (0..<6).map { _ in
+            [0xa8] + letters.shuffled(using: &generator).flatMap { text($0) + [0x01] } + [0x00]
+        }
+        entries += (0..<40).map { $0 < 24 ? [UInt8($0), 0x00] : [0x18, UInt8($0), 0x00] }
+        for _ in 0..<200 {
+            let vector = Data([0xb8, UInt8(entries.count)] + entries.shuffled(using: &generator).joined())
+            #expect(throws: WireError.malformed) { try Wire.decode([String: Int].self, from: vector, limit: 1 << 16) }
+        }
+        let nanKeys = Data([0xa2, 0xf9, 0x7e, 0x00, 0x01, 0xf9, 0x7e, 0x00, 0x02])
+        #expect(throws: WireError.malformed) { try Wire.decode([String: Int].self, from: nanKeys, limit: 64) }
+    }
+
+    @Test func onlyWiresSubsetOfCBORIsRead() {
+        let cases: [(String, [UInt8])] = [
+            ("tag", [0xc1, 0x00]),
+            // Found by the fuzzer: SwiftCBOR read this as a date and trapped converting it back to Int64.
+            ("date tag with a huge integer", [0xc1, 0x1b, 0xfe, 0x29, 0x52, 0x61, 0x65, 0x52, 0x65, 0x70]),
+            ("undefined", [0xf7]),
+            ("simple value", [0xf8, 0x20]),
+            ("break", [0xff]),
+            ("reserved argument", [0x1c]),
+            ("indefinite text", [0x7f, 0x61, 0x61, 0xff]),
+            ("integer map key", [0xa1, 0x01, 0x01]),
+            ("text longer than the input", [0x7b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]),
+            ("array longer than the input", [0x9b, 0x7f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]),
+            ("map longer than the input", [0xba, 0x00, 0x00, 0x00, 0x02, 0x61, 0x61]),
+            ("invalid UTF-8", [0x62, 0xc3, 0x28]),
+            ("truncated", [0x19, 0x01]),
+        ]
+        for (name, bytes) in cases {
+            #expect(throws: WireError.malformed, "\(name)") { try Wire.decode(CBORProbe.self, from: Data(bytes), limit: 64) }
+        }
+    }
+
+    @Test func floatsRoundTripExactly() throws {
+        let doubles: [Double] = [0, -0.0, 1, -2.5, 65504, 1e-7, .leastNonzeroMagnitude, .greatestFiniteMagnitude, .infinity, -.infinity, 0.1, Double(Float.leastNonzeroMagnitude), 5.960464477539063e-8]
+        for value in doubles {
+            #expect(try Wire.decode(Double.self, from: Wire.encode(value), limit: 64).bitPattern == value.bitPattern)
+        }
+        let floats: [Float] = [0, -0.0, 1.5, 0.1, .leastNonzeroMagnitude, .greatestFiniteMagnitude, -.infinity]
+        for value in floats {
+            #expect(try Wire.decode(Float.self, from: Wire.encode(value), limit: 64).bitPattern == value.bitPattern)
+        }
+        #expect(try Wire.decode(Double.self, from: Wire.encode(Double.nan), limit: 64).isNaN)
+        let payload = Double(bitPattern: 0x7ff8_0000_2000_0000)
+        #expect(try Wire.decode(Double.self, from: Wire.encode(payload), limit: 64).bitPattern == payload.bitPattern)
+        #expect(CBORReader.double(half: 0x3c00) == 1)
+        #expect(CBORReader.double(half: 0x0001) == 5.960464477539063e-8)
+        #expect(CBORReader.double(half: 0x7bff) == 65504)
+        #expect(CBORReader.double(half: 0xfc00) == -.infinity)
+        #expect(CBORReader.double(half: 0x8000).bitPattern == (-0.0 as Double).bitPattern)
+        #expect(CBORReader.double(half: 0xc580) == -5.5)
+        #expect(CBORReader.double(half: 0x7e01).bitPattern == 0x7ff8_0400_0000_0000)
+        #expect(throws: WireError.malformed) { try Wire.decode(Double.self, from: Data([0xfa, 0x3f, 0x80, 0x00, 0x00]), limit: 64) }
+    }
+
     @Test func aMaximalCounterFromAPeerDoesNotOverflowTheClock() throws {
         let device = DeviceID.random()
         let clock = HybridClock(device: device) { 1_000 }
@@ -78,5 +142,12 @@ struct WireTests {
         let next = clock.now()
         #expect(next > remote)
         #expect(clock.now() > next)
+    }
+}
+
+/// Accepts any single value, so a rejection comes from the reader, not the type.
+private struct CBORProbe: Decodable {
+    init(from decoder: any Decoder) throws {
+        _ = try decoder.singleValueContainer()
     }
 }
