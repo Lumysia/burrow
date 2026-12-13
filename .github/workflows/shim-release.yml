@@ -1,0 +1,78 @@
+name: Shim release
+
+on:
+  push:
+    tags: ['shim-v*']
+
+permissions:
+  contents: write
+
+env:
+  BURROW_SHIM_PROFILE: release
+
+jobs:
+  linux:
+    name: shim (Linux ${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: swift:6.4-jammy
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          apt-get update && apt-get install -y curl
+          curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          shim/build.sh linux
+          git diff --exit-code Sources/BurrowShim
+      - uses: actions/upload-artifact@v7
+        with:
+          name: shim-linux-${{ matrix.arch }}
+          path: shim/build/BurrowShimFFI.artifactbundle
+
+  apple:
+    name: shim (Apple)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - run: command -v rustup || curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+      - run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          shim/build.sh apple --zip
+          git diff --exit-code Sources/BurrowShim
+      - uses: actions/upload-artifact@v7
+        with:
+          name: shim-apple
+          path: shim/build/BurrowShimFFI.xcframework.zip
+
+  publish:
+    needs: [linux, apple]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          path: artifacts
+      - run: .github/scripts/merge-shim-bundles.py artifacts/shim-linux-* artifacts/BurrowShimFFI.artifactbundle
+      - run: |
+          cd artifacts
+          zip -qry BurrowShimFFI.artifactbundle.zip BurrowShimFFI.artifactbundle
+          mv shim-apple/BurrowShimFFI.xcframework.zip .
+          {
+            echo "Binaries of the network shim for \`Package.swift\` (\`shimRelease\`):"
+            echo
+            for zip in BurrowShimFFI.artifactbundle.zip BurrowShimFFI.xcframework.zip; do
+              echo "- \`${zip%.zip}\`: \`$(sha256sum "$zip" | cut -d' ' -f1)\`"
+            done
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md --prerelease \
+            BurrowShimFFI.artifactbundle.zip BurrowShimFFI.xcframework.zip
+        env:
+          GH_TOKEN: ${{ github.token }}

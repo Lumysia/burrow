@@ -3,16 +3,18 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 usage() {
-  echo "usage: shim/build.sh linux|apple [--zip]" >&2
+  echo "usage: shim/build.sh linux [--zip] | apple [--zip] [triple...]" >&2
   echo "  linux: BurrowShimFFI.artifactbundle for this machine's triple" >&2
-  echo "  apple: BurrowShimFFI.xcframework for macOS, iOS and the iOS simulator" >&2
+  echo "  apple: BurrowShimFFI.xcframework for the given Apple triples (default: every macOS, iOS and simulator triple)" >&2
   echo "  BURROW_SHIM_PROFILE: cargo profile (default ci; releases use release)" >&2
   exit 2
 }
 
 [ $# -ge 1 ] || usage
 kind=$1
-zip=${2:-}
+shift
+zip=
+if [ "${1:-}" = --zip ]; then zip=--zip; shift; fi
 profile=${BURROW_SHIM_PROFILE:-ci}
 targets=${CARGO_TARGET_DIR:-target}
 out=build
@@ -81,23 +83,33 @@ JSON
 }
 
 apple() {
-  local slices=(aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios)
-  for triple in "${slices[@]}"; do compile "$triple"; done
-  bindings aarch64-apple-darwin
-  mkdir -p "$out/macos" "$out/ios-sim"
-  lipo -create "$(library aarch64-apple-darwin)" "$(library x86_64-apple-darwin)" -output "$out/macos/libburrow_shim.a"
-  lipo -create "$(library aarch64-apple-ios-sim)" "$(library x86_64-apple-ios)" -output "$out/ios-sim/libburrow_shim.a"
+  local triples=("$@")
+  [ ${#triples[@]} -gt 0 ] || triples=(aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios)
+  for triple in "${triples[@]}"; do compile "$triple"; done
+  bindings "${triples[0]}"
+  local args=() platform
+  for platform in apple-darwin apple-ios apple-ios-sim; do
+    local libraries=()
+    for triple in "${triples[@]}"; do
+      case $triple in
+        *-apple-ios-sim | x86_64-apple-ios) [ $platform = apple-ios-sim ] && libraries+=("$(library "$triple")") ;;
+        *-apple-ios) [ $platform = apple-ios ] && libraries+=("$(library "$triple")") ;;
+        *-apple-darwin) [ $platform = apple-darwin ] && libraries+=("$(library "$triple")") ;;
+        *) echo "not an Apple triple: $triple" >&2; exit 2 ;;
+      esac
+    done
+    [ ${#libraries[@]} -gt 0 ] || continue
+    mkdir -p "$out/$platform"
+    lipo -create "${libraries[@]}" -output "$out/$platform/libburrow_shim.a"
+    args+=(-library "$out/$platform/libburrow_shim.a" -headers "$out/headers")
+  done
   rm -rf "$out/$name.xcframework"
-  xcodebuild -create-xcframework \
-    -library "$out/macos/libburrow_shim.a" -headers "$out/headers" \
-    -library "$(library aarch64-apple-ios)" -headers "$out/headers" \
-    -library "$out/ios-sim/libburrow_shim.a" -headers "$out/headers" \
-    -output "$out/$name.xcframework" >/dev/null
+  xcodebuild -create-xcframework "${args[@]}" -output "$out/$name.xcframework" >/dev/null
   package_zip "$name.xcframework"
 }
 
 case $kind in
   linux) linux ;;
-  apple) apple ;;
+  apple) apple "$@" ;;
   *) usage ;;
 esac

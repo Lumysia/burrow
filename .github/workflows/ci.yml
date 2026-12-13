@@ -15,13 +15,69 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  BURROW_SHIM: source
+
 jobs:
-  linux:
-    name: swift test (Linux)
+  shim-linux:
+    name: shim (Linux)
     runs-on: ubuntu-latest
     container: swift:6.4-noble
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        id: shim
+        with:
+          path: shim/build/BurrowShimFFI.artifactbundle
+          key: shim-linux-${{ hashFiles('shim/**', 'Sources/BurrowShim/**', '!shim/build/**', '!shim/target/**') }}
+      - if: steps.shim.outputs.cache-hit != 'true'
+        run: |
+          apt-get update && apt-get install -y curl
+          curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - if: steps.shim.outputs.cache-hit != 'true'
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          shim/build.sh linux
+          git diff --exit-code Sources/BurrowShim
+      - uses: actions/upload-artifact@v7
+        with:
+          name: shim-linux
+          path: shim/build/BurrowShimFFI.artifactbundle
+
+  shim-apple:
+    name: shim (Apple)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        id: shim
+        with:
+          path: shim/build/BurrowShimFFI.xcframework
+          key: shim-apple-${{ hashFiles('shim/**', 'Sources/BurrowShim/**', '!shim/build/**', '!shim/target/**') }}
+      - if: steps.shim.outputs.cache-hit != 'true'
+        run: command -v rustup || curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+      - if: steps.shim.outputs.cache-hit != 'true'
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          shim/build.sh apple aarch64-apple-darwin aarch64-apple-ios-sim x86_64-apple-ios
+          git diff --exit-code Sources/BurrowShim
+      - uses: actions/upload-artifact@v7
+        with:
+          name: shim-apple
+          path: shim/build/BurrowShimFFI.xcframework
+
+  linux:
+    name: swift test (Linux)
+    needs: shim-linux
+    runs-on: ubuntu-latest
+    container: swift:6.4-noble
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: shim-linux
+          path: shim/build/BurrowShimFFI.artifactbundle
       - run: apt-get update && apt-get install -y libsqlite3-dev
       - uses: actions/cache@v6
         with:
@@ -32,9 +88,14 @@ jobs:
 
   apple:
     name: swift test (macOS) and iOS build
+    needs: shim-apple
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: shim-apple
+          path: shim/build/BurrowShimFFI.xcframework
       - uses: actions/cache@v6
         with:
           path: .build
@@ -44,10 +105,15 @@ jobs:
 
   wire:
     name: wire schema and fuzzing (Linux)
+    needs: shim-linux
     runs-on: ubuntu-latest
     container: swift:6.4-noble
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: shim-linux
+          path: shim/build/BurrowShimFFI.artifactbundle
       - run: apt-get update && apt-get install -y libsqlite3-dev curl
       - run: .github/scripts/check-wire-schema.sh
       - uses: actions/cache@v6
