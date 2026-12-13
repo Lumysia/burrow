@@ -9,6 +9,7 @@ package enum TestNetworkError: Error, Equatable {
     case noAddress
     case boardFailed
     case proxyFailed
+    case mailFailed
 }
 
 package final class TestNetwork: Sendable {

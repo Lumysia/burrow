@@ -90,7 +90,7 @@ fn servers(texts: &[String], schemes: &[&str]) -> Result<Vec<Server>, ShimError>
         .collect()
 }
 
-fn web_tls() -> rustls::ClientConfig {
+pub(crate) fn web_tls() -> rustls::ClientConfig {
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()

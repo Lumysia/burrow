@@ -1,12 +1,16 @@
 mod board;
 mod connection;
 mod endpoint;
+mod mail;
+mod mail_server;
 mod proxy;
 mod testnet;
 
 pub use connection::{Connection, PathInfo, MessageStream};
 pub use endpoint::{Endpoint, EndpointAddress, EndpointConfig, Relay, default_relays, probe_relay};
 pub use board::{Dht, Found, Nostr, NostrEvent, NostrFilter, NostrTagFilter, Pkarr, Probe, ed25519_public_key, nostr_public_key};
+pub use mail::{FetchedMail, MailAccount, MailSecurity, MailServer, Mailbox, create_chatmail_account, open_mail, seal_mail};
+pub use mail_server::LocalMailServer;
 pub use proxy::{LocalSocksProxy, ProxyBridge};
 pub use testnet::{ClassicalPeer, LocalBoardServer, LocalDht, LocalRelay};
 

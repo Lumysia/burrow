@@ -1836,6 +1836,161 @@ public func FfiConverterTypeLocalDht_lift(_ handle: UInt64) throws -> LocalDht {
 
 
 
+public protocol LocalMailServerProtocol: AnyObject, Sendable {
+    
+    func account(address: String)  -> MailAccount
+    
+    func held(address: String)  -> UInt32
+    
+    func stop() 
+    
+}
+open class LocalMailServer: LocalMailServerProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_burrow_shim_fn_clone_localmailserver(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_burrow_shim_fn_free_localmailserver(handle, $0) }
+    }
+
+    
+public static func start()async throws  -> LocalMailServer  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_constructor_localmailserver_start(
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_u64,
+            completeFunc: ffi_burrow_shim_rust_future_complete_u64,
+            freeFunc: ffi_burrow_shim_rust_future_free_u64,
+            liftFunc: FfiConverterTypeLocalMailServer_lift,
+            errorHandler: FfiConverterTypeShimError_lift
+        )
+}
+    
+
+    
+open func account(address: String) -> MailAccount  {
+    return try!  FfiConverterTypeMailAccount_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_localmailserver_account(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(address),uniffiCallStatus
+    )
+})
+}
+    
+open func held(address: String) -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_localmailserver_held(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(address),uniffiCallStatus
+    )
+})
+}
+    
+open func stop()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_localmailserver_stop(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLocalMailServer: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = LocalMailServer
+
+    public static func lift(_ handle: UInt64) throws -> LocalMailServer {
+        return LocalMailServer(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: LocalMailServer) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LocalMailServer {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: LocalMailServer, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalMailServer_lift(_ handle: UInt64) throws -> LocalMailServer {
+    return try FfiConverterTypeLocalMailServer.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeLocalMailServer_lower(_ value: LocalMailServer) -> UInt64 {
+    return FfiConverterTypeLocalMailServer.lower(value)
+}
+
+
+
+
+
+
 public protocol LocalRelayProtocol: AnyObject, Sendable {
     
     func stop() async 
@@ -2133,6 +2288,195 @@ public func FfiConverterTypeLocalSocksProxy_lift(_ handle: UInt64) throws -> Loc
 #endif
 @Sendable public func FfiConverterTypeLocalSocksProxy_lower(_ value: LocalSocksProxy) -> UInt64 {
     return FfiConverterTypeLocalSocksProxy.lower(value)
+}
+
+
+
+
+
+
+public protocol MailboxProtocol: AnyObject, Sendable {
+    
+    func delete(uids: [UInt32]) async throws 
+    
+    func fetch(limit: UInt32) async throws  -> [FetchedMail]
+    
+    func probe() async  -> Probe
+    
+    func send(to: String, mail: Data) async throws 
+    
+}
+open class Mailbox: MailboxProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_burrow_shim_fn_clone_mailbox(self.handle, $0) }
+    }
+public convenience init(account: MailAccount, proxy: String?)throws  {
+    let handle =
+        try rustCallWithError(FfiConverterTypeShimError_lift) {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_constructor_mailbox_new(
+        FfiConverterTypeMailAccount_lower(account),
+        FfiConverterOptionString.lower(proxy),uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_burrow_shim_fn_free_mailbox(handle, $0) }
+    }
+
+    
+
+    
+open func delete(uids: [UInt32])async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_mailbox_delete(
+                        self.uniffiCloneHandle(),FfiConverterSequenceUInt32.lower(uids)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_void,
+            completeFunc: ffi_burrow_shim_rust_future_complete_void,
+            freeFunc: ffi_burrow_shim_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeShimError_lift
+        )
+}
+    
+open func fetch(limit: UInt32)async throws  -> [FetchedMail]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_mailbox_fetch(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(limit)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
+            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
+            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeFetchedMail.lift,
+            errorHandler: FfiConverterTypeShimError_lift
+        )
+}
+    
+open func probe()async  -> Probe  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_mailbox_probe(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
+            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
+            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeProbe_lift,
+            errorHandler: nil
+            
+        )
+}
+    
+open func send(to: String, mail: Data)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_mailbox_send(
+                        self.uniffiCloneHandle(),FfiConverterString.lower(to),FfiConverterData.lower(mail)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_void,
+            completeFunc: ffi_burrow_shim_rust_future_complete_void,
+            freeFunc: ffi_burrow_shim_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeShimError_lift
+        )
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMailbox: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = Mailbox
+
+    public static func lift(_ handle: UInt64) throws -> Mailbox {
+        return Mailbox(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: Mailbox) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Mailbox {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: Mailbox, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMailbox_lift(_ handle: UInt64) throws -> Mailbox {
+    return try FfiConverterTypeMailbox.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMailbox_lower(_ value: Mailbox) -> UInt64 {
+    return FfiConverterTypeMailbox.lower(value)
 }
 
 
@@ -2916,6 +3260,64 @@ public func FfiConverterTypeEndpointConfig_lift(_ buf: RustBuffer) throws -> End
 }
 
 
+public struct FetchedMail: Equatable, Hashable {
+    public var uid: UInt32
+    public var from: String
+    public var raw: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(uid: UInt32, from: String, raw: Data) {
+        self.uid = uid
+        self.from = from
+        self.raw = raw
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension FetchedMail: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFetchedMail: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FetchedMail {
+        return
+            try FetchedMail(
+                uid: FfiConverterUInt32.read(from: &buf), 
+                from: FfiConverterString.read(from: &buf), 
+                raw: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FetchedMail, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.uid, into: &buf)
+        FfiConverterString.write(value.from, into: &buf)
+        FfiConverterData.write(value.raw, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFetchedMail_lift(_ buf: RustBuffer) throws -> FetchedMail {
+    return try FfiConverterTypeFetchedMail.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFetchedMail_lower(_ value: FetchedMail) -> RustBuffer {
+    return FfiConverterTypeFetchedMail.lower(value)
+}
+
+
 public struct Found: Equatable, Hashable {
     public var seq: Int64
     public var value: Data
@@ -2967,6 +3369,130 @@ public func FfiConverterTypeFound_lift(_ buf: RustBuffer) throws -> Found {
 #endif
 @Sendable public func FfiConverterTypeFound_lower(_ value: Found) -> RustBuffer {
     return FfiConverterTypeFound.lower(value)
+}
+
+
+public struct MailAccount: Equatable, Hashable {
+    public var address: String
+    public var login: String
+    public var password: String
+    public var imap: MailServer
+    public var smtp: MailServer
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(address: String, login: String, password: String, imap: MailServer, smtp: MailServer) {
+        self.address = address
+        self.login = login
+        self.password = password
+        self.imap = imap
+        self.smtp = smtp
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MailAccount: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMailAccount: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MailAccount {
+        return
+            try MailAccount(
+                address: FfiConverterString.read(from: &buf), 
+                login: FfiConverterString.read(from: &buf), 
+                password: FfiConverterString.read(from: &buf), 
+                imap: FfiConverterTypeMailServer.read(from: &buf), 
+                smtp: FfiConverterTypeMailServer.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MailAccount, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.address, into: &buf)
+        FfiConverterString.write(value.login, into: &buf)
+        FfiConverterString.write(value.password, into: &buf)
+        FfiConverterTypeMailServer.write(value.imap, into: &buf)
+        FfiConverterTypeMailServer.write(value.smtp, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMailAccount_lift(_ buf: RustBuffer) throws -> MailAccount {
+    return try FfiConverterTypeMailAccount.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMailAccount_lower(_ value: MailAccount) -> RustBuffer {
+    return FfiConverterTypeMailAccount.lower(value)
+}
+
+
+public struct MailServer: Equatable, Hashable {
+    public var host: String
+    public var port: UInt16
+    public var security: MailSecurity
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(host: String, port: UInt16, security: MailSecurity) {
+        self.host = host
+        self.port = port
+        self.security = security
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension MailServer: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMailServer: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MailServer {
+        return
+            try MailServer(
+                host: FfiConverterString.read(from: &buf), 
+                port: FfiConverterUInt16.read(from: &buf), 
+                security: FfiConverterTypeMailSecurity.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MailServer, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.host, into: &buf)
+        FfiConverterUInt16.write(value.port, into: &buf)
+        FfiConverterTypeMailSecurity.write(value.security, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMailServer_lift(_ buf: RustBuffer) throws -> MailServer {
+    return try FfiConverterTypeMailServer.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMailServer_lower(_ value: MailServer) -> RustBuffer {
+    return FfiConverterTypeMailServer.lower(value)
 }
 
 
@@ -3334,6 +3860,79 @@ public func FfiConverterTypeRelay_lift(_ buf: RustBuffer) throws -> Relay {
 }
 
 
+
+public enum MailSecurity: Equatable, Hashable {
+    
+    case tls
+    case startTls
+    case plain
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension MailSecurity: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMailSecurity: FfiConverterRustBuffer {
+    typealias SwiftType = MailSecurity
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MailSecurity {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .tls
+        
+        case 2: return .startTls
+        
+        case 3: return .plain
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: MailSecurity, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .tls:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .startTls:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .plain:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMailSecurity_lift(_ buf: RustBuffer) throws -> MailSecurity {
+    return try FfiConverterTypeMailSecurity.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeMailSecurity_lower(_ value: MailSecurity) -> RustBuffer {
+    return FfiConverterTypeMailSecurity.lower(value)
+}
+
+
+
 public 
 enum ShimError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -3644,6 +4243,31 @@ fileprivate struct FfiConverterSequenceUInt16: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceUInt32: FfiConverterRustBuffer {
+    typealias SwiftType = [UInt32]
+
+    public static func write(_ value: [UInt32], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterUInt32.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [UInt32] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [UInt32]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterUInt32.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]
 
@@ -3686,6 +4310,31 @@ fileprivate struct FfiConverterSequenceData: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterData.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFetchedMail: FfiConverterRustBuffer {
+    typealias SwiftType = [FetchedMail]
+
+    public static func write(_ value: [FetchedMail], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFetchedMail.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [FetchedMail] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [FetchedMail]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFetchedMail.read(from: &buf))
         }
         return seq
     }
@@ -3926,6 +4575,41 @@ public func probeRelay(url: String, proxy: String?)async  -> Probe  {
             
         )
 }
+public func createChatmailAccount(relay: String, proxy: String?)async throws  -> MailAccount  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_func_create_chatmail_account(FfiConverterString.lower(relay),FfiConverterOptionString.lower(proxy)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
+            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
+            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeMailAccount_lift,
+            errorHandler: FfiConverterTypeShimError_lift
+        )
+}
+public func openMail(raw: Data, key: Data) -> Data?  {
+    return try!  FfiConverterOptionData.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_func_open_mail(
+        FfiConverterData.lower(raw),
+        FfiConverterData.lower(key),uniffiCallStatus
+    )
+})
+}
+public func sealMail(from: String, to: String, key: Data, payload: Data, now: UInt64)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeShimError_lift) {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_func_seal_mail(
+        FfiConverterString.lower(from),
+        FfiConverterString.lower(to),
+        FfiConverterData.lower(key),
+        FfiConverterData.lower(payload),
+        FfiConverterUInt64.lower(now),uniffiCallStatus
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -3952,6 +4636,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_func_probe_relay() != 55312) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_func_create_chatmail_account() != 4607) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_func_open_mail() != 34299) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_func_seal_mail() != 20864) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_dht_get() != 39036) {
@@ -4044,6 +4737,27 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_endpoint_id() != 43540) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_burrow_shim_checksum_method_mailbox_delete() != 35431) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_mailbox_fetch() != 57323) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_mailbox_probe() != 17121) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_mailbox_send() != 11551) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_localmailserver_account() != 16634) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_localmailserver_held() != 31352) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_localmailserver_stop() != 38050) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_burrow_shim_checksum_method_localsocksproxy_stop() != 53705) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4099,6 +4813,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_constructor_endpoint_bind() != 46958) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_constructor_mailbox_new() != 13231) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_constructor_localmailserver_start() != 47522) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_constructor_localsocksproxy_start() != 12554) {
