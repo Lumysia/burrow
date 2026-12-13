@@ -84,7 +84,7 @@ final class PeopleWorld: Sendable {
         let history = await MainActor.run { HistoryStatus() }
         let devices = await MainActor.run { DeviceList() }
         let clock = HybridClock(device: peer.device) { [self] in now }
-        let engine = SyncEngine(me: LocalDevice(peer: peer, signingKey: key), store: store, membership: membership, network: network.node(for: peer), clock: clock, hub: hub, history: history)
+        let engine = SyncEngine(me: LocalDevice(peer: peer, signer: key), store: store, membership: membership, network: network.node(for: peer), clock: clock, hub: hub, history: history)
         let people = People(me: peer, signer: key, root: root, book: book, ends: ends, opening: opening, engine: engine, membership: membership, hub: hub, devices: devices) { [self] in now }
         try await people.learn(list)
         await engine.start()

@@ -55,7 +55,7 @@ final class World: Sendable {
         let history = await MainActor.run { HistoryStatus() }
         let clock = HybridClock(device: peer.device) { [self] in self.state.withLock { $0.now + ($0.skew[peer.device] ?? 0) } }
         let engine = SyncEngine(
-            me: LocalDevice(peer: peer, signingKey: key), store: store, membership: WorldMembership(world: self, me: peer),
+            me: LocalDevice(peer: peer, signer: key), store: store, membership: WorldMembership(world: self, me: peer),
             network: node ?? network.node(for: peer), clock: clock, hub: EventHub(), history: history
         )
         await engine.start()

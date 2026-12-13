@@ -34,13 +34,3 @@ package protocol Membership: Sendable {
     func sealingKey(of device: PeerDevice) async -> SealingKey?
     func openingKey(for id: Digest) async -> OpeningKey?
 }
-
-package struct LocalDevice: Sendable {
-    package let peer: PeerDevice
-    package let signingKey: SigningKey
-
-    package init(peer: PeerDevice, signingKey: SigningKey) {
-        self.peer = peer
-        self.signingKey = signingKey
-    }
-}
