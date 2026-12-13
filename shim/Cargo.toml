@@ -1,6 +1,6 @@
 [package]
 name = "burrow-shim"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MPL-2.0"
 description = "The byte-moving layer under Burrow's Swift network module: iroh endpoints, boards and mail"
@@ -50,12 +50,5 @@ tokio-socks = "0.5"
 uniffi = { version = "0.33", features = ["tokio"] }
 
 [profile.release]
-lto = true
-codegen-units = 1
 opt-level = "s"
 strip = "debuginfo"
-
-[profile.ci]
-inherits = "release"
-lto = false
-codegen-units = 16

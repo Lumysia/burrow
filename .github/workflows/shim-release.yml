@@ -7,9 +7,6 @@ on:
 permissions:
   contents: write
 
-env:
-  BURROW_SHIM_PROFILE: release
-
 jobs:
   linux:
     name: shim (Linux ${{ matrix.arch }})

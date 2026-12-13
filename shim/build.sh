@@ -6,7 +6,6 @@ usage() {
   echo "usage: shim/build.sh linux [--zip] | apple [--zip] [triple...]" >&2
   echo "  linux: BurrowShimFFI.artifactbundle for this machine's triple" >&2
   echo "  apple: BurrowShimFFI.xcframework for the given Apple triples (default: every macOS, iOS and simulator triple)" >&2
-  echo "  BURROW_SHIM_PROFILE: cargo profile (default ci; releases use release)" >&2
   exit 2
 }
 
@@ -15,7 +14,7 @@ kind=$1
 shift
 zip=
 if [ "${1:-}" = --zip ]; then zip=--zip; shift; fi
-profile=${BURROW_SHIM_PROFILE:-ci}
+profile=release
 targets=${CARGO_TARGET_DIR:-target}
 out=build
 name=BurrowShimFFI
