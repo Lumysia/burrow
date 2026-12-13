@@ -83,6 +83,13 @@ What others do with device lists, recovery and identity checks, and what we take
 | A device id is the digest of its person and its key | Nobody can list my device id with my public key, so an entry in a shared group can't be attributed to another person. |
 | Every device ever listed is kept with its key | Entries written before a removal keep verifying, and a fresh start doesn't erase what old devices wrote. |
 | The handshake credential is the device's current signed list, and admitting a peer first learns the list it brought | Lists spread on every connection, so a removal reaches whoever the person's devices meet. |
+| The keeper appends each new list to every scope it is in, before anything written under it | Devices replaying history (a new device, a group member who isn't a friend) learn every version in order, so they can judge what was written under each; no separate path for lists. |
+| A removed device ends, in each scope, at the highest end note from its person's keeper; until one arrives each device holds it where it was when it heard of the removal. A device holding more than the keeper's note says so in a held note, and the keeper raises its note to that | Nobody can tell a thief's entry from a real one by content or clock, so the line is when each device heard. Pins stay out of the list, which travels to everyone and would show each reader all of a person's scopes. Notes only rise, so every device ends at the same place. |
+| An end note counts only when the list named by its basis names its author as keeper and leaves the device out; a held note only from a device active in that scope | A removed or ordinary device can't move anyone's end. |
+| Each device publishes a weekly receiving key as a per-device record for its person and friends; private halves are deleted after 70 days and nobody seals to one older than 8 weeks | The design's forward secrecy bound; the record path already reaches every device that seals to it. |
+| Device names and colours are a latest-per-key record of the person, keyed by device id | Any of the person's devices may rename any other, and the latest change wins. |
+| Sync reads people through `PeopleMembership`, which reads only the people tables; friends' receiving keys come from the engine attached after it is built | The engine needs the membership to start and the membership needs the engine's records; the late attachment is the one place that cycle is cut. |
+
 
 ## What sync needs from people, friends and groups
 

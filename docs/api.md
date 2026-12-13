@@ -8,6 +8,10 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 - One identity is open at a time; `BurrowConfiguration.identityName` keeps several apart in one folder.
 - The folder the app passes is excluded from iCloud backup: restored data can't be opened without this device's keys.
 
+## Devices
+
+- Removing a device can't take back what it wrote before the person's other devices and friends heard of the removal: whatever it wrote until then stays, on every device. After a fresh start that is until each friend's device hears of it. A friend's device that holds more of a removed device than the keeper can stretch its end in the conversations they share; a dishonest one working with a thief could use that to keep the thief's writes there.
+
 ## Calls and errors
 
 - Every call is `async` and safe from the main actor. Errors are `BurrowError`.

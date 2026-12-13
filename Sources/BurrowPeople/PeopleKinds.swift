@@ -1,0 +1,44 @@
+import BurrowCore
+import Foundation
+
+package struct DeviceLabel: Hashable, Sendable, Codable {
+    package let name: String
+    package let color: String?
+
+    package init(name: String, color: String?) {
+        self.name = name
+        self.color = color
+    }
+}
+
+package struct ReceivingKey: Hashable, Sendable, Codable {
+    package let key: SealingKey
+    package let issued: UInt64
+
+    package init(key: SealingKey, issued: UInt64) {
+        self.key = key
+        self.issued = issued
+    }
+}
+
+package struct DeviceEnd: Hashable, Sendable, Codable {
+    package let person: PersonID
+    package let device: DeviceID
+    package let through: UInt64
+
+    package init(person: PersonID, device: DeviceID, through: UInt64) {
+        self.person = person
+        self.device = device
+        self.through = through
+    }
+}
+
+package enum PeopleKinds {
+    package static let deviceLabel = KindDescriptor(name: "burrow.device-label", category: .record(.latestPerKey, .own), maximumBytes: 1024, retention: .forever)
+    package static let receivingKey = KindDescriptor(name: "burrow.receiving-key", category: .record(.perDevice, .ownAndFriends), maximumBytes: 2048, retention: .forever)
+    package static let deviceList = KindDescriptor(name: "burrow.device-list", category: .message(version: 1), maximumBytes: SignedDeviceList.maximumBytes, retention: .forever)
+    package static let deviceEnd = KindDescriptor(name: "burrow.device-end", category: .message(version: 1), maximumBytes: 256, retention: .forever)
+    package static let deviceHeld = KindDescriptor(name: "burrow.device-held", category: .message(version: 1), maximumBytes: 256, retention: .forever)
+
+    package static let all = [deviceLabel, receivingKey, deviceList, deviceEnd, deviceHeld]
+}

@@ -102,13 +102,6 @@ package final class DeviceBook: Sendable {
         }
     }
 
-    package func admits(_ peer: PeerDevice, signer: VerifyingKey, credential: Data) throws(BurrowError) -> Bool {
-        if let offered = SignedDeviceList.decode(credential), offered.verified()?.person == peer.person {
-            _ = try learn(offered)
-        }
-        return try listing(of: peer.person)?.device(peer.device)?.verifyingKey == signer
-    }
-
     private static func keep(_ listing: DeviceListing, _ signed: SignedDeviceList, _ digest: Digest, _ db: Database) throws {
         try db.execute(sql: "INSERT INTO people_lists (person, list) VALUES (?, ?) ON CONFLICT (person) DO UPDATE SET list = excluded.list", arguments: [listing.person.bytes, try Wire.encode(signed)])
         try see(listing, signed, digest, db)

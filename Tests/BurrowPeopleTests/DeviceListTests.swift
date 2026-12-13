@@ -111,19 +111,4 @@ struct DeviceListTests {
         let stolen = try root.list(after: second, keeper: phone.id, devices: [phone], at: 6_000)
         #expect(try book.learn(stolen) == .conflicting(root.person))
     }
-
-    @Test func aHandshakeAdmitsOnlyAListedDeviceWithItsListedKey() throws {
-        let phoneKey = SigningKey.generate()
-        let phone = ListedDevice(of: root.person, verifyingKey: phoneKey.verifyingKey)
-        let list = try Wire.encode(try root.startChain(with: phone, at: 1_000))
-        let peer = PeerDevice(person: root.person, device: phone.id)
-
-        #expect(try book.admits(peer, signer: phoneKey.verifyingKey, credential: list))
-        #expect(try !book.admits(peer, signer: SigningKey.generate().verifyingKey, credential: list))
-        #expect(try !book.admits(PeerDevice(person: root.person, device: .random()), signer: phoneKey.verifyingKey, credential: list))
-        #expect(try !book.admits(PeerDevice(person: .random(), device: phone.id), signer: phoneKey.verifyingKey, credential: list))
-        #expect(try book.admits(peer, signer: phoneKey.verifyingKey, credential: Data([1, 2, 3])))
-        let other = DeviceBook(store: try Store.inMemory(schemas: [DeviceBook.schema]))
-        #expect(try !other.admits(peer, signer: phoneKey.verifyingKey, credential: Data([1, 2, 3])))
-    }
 }

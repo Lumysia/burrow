@@ -28,3 +28,6 @@ parcel-item = { "entry": { "_0": signed-entry } } / { "holdings": { "_0": log-sc
 listed-device = { "id": identifier, "verifyingKey": verifying-key }
 device-listing = { "person": identifier, "chain": uint, "version": uint, ? "previous": digest, "issued": uint, "keeper": identifier, "devices": [1*12 listed-device] }
 signed-device-list = { "body": bstr, "root": verifying-key, "signature": signature }
+device-label = { "name": tstr, ? "color": tstr }
+receiving-key = { "key": sealing-key, "issued": uint }
+device-end = { "person": identifier, "device": identifier, "through": uint }

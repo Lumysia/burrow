@@ -21,6 +21,9 @@ enum FuzzTarget {
         if let entry = roundTrip(SignedEntry.self, data) { _ = entry.decoded() }
         roundTrip(DeviceListing.self, data)
         if let list = roundTrip(SignedDeviceList.self, data) { _ = list.verified() }
+        roundTrip(DeviceLabel.self, data)
+        roundTrip(ReceivingKey.self, data)
+        roundTrip(DeviceEnd.self, data)
         roundTrip(KindDescriptor.self, data)
         roundTrip([String: [PersonID: Set<String>]].self, data)
         roundTrip([Int: [Double?]].self, data)
