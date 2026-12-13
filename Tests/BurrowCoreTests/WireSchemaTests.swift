@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import BurrowCore
+import BurrowPeople
 import BurrowSync
 
 struct WireSchemaTests {
@@ -29,6 +30,9 @@ struct WireSchemaTests {
         "parcel": Parcel.self,
         "parcel-item": ParcelItem.self,
         "origin": Origin.self,
+        "listed-device": ListedDevice.self,
+        "device-listing": DeviceListing.self,
+        "signed-device-list": SignedDeviceList.self,
     ]
 
     @Test func everyRuleHasAFixtureThatTheCodeReadsBackExactly() throws {

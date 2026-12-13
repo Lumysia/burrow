@@ -1,0 +1,145 @@
+import BurrowCore
+import Foundation
+import GRDB
+
+package enum Learned: Hashable, Sendable {
+    case rejected
+    case unchanged
+    case updated(DeviceListing)
+    case conflicting(PersonID)
+}
+
+package struct KnownDevice: Hashable, Sendable {
+    package let device: ListedDevice
+    package let isListed: Bool
+}
+
+package final class DeviceBook: Sendable {
+    package static let schema = Schema(owner: "people", statements: [
+        "CREATE TABLE people_lists (person BLOB PRIMARY KEY, list BLOB NOT NULL, rival BLOB)",
+        "CREATE TABLE people_seen (person BLOB NOT NULL, chain INTEGER NOT NULL, version INTEGER NOT NULL, digest BLOB NOT NULL, previous BLOB, list BLOB NOT NULL, PRIMARY KEY (person, chain, version))",
+        "CREATE TABLE people_devices (person BLOB NOT NULL, device BLOB NOT NULL, key BLOB NOT NULL, PRIMARY KEY (person, device))",
+        "CREATE INDEX people_devices_device ON people_devices (device)",
+    ])
+
+    let store: Store
+
+    package init(store: Store) {
+        self.store = store
+    }
+
+    package func learn(_ signed: SignedDeviceList) throws(BurrowError) -> Learned {
+        guard let listing = signed.verified() else { return .rejected }
+        let digest = signed.digest
+        return try store.writing { db in
+            let person = listing.person.bytes
+            guard let row = try Row.fetchOne(db, sql: "SELECT list, rival FROM people_lists WHERE person = ?", arguments: [person]) else {
+                try Self.keep(listing, signed, digest, db)
+                return .updated(listing)
+            }
+            guard let current = Self.listing(row["list"]) else { throw BurrowError.store(.unreadable("device list")) }
+            let verdict = try listing.judged(digest: digest, against: current) { place in try Self.seen(listing.person, place, db) }
+            if verdict != .conflict { try Self.see(listing, signed, digest, db) }
+            if verdict == .older { try Self.record(listing, db) }
+            switch verdict {
+            case .known, .older:
+                return .unchanged
+            case .conflict:
+                if (row["rival"] as Data?) == nil {
+                    try db.execute(sql: "UPDATE people_lists SET rival = ? WHERE person = ?", arguments: [try Wire.encode(signed), person])
+                }
+                return .conflicting(listing.person)
+            case .newer:
+                guard (row["rival"] as Data?) == nil else { return .conflicting(listing.person) }
+                try Self.keep(listing, signed, digest, db)
+                return .updated(listing)
+            }
+        }
+    }
+
+    package func current(of person: PersonID) throws(BurrowError) -> SignedDeviceList? {
+        try store.reading { db in
+            try Data.fetchOne(db, sql: "SELECT list FROM people_lists WHERE person = ?", arguments: [person.bytes]).flatMap(SignedDeviceList.decode)
+        }
+    }
+
+    package func listing(of person: PersonID) throws(BurrowError) -> DeviceListing? {
+        try current(of: person)?.listing
+    }
+
+    package func isConflicting(_ person: PersonID) throws(BurrowError) -> Bool {
+        try store.reading { db in
+            try Row.fetchOne(db, sql: "SELECT rival IS NOT NULL AS conflicting FROM people_lists WHERE person = ?", arguments: [person.bytes])?["conflicting"] ?? false
+        }
+    }
+
+    package func rival(of person: PersonID) throws(BurrowError) -> SignedDeviceList? {
+        try store.reading { db in
+            try Data.fetchOne(db, sql: "SELECT rival FROM people_lists WHERE person = ?", arguments: [person.bytes]).flatMap(SignedDeviceList.decode)
+        }
+    }
+
+    package func devices(of person: PersonID) throws(BurrowError) -> [KnownDevice] {
+        let listed = Set(try listing(of: person)?.devices.map(\.id) ?? [])
+        return try store.reading { db in
+            try Row.fetchAll(db, sql: "SELECT device, key FROM people_devices WHERE person = ? ORDER BY device", arguments: [person.bytes]).compactMap { row in
+                guard let key = try? Wire.decode(VerifyingKey.self, from: row["key"], limit: 4096) else { return nil }
+                let device = ListedDevice(of: person, verifyingKey: key)
+                return KnownDevice(device: device, isListed: listed.contains(device.id))
+            }
+        }
+    }
+
+    package func listing(of person: PersonID, withID digest: Digest) throws(BurrowError) -> DeviceListing? {
+        try store.reading { db in
+            try Data.fetchOne(db, sql: "SELECT list FROM people_seen WHERE person = ? AND digest = ?", arguments: [person.bytes, try Wire.encode(digest)])
+        }.flatMap(Self.listing)
+    }
+
+    package func owner(of device: DeviceID) throws(BurrowError) -> PersonID? {
+        try store.reading { db in
+            try Data.fetchOne(db, sql: "SELECT person FROM people_devices WHERE device = ?", arguments: [device.bytes]).flatMap { try? PersonID(bytes: $0) }
+        }
+    }
+
+    package func admits(_ peer: PeerDevice, signer: VerifyingKey, credential: Data) throws(BurrowError) -> Bool {
+        if let offered = SignedDeviceList.decode(credential), offered.verified()?.person == peer.person {
+            _ = try learn(offered)
+        }
+        return try listing(of: peer.person)?.device(peer.device)?.verifyingKey == signer
+    }
+
+    private static func keep(_ listing: DeviceListing, _ signed: SignedDeviceList, _ digest: Digest, _ db: Database) throws {
+        try db.execute(sql: "INSERT INTO people_lists (person, list) VALUES (?, ?) ON CONFLICT (person) DO UPDATE SET list = excluded.list", arguments: [listing.person.bytes, try Wire.encode(signed)])
+        try see(listing, signed, digest, db)
+        try record(listing, db)
+    }
+
+    private static func see(_ listing: DeviceListing, _ signed: SignedDeviceList, _ digest: Digest, _ db: Database) throws {
+        try db.execute(
+            sql: "INSERT OR IGNORE INTO people_seen (person, chain, version, digest, previous, list) VALUES (?, ?, ?, ?, ?, ?)",
+            arguments: [listing.person.bytes, Int64(listing.chain), Int64(listing.version), try Wire.encode(digest), try listing.previous.map(Wire.encode), try Wire.encode(signed)]
+        )
+    }
+
+    private static func record(_ listing: DeviceListing, _ db: Database) throws {
+        for device in listing.devices {
+            try db.execute(
+                sql: "INSERT OR IGNORE INTO people_devices (person, device, key) VALUES (?, ?, ?)",
+                arguments: [listing.person.bytes, device.id.bytes, try Wire.encode(device.verifyingKey)]
+            )
+        }
+    }
+
+    private static func seen(_ person: PersonID, _ place: ListPlace, _ db: Database) throws -> SeenList? {
+        guard let row = try Row.fetchOne(db, sql: "SELECT digest, previous FROM people_seen WHERE person = ? AND chain = ? AND version = ?", arguments: [person.bytes, Int64(place.chain), Int64(place.version)]),
+              let digest = try? Wire.decode(Digest.self, from: row["digest"], limit: 1024)
+        else { return nil }
+        let previous = (row["previous"] as Data?).flatMap { try? Wire.decode(Digest.self, from: $0, limit: 1024) }
+        return SeenList(digest: digest, previous: previous)
+    }
+
+    private static func listing(_ bytes: Data) -> DeviceListing? {
+        SignedDeviceList.decode(bytes)?.listing
+    }
+}
