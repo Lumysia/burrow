@@ -4,13 +4,13 @@ import Foundation
 import Testing
 
 struct NetworkWireSchemaTests {
-    static let types: [String: any Codable.Type] = [
+    static var types: [String: any Codable.Type] { [
         "peer-device": PeerDevice.self,
         "hello": Hello.self,
         "transcript": Transcript.self,
         "ready": Ready.self,
         "channel-header": ChannelHeader.self,
-    ]
+    ] }
 
     @Test func everyNetworkRuleHasAFixtureThatTheCodeReadsBackExactly() throws {
         let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Vectors/wire")
