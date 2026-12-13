@@ -15,7 +15,7 @@ Burrow started inside [NX2Apple Online](https://github.com/Lumysia/nx2apple-onli
 - `BurrowCore`: the public API. A `Burrow` has one area per job (`identity`, `friends`, `groups`, `conversations`, `moments`, `live`, `files`, `data`, `network`), an ordered `events()` stream, and observable read models (`ChatList`, `ConversationView`, `FriendDirectory`, `DeviceList`, `MomentFeed`, `HistoryStatus`) that screens bind to directly.
 - `BurrowFake`: `FakeBurrow(.sample).burrow` is a working `Burrow` held in memory, with sample friends, groups and history, and controls to simulate what other people do (`receive`, `requestFriendship`, `setPresence`, `backfill`, ...).
 
-Requires iOS 26 or macOS 26 (CryptoKit's ML-DSA and X-Wing), or Linux with Swift 6.2 or later for an always-on device.
+Requires iOS 26 or macOS 26 (CryptoKit's ML-DSA and X-Wing) with Xcode 26, or Linux with Swift 6.4 for an always-on device.
 
 ## Docs
 

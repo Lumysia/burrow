@@ -23,7 +23,7 @@ One Swift package (`Package.swift` at the root). Each work package is one module
 
 ## Checks
 
-- `swift build` and `swift test` on Linux (Swift 6.2 or later, `libsqlite3-dev`) and on macOS 26 with Xcode 26.
+- `swift build` and `swift test` on Linux (Swift 6.4, `libsqlite3-dev`; 6.2.1 is too old for swift-crypto 5) and on macOS 26 with Xcode 26.
 - CI runs both, plus an iOS build (`xcodebuild build -scheme Burrow-Package -destination 'generic/platform=iOS Simulator'`); Markdown-only changes run nothing.
 
 ## Design rules
