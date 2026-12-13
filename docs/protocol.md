@@ -69,6 +69,13 @@ Shapes: `listed-device`, `device-listing`, `signed-device-list`, `device-label`,
 | Receiving key | renewed every 7 days; sealed to only while under 8 weeks old |
 | Removal | the keeper appends the new list, then a `burrow.device-end` per removed device with its own position, to every scope it is in. A device that holds more of the removed one in a scope appends `burrow.device-held` with its position; the keeper answers with a `burrow.device-end` at that position. A device's end in a scope is the highest valid `burrow.device-end`, or what this device held when it learned of the removal if that is higher |
 | Valid end note | its entry's `basis` is the id of a list of the device's person that names the entry's author as keeper and doesn't list the device |
+## Friends
+
+| Fact | Value |
+|---|---|
+| Kinds | all records of the person's own scope: `burrow.friendship` (maximum; key the person id bytes, value `epoch << 3 \| stage`, stage 1 received, 2 sent, 3 friend, 4 ended; a new start after an end raises the epoch), `burrow.friend-note` (latest per key; key the person id bytes, value `friend-note`), `burrow.blocked` and `burrow.muted` (add-remove sets of person id bytes), `burrow.nickname` (latest per key; person id bytes to UTF-8), `burrow.friend-settings` (latest per key; `findable-by-code` to a CBOR bool), `burrow.invite` (latest per key; invite id to `invite-terms`), `burrow.invite-use` (grow-only set of `invite-use`), `burrow.invite-revoked` (grow-only set of invite ids) |
+| Friend | stage 3 and not blocked; each friend adds the pair scope of the two person ids |
+
 ## Links
 
 Each device is an iroh endpoint (ALPN `burrow/1`) whose Ed25519 key is Derive(`"endpoint key"`, device signing seed). TLS 1.3 key exchange is X25519MLKEM768 only; there is no 0-RTT.

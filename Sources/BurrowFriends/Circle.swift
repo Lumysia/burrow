@@ -62,6 +62,7 @@ package actor Circle {
     package nonisolated let snapshot = CircleSnapshot()
     let now: @Sendable () -> UInt64
     private var watchers: [Task<Void, Never>] = []
+    private var refreshing: Task<Void, Never>?
 
     package init(people: People, engine: SyncEngine, membership: PeopleMembership, hub: EventHub, directory: FriendDirectory, now: @escaping @Sendable () -> UInt64) {
         me = membership.me
@@ -106,6 +107,16 @@ package actor Circle {
     package nonisolated var state: CircleState { snapshot.current }
 
     package func refresh() async {
+        let previous = refreshing
+        let next = Task {
+            await previous?.value
+            await reload()
+        }
+        refreshing = next
+        await next.value
+    }
+
+    private func reload() async {
         guard let new = try? await read() else { return }
         let old = snapshot.replace(new)
         guard old != new else { return }

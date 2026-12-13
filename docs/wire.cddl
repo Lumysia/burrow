@@ -42,3 +42,9 @@ device-request-note = { "asked": { "id": bstr .size 16, "key": verifying-key, "n
 handover-note = { "offered": { "list": digest, "recipient": digest, "sealed": sealed } } / { "received": { "list": digest } }
 root-change = { "from": verifying-key, "to": verifying-key, "issued": uint }
 signed-root-change = { "body": bstr, "byOld": signature, "byNew": signature, "list": signed-device-list }
+file-ref = { "id": identifier, "size": uint }
+profile = { "name": tstr, ? "avatar": file-ref, "appFields": { * tstr => bstr } }
+ticket = { "id": bstr .size 16, "secret": bstr .size 16 }
+friend-note = { "profile": profile, "reply": bstr .size 32, ? "ticket": ticket }
+invite-terms = { "secret": bstr .size 16, ? "uses": uint .le 4294967295, "expires": uint }
+invite-use = { "invite": bstr .size 16, "person": identifier }
