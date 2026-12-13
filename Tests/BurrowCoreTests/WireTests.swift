@@ -93,6 +93,8 @@ struct WireTests {
     @Test func onlyWiresSubsetOfCBORIsRead() {
         let cases: [(String, [UInt8])] = [
             ("tag", [0xc1, 0x00]),
+            // Found by the fuzzer: SwiftCBOR read this as a date and trapped converting it back to Int64.
+            ("date tag with a huge integer", [0xc1, 0x1b, 0xfe, 0x29, 0x52, 0x61, 0x65, 0x52, 0x65, 0x70]),
             ("undefined", [0xf7]),
             ("simple value", [0xf8, 0x20]),
             ("break", [0xff]),
