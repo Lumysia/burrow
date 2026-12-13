@@ -45,6 +45,11 @@ signed-root-change = { "body": bstr, "byOld": signature, "byNew": signature, "li
 file-ref = { "id": identifier, "size": uint }
 profile = { "name": tstr, ? "avatar": file-ref, "appFields": { * tstr => bstr } }
 ticket = { "id": bstr .size 16, "secret": bstr .size 16 }
-friend-note = { "profile": profile, "reply": bstr .size 32, ? "ticket": ticket }
+way = { "invite": { "_0": ticket } } / { "code": { "salt": bstr .size 16 } }
+friend-note = { "profile": profile, "reply": bstr .size 32, ? "way": way }
+friend-request = { "profile": profile, "reply": bstr .size 32, ? "way": way }
+friend-frame = { "hello": { ? "way": way } } / { "introduce": { "profile": profile } } / { "unknown": {} } / { "stage": { "_0": "asked" / "heard" / "friends" / "ended", ? "request": friend-request, "answer": bool } }
+device-address = { "endpoint": bstr, "relays": [* tstr], "direct": [* tstr] }
+invite-link = { "person": identifier, "ticket": ticket, "device": identifier, ? "address": device-address }
 invite-terms = { "secret": bstr .size 16, ? "uses": uint .le 4294967295, "expires": uint }
 invite-use = { "invite": bstr .size 16, "person": identifier }

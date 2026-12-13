@@ -35,6 +35,8 @@ enum FuzzTarget {
         roundTrip(FriendNote.self, data)
         roundTrip(InviteTerms.self, data)
         roundTrip(InviteUse.self, data)
+        roundTrip(FriendFrame.self, data)
+        roundTrip(InviteLink.self, data)
         roundTrip(KindDescriptor.self, data)
         roundTrip(PeerDevice.self, data)
         roundTrip(Hello.self, data)

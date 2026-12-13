@@ -22,6 +22,7 @@ public final class FakeBurrow: Sendable {
     var moments: [MomentID: Moment] = [:]
     var openInvites: [Invite] = []
     var findableByFriendCode = true
+    var friendCodeSalt = Randomness.bytes(FriendCode.saltBytes)
     var readReceipts = true
     var hiddenFromFriends = false
     var activity: Data?
