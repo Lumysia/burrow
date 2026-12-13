@@ -1,30 +1,27 @@
 # Burrow
 
-A friends circle with no servers. Each person is a key made on their own device, with several devices per person, and friends find and reach each other directly: friend requests, presence and profiles, direct messages with attachments, groups, moments and rooms, all end to end encrypted with a post-quantum handshake on every connection. Rust core, Swift bindings for macOS and iOS, and a `burrow` command for desktops and servers.
+A friends circle with no servers, as a Swift package. Each person is a key made on their own device, with several devices per person, and friends reach each other directly: friend requests, presence and profiles, messages with attachments, groups, moments and rooms for playing together, all end to end encrypted with post-quantum hybrid keys. Apps use it through one public API, and any app's own data rides along by registering its kinds.
 
-Burrow started inside [NX2Apple Online](https://github.com/Lumysia/nx2apple-online), where it carries friends and online play. It lives on its own so any app can use it.
+Burrow started inside [NX2Apple Online](https://github.com/Lumysia/nx2apple-online) and lives on its own so any app can use it.
 
-**Status:** 0.5, before 1.0. Breaking changes are marked in [CHANGELOG.md](CHANGELOG.md), and every release is a tag.
+**Status:** being rebuilt in Swift. This version has the foundation (identifiers, the cipher suite, storage, the wire codec), the whole public API with its read models, and an in-memory implementation of that API for building app screens now. Networking, sync and the social parts land module by module. The earlier Rust implementation is on the [`rust`](https://github.com/Lumysia/burrow/tree/rust) branch (last release `v0.51.4`), and the two don't talk to each other.
 
-## What goes through other people's machines
+## Use
 
-Burrow has no server of its own. Devices find each other through friends, the local network (mDNS under daily tags only friends can compute), the Mainline DHT and public Nostr relays, all at once.
+```swift
+.package(url: "https://github.com/Lumysia/burrow.git", branch: "main")
+```
 
-- **Mainline DHT nodes and Nostr relays** (by default nos.lol, relay.primal.net, nostr.mom and offchain.pub) store sealed address records under keys that change daily. They see the IP address that publishes or looks one up, but can't read the records or list who uses Burrow.
-- **iroh relays** (n0's public ones by default) carry traffic when two devices can't connect directly. They see device ids, IP addresses and how much is sent, never the content. You can run your own with a token ([docs/relays.md](docs/relays.md)), or use none.
-- **Mutual friends** may hold a sealed message until its recipient comes online. They see who wrote to whom and when, not what.
+- `BurrowCore`: the public API. A `Burrow` has one area per job (`identity`, `friends`, `groups`, `conversations`, `moments`, `live`, `files`, `data`, `network`), an ordered `events()` stream, and observable read models (`ChatList`, `ConversationView`, `FriendDirectory`, `DeviceList`, `MomentFeed`, `HistoryStatus`) that screens bind to directly.
+- `BurrowFake`: `FakeBurrow(.sample).burrow` is a working `Burrow` held in memory, with sample friends, groups and history, and controls to simulate what other people do (`receive`, `requestFriendship`, `setPresence`, `backfill`, ...).
 
-Behind a firewall everything can go through an HTTP or SOCKS5 proxy, or the system's: the DHT and LAN are then off and every connection is relayed over TCP. The details are in [docs/design.md](docs/design.md).
+Requires iOS 26 or macOS 26 (CryptoKit's ML-DSA and X-Wing), or Linux with Swift 6.2 or later for an always-on device.
 
 ## Docs
 
-- [docs/api.md](docs/api.md): the Swift API. Apps start with `openBurrow`, which gives a ready `Burrow` or a setup step.
-- [docs/cli.md](docs/cli.md): the `burrow` command, and [docs/always-on.md](docs/always-on.md) for running it as an always-on device.
-- [docs/design.md](docs/design.md) and [docs/protocol.md](docs/protocol.md): how it works and why.
-
-## Build
-
-`cargo test` for the crate and `cargo build --release --bin burrow` for the command. On a Mac, `./apple.sh` builds `apple/BurrowFFI.xcframework` and the Swift package `BurrowKit` in `apple/`.
+- [docs/design.md](docs/design.md): decisions and why.
+- [docs/api.md](docs/api.md): contracts the signatures don't show.
+- [docs/protocol.md](docs/protocol.md): wire facts.
 
 ## Licence
 

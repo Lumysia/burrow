@@ -1,0 +1,43 @@
+# API contracts
+
+What the signatures in `Sources/BurrowCore/API` don't show.
+
+## Opening
+
+- An app gets an `Opened`: `.ready(Burrow)`, or `.needsSetup(Setup)` with three ways in: `create` (the `RecoveryPhrase` comes back once, to show and have written down), `link` (this new device shows a code, both devices compare four words, the keeper device approves), `recover` (from the phrase). Until the real modules land, `FakeBurrow.open(needsSetup:)` gives one.
+- One identity is open at a time; `BurrowConfiguration.identityName` keeps several apart in one folder.
+- The folder the app passes is excluded from iCloud backup: restored data can't be opened without this device's keys.
+
+## Calls and errors
+
+- Every call is `async` and safe from the main actor. Errors are `BurrowError`.
+- Limits are in `Limits` (text 16 KiB, 16 attachments, activity 1 KiB, 12 devices, 64 group members) and in each kind's `maximumBytes`; going over throws `.tooLarge(limit:)`.
+
+## Events
+
+- `Burrow.events()` gives each caller its own ordered stream. A message is stored before its event is sent.
+- `messageReceived` carries `isMuted` (the app decides whether to notify) and `isFromMe` (sent from another of my devices). Backfilled history never arrives as `messageReceived` and never changes read state; it shows in `HistoryStatus` and in `Message.arrival`.
+
+## Read models
+
+- `DeviceList`, `FriendDirectory`, `ChatList`, `ConversationView`, `MomentFeed` and `HistoryStatus` are `@MainActor` and `@Observable`; bind screens to them directly. The display rules live in them: which chats are listed and in what order, titles (`ChatTitle`, `PersonName`, a stranger by short code), unread totals without muted chats, message status from delivery and receipts.
+- `ConversationView` and `MomentFeed` start empty; `loadOlder()` pages back. New and changed messages appear in an open view by themselves.
+- `HistoryStatus` says per conversation and per gap whether history is complete, being fetched (from which device, how many, total only when known), waiting for a device that has it, or missing (past retention, or no device kept it). An expired carrier or mail copy is never a reason for missing.
+
+## Message status
+
+`Message.status` is `nil` for other people's messages. Own messages go `sending` (only on this device), `held` (another of my devices, a mutual friend or a mail server took it; not a delivery and not a backup), `delivered` (one of their devices stored it), `read` (a receipt arrived, when receipts are on).
+
+## App data
+
+- Register every kind at startup with `burrow.data.register(_:)`, before use; using an unregistered kind throws `.unregisteredKind`. Registering the same name with a different descriptor throws `.invalid`.
+- Records merge by the rule their type names; statuses expire after their `expiry` and reach only `readers`. Values a newer app wrote that this one can't decode are skipped, not thrown.
+- `MessageKind.decode` tells a newer version (`newerVersion`, show "needs an update") from another kind and from malformed bytes.
+
+## Files
+
+A `FileRef` is the root digest of the file's chunk list plus its size, so the same bytes always give the same id. Files added `inPlace` stay where the app keeps them; Burrow stops offering one that changes or disappears.
+
+## Rooms and channels
+
+A `RoomTicket` is opaque bytes the app may put into its own invite message. A guest with a ticket still needs the host's `admit`. Channels carry ordered messages and unordered datagrams; a channel survives path changes between direct and relay without the app noticing, and `paths` reports them.

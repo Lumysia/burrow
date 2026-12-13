@@ -16,73 +16,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  changes:
+  linux:
+    name: swift test (Linux)
     runs-on: ubuntu-latest
-    permissions:
-      pull-requests: read
-    outputs:
-      rust: ${{ github.ref_type == 'tag' || steps.filter.outputs.rust == 'true' }}
-      apple: ${{ github.ref_type == 'tag' || steps.filter.outputs.apple == 'true' }}
+    container: swift:6.4-noble
     steps:
       - uses: actions/checkout@v7
-      - id: filter
-        uses: dorny/paths-filter@v4
-        with:
-          filters: |
-            shared: &shared
-              - Cargo.toml
-              - Cargo.lock
-              - 'crates/**'
-              - 'vendor/**'
-              - .github/workflows/ci.yml
-            rust:
-              - *shared
-              - 'src/**'
-              - 'tests/**'
-              - rustfmt.toml
-            apple:
-              - *shared
-              - 'src/ffi/**'
-              - 'apple/**'
-              - apple.sh
-              - uniffi.toml
-              - uniffi-bindgen.rs
-
-  rust:
-    name: cargo test
-    needs: changes
-    if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
+      - run: apt-get update && apt-get install -y libsqlite3-dev
       - uses: actions/cache@v6
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: rust-${{ hashFiles('Cargo.lock') }}
-      - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
-      - run: cargo test --locked -p p2panda-encryption -p p2panda-auth -p n0-mainline --all-features
+          path: .build
+          key: linux-${{ hashFiles('Package.resolved') }}
+      - run: swift build --build-tests
+      - run: swift test --skip-build
 
   apple:
-    name: BurrowKit (apple.sh, swift test)
-    needs: changes
-    if: needs.changes.outputs.apple == 'true'
-    runs-on: macos-latest
+    name: swift test (macOS) and iOS build
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
       - uses: actions/cache@v6
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: apple-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
-      - name: Build the xcframework and the bindings
-        env:
-          BURROW_PROFILE: ci
-        run: ./apple.sh
-      - run: swift test --package-path apple
+          path: .build
+          key: apple-${{ hashFiles('Package.resolved') }}
+      - run: swift test
+      - run: xcodebuild build -scheme Burrow-Package -destination 'generic/platform=iOS Simulator' -quiet
