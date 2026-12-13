@@ -6,11 +6,7 @@ extension SyncEngine {
     package func membershipChanged() async {
         for (id, state) in sessions {
             let peer = state.session.peer
-            var scopes = Set<LogScope>()
-            for scope in await membership.scopes(sharedWith: peer.person) where await membership.devices(in: scope).contains(where: { $0.peer == peer && $0.isActive }) {
-                scopes.insert(scope)
-            }
-            if scopes != state.session.scopes {
+            if await sharedScopes(with: peer) != state.session.scopes {
                 sessions[id] = nil
                 await state.session.close()
             }
@@ -31,6 +27,7 @@ extension SyncEngine {
                 if let holdings = try? database({ db in try db.holdings(scope) }) { state.session.send(.want(scope, holdings)) }
             }
         }
+        await reattach()
         await refreshHistory()
         await catchUp()
     }

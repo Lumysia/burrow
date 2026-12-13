@@ -20,24 +20,52 @@ package final class RecordReader: Sendable {
     }
 }
 
+package protocol FriendCircle: Sendable {
+    func friends() -> Set<PersonID>
+    func refuses(_ person: PersonID) -> Bool
+}
+
+package final class CircleReader: Sendable {
+    private let circle = Mutex<(any FriendCircle)?>(nil)
+
+    package init() {}
+
+    package func attach(_ circle: any FriendCircle) {
+        self.circle.withLock { $0 = circle }
+    }
+
+    package var friends: Set<PersonID> { circle.withLock { $0 }?.friends() ?? [] }
+
+    package func refuses(_ person: PersonID) -> Bool { circle.withLock { $0 }?.refuses(person) ?? false }
+}
+
 package struct PeopleMembership: Membership {
-    let me: PeerDevice
+    package let me: PeerDevice
     let book: DeviceBook
     let ends: EndBook
     let opening: OpeningKeys
     let records: RecordReader
     let now: @Sendable () -> UInt64
+    package let circle = CircleReader()
 
     package func scopes() async -> [LogScope] {
-        [.own(me.person)]
+        [.own(me.person)] + pairs
     }
 
     package func scopes(sharedWith person: PersonID) async -> [LogScope] {
-        person == me.person ? await scopes() : []
+        if person == me.person { return await scopes() }
+        return circle.friends.contains(person) ? [LogScope(.pair(person), me: me.person)] : []
     }
 
     package func scopes(for readers: Readers) async -> [LogScope] {
-        [.own(me.person)]
+        switch readers {
+        case .own: [.own(me.person)]
+        case .ownAndFriends: [.own(me.person)] + pairs
+        }
+    }
+
+    private var pairs: [LogScope] {
+        circle.friends.sorted().map { LogScope(.pair($0), me: me.person) }
     }
 
     package func devices(in scope: LogScope) async -> [ScopeDevice] {
