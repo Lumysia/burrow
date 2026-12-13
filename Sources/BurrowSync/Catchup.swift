@@ -31,7 +31,7 @@ extension SyncEngine {
                 guard view.highestKnown > contiguous else { continue }
                 let holders = view.reports.filter { $0.key != me.peer.device && $0.value.contiguous > contiguous }
                 let state: BackfillState
-                if let source = sessions.keys.sorted(by: { $0.device < $1.device }).first(where: { holders[$0.device] != nil }) {
+                if let source = sessions.values.map(\.session.peer).sorted(by: { $0.device < $1.device }).first(where: { holders[$0.device] != nil }) {
                     let start = fetching[scope]?[view.author] ?? contiguous
                     stillFetching[scope, default: [:]][view.author] = start
                     state = .fetching(from: source, received: Int(clamping: contiguous - min(start, contiguous)), total: Int(clamping: view.highestKnown - min(start, contiguous)))

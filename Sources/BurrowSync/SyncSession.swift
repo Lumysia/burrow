@@ -59,7 +59,8 @@ extension SyncEngine {
                 peers.insert(device.peer)
             }
         }
-        for peer in peers where sessions[peer] == nil {
+        let linked = Set(sessions.values.map(\.session.peer))
+        for peer in peers.subtracting(linked) {
             guard let link = try? await network.link(to: peer) else { continue }
             await adopt(link)
         }
@@ -87,9 +88,8 @@ extension SyncEngine {
             scopes.insert(scope)
         }
         guard !scopes.isEmpty else { return await channel.close() }
-        if let old = sessions[peer] { await old.session.close() }
         let session = SyncSession(channel: channel, scopes: scopes)
-        sessions[peer] = SessionState(session: session)
+        sessions[session.id] = SessionState(session: session)
         for scope in scopes.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
             if let holdings = try? database({ db in try db.holdings(scope) }) {
                 session.send(.holdings(scope, holdings))
@@ -108,14 +108,13 @@ extension SyncEngine {
     }
 
     private func detach(_ session: SyncSession) async {
-        guard sessions[session.peer]?.session.id == session.id else { return }
-        sessions[session.peer] = nil
+        guard sessions.removeValue(forKey: session.id) != nil else { return }
         await session.close()
         await refreshHistory()
     }
 
     private func handle(_ frame: SyncFrame, from session: SyncSession) async {
-        guard sessions[session.peer]?.session.id == session.id else { return }
+        guard sessions[session.id] != nil else { return }
         switch frame {
         case .holdings(let scope, let holdings):
             guard session.scopes.contains(scope) else { return }
@@ -125,8 +124,8 @@ extension SyncEngine {
                     try db.report(reported[author] ?? Holding(author: author, contiguous: 0, highest: 0), from: session.peer.device, in: scope)
                 }
             }
-            sessions[session.peer]?.known[scope, default: [:]].merge(holdings.map { ($0.author, $0.contiguous) }, uniquingKeysWith: max)
-            send(scope, to: session.peer)
+            sessions[session.id]?.known[scope, default: [:]].merge(holdings.map { ($0.author, $0.contiguous) }, uniquingKeysWith: max)
+            send(scope, to: session.id)
         case .entries(let entries):
             var touched = Set<LogScope>()
             var devices: [LogScope: [ScopeDevice]] = [:]
@@ -147,13 +146,13 @@ extension SyncEngine {
     }
 
     func spread(_ scope: LogScope) async {
-        for peer in sessions.keys.sorted(by: { $0.device < $1.device }) where sessions[peer]?.session.scopes.contains(scope) == true {
-            send(scope, to: peer)
+        for (id, state) in sessions where state.session.scopes.contains(scope) {
+            send(scope, to: id)
         }
     }
 
-    private func send(_ scope: LogScope, to peer: PeerDevice) {
-        guard let state = sessions[peer], let known = state.known[scope] else { return }
+    private func send(_ scope: LogScope, to id: UUID) {
+        guard let state = sessions[id], let known = state.known[scope] else { return }
         let batches: [(DeviceID, UInt64, [SignedEntry])] = (try? database { db in
             try db.authors(in: scope).compactMap { author in
                 let mine = try db.log(scope, author).contiguous
@@ -174,7 +173,7 @@ extension SyncEngine {
                 batch.append(entry)
                 size += entry.body.count + 4 * 1024
             }
-            sessions[peer]?.known[scope, default: [:]][author] = mine
+            sessions[id]?.known[scope, default: [:]][author] = mine
         }
         if !batch.isEmpty { state.session.send(.entries(batch)) }
     }

@@ -4,13 +4,14 @@ import GRDB
 
 extension SyncEngine {
     package func membershipChanged() async {
-        for (peer, state) in sessions {
+        for (id, state) in sessions {
+            let peer = state.session.peer
             var scopes = Set<LogScope>()
             for scope in await membership.scopes(sharedWith: peer.person) where await membership.devices(in: scope).contains(where: { $0.peer == peer && $0.isActive }) {
                 scopes.insert(scope)
             }
             if scopes != state.session.scopes {
-                sessions[peer] = nil
+                sessions[id] = nil
                 await state.session.close()
             }
         }
@@ -22,6 +23,7 @@ extension SyncEngine {
 
     package func applyRetention(now: Date) async throws(BurrowError) {
         let nowMilliseconds = UInt64(max(0, now.timeIntervalSince1970 * 1000))
+        try forgetOldSenderKeys(now: nowMilliseconds)
         let scopes = try database { db in try db.knownScopes() }
         for scope in scopes {
             let basis = await membership.basis(of: scope)

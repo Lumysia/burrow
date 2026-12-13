@@ -58,6 +58,7 @@ package enum EntryContent: Hashable, Sendable, Codable {
     case record(kind: KindName, rule: MergeRule, change: RecordChange)
     case message(AppPayload)
     case pruned([ClosedRange<UInt64>])
+    case senderKey(id: Digest, readers: [DeviceID])
 }
 
 package struct EntryBody: Hashable, Sendable, Codable {

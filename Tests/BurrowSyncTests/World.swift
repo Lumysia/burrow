@@ -8,7 +8,9 @@ final class World: Sendable {
     struct Member: Sendable {
         let peer: PeerDevice
         let key: SigningKey
+        let receiving = OpeningKey.generate()
         var lastSequences: [LogScope: UInt64]?
+        var receivingKeyIsStale = false
     }
 
     struct State: Sendable {
@@ -94,6 +96,14 @@ struct WorldMembership: Membership {
     }
 
     func basis(of scope: LogScope) async -> Digest? { nil }
+
+    func sealingKey(of device: PeerDevice) async -> SealingKey? {
+        world.state.withLock { state in state.members[device.device].flatMap { $0.receivingKeyIsStale ? nil : $0.receiving.sealingKey } }
+    }
+
+    func openingKey(for id: Digest) async -> OpeningKey? {
+        world.state.withLock { state in state.members[me.device].map(\.receiving).flatMap { $0.sealingKey.digest == id ? $0 : nil } }
+    }
 }
 
 struct Device: Sendable {

@@ -12,6 +12,8 @@ package enum SyncTables {
         "CREATE TABLE sync_reports (scope BLOB NOT NULL, author BLOB NOT NULL, reporter BLOB NOT NULL, contiguous INTEGER NOT NULL, highest INTEGER NOT NULL, PRIMARY KEY (scope, author, reporter)) WITHOUT ROWID",
         "CREATE TABLE sync_values (kind TEXT NOT NULL, rule TEXT NOT NULL, scope BLOB NOT NULL, person BLOB NOT NULL, item BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, time BLOB, value BLOB, number BLOB, PRIMARY KEY (kind, rule, scope, person, item, device, sequence)) WITHOUT ROWID",
         "CREATE INDEX sync_values_dot ON sync_values (kind, rule, scope, device, sequence)",
+        "CREATE TABLE sync_sender_keys (id BLOB PRIMARY KEY NOT NULL, scope BLOB NOT NULL, author BLOB NOT NULL, seed BLOB NOT NULL, readers BLOB NOT NULL, created INTEGER NOT NULL) WITHOUT ROWID",
+        "CREATE INDEX sync_sender_keys_current ON sync_sender_keys (scope, author, created)",
         "CREATE TABLE sync_superseded (kind TEXT NOT NULL, rule TEXT NOT NULL, scope BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (kind, rule, scope, device, sequence)) WITHOUT ROWID",
     ])
 }

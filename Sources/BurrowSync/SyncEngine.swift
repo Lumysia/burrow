@@ -19,7 +19,7 @@ package actor SyncEngine {
     let hub: EventHub
     let history: HistoryStatus
     var registry = Registry()
-    var sessions: [PeerDevice: SessionState] = [:]
+    var sessions: [UUID: SessionState] = [:]
     var fetching: [LogScope: [DeviceID: UInt64]] = [:]
     var publishedGaps: [HistoryGap] = []
     private var recordWatchers: [KindName: [UUID: AsyncStream<RecordState>.Continuation]] = [:]
@@ -169,6 +169,8 @@ package actor SyncEngine {
             for range in ranges where range.upperBound < body.sequence {
                 try db.recordPruned(range, unseen: false, body.scope, body.author)
             }
+        case .senderKey:
+            break
         }
     }
 

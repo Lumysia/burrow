@@ -160,4 +160,19 @@ import Testing
         let slot = RecordSlot(kind: "shown", rule: .growOnlySet, scope: LogScope(.pair(friend.peer.person), me: me.peer.person), person: me.peer.person)
         #expect(try await eventually { try await friend.engine.database { db in try Records.state(of: slot, db) } == .set([try Wire.encode("trophy")]) })
     }
+
+    @Test func aParcelCarriesEntriesToTheOneDeviceItIsSealedFor() async throws {
+        let (world, devices) = try await person(devices: 3)
+        let (phone, laptop, tablet) = (devices[0], devices[1], devices[2])
+        let scope = LogScope.own(phone.peer.person)
+        try await write("by mail", on: phone)
+        try await write("also by mail", on: phone)
+        let parcel = try #require(try await phone.engine.parcel(for: laptop.peer))
+        await tablet.engine.receive(parcel)
+        #expect(try await tablet.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 0)
+        await laptop.engine.receive(parcel)
+        #expect(try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 3)
+        world.state.withLock { $0.members[tablet.peer.device]?.receivingKeyIsStale = true }
+        #expect(try await phone.engine.parcel(for: tablet.peer) == nil)
+    }
 }

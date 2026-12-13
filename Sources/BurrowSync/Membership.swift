@@ -21,6 +21,8 @@ package protocol Membership: Sendable {
     func scopes(sharedWith person: PersonID) async -> [LogScope]
     func scopes(for readers: Readers) async -> [LogScope]
     func basis(of scope: LogScope) async -> Digest?
+    func sealingKey(of device: PeerDevice) async -> SealingKey?
+    func openingKey(for id: Digest) async -> OpeningKey?
 }
 
 package struct LocalDevice: Sendable {
