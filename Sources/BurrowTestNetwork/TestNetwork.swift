@@ -7,6 +7,7 @@ package enum TestNetworkError: Error, Equatable {
     case relayFailed
     case deviceFailed
     case noAddress
+    case boardFailed
 }
 
 package final class TestNetwork: Sendable {

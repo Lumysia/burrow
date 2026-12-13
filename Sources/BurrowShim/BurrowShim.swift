@@ -1193,13 +1193,19 @@ open class Dht: DhtProtocol, @unchecked Sendable {
     }
 
     
-public static func start(bootstrap: [String])throws  -> Dht  {
-    return try  FfiConverterTypeDht_lift(try rustCallWithError(FfiConverterTypeShimError_lift) {
-        uniffiCallStatus in
-    uniffi_burrow_shim_fn_constructor_dht_start(
-        FfiConverterSequenceString.lower(bootstrap),uniffiCallStatus
-    )
-})
+public static func start(bootstrap: [String])async throws  -> Dht  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_constructor_dht_start(FfiConverterSequenceString.lower(bootstrap)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_u64,
+            completeFunc: ffi_burrow_shim_rust_future_complete_u64,
+            freeFunc: ffi_burrow_shim_rust_future_free_u64,
+            liftFunc: FfiConverterTypeDht_lift,
+            errorHandler: FfiConverterTypeShimError_lift
+        )
 }
     
 
@@ -3753,7 +3759,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_localrelay_url() != 41299) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_constructor_dht_start() != 16417) {
+    if (uniffi_burrow_shim_checksum_constructor_dht_start() != 50779) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_constructor_nostr_new() != 16402) {
