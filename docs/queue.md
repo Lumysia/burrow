@@ -11,7 +11,7 @@ Known gaps, most likely to matter first.
 - Logs aren't split into reader segments yet: every member device of a scope gets every entry of it. Groups need it (someone who joined later or left for a while); it arrives with B6's membership history through `Membership`.
 - Apps can't read a friend's `ownAndFriends` records yet: the engine has them per pair scope, but `AppData` has no call for another person's values.
 - A forked log (one author, one number, two entries) stops that log and is recorded, but nothing tells the person yet; B4 decides how.
-- The fresh start's end-to-end check (a friend's device gives back my old devices' history up to where it heard, and refuses what a stolen old device writes later) needs pair scopes; it comes with B5's cross-device tests.
+- The fresh start's end-to-end check (a friend's device gives back my old devices' history up to where it heard, and refuses what a stolen old device writes later) needs pair scopes; it comes with B5's cross-device tests, with the runs over the DHT alone and Nostr alone (finding a recovered person goes through the boards).
 - `Setup` and `Linking.ready` are wrapped by the assembly: `BurrowPeople` gives `LocalPerson.create`, `.recover`, `NewDeviceLink` and the saved person, not a `Burrow`.
 - A link code's short code is three words for display only; typing it instead of scanning needs a board lookup (B5).
 - If the keeper stops between applying a held note and writing its raised end note, that raise waits for another held note: notes are handled as they arrive, not replayed on start.
