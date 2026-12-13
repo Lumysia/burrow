@@ -3,9 +3,9 @@ import BurrowShim
 import Foundation
 import Synchronization
 
-struct ChannelHeader: Codable {
-    let name: ChannelName
-    let tag: UInt32
+package struct ChannelHeader: Codable, Sendable {
+    package let name: String
+    package let tag: UInt32
 }
 
 final class IrohChannel: Channel {
@@ -23,7 +23,7 @@ final class IrohChannel: Channel {
     private let onClose: @Sendable (UInt32) -> Void
 
     init(header: ChannelHeader, peer: PeerDevice, stream: MessageStream, connection: Connection, paths current: [NetworkPath], onClose: @escaping @Sendable (UInt32) -> Void) {
-        name = header.name
+        name = ChannelName(header.name)
         tag = header.tag
         self.peer = peer
         self.stream = stream

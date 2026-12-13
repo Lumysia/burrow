@@ -1,4 +1,5 @@
 import BurrowCore
+import BurrowNetwork
 import Foundation
 
 enum FuzzTarget {
@@ -14,6 +15,11 @@ enum FuzzTarget {
         roundTrip(MessageID.self, data)
         roundTrip(AppPayload.self, data)
         roundTrip(KindDescriptor.self, data)
+        roundTrip(PeerDevice.self, data)
+        roundTrip(Hello.self, data)
+        roundTrip(Transcript.self, data)
+        roundTrip(Ready.self, data)
+        roundTrip(ChannelHeader.self, data)
         roundTrip([String: [PersonID: Set<String>]].self, data)
         roundTrip([Int: [Double?]].self, data)
         roundTrip(Int128.self, data)

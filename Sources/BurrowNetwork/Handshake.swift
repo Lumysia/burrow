@@ -22,31 +22,31 @@ enum HandshakeError: Error, Equatable {
     var channelError: ChannelError { .unreachable }
 }
 
-enum Role: UInt8, Codable {
+package enum Role: UInt8, Codable, Sendable {
     case dialer
     case listener
 }
 
-struct Hello: Codable {
-    let oldest: UInt32
-    let newest: UInt32
-    let suites: [Suite]
-    let device: PeerDevice
-    let signer: VerifyingKey
-    let credential: Data
+package struct Hello: Codable, Sendable {
+    package let oldest: UInt32
+    package let newest: UInt32
+    package let suites: [Suite]
+    package let device: PeerDevice
+    package let signer: VerifyingKey
+    package let credential: Data
 }
 
-struct Transcript: Codable {
-    let role: Role
-    let dialer: Data
-    let listener: Data
-    let version: UInt32
-    let suite: Suite
-    let binding: Data
+package struct Transcript: Codable, Sendable {
+    package let role: Role
+    package let dialer: Data
+    package let listener: Data
+    package let version: UInt32
+    package let suite: Suite
+    package let binding: Data
 }
 
-struct Ready: Codable {
-    let version: UInt32
+package struct Ready: Codable, Sendable {
+    package let version: UInt32
 }
 
 struct Agreement: Equatable {

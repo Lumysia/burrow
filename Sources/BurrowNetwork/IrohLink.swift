@@ -51,7 +51,7 @@ final class IrohLink: Link {
             defer { state.nextTag &+= 2 }
             return state.nextTag
         }) else { throw .closed }
-        let header = ChannelHeader(name: name, tag: tag)
+        let header = ChannelHeader(name: name.rawValue, tag: tag)
         do {
             let stream = try await connection.open()
             try await stream.send(message: try Wire.encode(header), limit: UInt32(Self.headerLimit))

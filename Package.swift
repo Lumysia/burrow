@@ -44,7 +44,7 @@ let package = Package(
         ),
         .target(name: "BurrowFake", dependencies: ["BurrowCore"]),
         .target(name: "BurrowTestSupport", dependencies: ["BurrowCore"]),
-        .executableTarget(name: "BurrowFuzz", dependencies: ["BurrowCore"]),
+        .executableTarget(name: "BurrowFuzz", dependencies: ["BurrowCore", "BurrowNetwork"]),
         shim,
         .target(
             name: "BurrowShim",
@@ -67,6 +67,10 @@ let package = Package(
             resources: [.copy("Vectors")]
         ),
         .testTarget(name: "BurrowFakeTests", dependencies: ["BurrowCore", "BurrowFake"]),
-        .testTarget(name: "BurrowNetworkTests", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowTestNetwork", "BurrowTestSupport"]),
+        .testTarget(
+            name: "BurrowNetworkTests",
+            dependencies: ["BurrowCore", "BurrowNetwork", "BurrowTestNetwork", "BurrowTestSupport"],
+            exclude: ["Vectors"]
+        ),
     ]
 )

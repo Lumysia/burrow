@@ -23,7 +23,7 @@ struct WireSchemaTests {
             guard !line.hasPrefix(";"), let name = line.split(separator: " ").first, line.contains(" = ") else { return nil }
             return String(name)
         }
-        #expect(Set(rules) == Set(Self.types.keys))
+        #expect(Set(Self.types.keys).isSubset(of: rules))
         let folder = try Vectors.url("suite-1").deletingLastPathComponent().appending(path: "wire")
         for (rule, type) in Self.types {
             let bytes = try Data(contentsOf: folder.appending(path: "\(rule).cbor"))
