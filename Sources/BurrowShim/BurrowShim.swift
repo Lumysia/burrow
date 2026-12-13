@@ -487,6 +487,38 @@ fileprivate final class UniffiHandleMap<T>: @unchecked Sendable {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt8: FfiConverterPrimitive {
+    typealias FfiType = UInt8
+    typealias SwiftType = UInt8
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt8 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: UInt8, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterUInt16: FfiConverterPrimitive {
+    typealias FfiType = UInt16
+    typealias SwiftType = UInt16
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt16 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
     typealias FfiType = UInt32
     typealias SwiftType = UInt32
@@ -512,6 +544,22 @@ fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
     }
 
     public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterInt64: FfiConverterPrimitive {
+    typealias FfiType = Int64
+    typealias SwiftType = Int64
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Int64 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Int64, into buf: inout [UInt8]) {
         writeInt(&buf, lower(value))
     }
 }
@@ -1085,6 +1133,177 @@ public func FfiConverterTypeConnection_lift(_ handle: UInt64) throws -> Connecti
 
 
 
+public protocol DhtProtocol: AnyObject, Sendable {
+    
+    func get(`public`: Data, salt: Data?) async  -> [Found]
+    
+    func probe() async  -> Probe
+    
+    func put(seed: Data, salt: Data?, seq: Int64, value: Data) async throws 
+    
+}
+open class Dht: DhtProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_burrow_shim_fn_clone_dht(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_burrow_shim_fn_free_dht(handle, $0) }
+    }
+
+    
+public static func start(bootstrap: [String])throws  -> Dht  {
+    return try  FfiConverterTypeDht_lift(try rustCallWithError(FfiConverterTypeShimError_lift) {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_constructor_dht_start(
+        FfiConverterSequenceString.lower(bootstrap),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+open func get(`public`: Data, salt: Data?)async  -> [Found]  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_dht_get(
+                        self.uniffiCloneHandle(),FfiConverterData.lower(`public`),FfiConverterOptionData.lower(salt)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
+            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
+            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeFound.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+open func probe()async  -> Probe  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_dht_probe(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
+            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
+            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeProbe_lift,
+            errorHandler: nil
+            
+        )
+}
+    
+open func put(seed: Data, salt: Data?, seq: Int64, value: Data)async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_dht_put(
+                        self.uniffiCloneHandle(),FfiConverterData.lower(seed),FfiConverterOptionData.lower(salt),FfiConverterInt64.lower(seq),FfiConverterData.lower(value)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_void,
+            completeFunc: ffi_burrow_shim_rust_future_complete_void,
+            freeFunc: ffi_burrow_shim_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeShimError_lift
+        )
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDht: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = Dht
+
+    public static func lift(_ handle: UInt64) throws -> Dht {
+        return Dht(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: Dht) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Dht {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: Dht, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDht_lift(_ handle: UInt64) throws -> Dht {
+    return try FfiConverterTypeDht.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeDht_lower(_ value: Dht) -> UInt64 {
+    return FfiConverterTypeDht.lower(value)
+}
+
+
+
+
+
+
 public protocol EndpointProtocol: AnyObject, Sendable {
     
     func accept() async  -> Connection?
@@ -1296,6 +1515,314 @@ public func FfiConverterTypeEndpoint_lift(_ handle: UInt64) throws -> Endpoint {
 #endif
 @Sendable public func FfiConverterTypeEndpoint_lower(_ value: Endpoint) -> UInt64 {
     return FfiConverterTypeEndpoint.lower(value)
+}
+
+
+
+
+
+
+public protocol LocalBoardServerProtocol: AnyObject, Sendable {
+    
+    func stop() 
+    
+    func url()  -> String
+    
+}
+open class LocalBoardServer: LocalBoardServerProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_burrow_shim_fn_clone_localboardserver(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_burrow_shim_fn_free_localboardserver(handle, $0) }
+    }
+
+    
+public static func nostr()async throws  -> LocalBoardServer  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_constructor_localboardserver_nostr(
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_u64,
+            completeFunc: ffi_burrow_shim_rust_future_complete_u64,
+            freeFunc: ffi_burrow_shim_rust_future_free_u64,
+            liftFunc: FfiConverterTypeLocalBoardServer_lift,
+            errorHandler: FfiConverterTypeShimError_lift
+        )
+}
+    
+public static func pkarr()async throws  -> LocalBoardServer  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_constructor_localboardserver_pkarr(
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_u64,
+            completeFunc: ffi_burrow_shim_rust_future_complete_u64,
+            freeFunc: ffi_burrow_shim_rust_future_free_u64,
+            liftFunc: FfiConverterTypeLocalBoardServer_lift,
+            errorHandler: FfiConverterTypeShimError_lift
+        )
+}
+    
+
+    
+open func stop()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_localboardserver_stop(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+open func url() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_localboardserver_url(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLocalBoardServer: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = LocalBoardServer
+
+    public static func lift(_ handle: UInt64) throws -> LocalBoardServer {
+        return LocalBoardServer(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: LocalBoardServer) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LocalBoardServer {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: LocalBoardServer, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalBoardServer_lift(_ handle: UInt64) throws -> LocalBoardServer {
+    return try FfiConverterTypeLocalBoardServer.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeLocalBoardServer_lower(_ value: LocalBoardServer) -> UInt64 {
+    return FfiConverterTypeLocalBoardServer.lower(value)
+}
+
+
+
+
+
+
+public protocol LocalDhtProtocol: AnyObject, Sendable {
+    
+    func bootstrap()  -> [String]
+    
+    func stop() async 
+    
+}
+open class LocalDht: LocalDhtProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_burrow_shim_fn_clone_localdht(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_burrow_shim_fn_free_localdht(handle, $0) }
+    }
+
+    
+public static func start(nodes: UInt32)async throws  -> LocalDht  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_constructor_localdht_start(FfiConverterUInt32.lower(nodes)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_u64,
+            completeFunc: ffi_burrow_shim_rust_future_complete_u64,
+            freeFunc: ffi_burrow_shim_rust_future_free_u64,
+            liftFunc: FfiConverterTypeLocalDht_lift,
+            errorHandler: FfiConverterTypeShimError_lift
+        )
+}
+    
+
+    
+open func bootstrap() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_localdht_bootstrap(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func stop()async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_localdht_stop(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_void,
+            completeFunc: ffi_burrow_shim_rust_future_complete_void,
+            freeFunc: ffi_burrow_shim_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLocalDht: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = LocalDht
+
+    public static func lift(_ handle: UInt64) throws -> LocalDht {
+        return LocalDht(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: LocalDht) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LocalDht {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: LocalDht, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalDht_lift(_ handle: UInt64) throws -> LocalDht {
+    return try FfiConverterTypeLocalDht.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeLocalDht_lower(_ value: LocalDht) -> UInt64 {
+    return FfiConverterTypeLocalDht.lower(value)
 }
 
 
@@ -1613,6 +2140,347 @@ public func FfiConverterTypeMessageStream_lift(_ handle: UInt64) throws -> Messa
 
 
 
+
+
+public protocol NostrProtocol: AnyObject, Sendable {
+    
+    func probe() async  -> [Probe]
+    
+    func publish(secret: Data, kind: UInt16, tags: [[String]], content: String, createdAt: UInt64, work: UInt8) async throws  -> UInt32
+    
+    func query(filter: NostrFilter) async throws  -> [NostrEvent]
+    
+}
+open class Nostr: NostrProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_burrow_shim_fn_clone_nostr(self.handle, $0) }
+    }
+public convenience init(relays: [String])throws  {
+    let handle =
+        try rustCallWithError(FfiConverterTypeShimError_lift) {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_constructor_nostr_new(
+        FfiConverterSequenceString.lower(relays),uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_burrow_shim_fn_free_nostr(handle, $0) }
+    }
+
+    
+
+    
+open func probe()async  -> [Probe]  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_nostr_probe(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
+            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
+            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeProbe.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+open func publish(secret: Data, kind: UInt16, tags: [[String]], content: String, createdAt: UInt64, work: UInt8)async throws  -> UInt32  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_nostr_publish(
+                        self.uniffiCloneHandle(),FfiConverterData.lower(secret),FfiConverterUInt16.lower(kind),FfiConverterSequenceSequenceString.lower(tags),FfiConverterString.lower(content),FfiConverterUInt64.lower(createdAt),FfiConverterUInt8.lower(work)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_u32,
+            completeFunc: ffi_burrow_shim_rust_future_complete_u32,
+            freeFunc: ffi_burrow_shim_rust_future_free_u32,
+            liftFunc: FfiConverterUInt32.lift,
+            errorHandler: FfiConverterTypeShimError_lift
+        )
+}
+    
+open func query(filter: NostrFilter)async throws  -> [NostrEvent]  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_nostr_query(
+                        self.uniffiCloneHandle(),FfiConverterTypeNostrFilter_lower(filter)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
+            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
+            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeNostrEvent.lift,
+            errorHandler: FfiConverterTypeShimError_lift
+        )
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNostr: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = Nostr
+
+    public static func lift(_ handle: UInt64) throws -> Nostr {
+        return Nostr(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: Nostr) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Nostr {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: Nostr, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNostr_lift(_ handle: UInt64) throws -> Nostr {
+    return try FfiConverterTypeNostr.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNostr_lower(_ value: Nostr) -> UInt64 {
+    return FfiConverterTypeNostr.lower(value)
+}
+
+
+
+
+
+
+public protocol PkarrProtocol: AnyObject, Sendable {
+    
+    func get(`public`: Data) async  -> [Found]
+    
+    func probe() async  -> [Probe]
+    
+    func put(seed: Data, seq: Int64, value: Data) async throws  -> UInt32
+    
+}
+open class Pkarr: PkarrProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_burrow_shim_fn_clone_pkarr(self.handle, $0) }
+    }
+public convenience init(relays: [String])throws  {
+    let handle =
+        try rustCallWithError(FfiConverterTypeShimError_lift) {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_constructor_pkarr_new(
+        FfiConverterSequenceString.lower(relays),uniffiCallStatus
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_burrow_shim_fn_free_pkarr(handle, $0) }
+    }
+
+    
+
+    
+open func get(`public`: Data)async  -> [Found]  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_pkarr_get(
+                        self.uniffiCloneHandle(),FfiConverterData.lower(`public`)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
+            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
+            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeFound.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+open func probe()async  -> [Probe]  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_pkarr_probe(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
+            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
+            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterSequenceTypeProbe.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+open func put(seed: Data, seq: Int64, value: Data)async throws  -> UInt32  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_pkarr_put(
+                        self.uniffiCloneHandle(),FfiConverterData.lower(seed),FfiConverterInt64.lower(seq),FfiConverterData.lower(value)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_u32,
+            completeFunc: ffi_burrow_shim_rust_future_complete_u32,
+            freeFunc: ffi_burrow_shim_rust_future_free_u32,
+            liftFunc: FfiConverterUInt32.lift,
+            errorHandler: FfiConverterTypeShimError_lift
+        )
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePkarr: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = Pkarr
+
+    public static func lift(_ handle: UInt64) throws -> Pkarr {
+        return Pkarr(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: Pkarr) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Pkarr {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: Pkarr, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePkarr_lift(_ handle: UInt64) throws -> Pkarr {
+    return try FfiConverterTypePkarr.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypePkarr_lower(_ value: Pkarr) -> UInt64 {
+    return FfiConverterTypePkarr.lower(value)
+}
+
+
+
+
 public struct EndpointAddress: Equatable, Hashable {
     public var id: Data
     public var relays: [String]
@@ -1745,6 +2613,250 @@ public func FfiConverterTypeEndpointConfig_lift(_ buf: RustBuffer) throws -> End
 }
 
 
+public struct Found: Equatable, Hashable {
+    public var seq: Int64
+    public var value: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(seq: Int64, value: Data) {
+        self.seq = seq
+        self.value = value
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension Found: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFound: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Found {
+        return
+            try Found(
+                seq: FfiConverterInt64.read(from: &buf), 
+                value: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: Found, into buf: inout [UInt8]) {
+        FfiConverterInt64.write(value.seq, into: &buf)
+        FfiConverterData.write(value.value, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFound_lift(_ buf: RustBuffer) throws -> Found {
+    return try FfiConverterTypeFound.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFound_lower(_ value: Found) -> RustBuffer {
+    return FfiConverterTypeFound.lower(value)
+}
+
+
+public struct NostrEvent: Equatable, Hashable {
+    public var id: String
+    public var author: Data
+    public var kind: UInt16
+    public var createdAt: UInt64
+    public var tags: [[String]]
+    public var content: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, author: Data, kind: UInt16, createdAt: UInt64, tags: [[String]], content: String) {
+        self.id = id
+        self.author = author
+        self.kind = kind
+        self.createdAt = createdAt
+        self.tags = tags
+        self.content = content
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NostrEvent: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNostrEvent: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NostrEvent {
+        return
+            try NostrEvent(
+                id: FfiConverterString.read(from: &buf), 
+                author: FfiConverterData.read(from: &buf), 
+                kind: FfiConverterUInt16.read(from: &buf), 
+                createdAt: FfiConverterUInt64.read(from: &buf), 
+                tags: FfiConverterSequenceSequenceString.read(from: &buf), 
+                content: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NostrEvent, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterData.write(value.author, into: &buf)
+        FfiConverterUInt16.write(value.kind, into: &buf)
+        FfiConverterUInt64.write(value.createdAt, into: &buf)
+        FfiConverterSequenceSequenceString.write(value.tags, into: &buf)
+        FfiConverterString.write(value.content, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNostrEvent_lift(_ buf: RustBuffer) throws -> NostrEvent {
+    return try FfiConverterTypeNostrEvent.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNostrEvent_lower(_ value: NostrEvent) -> RustBuffer {
+    return FfiConverterTypeNostrEvent.lower(value)
+}
+
+
+public struct NostrFilter: Equatable, Hashable {
+    public var kinds: [UInt16]
+    public var authors: [Data]
+    public var tag: NostrTagFilter?
+    public var since: UInt64?
+    public var limit: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(kinds: [UInt16], authors: [Data], tag: NostrTagFilter?, since: UInt64?, limit: UInt32) {
+        self.kinds = kinds
+        self.authors = authors
+        self.tag = tag
+        self.since = since
+        self.limit = limit
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NostrFilter: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNostrFilter: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NostrFilter {
+        return
+            try NostrFilter(
+                kinds: FfiConverterSequenceUInt16.read(from: &buf), 
+                authors: FfiConverterSequenceData.read(from: &buf), 
+                tag: FfiConverterOptionTypeNostrTagFilter.read(from: &buf), 
+                since: FfiConverterOptionUInt64.read(from: &buf), 
+                limit: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NostrFilter, into buf: inout [UInt8]) {
+        FfiConverterSequenceUInt16.write(value.kinds, into: &buf)
+        FfiConverterSequenceData.write(value.authors, into: &buf)
+        FfiConverterOptionTypeNostrTagFilter.write(value.tag, into: &buf)
+        FfiConverterOptionUInt64.write(value.since, into: &buf)
+        FfiConverterUInt32.write(value.limit, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNostrFilter_lift(_ buf: RustBuffer) throws -> NostrFilter {
+    return try FfiConverterTypeNostrFilter.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNostrFilter_lower(_ value: NostrFilter) -> RustBuffer {
+    return FfiConverterTypeNostrFilter.lower(value)
+}
+
+
+public struct NostrTagFilter: Equatable, Hashable {
+    public var letter: String
+    public var values: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(letter: String, values: [String]) {
+        self.letter = letter
+        self.values = values
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NostrTagFilter: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNostrTagFilter: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NostrTagFilter {
+        return
+            try NostrTagFilter(
+                letter: FfiConverterString.read(from: &buf), 
+                values: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NostrTagFilter, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.letter, into: &buf)
+        FfiConverterSequenceString.write(value.values, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNostrTagFilter_lift(_ buf: RustBuffer) throws -> NostrTagFilter {
+    return try FfiConverterTypeNostrTagFilter.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNostrTagFilter_lower(_ value: NostrTagFilter) -> RustBuffer {
+    return FfiConverterTypeNostrTagFilter.lower(value)
+}
+
+
 public struct PathInfo: Equatable, Hashable {
     public var relay: String?
     public var address: String
@@ -1804,6 +2916,64 @@ public func FfiConverterTypePathInfo_lift(_ buf: RustBuffer) throws -> PathInfo 
 #endif
 @Sendable public func FfiConverterTypePathInfo_lower(_ value: PathInfo) -> RustBuffer {
     return FfiConverterTypePathInfo.lower(value)
+}
+
+
+public struct Probe: Equatable, Hashable {
+    public var target: String
+    public var reached: Bool
+    public var millis: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(target: String, reached: Bool, millis: UInt64) {
+        self.target = target
+        self.reached = reached
+        self.millis = millis
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension Probe: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProbe: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Probe {
+        return
+            try Probe(
+                target: FfiConverterString.read(from: &buf), 
+                reached: FfiConverterBool.read(from: &buf), 
+                millis: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: Probe, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.target, into: &buf)
+        FfiConverterBool.write(value.reached, into: &buf)
+        FfiConverterUInt64.write(value.millis, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProbe_lift(_ buf: RustBuffer) throws -> Probe {
+    return try FfiConverterTypeProbe.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProbe_lower(_ value: Probe) -> RustBuffer {
+    return FfiConverterTypeProbe.lower(value)
 }
 
 
@@ -2122,6 +3292,55 @@ fileprivate struct FfiConverterOptionTypeMessageStream: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeNostrTagFilter: FfiConverterRustBuffer {
+    typealias SwiftType = NostrTagFilter?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeNostrTagFilter.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeNostrTagFilter.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceUInt16: FfiConverterRustBuffer {
+    typealias SwiftType = [UInt16]
+
+    public static func write(_ value: [UInt16], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterUInt16.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [UInt16] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [UInt16]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterUInt16.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]
 
@@ -2139,6 +3358,81 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceData: FfiConverterRustBuffer {
+    typealias SwiftType = [Data]
+
+    public static func write(_ value: [Data], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterData.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Data] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Data]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterData.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeFound: FfiConverterRustBuffer {
+    typealias SwiftType = [Found]
+
+    public static func write(_ value: [Found], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeFound.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Found] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Found]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeFound.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNostrEvent: FfiConverterRustBuffer {
+    typealias SwiftType = [NostrEvent]
+
+    public static func write(_ value: [NostrEvent], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNostrEvent.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NostrEvent] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NostrEvent]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNostrEvent.read(from: &buf))
         }
         return seq
     }
@@ -2172,6 +3466,31 @@ fileprivate struct FfiConverterSequenceTypePathInfo: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeProbe: FfiConverterRustBuffer {
+    typealias SwiftType = [Probe]
+
+    public static func write(_ value: [Probe], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeProbe.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Probe] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Probe]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeProbe.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeRelay: FfiConverterRustBuffer {
     typealias SwiftType = [Relay]
 
@@ -2189,6 +3508,31 @@ fileprivate struct FfiConverterSequenceTypeRelay: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeRelay.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceSequenceString: FfiConverterRustBuffer {
+    typealias SwiftType = [[String]]
+
+    public static func write(_ value: [[String]], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterSequenceString.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [[String]] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [[String]]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterSequenceString.read(from: &buf))
         }
         return seq
     }
@@ -2241,6 +3585,22 @@ fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: In
         print("uniffiFutureContinuationCallback invalid handle")
     }
 }
+public func ed25519PublicKey(seed: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeShimError_lift) {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_func_ed25519_public_key(
+        FfiConverterData.lower(seed),uniffiCallStatus
+    )
+})
+}
+public func nostrPublicKey(secret: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeShimError_lift) {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_func_nostr_public_key(
+        FfiConverterData.lower(secret),uniffiCallStatus
+    )
+})
+}
 public func defaultRelays() -> [String]  {
     return try!  FfiConverterSequenceString.lift(try! rustCall() {
         uniffiCallStatus in
@@ -2264,7 +3624,40 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
+    if (uniffi_burrow_shim_checksum_func_ed25519_public_key() != 32685) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_func_nostr_public_key() != 6447) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_burrow_shim_checksum_func_default_relays() != 33637) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_dht_get() != 39036) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_dht_probe() != 9794) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_dht_put() != 65439) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_nostr_probe() != 50841) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_nostr_publish() != 65034) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_nostr_query() != 31750) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_pkarr_get() != 10736) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_pkarr_probe() != 58775) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_pkarr_put() != 55749) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_connection_accept() != 9263) {
@@ -2342,16 +3735,46 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_classicalpeer_dial() != 40919) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_burrow_shim_checksum_method_localboardserver_stop() != 26756) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_localboardserver_url() != 22981) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_localdht_bootstrap() != 41601) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_localdht_stop() != 6878) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_burrow_shim_checksum_method_localrelay_stop() != 58590) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_localrelay_url() != 41299) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_burrow_shim_checksum_constructor_dht_start() != 16417) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_constructor_nostr_new() != 16402) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_constructor_pkarr_new() != 37140) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_burrow_shim_checksum_constructor_endpoint_bind() != 46958) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_constructor_classicalpeer_start() != 31282) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_constructor_localboardserver_nostr() != 15300) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_constructor_localboardserver_pkarr() != 41556) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_constructor_localdht_start() != 64793) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_constructor_localrelay_start() != 22566) {
