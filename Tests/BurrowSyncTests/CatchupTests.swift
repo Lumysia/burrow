@@ -125,6 +125,7 @@ import Testing
         let position = try await laptop.engine.database { db in try db.log(scope, phone.peer.device) }
         #expect(position.forked)
         #expect(position.contiguous == 1)
+        #expect(try await laptop.engine.forkedLogs().map { "\($0.scope.key)\($0.author)" } == ["\(scope.key)\(phone.peer.device)"])
     }
 
     @Test func aRemovedDeviceIsNeitherServedNorBelievedPastItsLastEntry() async throws {
@@ -134,7 +135,7 @@ import Testing
         try await write("before", on: phone)
         await laptop.engine.catchUp()
         #expect(try await eventually { try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 1 })
-        world.remove(phone, pinned: [scope: 1])
+        world.remove(phone, pinned: try await laptop.engine.positions(of: phone.peer.device))
         await laptop.engine.membershipChanged()
         try await write("after removal", on: phone)
         try await write("from laptop", on: laptop)
@@ -268,5 +269,21 @@ import Testing
         #expect(try await eventually { arrived.withLock { $0.count } == 2 })
         #expect(arrived.withLock { $0.map(\.1) } == [.live, .live])
         watcher.cancel()
+    }
+
+    @Test func historyOfADeviceRemovedWithAnUnknownEndStillReachesANewDevice() async throws {
+        let (world, devices) = try await person(devices: 2)
+        let (lost, laptop) = (devices[0], devices[1])
+        let scope = LogScope.own(lost.peer.person)
+        try await write("from the lost phone", on: lost)
+        await laptop.engine.catchUp()
+        #expect(try await eventually { try await laptop.engine.database { db in try db.log(scope, lost.peer.device).contiguous } == 1 })
+        await lost.setOnline(false)
+        world.state.withLock { $0.members[lost.peer.device]?.lastSequences = [:] }
+        let recovered = try await world.device(of: lost.peer.person)
+        try await recovered.data.register([note])
+        await recovered.engine.catchUp()
+        #expect(try await eventually { try await recovered.engine.database { db in try db.log(scope, lost.peer.device).contiguous } == 1 })
+        #expect(try await eventually { await states(recovered).isEmpty })
     }
 }

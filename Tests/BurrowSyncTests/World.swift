@@ -73,7 +73,7 @@ final class World: Sendable {
         }
         return state.withLock { state in
             state.members.values.filter { people.contains($0.peer.person) }.map { member in
-                ScopeDevice(peer: member.peer, verifyingKey: member.key.verifyingKey, lastSequence: member.lastSequences.map { $0[scope] ?? 0 })
+                ScopeDevice(peer: member.peer, verifyingKey: member.key.verifyingKey, standing: member.lastSequences.map { .removed(through: $0[scope]) } ?? .active)
             }
         }
     }

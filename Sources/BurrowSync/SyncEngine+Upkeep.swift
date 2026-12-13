@@ -21,6 +21,26 @@ extension SyncEngine {
         await catchUp()
     }
 
+    package func positions(of device: DeviceID) throws(BurrowError) -> [LogScope: UInt64] {
+        try database { db in
+            var positions: [LogScope: UInt64] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT scope, contiguous FROM sync_logs WHERE author = ?", arguments: [device.bytes]) {
+                guard let scope = try? Wire.decode(LogScope.self, from: row["scope"], limit: 1024) else { continue }
+                positions[scope] = UInt64(row["contiguous"] as Int64)
+            }
+            return positions
+        }
+    }
+
+    package func forkedLogs() throws(BurrowError) -> [(scope: LogScope, author: DeviceID)] {
+        try database { db in
+            try Row.fetchAll(db, sql: "SELECT scope, author FROM sync_logs WHERE forked = 1").compactMap { row in
+                guard let scope = try? Wire.decode(LogScope.self, from: row["scope"], limit: 1024), let author = try? DeviceID(bytes: row["author"]) else { return nil }
+                return (scope, author)
+            }
+        }
+    }
+
     package func applyRetention(now: Date) async throws(BurrowError) {
         let nowMilliseconds = UInt64(max(0, now.timeIntervalSince1970 * 1000))
         try forgetOldSenderKeys(now: nowMilliseconds)

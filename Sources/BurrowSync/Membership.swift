@@ -1,18 +1,28 @@
 import BurrowCore
 import Foundation
 
+package enum Standing: Hashable, Sendable {
+    case active
+    case removed(through: UInt64?)
+}
+
 package struct ScopeDevice: Hashable, Sendable {
     package let peer: PeerDevice
     package let verifyingKey: VerifyingKey
-    package let lastSequence: UInt64?
+    package let standing: Standing
 
-    package init(peer: PeerDevice, verifyingKey: VerifyingKey, lastSequence: UInt64? = nil) {
+    package init(peer: PeerDevice, verifyingKey: VerifyingKey, standing: Standing = .active) {
         self.peer = peer
         self.verifyingKey = verifyingKey
-        self.lastSequence = lastSequence
+        self.standing = standing
     }
 
-    package var isActive: Bool { lastSequence == nil }
+    package var isActive: Bool { standing == .active }
+
+    package var lastSequence: UInt64? {
+        guard case .removed(let through) = standing else { return nil }
+        return through
+    }
 }
 
 package protocol Membership: Sendable {
