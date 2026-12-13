@@ -5,9 +5,17 @@ package struct ListedDevice: Hashable, Sendable, Codable {
     package let id: DeviceID
     package let verifyingKey: VerifyingKey
 
-    package init(id: DeviceID, verifyingKey: VerifyingKey) {
-        self.id = id
+    package init(of person: PersonID, verifyingKey: VerifyingKey) {
+        id = Self.id(of: person, verifyingKey)
         self.verifyingKey = verifyingKey
+    }
+
+    static func id(of person: PersonID, _ key: VerifyingKey) -> DeviceID {
+        try! DeviceID(bytes: key.suite.digest(.deviceID, person.bytes, key.mlDSA, key.ed25519).bytes)
+    }
+
+    func belongs(to person: PersonID) -> Bool {
+        id == Self.id(of: person, verifyingKey)
     }
 }
 
@@ -37,6 +45,7 @@ package struct DeviceListing: Hashable, Sendable, Codable {
     var isWellFormed: Bool {
         (1...Limits.devices).contains(devices.count)
             && Set(devices.map(\.id)).count == devices.count
+            && devices.allSatisfy { $0.belongs(to: person) }
             && device(keeper) != nil
             && version >= 1 && version < UInt64(Int64.max)
             && (version == 1) == (previous == nil)

@@ -25,6 +25,7 @@ extension Purpose {
     package static let senderKey = Purpose("sender key")
     package static let entryEnvelope = Purpose("entry envelope")
     package static let personID = Purpose("person id")
+    package static let deviceID = Purpose("device id")
     package static let deviceList = Purpose("device list")
     package static let deviceListID = Purpose("device list id")
 }

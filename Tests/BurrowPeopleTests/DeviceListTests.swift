@@ -7,12 +7,12 @@ struct DeviceListTests {
     let root = RootKey.generate()
     let book = DeviceBook(store: try! Store.inMemory(schemas: [DeviceBook.schema]))
 
-    static func device() -> ListedDevice {
-        ListedDevice(id: .random(), verifyingKey: SigningKey.generate().verifyingKey)
+    func device() -> ListedDevice {
+        ListedDevice(of: root.person, verifyingKey: SigningKey.generate().verifyingKey)
     }
 
     @Test func aListVerifiesOnlyUnderItsOwnRoot() throws {
-        let phone = Self.device()
+        let phone = device()
         let list = try root.startChain(with: phone, at: 1_000)
         #expect(list.verified()?.devices == [phone])
         #expect(list.verified()?.person == root.person)
@@ -28,8 +28,9 @@ struct DeviceListTests {
     }
 
     @Test func malformedListsCannotBeSigned() throws {
-        let phone = Self.device()
-        let tooMany = (0...Limits.devices).map { _ in Self.device() }
+        let phone = device()
+        let tooMany = (0...Limits.devices).map { _ in device() }
+        let someoneElses = ListedDevice(of: .random(), verifyingKey: phone.verifyingKey)
         let shapes = [
             DeviceListing(person: root.person, chain: 1, version: 1, previous: nil, issued: 1, keeper: phone.id, devices: []),
             DeviceListing(person: root.person, chain: 1, version: 1, previous: nil, issued: 1, keeper: tooMany[0].id, devices: tooMany),
@@ -38,6 +39,7 @@ struct DeviceListTests {
             DeviceListing(person: root.person, chain: 1, version: 2, previous: nil, issued: 1, keeper: phone.id, devices: [phone]),
             DeviceListing(person: root.person, chain: 5, version: 1, previous: nil, issued: 4, keeper: phone.id, devices: [phone]),
             DeviceListing(person: PersonID.random(), chain: 1, version: 1, previous: nil, issued: 1, keeper: phone.id, devices: [phone]),
+            DeviceListing(person: root.person, chain: 1, version: 1, previous: nil, issued: 1, keeper: someoneElses.id, devices: [someoneElses]),
         ]
         for shape in shapes {
             #expect(throws: BurrowError.invalid) { try SignedDeviceList(shape, signedBy: root) }
@@ -45,7 +47,7 @@ struct DeviceListTests {
     }
 
     @Test func aNewerVersionIsTakenWithoutTheOnesBetween() throws {
-        let phone = Self.device(), laptop = Self.device(), tablet = Self.device()
+        let phone = device(), laptop = device(), tablet = device()
         let first = try root.startChain(with: phone, at: 1_000)
         let second = try root.list(after: first, keeper: phone.id, devices: [phone, laptop], at: 2_000)
         let third = try root.list(after: second, keeper: laptop.id, devices: [laptop, tablet], at: 3_000)
@@ -61,7 +63,7 @@ struct DeviceListTests {
     }
 
     @Test func twoListsUnderOneNumberAreAConflictThatHoldsTheCurrentList() throws {
-        let phone = Self.device(), laptop = Self.device(), tablet = Self.device()
+        let phone = device(), laptop = device(), tablet = device()
         let first = try root.startChain(with: phone, at: 1_000)
         let mine = try root.list(after: first, keeper: phone.id, devices: [phone, laptop], at: 2_000)
         let theirs = try root.list(after: first, keeper: phone.id, devices: [phone, tablet], at: 2_000)
@@ -77,7 +79,7 @@ struct DeviceListTests {
     }
 
     @Test func aListThatSkipsAheadStillShowsAForkAgainstWhatWasSeen() throws {
-        let phone = Self.device(), laptop = Self.device()
+        let phone = device(), laptop = device()
         let first = try root.startChain(with: phone, at: 1_000)
         let second = try root.list(after: first, keeper: phone.id, devices: [phone, laptop], at: 2_000)
         let otherSecond = try root.list(after: first, keeper: phone.id, devices: [phone], at: 2_500)
@@ -88,7 +90,7 @@ struct DeviceListTests {
     }
 
     @Test func aFreshStartReplacesTheOldChainOnlyWhenItStartedAfterIt() throws {
-        let phone = Self.device(), laptop = Self.device(), fresh = Self.device()
+        let phone = device(), laptop = device(), fresh = device()
         let first = try root.startChain(with: phone, at: 1_000)
         let second = try root.list(after: first, keeper: phone.id, devices: [phone, laptop], at: 2_000)
         _ = try book.learn(first)
@@ -112,7 +114,7 @@ struct DeviceListTests {
 
     @Test func aHandshakeAdmitsOnlyAListedDeviceWithItsListedKey() throws {
         let phoneKey = SigningKey.generate()
-        let phone = ListedDevice(id: .random(), verifyingKey: phoneKey.verifyingKey)
+        let phone = ListedDevice(of: root.person, verifyingKey: phoneKey.verifyingKey)
         let list = try Wire.encode(try root.startChain(with: phone, at: 1_000))
         let peer = PeerDevice(person: root.person, device: phone.id)
 
