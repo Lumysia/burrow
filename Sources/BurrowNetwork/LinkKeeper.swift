@@ -1,0 +1,78 @@
+import BurrowCore
+import Foundation
+
+package actor LinkKeeper {
+    package struct Pace: Sendable {
+        package let sweep: Duration
+        package let longest: Duration
+
+        package init(sweep: Duration = .seconds(180), longest: Duration = .seconds(1800)) {
+            self.sweep = sweep
+            self.longest = longest
+        }
+
+        package func wait(afterFailures count: Int) -> Duration {
+            min(sweep * (1 << min(max(count - 1, 0), 16)), longest)
+        }
+    }
+
+    private let network: any Network
+    private let pace: Pace
+    private var wanted: Set<PeerDevice> = []
+    private var failures: [PeerDevice: (count: Int, next: ContinuousClock.Instant)] = [:]
+    private var sweeper: Task<Void, Never>?
+
+    package init(network: any Network, pace: Pace = Pace()) {
+        self.network = network
+        self.pace = pace
+    }
+
+    package func keep(_ peers: Set<PeerDevice>) {
+        wanted = peers
+        failures = failures.filter { peers.contains($0.key) }
+        if sweeper == nil {
+            sweeper = Task { await run() }
+        }
+    }
+
+    package func tryAllNow() async {
+        failures = [:]
+        await sweep()
+    }
+
+    package func stop() {
+        sweeper?.cancel()
+        sweeper = nil
+    }
+
+    private func run() async {
+        while !Task.isCancelled {
+            await sweep()
+            try? await Task.sleep(for: pace.sweep)
+        }
+    }
+
+    private func sweep() async {
+        let now = ContinuousClock.now
+        let due = wanted.filter { failures[$0].map { $0.next <= now } ?? true }
+        await withTaskGroup(of: (PeerDevice, Bool).self) { group in
+            for peer in due {
+                group.addTask { [network] in
+                    (peer, (try? await network.link(to: peer)) != nil)
+                }
+            }
+            for await (peer, linked) in group {
+                record(peer, linked: linked)
+            }
+        }
+    }
+
+    private func record(_ peer: PeerDevice, linked: Bool) {
+        guard !linked else {
+            failures[peer] = nil
+            return
+        }
+        let count = (failures[peer]?.count ?? 0) + 1
+        failures[peer] = (count, .now + pace.wait(afterFailures: count))
+    }
+}

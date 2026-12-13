@@ -69,3 +69,35 @@ Shapes: `listed-device`, `device-listing`, `signed-device-list`, `device-label`,
 | Receiving key | renewed every 7 days; sealed to only while under 8 weeks old |
 | Removal | the keeper appends the new list, then a `burrow.device-end` per removed device with its own position, to every scope it is in. A device that holds more of the removed one in a scope appends `burrow.device-held` with its position; the keeper answers with a `burrow.device-end` at that position. A device's end in a scope is the highest valid `burrow.device-end`, or what this device held when it learned of the removal if that is higher |
 | Valid end note | its entry's `basis` is the id of a list of the device's person that names the entry's author as keeper and doesn't list the device |
+## Links
+
+Each device is an iroh endpoint (ALPN `burrow/1`) whose Ed25519 key is Derive(`"endpoint key"`, device signing seed). TLS 1.3 key exchange is X25519MLKEM768 only; there is no 0-RTT.
+
+The dialer opens the first bidirectional stream. On every stream, a message is a big-endian u32 length and that many bytes. The handshake runs on the first stream, each message a wire item:
+
+| # | From | Item |
+|---|---|---|
+| 1 | dialer | `hello`: `{oldest, newest, suites, device, signer, credential}`; protocol versions it accepts, its suites, its `PeerDevice`, its hybrid verifying key and an opaque credential the other side's device directory checks |
+| 2 | listener | `hello`, sent only once the dialer's hello names a device its directory admits |
+| 3 | both | a hybrid `signature` with purpose `"link handshake"` over the item `transcript`: `{role (0 dialer, 1 listener), dialer (hello bytes), listener (hello bytes), version, suite, binding}`, where version is the highest both accept, suite the best shared one, and binding 32 bytes of TLS keying material exported with label `"tls exporter"` and an empty context |
+| 4 | both | `ready`: `{version}`, sent once the other side's signature verifies; the dialer sends first |
+
+Nothing else is sent or read before both `ready`s. A refusal closes the connection with application code 1; code 2 means the listener keeps its own dial to the dialer instead (see `docs/design.md`); code 0 is a normal close.
+
+After the handshake every new stream is a channel: the opener sends `channel-header` `{name, tag}` and then messages. Datagrams are the channel's tag as a big-endian u32 followed by the payload. A channel message is at most 16 MiB.
+
+## Boards
+
+A slot is a 32-byte secret; each board derives its own key from it with the purposes below. Values are at most 960 bytes.
+
+| Board | Record |
+|---|---|
+| Mainline DHT | BEP44 mutable item, Ed25519 seed Derive(`"board dht key"`, slot), no salt, `seq` as given |
+| pkarr | the pkarr relay format (64-byte signature, big-endian i64 `seq`, DNS packet with one NULL record, type 10, holding the value), Ed25519 seed Derive(`"board pkarr key"`, slot) |
+| Nostr | kind 30078, author secret Derive(`"board nostr key"`, slot), tag `d` = hex Derive(`"board nostr tag"`, slot), content base64 of big-endian i64 `seq` ‖ value |
+
+Public-room announcements are Nostr events of kind 30078 by a one-time key: tags `d` (room), `expiration` (unix seconds, NIP-40), one `t` per topic (hex Digest(`"announcement topic"`, topic)) and a NIP-13 `nonce`; content is base64 of at most 1 KiB of app bytes. Readers ignore events whose id has fewer leading zero bits than they require (20 by default) or whose expiry has passed.
+
+## Mail
+
+A mail is PGP/MIME (`multipart/encrypted`): the second part is an ASCII-armored OpenPGP message, SEIPD v1 with AES-256, its session key protected by a password (iterated S2K, SHA-256) that is the caller's 32-byte key. Subject is `[...]`; nothing else in the headers says what is inside.

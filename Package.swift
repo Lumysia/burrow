@@ -2,6 +2,31 @@
 
 import PackageDescription
 
+#if os(Linux)
+let shimArtifact = "BurrowShimFFI.artifactbundle"
+#else
+let shimArtifact = "BurrowShimFFI.xcframework"
+#endif
+
+let shimRelease: (tag: String, checksums: [String: String])? = (
+    tag: "shim-v0.1.0",
+    checksums: [
+        "BurrowShimFFI.artifactbundle": "6400df06dea8615b5ff25f16012e142523b41d20e59aec7293641cf019858975",
+        "BurrowShimFFI.xcframework": "1288249ce6750947ac0bf9781fa89dee5338128e42b32eeac1f8f6c554de90a8",
+    ]
+)
+
+let shim: Target = {
+    guard let release = shimRelease, Context.environment["BURROW_SHIM"] != "source", let checksum = release.checksums[shimArtifact] else {
+        return .binaryTarget(name: "BurrowShimFFI", path: "shim/build/\(shimArtifact)")
+    }
+    return .binaryTarget(
+        name: "BurrowShimFFI",
+        url: "https://github.com/Lumysia/burrow/releases/download/\(release.tag)/\(shimArtifact).zip",
+        checksum: checksum
+    )
+}()
+
 let package = Package(
     name: "Burrow",
     platforms: [.macOS(.v26), .iOS(.v26)],
@@ -25,9 +50,27 @@ let package = Package(
         ),
         .target(name: "BurrowFake", dependencies: ["BurrowCore"]),
         .target(name: "BurrowTestSupport", dependencies: ["BurrowCore"]),
-        .executableTarget(name: "BurrowFuzz", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople"]),
+        .executableTarget(name: "BurrowFuzz", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowNetwork"]),
         .target(name: "BurrowSync", dependencies: ["BurrowCore", .product(name: "GRDB", package: "GRDB.swift")]),
         .target(name: "BurrowPeople", dependencies: ["BurrowCore", "BurrowSync", .product(name: "GRDB", package: "GRDB.swift")]),
+        shim,
+        .target(
+            name: "BurrowShim",
+            dependencies: ["BurrowShimFFI"],
+            linkerSettings: [
+                .linkedLibrary("gcc_s", .when(platforms: [.linux])),
+                .linkedLibrary("util", .when(platforms: [.linux])),
+                .linkedLibrary("rt", .when(platforms: [.linux])),
+                .linkedLibrary("m", .when(platforms: [.linux])),
+                .linkedLibrary("dl", .when(platforms: [.linux])),
+                .linkedFramework("Security", .when(platforms: [.macOS, .iOS])),
+                .linkedFramework("SystemConfiguration", .when(platforms: [.macOS, .iOS])),
+                .linkedFramework("Network", .when(platforms: [.macOS, .iOS])),
+                .linkedLibrary("resolv", .when(platforms: [.macOS, .iOS])),
+            ]
+        ),
+        .target(name: "BurrowNetwork", dependencies: ["BurrowCore", "BurrowShim"]),
+        .target(name: "BurrowTestNetwork", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowShim"]),
         .testTarget(
             name: "BurrowCoreTests",
             dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowTestSupport", .product(name: "SwiftCBOR", package: "SwiftCBOR")],
@@ -36,5 +79,10 @@ let package = Package(
         .testTarget(name: "BurrowFakeTests", dependencies: ["BurrowCore", "BurrowFake"]),
         .testTarget(name: "BurrowPeopleTests", dependencies: ["BurrowCore", "BurrowPeople", "BurrowSync", "BurrowTestSupport"]),
         .testTarget(name: "BurrowSyncTests", dependencies: ["BurrowCore", "BurrowSync", "BurrowTestSupport", .product(name: "GRDB", package: "GRDB.swift")]),
+        .testTarget(
+            name: "BurrowNetworkTests",
+            dependencies: ["BurrowCore", "BurrowNetwork", "BurrowTestNetwork", "BurrowTestSupport"],
+            exclude: ["Vectors"]
+        ),
     ]
 )

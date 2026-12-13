@@ -1,0 +1,61 @@
+[package]
+name = "burrow-shim"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "The byte-moving layer under Burrow's Swift network module: iroh endpoints, boards and mail"
+publish = false
+
+[lib]
+name = "burrow_shim"
+crate-type = ["lib", "staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+async-smtp = { version = "0.10", default-features = false, features = ["runtime-tokio"] }
+bytes = "1.12"
+data-encoding = "2.11"
+ed25519-dalek = "3.0"
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+getrandom = "0.4"
+n0-mainline = "0.8"
+nostr = { version = "0.45", default-features = false, features = ["std", "os-rng"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+simple-dns = "0.13"
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
+tokio-websockets = { version = "0.13", default-features = false, features = ["client", "server", "aws_lc_rs"] }
+url = "2.5"
+webpki-roots = "1.0"
+mailparse = "0.19"
+pgp = { version = "0.22", default-features = false }
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+iroh = { version = "1.7", default-features = false, features = ["fast-apple-datapath", "portmapper", "tls-aws-lc-rs"] }
+iroh-relay = { version = "1.7", default-features = false, features = ["server", "tls-aws-lc-rs"] }
+n0-future = "0.3"
+n0-watcher = "1.0"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+thiserror = "2.0"
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
+tokio-socks = "0.5"
+uniffi = { version = "0.33", features = ["tokio"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"
+strip = "debuginfo"
+
+[profile.ci]
+inherits = "release"
+lto = false
+codegen-units = 16

@@ -1,0 +1,60 @@
+import BurrowCore
+import BurrowNetwork
+import BurrowTestNetwork
+import Foundation
+import Testing
+
+@Suite(.timeLimit(.minutes(2)))
+struct BoardTests {
+    @Test(arguments: BoardKind.allCases)
+    func eachBoardAloneKeepsARecord(_ kind: BoardKind) async throws {
+        let net = try await TestBoards.start()
+        let writer = try await Boards.start(net.settings(only: [kind]))
+        let others = try await Boards.start(net.settings(only: Set(BoardKind.allCases).subtracting([kind])))
+        let slot = BoardSlot(secret: Data(repeating: 4, count: 32))
+        try await writer.put(Data("where to find me".utf8), sequence: 7, at: slot)
+        #expect(await writer.get(slot) == [BoardRecord(sequence: 7, value: Data("where to find me".utf8))])
+        #expect(await others.get(slot) == [])
+        #expect(await writer.get(BoardSlot(secret: Data(repeating: 5, count: 32))) == [])
+        await net.stop()
+    }
+
+    @Test func theNewestRecordComesFirstAndOversizedOnesAreRefused() async throws {
+        let net = try await TestBoards.start()
+        let boards = try await Boards.start(net.settings(only: [.nostr, .pkarr]))
+        let slot = BoardSlot(secret: Data(repeating: 6, count: 32))
+        try await boards.put(Data("old".utf8), sequence: 1, at: slot)
+        try await boards.put(Data("new".utf8), sequence: 2, at: slot)
+        #expect(await boards.get(slot).first == BoardRecord(sequence: 2, value: Data("new".utf8)))
+        await #expect(throws: BoardError.tooLarge(limit: Boards.valueLimit)) {
+            try await boards.put(Data(count: Boards.valueLimit + 1), sequence: 3, at: slot)
+        }
+        await net.stop()
+    }
+
+    @Test func withNoBoardReachableAPutFails() async throws {
+        let net = try await TestBoards.start()
+        let boards = try await Boards.start(net.settings(only: [.nostr]))
+        await net.stop()
+        await #expect(throws: BoardError.unreachable) {
+            try await boards.put(Data("x".utf8), sequence: 1, at: BoardSlot(secret: Data(repeating: 1, count: 32)))
+        }
+    }
+
+    @Test func announcementsAreListedByTopicUntilTheyExpire() async throws {
+        let net = try await TestBoards.start()
+        let board = try await AnnouncementBoard(relays: [net.nostrRelay], work: 8)
+        let lazy = try await AnnouncementBoard(relays: [net.nostrRelay], work: 0)
+        let host = Data(repeating: 9, count: 32)
+        let topic = Data("game 51 v1".utf8)
+        try await board.announce(Data("open room".utf8), room: "r1", topics: [topic], author: host, until: .now + 120)
+        try await board.announce(Data("gone".utf8), room: "r2", topics: [topic], author: host, until: .now - 1)
+        try await lazy.announce(Data("no work".utf8), room: "r3", topics: [topic], author: Data(repeating: 8, count: 32), until: .now + 120)
+        let listed = await board.list(topic)
+        #expect(listed.map(\.room) == ["r1"])
+        #expect(listed.first?.content == Data("open room".utf8))
+        #expect(listed.first?.author == AnnouncementBoard.authorKey(host))
+        #expect(await board.list(Data("another game".utf8)).isEmpty)
+        await net.stop()
+    }
+}
