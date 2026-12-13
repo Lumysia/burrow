@@ -221,19 +221,6 @@ import Testing
         #expect(try await phone.engine.parcel(for: laptop.peer) == nil)
     }
 
-    @Test func aBacklogLargerThanOneSendArrivesPagedByAcknowledgements() async throws {
-        let (_, devices) = try await person(devices: 2)
-        let (phone, laptop) = (devices[0], devices[1])
-        let scope = LogScope.own(phone.peer.person)
-        let big = MessageKind<Data>("big", version: 1, maximumBytes: 100_000)
-        for device in devices { try await device.data.register([big]) }
-        for number in 0..<24 {
-            _ = try await phone.engine.append(big.payload(Data(repeating: UInt8(number), count: 96_000)), to: scope)
-        }
-        await laptop.engine.catchUp()
-        #expect(try await eventually { try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 24 })
-    }
-
     @Test func aRestartedDeviceLinksAgainAndCatchesUp() async throws {
         let (_, devices) = try await person(devices: 2)
         let (phone, laptop) = (devices[0], devices[1])

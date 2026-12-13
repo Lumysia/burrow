@@ -37,4 +37,10 @@ extension Purpose {
     package static let keeperHandover = Purpose("keeper handover")
     package static let rootChange = Purpose("root change")
     package static let friendCode = Purpose("friend code")
+    package static let findingSlot = Purpose("finding slot")
+    package static let replySlot = Purpose("reply slot")
+    package static let doorSlot = Purpose("door slot")
+    package static let codeSlot = Purpose("code slot")
+    package static let boardRecord = Purpose("board record")
+    package static let boardLocator = Purpose("board locator")
 }

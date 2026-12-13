@@ -21,6 +21,47 @@ struct SplitMix: RandomNumberGenerator {
     let seen = GrowingSet<String>("seen", readers: .own, maximumBytes: 256)
     let marks = MaximumRecords<String>("marks", readers: .own, maximumBytes: 256)
 
+    @Test func busyEnginesLeaveTheSharedPoolFree() async throws {
+        let world = World()
+        var devices: [Device] = []
+        for _ in 0..<8 { devices.append(try await world.device(of: world.person())) }
+        let ticker = Task { () -> Duration in
+            let clock = ContinuousClock()
+            let end = clock.now + .milliseconds(800)
+            var last = clock.now
+            var worst = Duration.zero
+            while clock.now < end {
+                try? await Task.sleep(for: .milliseconds(5))
+                let now = clock.now
+                worst = max(worst, now - last)
+                last = now
+            }
+            return worst
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        await withTaskGroup(of: Void.self) { group in
+            for device in devices {
+                group.addTask { _ = try? await device.engine.database { _ in usleep(400_000) } }
+            }
+        }
+        #expect(await ticker.value < .milliseconds(500))
+    }
+
+    @Test func aBacklogLargerThanOneSendArrivesPagedByAcknowledgements() async throws {
+        let world = World()
+        let person = world.person()
+        let phone = try await world.device(of: person)
+        let laptop = try await world.device(of: person)
+        let scope = LogScope.own(person)
+        let big = MessageKind<Data>("big", version: 1, maximumBytes: 100_000)
+        for device in [phone, laptop] { try await device.data.register([big]) }
+        for number in 0..<24 {
+            _ = try await phone.engine.append(big.payload(Data(repeating: UInt8(number), count: 96_000)), to: scope)
+        }
+        await laptop.engine.catchUp()
+        #expect(try await eventually(.seconds(30)) { try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 24 })
+    }
+
     @Test(arguments: 0..<24 as Range<UInt64>)
     func anyDeliveryOrderEndsInTheSameState(seed: UInt64) async throws {
         var random = SplitMix(state: seed)

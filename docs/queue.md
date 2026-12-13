@@ -13,7 +13,7 @@ Known gaps, most likely to matter first.
 - A forked log (one author, one number, two entries) stops that log and is recorded, but nothing tells the person yet; B4 decides how.
 - The fresh start's end-to-end check (a friend's device gives back my old devices' history up to where it heard, and refuses what a stolen old device writes later) needs pair scopes; it comes with B5's cross-device tests, with the runs over the DHT alone and Nostr alone (finding a recovered person goes through the boards).
 - `Setup` and `Linking.ready` are wrapped by the assembly: `BurrowPeople` gives `LocalPerson.create`, `.recover`, `NewDeviceLink` and the saved person, not a `Burrow`.
-- A link code's short code is three words for display only; typing it instead of scanning needs a board lookup (B5).
+- A link code's short code is three words for display only; typing it instead of scanning needs a board lookup.
 - If the keeper stops between applying a held note and writing its raised end note, that raise waits for another held note: notes are handled as they arrive, not replayed on start.
 - `Device.lastSeen` isn't filled yet.
 - A removed device learns it was removed but keeps its data and keeps writing locally; peers refuse what it writes.
@@ -33,5 +33,8 @@ Known gaps, most likely to matter first.
 - After a root replacement or a confirmed change, pair scopes, groups and the friend list still name the old person: moving them to the new person is B5's and B6's, and the assembly reopens Burrow as the new person.
 - `forgetThisDevice` on an ordinary device doesn't ask the keeper to remove it; it stays listed until removed.
 - Fork reports are kept in memory, so a restart reports a forked device again.
-- The link code doesn't carry the new device's address yet; the address book finds it (the test network's registry today, boards with B5).
 
+- LAN discovery (mDNS under daily names) waits for an announce and browse primitive in the shim; friends on one network without internet can't find each other yet.
+- Two devices of a person writing a door or code card in the same millisecond leave one of them on the boards at random; a finder that reaches an offline device tries again later.
+- The address book's cache and the held pointers are in memory; after a restart the first dials read the boards.
+- A request's reply slot is published until the request is answered or ends; a request nobody answers keeps it for as long as the asker keeps the request.

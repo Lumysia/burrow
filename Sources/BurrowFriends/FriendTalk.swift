@@ -35,6 +35,7 @@ package actor FriendTalk {
     let people: People
     let network: any Network
     let told: ToldBook
+    let addresses: FriendAddresses?
     private var introduced: [PersonID: Introduced] = [:]
     private var asks: [ContinuousClock.Instant] = []
     private var watchers: [Task<Void, Never>] = []
@@ -45,16 +46,17 @@ package actor FriendTalk {
         let profile: Profile
     }
 
-    package init(circle: Circle, people: People, network: any Network, told: ToldBook) {
+    package init(circle: Circle, people: People, network: any Network, told: ToldBook, addresses: FriendAddresses?) {
         self.circle = circle
         self.people = people
         self.network = network
         self.told = told
+        self.addresses = addresses
     }
 
-    package func start() {
+    package func start() async {
         let links = network.links
-        let changes = circle.changes
+        let changes = await circle.watch()
         watchers = [
             Task { [weak self] in
                 for await link in links { await self?.adopt(link) }
@@ -83,7 +85,18 @@ package actor FriendTalk {
         Task { [weak self] in
             for await channel in incoming { await self?.serve(channel) }
         }
-        if needsTelling(link.peer.person) { _ = await exchange(stageFrame(for: link.peer.person), on: link) }
+        let person = link.peer.person
+        if let addresses, person == circle.me.person || circle.state.friends.contains(person) {
+            let pointers = await addresses.pointers()
+            if !pointers.isEmpty { await post(.pointers(pointers), on: link) }
+        }
+        if needsTelling(person) { _ = await exchange(stageFrame(for: person), on: link) }
+    }
+
+    private func post(_ frame: FriendFrame, on link: any Link) async {
+        guard let channel = try? await link.open(FriendFrame.channel), let bytes = try? Wire.encode(frame) else { return }
+        try? await channel.send(bytes)
+        await channel.close()
     }
 
     package func lookUp(_ invite: InviteLink) async throws(BurrowError) -> Introduction {
@@ -190,6 +203,10 @@ package actor FriendTalk {
             return .introduce(profile: await circle.myProfile())
         case .stage(let stage, _, _):
             return await heard(frame, stage, from: peer)
+        case .pointers(let pointers):
+            let person = peer.person
+            if person == circle.me.person || circle.state.friends.contains(person) { await addresses?.take(pointers) }
+            return nil
         case .introduce, .unknown:
             return nil
         }

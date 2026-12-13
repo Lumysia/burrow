@@ -26,6 +26,7 @@ package enum FriendFrame: Hashable, Sendable, Codable {
     case introduce(profile: Profile)
     case unknown
     case stage(TalkStage, request: FriendRequest?, answer: Bool)
+    case pointers([BoardPointer])
 
     package static let channel: ChannelName = "friends"
     package static let maximumBytes = 32 * 1024

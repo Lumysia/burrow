@@ -33,8 +33,8 @@ package final class TestNetwork: Sendable {
         return try await start(local, direct: direct, proxy: proxy)
     }
 
-    package func device(_ local: LocalDevice, directory: any DeviceDirectory) async throws(TestNetworkError) -> TestDevice {
-        try await start(local, direct: true, directory: directory)
+    package func device(_ local: LocalDevice, directory: any DeviceDirectory, addresses: (any AddressBook)? = nil) async throws(TestNetworkError) -> TestDevice {
+        try await start(local, direct: true, directory: directory, addresses: addresses)
     }
 
     package func impostor(claiming peer: PeerDevice) async throws(TestNetworkError) -> TestDevice {
@@ -62,11 +62,11 @@ package final class TestNetwork: Sendable {
         await relay.stop()
     }
 
-    private func start(_ local: LocalDevice, direct: Bool, proxy: URL? = nil, directory: (any DeviceDirectory)? = nil) async throws(TestNetworkError) -> TestDevice {
+    private func start(_ local: LocalDevice, direct: Bool, proxy: URL? = nil, directory: (any DeviceDirectory)? = nil, addresses: (any AddressBook)? = nil) async throws(TestNetworkError) -> TestDevice {
         let settings = EndpointSettings(relays: [RelayServer(url: relayURL)], proxy: proxy, direct: direct)
         let network: IrohNetwork
         do {
-            network = try await IrohNetwork.start(device: local, directory: directory ?? TestDirectory(registry: registry), addresses: TestAddressBook(registry: registry), settings: settings)
+            network = try await IrohNetwork.start(device: local, directory: directory ?? TestDirectory(registry: registry), addresses: addresses ?? TestAddressBook(registry: registry), settings: settings)
         } catch {
             throw .deviceFailed
         }

@@ -16,6 +16,12 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 - `identityChanged` for yourself (after `replaceRootKey` on the keeper, or when another of your devices sees it) means this device now belongs to the new person: close and open Burrow again. For a friend it means they replaced their root (`IdentityStatus.changed(to:)`) or a conflict was settled; nothing follows them until `confirmIdentity`, done after comparing safety codes in person.
 - `deviceForked` names a device that signed two entries under one number; nothing more from it is accepted in that conversation.
 
+## Friends
+
+- `lookUp(invite:)` and `lookUp(code:)` reach one of the person's devices and show the profile it sends; they throw `notFound` for a ticket that is unknown, revoked, expired or used up, a code that was reset or switched off, and `unreachable` when no device of theirs answers (try again later). `sendRequest(to:)` needs an introduction from one of them in this run.
+- Accepting, declining and removing are kept and told to the other person whenever any of your devices next reaches one of theirs, so they work offline; a decline tells the asker no, like a removal. Blocking ends a friendship and refuses the person's devices; unblocking leaves them a stranger.
+- `resetFriendCode()` stops new requests through the old code only; friends stay. Invite uses count people, so two of your devices that are apart may each let one more in; every request still needs a yes.
+
 ## Calls and errors
 
 - Every call is `async` and safe from the main actor. Errors are `BurrowError`.
