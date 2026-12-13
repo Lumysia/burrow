@@ -7,12 +7,15 @@ final class LinkConversation: Sendable {
     let output: AsyncThrowingStream<LinkingStep, any Error>.Continuation
     private let decisions: AsyncStream<Bool>
     private let decide: AsyncStream<Bool>.Continuation
+    let frames: AsyncStream<LinkFrame>
+    private let received: AsyncStream<LinkFrame>.Continuation
     private let channel = Mutex<(any Channel)?>(nil)
     private let work = Mutex<Task<Void, Never>?>(nil)
 
     init() {
         (steps, output) = AsyncThrowingStream<LinkingStep, any Error>.makeStream()
         (decisions, decide) = AsyncStream<Bool>.makeStream()
+        (frames, received) = AsyncStream<LinkFrame>.makeStream()
     }
 
     func run(_ body: @escaping @Sendable (LinkConversation) async throws(BurrowError) -> Void) {
@@ -29,8 +32,16 @@ final class LinkConversation: Sendable {
         }
     }
 
-    func use(_ channel: any Channel) {
+    func use(_ channel: any Channel, reading messages: sending AsyncThrowingStream<Data, any Error>.Iterator) {
         self.channel.withLock { $0 = channel }
+        Task { [self] in
+            var messages = messages
+            while let frame = try? await LinkFrame.next(from: &messages), frame != .refused {
+                received.yield(frame)
+            }
+            received.finish()
+            work.withLock { $0?.cancel() }
+        }
     }
 
     func send(_ frame: LinkFrame) async throws(BurrowError) {
@@ -72,8 +83,7 @@ package final class NewDeviceLink: Linking {
         conversation.run { [offer, weak self] conversation throws(BurrowError) in
             conversation.output.yield(.showCode(offer.code))
             for await link in network.links {
-                guard let attempt = try? await Self.hello(on: link, offer: offer) else { continue }
-                conversation.use(attempt.channel)
+                guard let attempt = try? await Self.hello(on: link, offer: offer, conversation: conversation) else { continue }
                 let joined = try await Self.serve(attempt, offer: offer, name: name, signer: signer, conversation: conversation)
                 self?.outcome.withLock { $0 = joined }
                 let device = joined.0.listed.id
@@ -96,13 +106,11 @@ package final class NewDeviceLink: Linking {
     package func cancel() async { await conversation.cancel() }
 
     private struct Hello {
-        let channel: any Channel
-        var messages: AsyncThrowingStream<Data, any Error>.Iterator
         let list: SignedDeviceList
         let listing: DeviceListing
     }
 
-    private static func hello(on link: any Link, offer: LinkOffer) async throws(BurrowError) -> Hello {
+    private static func hello(on link: any Link, offer: LinkOffer, conversation: LinkConversation) async throws(BurrowError) -> Hello {
         var incoming = link.incoming.makeAsyncIterator()
         var channel: (any Channel)?
         while let next = await incoming.next() {
@@ -116,17 +124,18 @@ package final class NewDeviceLink: Linking {
             await channel.close()
             throw .notAllowed
         }
-        return Hello(channel: channel, messages: messages, list: list, listing: listing)
+        conversation.use(channel, reading: messages)
+        return Hello(list: list, listing: listing)
     }
 
     private static func serve(_ hello: Hello, offer: LinkOffer, name: String, signer: SigningKey, conversation: LinkConversation) async throws(BurrowError) -> (LocalPerson, SignedDeviceList) {
-        var messages = hello.messages
+        var frames = conversation.frames.makeAsyncIterator()
         let listing = hello.listing
         conversation.output.yield(.compare(words: offer.words(for: hello.list)))
         try await conversation.decision()
         try await conversation.send(.join(name: name, key: signer.verifyingKey))
         while true {
-            switch try await LinkFrame.next(from: &messages) {
+            switch try await LinkFrame.next(from: &frames) {
             case .waiting(let keeper):
                 conversation.output.yield(.waitingForKeeper(keeper: keeper))
             case .done(let final):
@@ -156,12 +165,12 @@ package final class ExistingDeviceLink: Linking {
                 throw .unreachable
             }
             await people.endLink(from: offer.peer)
-            conversation.use(channel)
-            var messages = channel.messages.makeAsyncIterator()
+            conversation.use(channel, reading: channel.messages.makeAsyncIterator())
+            var frames = conversation.frames.makeAsyncIterator()
             try await conversation.send(.hello(proof: offer.proof(for: list), list: list))
             conversation.output.yield(.compare(words: offer.words(for: list)))
             try await conversation.decision()
-            guard case .join(let name, let key) = try await LinkFrame.next(from: &messages), key.digest == offer.key else { throw .notAllowed }
+            guard case .join(let name, let key) = try await LinkFrame.next(from: &frames), key.digest == offer.key else { throw .notAllowed }
             let device = ListedDevice(of: people.me.person, verifyingKey: key)
             self?.joining.withLock { $0 = device }
             if await people.isKeeper {

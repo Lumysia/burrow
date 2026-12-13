@@ -157,6 +157,45 @@ struct SetupTests {
         #expect(try await phone.list().listing?.devices.map(\.id) == [phone.peer.device])
     }
 
+    @Test func aHandoverThatDoesNotArriveIsOfferedAgain() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let phone = try await world.joining(mac, named: "Phone")
+        try await world.meet([mac, phone])
+        #expect(try await eventually { await mac.membership.sealingKey(of: phone.peer) != nil })
+        await phone.setOnline(false)
+
+        try await mac.people.handOver(to: phone.peer.device)
+        try await mac.people.handOver(to: phone.peer.device)
+        world.advance(days: 31)
+        try await mac.engine.applyRetention(now: Date(timeIntervalSince1970: Double(world.now) / 1000))
+        try await mac.people.upkeep()
+        await phone.setOnline(true)
+        try await world.meet([mac, phone])
+        #expect(try await eventually { await phone.people.isKeeper })
+        #expect(try await eventually { await mac.people.root == nil })
+    }
+
+    @Test func cancellingOnTheNewDeviceEndsTheWaitOnTheScanningOne() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let tablet = try await world.joining(mac, named: "Tablet")
+        try await world.meet([mac, tablet])
+        await mac.setOnline(false)
+        let link = newcomer(named: "Phone")
+        var newSteps = link.steps.makeAsyncIterator()
+        guard case .showCode(let code) = try await newSteps.next() else { Issue.record("no code"); return }
+        let scanning = ExistingDeviceLink(people: tablet.people, code: code, network: world.network.node(for: tablet.peer))
+        var tabletSteps = scanning.steps.makeAsyncIterator()
+        _ = try await tabletSteps.next()
+        await scanning.confirm(wordsMatch: true)
+        await link.confirm(wordsMatch: true)
+        _ = try await newSteps.next()
+        guard case .waitingForKeeper = try await newSteps.next(), case .waitingForKeeper = try await tabletSteps.next() else { Issue.record("not waiting"); return }
+
+        await link.cancel()
+        await #expect(throws: (any Error).self) { _ = try await tabletSteps.next() }
+        #expect(await tablet.people.pendingLinks.isEmpty)
+    }
+
     @Test func aLostKeeperIsReplacedWithThePhrase() async throws {
         let mac = try await world.founder(named: "Mac")
         let phone = try await world.joining(mac, named: "Phone")
