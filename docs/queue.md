@@ -11,7 +11,7 @@ Known gaps, most likely to matter first.
 - Logs aren't split into reader segments yet: every member device of a scope gets every entry of it. Groups need it (someone who joined later or left for a while); it arrives with B6's membership history through `Membership`.
 - Apps can't read a friend's `ownAndFriends` records yet: the engine has them per pair scope, but `AppData` has no call for another person's values.
 - A forked log (one author, one number, two entries) stops that log and is recorded, but nothing tells the person yet; B4 decides how.
-- Device removal needs B4 to pin each removed device's last accepted sequence per scope (`ScopeDevice.lastSequence`); entries past it are refused and the device is no longer served.
+- After a fresh start (every device lost) the old devices are `removed(through: nil)`: their history still verifies, but a stolen old device could keep adding entries until some list pins it. B4 decides how a pin is learned then.
 - A hostile peer can report a huge `highest` in its holdings and keep a gap "waiting" forever.
 - Devices other than the author keep entries past retention until the author's prune note reaches them.
 - The `fetching` state isn't covered by a test: the in-memory network delivers before it can be seen. B2's test network can slow a link down.

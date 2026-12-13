@@ -62,3 +62,17 @@ Each line is a choice made in code and the reason for it. A newer choice replace
 | The engine runs on its own serial queue, closes a gap 64 entries per transaction with a yield between, and sends history in pages paced by the peer's acknowledgements | Blocking SQLite and signing never hold Swift's shared pool, a long backlog doesn't stall the engine's other callers, and memory stays bounded. |
 | A sender key changes when the readers change or after a day, and seeds are forgotten after 30 days | The design's forward secrecy bound. |
 | The author prunes its own expired message entries with a signed note naming exact ranges; other devices delete their copies on that note | Records and other entries in the same log stay, and a reader that never had the range sees it as past retention. |
+
+## What sync needs from people, friends and groups
+
+Sync learns who is in a scope only through `Membership` (`Sources/BurrowSync/Membership.swift`); B4 implements it for devices, B5 adds pair scopes, B6 groups.
+
+| Call or duty | What it must give | Why |
+|---|---|---|
+| `scopes()`, `scopes(sharedWith:)`, `scopes(for:)` | Every scope this device is in; those a person may read (all of mine for my own devices, the pair and shared groups for anyone else); own, or own plus every pair, by readers | Decides what to dial, what to offer a peer and where records are written |
+| `devices(in:)` | Every device whose entries count in the scope, removed ones included with their `Standing`, each with its verifying key from a signed device list | Entries are verified against these keys; history written before a removal must keep verifying |
+| `Standing.removed(through:)` | When the keeper removes a device, the last sequence it accepts from it per scope, read from `SyncEngine.positions(of:)` and signed into the removal; `nil` only when no list could say (a fresh start) | Entries past the pin are refused and the device is no longer served or dialed; without a pin a stolen device could keep writing |
+| `sealingKey(of:)`, `openingKey(for:)` | The device's current weekly receiving key, or `nil` once it is over 8 weeks old; this device's opening keys by id until they're deleted | Sender keys are sealed only to fresh receiving keys |
+| `basis(of:)` | The digest of the membership state the next entry is written under (the device list version for own and pair scopes, the latest group change for groups) | Recorded in every entry so readers can judge it against later removals |
+| `membershipChanged()` | Called whenever any of the above changes | Re-checks open sessions, seeds new pair scopes and dials new devices |
+| `forkedLogs()` | Read by B4 to tell the person | A device that signed two entries under one number has its log stopped |
