@@ -55,6 +55,8 @@ struct WireSchemaTests {
         "friend-frame": FriendFrame.self,
         "device-address": DeviceAddress.self,
         "invite-link": InviteLink.self,
+        "address-card": AddressCard.self,
+        "board-pointer": BoardPointer.self,
     ]
 
     @Test func everyRuleHasAFixtureThatTheCodeReadsBackExactly() throws {

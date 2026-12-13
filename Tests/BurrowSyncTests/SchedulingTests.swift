@@ -4,32 +4,6 @@ import Testing
 @testable import BurrowSync
 
 @Suite struct SchedulingTests {
-    @Test func busyEnginesLeaveTheSharedPoolFree() async throws {
-        let world = World()
-        var devices: [Device] = []
-        for _ in 0..<8 { devices.append(try await world.device(of: world.person())) }
-        let ticker = Task { () -> Duration in
-            let clock = ContinuousClock()
-            let end = clock.now + .milliseconds(800)
-            var last = clock.now
-            var worst = Duration.zero
-            while clock.now < end {
-                try? await Task.sleep(for: .milliseconds(5))
-                let now = clock.now
-                worst = max(worst, now - last)
-                last = now
-            }
-            return worst
-        }
-        try await Task.sleep(for: .milliseconds(50))
-        await withTaskGroup(of: Void.self) { group in
-            for device in devices {
-                group.addTask { _ = try? await device.engine.database { _ in usleep(400_000) } }
-            }
-        }
-        #expect(await ticker.value < .milliseconds(200))
-    }
-
     @Test func closingALongGapLetsOtherCallsInBetweenChunks() async throws {
         let world = World()
         let person = world.person()

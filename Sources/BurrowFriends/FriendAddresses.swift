@@ -1,0 +1,164 @@
+import BurrowCore
+import BurrowNetwork
+import Foundation
+import Synchronization
+
+package actor FriendAddresses: AddressBook {
+    static let trusted: Duration = .seconds(300)
+    static let republish: Duration = .seconds(45 * 60)
+    static let pointerAge: UInt64 = 2 * 86_400_000
+    static let pointersPerLink = 24
+
+    let me: PeerDevice
+    let boards: any FindingBoards
+    let now: @Sendable () -> UInt64
+    private var circle: Circle?
+    private var known: [PeerDevice: Known] = [:]
+    private var held: [Data: BoardPointer] = [:]
+    private var publisher: Task<Void, Never>?
+    private var watcher: Task<Void, Never>?
+    private var current: DeviceAddress?
+
+    struct Known {
+        let address: DeviceAddress
+        let sequence: Int64
+        let learned: ContinuousClock.Instant
+    }
+
+    package init(me: PeerDevice, boards: any FindingBoards, now: @escaping @Sendable () -> UInt64) {
+        self.me = me
+        self.boards = boards
+        self.now = now
+    }
+
+    package func attach(_ circle: Circle) async {
+        self.circle = circle
+        let changes = await circle.watch()
+        watcher = Task { [weak self] in
+            for await _ in changes { await self?.publishAgain() }
+        }
+    }
+
+    package func publish(from source: any AddressSource) {
+        publisher?.cancel()
+        publisher = Task { [weak self] in
+            var address = source.address
+            while !Task.isCancelled {
+                await self?.publish(address)
+                address = await source.addressChanged(from: address, within: Self.republish)
+            }
+        }
+    }
+
+    package func close() {
+        publisher?.cancel()
+        watcher?.cancel()
+        publisher = nil
+        watcher = nil
+    }
+
+    package var thisAddress: DeviceAddress? { current }
+
+    package func address(of peer: PeerDevice) async -> DeviceAddress? {
+        if let entry = known[peer], ContinuousClock.now - entry.learned < Self.trusted { return entry.address }
+        for slot in await slots(for: peer) {
+            for record in await boards.get(slot.board) {
+                guard let card = slot.open(record.value), card.device == peer else { continue }
+                learn(card.address, for: peer, sequence: record.sequence)
+                break
+            }
+        }
+        return known[peer]?.address
+    }
+
+    package func learn(_ address: DeviceAddress, for peer: PeerDevice, sequence: Int64) {
+        if let entry = known[peer], entry.sequence > sequence { return }
+        known[peer] = Known(address: address, sequence: sequence, learned: .now)
+    }
+
+    package func card(at slots: [FindingSlot]) async -> AddressCard? {
+        for slot in slots {
+            for record in await boards.get(slot.board) {
+                guard let card = slot.open(record.value) else { continue }
+                learn(card.address, for: card.device, sequence: record.sequence)
+                return card
+            }
+        }
+        return nil
+    }
+
+    private func publishAgain() async {
+        if let current { await publish(current) }
+    }
+
+    private func publish(_ address: DeviceAddress) async {
+        current = address
+        let sequence = Int64(now())
+        await withTaskGroup(of: Void.self) { group in
+            for (slot, salt) in await ownSlots() {
+                guard let value = slot.seal(AddressCard(device: me, address: address, salt: salt)) else { continue }
+                if salt == nil { held[slot.locator] = BoardPointer(locator: slot.locator, sequence: sequence, value: value) }
+                let boards = boards
+                group.addTask { try? await boards.put(value, sequence: sequence, at: slot.board) }
+            }
+        }
+    }
+
+    private func ownSlots() async -> [(FindingSlot, Data?)] {
+        guard let circle else { return [] }
+        let state = circle.state
+        let day = FindingSlot.day(at: now())
+        var slots: [(FindingSlot, Data?)] = []
+        if let finding = state.finding { slots.append((.finding(finding, device: me.device, day: day), nil)) }
+        for (person, note) in state.notes where state.stage(of: person) == .sent {
+            slots.append((.reply(note.reply, device: me.device, day: day), nil))
+        }
+        for invite in circle.openInvites() {
+            slots.append((.door(Ticket(id: invite.id, secret: invite.terms.secret), day: day), nil))
+        }
+        if state.findableByCode, let salt = state.codeSalt, let code = circle.code() {
+            slots.append((.code(code, day: day), salt))
+        }
+        return slots
+    }
+
+    private func slots(for peer: PeerDevice) async -> [FindingSlot] {
+        guard let circle else { return [] }
+        let state = circle.state
+        let today = FindingSlot.day(at: now())
+        let days = [today, today - 1]
+        if let finding = await circle.finding(of: peer.person) {
+            return days.map { .finding(finding, device: peer.device, day: $0) }
+        }
+        if state.stage(of: peer.person) == .received, let reply = state.notes[peer.person]?.reply {
+            return days.map { .reply(reply, device: peer.device, day: $0) }
+        }
+        return []
+    }
+
+    package func pointers() -> [BoardPointer] {
+        let oldest = Int64(now()) - Int64(Self.pointerAge)
+        held = held.filter { $0.value.sequence > oldest }
+        return Array(held.values.sorted { $0.sequence > $1.sequence }.prefix(Self.pointersPerLink))
+    }
+
+    package func take(_ pointers: [BoardPointer]) async {
+        guard let circle else { return }
+        let today = FindingSlot.day(at: now())
+        var wanted: [Data: (FindingSlot, PeerDevice)] = [:]
+        for person in circle.state.friends.union([me.person]) {
+            guard let finding = await circle.finding(of: person) else { continue }
+            for device in (try? circle.people.book.listing(of: person))?.devices ?? [] where device.id != me.device {
+                for day in [today, today - 1] {
+                    let slot = FindingSlot.finding(finding, device: device.id, day: day)
+                    wanted[slot.locator] = (slot, PeerDevice(person: person, device: device.id))
+                }
+            }
+        }
+        for pointer in pointers.prefix(Self.pointersPerLink) {
+            guard let (slot, peer) = wanted[pointer.locator], let card = slot.open(pointer.value), card.device == peer else { continue }
+            learn(card.address, for: peer, sequence: pointer.sequence)
+            if (held[pointer.locator]?.sequence ?? .min) < pointer.sequence { held[pointer.locator] = pointer }
+        }
+    }
+}

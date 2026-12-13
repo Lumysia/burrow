@@ -1,4 +1,5 @@
 import BurrowCore
+import BurrowNetwork
 @testable import BurrowFriends
 @testable import BurrowPeople
 @testable import BurrowSync
@@ -15,15 +16,55 @@ final class MemorySecrets: SecretStore {
     func delete(_ name: String) throws(SecretError) { _ = values.withLock { $0.removeValue(forKey: name) } }
 }
 
+final class MemoryBoards: FindingBoards {
+    private let records = Mutex<[Data: BoardRecord]>([:])
+    private let reachable = Mutex(true)
+
+    func setReachable(_ on: Bool) { reachable.withLock { $0 = on } }
+
+    func put(_ value: Data, sequence: Int64, at slot: BoardSlot) async throws(BoardError) {
+        records.withLock { records in
+            if (records[slot.secret]?.sequence ?? .min) < sequence { records[slot.secret] = BoardRecord(sequence: sequence, value: value) }
+        }
+    }
+
+    func get(_ slot: BoardSlot) async -> [BoardRecord] {
+        guard reachable.withLock({ $0 }) else { return [] }
+        return records.withLock { $0[slot.secret] }.map { [$0] } ?? []
+    }
+}
+
+struct FixedAddress: AddressSource {
+    let address: DeviceAddress
+
+    func addressChanged(from known: DeviceAddress, within limit: Duration) async -> DeviceAddress {
+        try? await Task.sleep(for: limit)
+        return address
+    }
+}
+
+struct Live: Sendable {
+    let store: Store
+    let secrets: MemorySecrets
+    let boards: any FindingBoards
+    let wiring: @Sendable (LocalDevice, PeopleDirectory, FriendAddresses) async throws -> any Network
+}
+
 final class FriendsWorld: Sendable {
     let network = MemoryNetwork()
+    let boards = MemoryBoards()
     private let clock = Mutex<UInt64>(1_800_000_000_000)
     private let nodes = Mutex<[Node]>([])
+    private let live: Bool
 
-    var now: UInt64 { clock.withLock { $0 } }
+    init(live: Bool = false) {
+        self.live = live
+    }
 
-    func advance(days: UInt64) {
-        clock.withLock { $0 += days * 86_400_000 }
+    var now: UInt64 { live ? UInt64(Date().timeIntervalSince1970 * 1000) : clock.withLock { $0 } }
+
+    func advance(seconds: UInt64) {
+        clock.withLock { $0 += seconds * 1000 }
     }
 
     struct Node: Sendable {
@@ -31,10 +72,23 @@ final class FriendsWorld: Sendable {
         let people: People
         let circle: Circle
         let talk: FriendTalk
+        let addresses: FriendAddresses
+        let area: FriendsArea
         let engine: SyncEngine
         let directory: FriendDirectory
         let events: AsyncStream<BurrowEvent>
         let world: FriendsWorld
+        let network: any Network
+        let router: ChannelRouter
+
+        func close() async {
+            await talk.close()
+            await addresses.close()
+            await circle.close()
+            await people.close()
+            await engine.close()
+            if let network = network as? IrohNetwork { await network.close() }
+        }
 
         func setOnline(_ online: Bool) async {
             await world.network.setOnline(online, peer)
@@ -77,11 +131,11 @@ final class FriendsWorld: Sendable {
         return try await node(person, list: try await keeper.list())
     }
 
-    func node(_ person: LocalPerson, list: SignedDeviceList) async throws -> Node {
+    func node(_ person: LocalPerson, list: SignedDeviceList?, live: Live? = nil) async throws -> Node {
         let peer = person.peer
-        let secrets = MemorySecrets()
-        let store = try Store.inMemory(schemas: Self.schemas)
-        try person.save(list, in: store, secrets: secrets)
+        let secrets = live?.secrets ?? MemorySecrets()
+        let store = try live?.store ?? Store.inMemory(schemas: Self.schemas)
+        if let list { try person.save(list, in: store, secrets: secrets) }
         let book = DeviceBook(store: store)
         let ends = EndBook(store: store)
         let opening = OpeningKeys(store: store, secrets: secrets)
@@ -93,19 +147,28 @@ final class FriendsWorld: Sendable {
         let directory = await MainActor.run { FriendDirectory(me: peer.person) }
         let clock = HybridClock(device: peer.device) { [self] in now }
         let local = LocalDevice(peer: peer, signer: person.signer)
-        let router = ChannelRouter(network.node(for: peer))
+        let addresses = FriendAddresses(me: peer, boards: live?.boards ?? boards) { [self] in now }
+        let directory2 = PeopleDirectory(book: book, me: peer.person)
+        let base: any Network = try await live?.wiring(local, directory2, addresses) ?? network.node(for: peer)
+        let router = ChannelRouter(base)
         let engine = SyncEngine(me: local, store: store, membership: membership, network: router.network(for: [SyncFrame.channel]), clock: clock, hub: hub, history: history)
         let people = People(person: person, secrets: secrets, book: book, ends: ends, opening: opening, engine: engine, membership: membership, hub: hub, devices: devices) { [self] in now }
         let circle = Circle(people: people, engine: engine, membership: membership, hub: hub, directory: directory) { [self] in now }
-        let talk = FriendTalk(circle: circle, people: people, network: router.network(for: [FriendFrame.channel]), told: ToldBook(store: store))
+        let talk = FriendTalk(circle: circle, people: people, network: router.network(for: [FriendFrame.channel]), told: ToldBook(store: store), addresses: addresses)
         router.start()
         await engine.start()
         try await people.start()
         try await circle.start()
         await talk.start()
-        let node = Node(peer: peer, people: people, circle: circle, talk: talk, engine: engine, directory: directory, events: events, world: self)
-        nodes.withLock { $0.append(node) }
-        try await meet(nodes.withLock { $0 })
+        await addresses.attach(circle)
+        directory2.attach(people)
+        await addresses.publish(from: (base as? any AddressSource) ?? FixedAddress(address: DeviceAddress(endpoint: peer.device.bytes, relays: ["https://relay.example.org/"], direct: [])))
+        let area = FriendsArea(circle: circle, talk: talk, addresses: addresses)
+        let node = Node(peer: peer, people: people, circle: circle, talk: talk, addresses: addresses, area: area, engine: engine, directory: directory, events: events, world: self, network: base, router: router)
+        if live == nil {
+            nodes.withLock { $0.append(node) }
+            try await meet(nodes.withLock { $0 })
+        }
         return node
     }
 

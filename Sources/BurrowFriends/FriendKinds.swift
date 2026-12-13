@@ -100,7 +100,9 @@ package enum FriendKinds {
     package static let inviteUse = KindDescriptor(name: "burrow.invite-use", category: .record(.growOnlySet, .own), maximumBytes: 256, retention: .forever)
     package static let inviteRevoked = KindDescriptor(name: "burrow.invite-revoked", category: .record(.growOnlySet, .own), maximumBytes: 64, retention: .forever)
 
-    package static let all = [friendship, note, blocked, muted, nickname, settings, invite, inviteUse, inviteRevoked]
+    package static let finding = KindDescriptor(name: "burrow.finding", category: .record(.latestPerKey, .ownAndFriends), maximumBytes: 64, retention: .forever)
+
+    package static let all = [friendship, note, blocked, muted, nickname, settings, invite, inviteUse, inviteRevoked, finding]
 }
 
 package enum FriendSetting: String, Sendable {

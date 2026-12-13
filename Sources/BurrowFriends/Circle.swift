@@ -12,6 +12,7 @@ package struct CircleState: Hashable, Sendable {
     package var nicknames: [PersonID: String] = [:]
     package var findableByCode = true
     package var codeSalt: Data?
+    package var finding: Data?
     package var invites: [Data: InviteTerms] = [:]
     package var inviteUses: Set<InviteUse> = []
     package var revoked: Set<Data> = []
@@ -64,8 +65,8 @@ package actor Circle {
     let now: @Sendable () -> UInt64
     private var watchers: [Task<Void, Never>] = []
     private var refreshing: Task<Void, Never>?
-    package nonisolated let changes: AsyncStream<Set<PersonID>>
-    private let changed: AsyncStream<Set<PersonID>>.Continuation
+    private var watching: [UUID: AsyncStream<Set<PersonID>>.Continuation] = [:]
+    private var ownDevices: Set<DeviceID> = []
 
     package init(people: People, engine: SyncEngine, membership: PeopleMembership, hub: EventHub, directory: FriendDirectory, now: @escaping @Sendable () -> UInt64) {
         me = membership.me
@@ -74,7 +75,6 @@ package actor Circle {
         self.hub = hub
         self.directory = directory
         self.now = now
-        (changes, changed) = AsyncStream.makeStream()
         membership.circle.attach(snapshot)
     }
 
@@ -95,6 +95,7 @@ package actor Circle {
                 for await event in events {
                     switch event {
                     case .identityChanged(let person), .identityConflict(let person): await self?.show([person])
+                    case .devicesChanged: await self?.checkOwnDevices()
                     default: break
                     }
                 }
@@ -102,12 +103,46 @@ package actor Circle {
         ]
         await refresh()
         if snapshot.current.codeSalt == nil { _ = try await resetCode() }
+        if snapshot.current.finding == nil { try await rotateFinding() }
+        ownDevices = listedOwnDevices()
     }
 
     package func close() {
         for watcher in watchers { watcher.cancel() }
         watchers = []
-        changed.finish()
+        for continuation in watching.values { continuation.finish() }
+        watching = [:]
+    }
+
+    package func watch() -> AsyncStream<Set<PersonID>> {
+        let (stream, continuation) = AsyncStream<Set<PersonID>>.makeStream()
+        watching[UUID()] = continuation
+        return stream
+    }
+
+    package func rotateFinding() async throws(BurrowError) {
+        try await engine.apply(.set(key: Data(), value: Randomness.bytes(32)), to: FriendKinds.finding.name)
+        await refresh()
+    }
+
+    package func finding(of person: PersonID) async -> Data? {
+        if person == me.person { return snapshot.current.finding }
+        guard snapshot.current.friends.contains(person),
+              case .latest(let values) = try? await engine.records(of: FriendKinds.finding.name, rule: .latestPerKey, in: LogScope(.pair(person), me: me.person), of: person),
+              let secret = values[Data()], secret.count == 32
+        else { return nil }
+        return secret
+    }
+
+    private nonisolated func listedOwnDevices() -> Set<DeviceID> {
+        Set(((try? people.book.listing(of: me.person))?.devices ?? []).map(\.id))
+    }
+
+    private func checkOwnDevices() async {
+        let now = listedOwnDevices()
+        let left = !ownDevices.subtracting(now).isEmpty
+        ownDevices = now
+        if left { try? await rotateFinding() }
     }
 
     package nonisolated var state: CircleState { snapshot.current }
@@ -132,7 +167,7 @@ package actor Circle {
         await show(touched)
         for person in touched { announce(person, from: old, to: new) }
         let moved = Set(touched.filter { old.friendships[$0] != new.friendships[$0] || old.blocked.contains($0) != new.blocked.contains($0) })
-        if !moved.isEmpty { changed.yield(moved) }
+        for continuation in watching.values { continuation.yield(moved) }
     }
 
     private func announce(_ person: PersonID, from old: CircleState, to new: CircleState) {
@@ -175,6 +210,9 @@ package actor Circle {
         if case .latest(let values) = try await engine.state(of: FriendKinds.settings.name),
            let salt = values[FriendSetting.codeSalt.key].flatMap({ Self.decoded(Data.self, $0, FriendKinds.settings) }), salt.count == FriendCode.saltBytes {
             state.codeSalt = salt
+        }
+        if case .latest(let values) = try await engine.state(of: FriendKinds.finding.name), let secret = values[Data()], secret.count == 32 {
+            state.finding = secret
         }
         if case .latest(let values) = try await engine.state(of: FriendKinds.invite.name) {
             for (key, value) in values {
@@ -245,6 +283,7 @@ package actor Circle {
             try await engine.apply(.set(key: person.bytes, value: nil), to: FriendKinds.note.name)
         }
         await refresh()
+        if current.stage == .friend, stage == .ended { try await rotateFinding() }
     }
 
     package func setNote(_ note: FriendNote, for person: PersonID) async throws(BurrowError) {

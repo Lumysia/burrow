@@ -48,6 +48,7 @@ final class SyncSession: Sendable {
 
 struct SessionState: Sendable {
     let session: SyncSession
+    let lowerOpened: Bool
     var known: [LogScope: [DeviceID: UInt64]] = [:]
 }
 
@@ -70,17 +71,22 @@ extension SyncEngine {
 
     func adopt(_ link: any Link) async {
         links[link.peer] = link
-        if me.peer.device < link.peer.device {
-            guard let channel = try? await link.open(SyncFrame.channel) else { return }
-            await attach(channel)
-        } else {
-            let channels = link.incoming
-            Task { [weak self] in
-                for await channel in channels where channel.name == SyncFrame.channel {
-                    await self?.attach(channel)
-                }
+        let channels = link.incoming
+        let lowerOpens = link.peer.device < me.peer.device
+        Task { [weak self] in
+            for await channel in channels where channel.name == SyncFrame.channel {
+                await self?.attach(channel, lowerOpened: lowerOpens)
             }
         }
+        if !lowerOpens { await open(on: link) }
+    }
+
+    private func open(on link: any Link) async {
+        guard let channel = try? await link.open(SyncFrame.channel) else {
+            if let current = links[link.peer], current as AnyObject === link as AnyObject { links[link.peer] = nil }
+            return
+        }
+        await attach(channel, lowerOpened: me.peer.device < link.peer.device)
     }
 
     func sharedScopes(with peer: PeerDevice) async -> Set<LogScope> {
@@ -92,16 +98,9 @@ extension SyncEngine {
     }
 
     func reattach() async {
-        for (peer, link) in links {
-            guard !isAttached(peer), !(await sharedScopes(with: peer)).isEmpty, !isAttached(peer) else { continue }
-            if me.peer.device < peer.device, let channel = try? await link.open(SyncFrame.channel) {
-                await attach(channel)
-                continue
-            }
-            guard let current = links[peer], current as AnyObject === link as AnyObject else { continue }
-            links[peer] = nil
-            await link.close()
-            _ = try? await network.link(to: peer)
+        for (peer, link) in links where !isAttached(peer) {
+            guard !(await sharedScopes(with: peer)).isEmpty, !isAttached(peer) else { continue }
+            await open(on: link)
         }
     }
 
@@ -109,12 +108,17 @@ extension SyncEngine {
         sessions.values.contains { $0.session.peer == peer }
     }
 
-    func attach(_ channel: any Channel) async {
+    func attach(_ channel: any Channel, lowerOpened: Bool) async {
         let peer = channel.peer
         let scopes = await sharedScopes(with: peer)
         guard !scopes.isEmpty else { return await channel.close() }
+        if let (id, existing) = sessions.first(where: { $0.value.session.peer == peer }) {
+            guard lowerOpened, !existing.lowerOpened else { return await channel.close() }
+            sessions[id] = nil
+            await existing.session.close()
+        }
         let session = SyncSession(channel: channel, scopes: scopes)
-        sessions[session.id] = SessionState(session: session)
+        sessions[session.id] = SessionState(session: session, lowerOpened: lowerOpened)
         for scope in scopes.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
             if let holdings = try? database({ db in try db.holdings(scope) }) {
                 session.send(.holdings(scope, holdings))
