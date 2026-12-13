@@ -116,12 +116,7 @@ extension SyncEngine {
         switch frame {
         case .holdings(let scope, let holdings):
             guard session.scopes.contains(scope) else { return }
-            try? database { db in
-                let reported = Dictionary(holdings.map { ($0.author, $0) }, uniquingKeysWith: { first, _ in first })
-                for author in Set(try db.authors(in: scope)).union(reported.keys) {
-                    try db.report(reported[author] ?? Holding(author: author, contiguous: 0, highest: 0), from: session.peer.device, in: scope)
-                }
-            }
+            record(holdings, in: scope, from: session.peer.device)
             sessions[session.id]?.known[scope, default: [:]].merge(holdings.map { ($0.author, $0.contiguous) }, uniquingKeysWith: max)
             send(scope, to: session.id)
         case .entries(let entries):
@@ -141,6 +136,16 @@ extension SyncEngine {
             }
         }
         await refreshHistory()
+    }
+
+    func record(_ holdings: [Holding], in scope: LogScope, from reporter: DeviceID) {
+        try? database { db in
+            let reported = Dictionary(holdings.map { ($0.author, $0) }, uniquingKeysWith: { first, _ in first })
+            for author in Set(try db.authors(in: scope)).union(reported.keys) {
+                try db.report(reported[author] ?? Holding(author: author, contiguous: 0, highest: 0), from: reporter, in: scope)
+            }
+        }
+        handed[reporter]?[scope] = nil
     }
 
     func spread(_ scope: LogScope) async {

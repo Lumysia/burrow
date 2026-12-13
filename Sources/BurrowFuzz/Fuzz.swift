@@ -16,6 +16,7 @@ enum FuzzTarget {
         roundTrip(AppPayload.self, data)
         roundTrip(SyncFrame.self, data)
         roundTrip(Parcel.self, data)
+        roundTrip(ParcelItem.self, data)
         if let entry = roundTrip(SignedEntry.self, data) { _ = entry.decoded() }
         roundTrip(KindDescriptor.self, data)
         roundTrip([String: [PersonID: Set<String>]].self, data)

@@ -22,6 +22,8 @@ package actor SyncEngine {
     var sessions: [UUID: SessionState] = [:]
     var fetching: [LogScope: [DeviceID: UInt64]] = [:]
     var publishedGaps: [HistoryGap] = []
+    var handed: [DeviceID: [LogScope: [DeviceID: UInt64]]] = [:]
+    var owedReceipts: Set<DeviceID> = []
     private var recordWatchers: [KindName: [UUID: AsyncStream<RecordState>.Continuation]] = [:]
     private var messageWatchers: [UUID: AsyncStream<LoggedMessage>.Continuation] = [:]
     private var listener: Task<Void, Never>?

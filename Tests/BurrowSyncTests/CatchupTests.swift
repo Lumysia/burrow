@@ -192,4 +192,31 @@ import Testing
         #expect(try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 4)
         #expect(await MainActor.run { laptop.history.gaps.map(\.sequences) } == [2...2])
     }
+
+    @Test func repeatedParcelsContinueWhereTheLastStoppedAndCarryReceiptsBack() async throws {
+        let (_, devices) = try await person(devices: 2)
+        let (phone, laptop) = (devices[0], devices[1])
+        let scope = LogScope.own(phone.peer.person)
+        let big = MessageKind<Data>("big", version: 1, maximumBytes: 100_000, retention: .days(90))
+        for device in devices { try await device.data.register([big]) }
+        for number in 0..<24 {
+            _ = try await phone.engine.append(big.payload(Data(repeating: UInt8(number), count: 96_000)), to: scope)
+        }
+        var positions: [UInt64] = []
+        for _ in 0..<3 {
+            if let parcel = try await phone.engine.parcel(for: laptop.peer) { await laptop.engine.receive(parcel) }
+            positions.append(try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous })
+            if positions.count == 1 { #expect(await states(laptop) == [.waitingForSource]) }
+        }
+        #expect(positions.first.map { $0 < 25 } == true)
+        #expect(positions.last == 25)
+        #expect(await states(laptop).isEmpty)
+        let receipt = try #require(try await laptop.engine.parcel(for: phone.peer))
+        await phone.engine.receive(receipt)
+        #expect(try await phone.engine.database { db in try db.reports(scope, phone.peer.device)[laptop.peer.device]?.contiguous } == 25)
+        let answer = try #require(try await phone.engine.parcel(for: laptop.peer))
+        await laptop.engine.receive(answer)
+        #expect(try await laptop.engine.parcel(for: phone.peer) == nil)
+        #expect(try await phone.engine.parcel(for: laptop.peer) == nil)
+    }
 }

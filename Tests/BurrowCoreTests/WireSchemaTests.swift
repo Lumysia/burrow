@@ -27,6 +27,8 @@ struct WireSchemaTests {
         "sealed-sender-key": SealedSenderKey.self,
         "envelope": Envelope.self,
         "parcel": Parcel.self,
+        "parcel-item": ParcelItem.self,
+        "origin": Origin.self,
     ]
 
     @Test func everyRuleHasAFixtureThatTheCodeReadsBackExactly() throws {
