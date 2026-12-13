@@ -1,4 +1,5 @@
 import BurrowCore
+import BurrowPeople
 import Foundation
 
 package enum FriendStage: UInt64, Hashable, Sendable, Codable, Comparable {
@@ -36,6 +37,7 @@ package struct Friendship: Hashable, Sendable, Comparable {
 package enum Way: Hashable, Sendable, Codable {
     case invite(Ticket)
     case code(salt: Data)
+    case restore(proof: Data)
 }
 
 package struct FriendNote: Hashable, Sendable, Codable {
@@ -102,12 +104,16 @@ package enum FriendKinds {
 
     package static let finding = KindDescriptor(name: "burrow.finding", category: .record(.latestPerKey, .ownAndFriends), maximumBytes: 64, retention: .forever)
 
-    package static let all = [friendship, note, blocked, muted, nickname, settings, invite, inviteUse, inviteRevoked, finding]
+    package static let recovery = KindDescriptor(name: "burrow.recovery", category: .record(.latestPerKey, .ownAndFriends), maximumBytes: 64, retention: .forever)
+
+    package static let all = [friendship, note, blocked, muted, nickname, settings, invite, inviteUse, inviteRevoked, finding, recovery]
+    package static let moved = [PeopleKinds.profile, friendship, blocked, muted, nickname, settings, invite, inviteUse, inviteRevoked]
 }
 
 package enum FriendSetting: String, Sendable {
     case findableByCode = "findable-by-code"
     case codeSalt = "code-salt"
+    case movedFrom = "moved-from"
 
     var key: Data { Data(rawValue.utf8) }
 }

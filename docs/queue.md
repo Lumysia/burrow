@@ -11,7 +11,6 @@ Known gaps, most likely to matter first.
 - Logs aren't split into reader segments yet: every member device of a scope gets every entry of it. Groups need it (someone who joined later or left for a while); it arrives with B6's membership history through `Membership`.
 - Apps can't read a friend's `ownAndFriends` records yet: the engine has them per pair scope, but `AppData` has no call for another person's values.
 - A forked log (one author, one number, two entries) stops that log and is recorded, but nothing tells the person yet; B4 decides how.
-- The fresh start's end-to-end check (a friend's device gives back my old devices' history up to where it heard, and refuses what a stolen old device writes later) needs pair scopes; it comes with B5's cross-device tests, with the runs over the DHT alone and Nostr alone (finding a recovered person goes through the boards).
 - `Setup` and `Linking.ready` are wrapped by the assembly: `BurrowPeople` gives `LocalPerson.create`, `.recover`, `NewDeviceLink` and the saved person, not a `Burrow`.
 - A link code's short code is three words for display only; typing it instead of scanning needs a board lookup.
 - If the keeper stops between applying a held note and writing its raised end note, that raise waits for another held note: notes are handled as they arrive, not replayed on start.
@@ -30,11 +29,11 @@ Known gaps, most likely to matter first.
 - Nostr reads are one-shot queries; a room list that updates live would want a subscription.
 - Mail is fetched on demand; IMAP IDLE would let a device that stays up (the Mac, the Linux device) hear mail at once.
 - `NetworkReport` has no copyable text form yet; the report's text belongs next to the public type.
-- After a root replacement or a confirmed change, pair scopes, groups and the friend list still name the old person: moving them to the new person is B5's and B6's, and the assembly reopens Burrow as the new person.
+- After a root replacement or a confirmed change, groups still name the old person: moving them is B6's; the assembly reopens Burrow as the new person.
 - `forgetThisDevice` on an ordinary device doesn't ask the keeper to remove it; it stays listed until removed.
 - Fork reports are kept in memory, so a restart reports a forked device again.
 
-- LAN discovery (mDNS under daily names) waits for an announce and browse primitive in the shim; friends on one network without internet can't find each other yet.
+- `BonjourNetwork` has no automated test (Linux CI has no Network.framework, and macOS runners may block multicast); check it in the first signed app build on two devices on one Wi-Fi. Linux has no LAN discovery.
 - Two devices of a person writing a door or code card in the same millisecond leave one of them on the boards at random; a finder that reaches an offline device tries again later.
 - The address book's cache and the held pointers are in memory; after a restart the first dials read the boards.
 - A request's reply slot is published until the request is answered or ends; a request nobody answers keeps it for as long as the asker keeps the request.

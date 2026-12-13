@@ -134,6 +134,12 @@ package final class DeviceBook: Sendable {
         }
     }
 
+    package func confirmedMove(to new: PersonID) throws(BurrowError) -> PersonID? {
+        try store.reading { db in
+            try Data.fetchOne(db, sql: "SELECT old FROM people_moves WHERE new = ? AND confirmed = 1 AND rival IS NULL", arguments: [new.bytes]).flatMap { try? PersonID(bytes: $0) }
+        }
+    }
+
     package func confirmMove(_ old: PersonID) throws(BurrowError) {
         try store.writing { db in try db.execute(sql: "UPDATE people_moves SET confirmed = 1 WHERE old = ? AND rival IS NULL", arguments: [old.bytes]) }
     }

@@ -13,6 +13,7 @@ package struct CircleState: Hashable, Sendable {
     package var findableByCode = true
     package var codeSalt: Data?
     package var finding: Data?
+    package var recovery: Data?
     package var invites: [Data: InviteTerms] = [:]
     package var inviteUses: Set<InviteUse> = []
     package var revoked: Set<Data> = []
@@ -94,7 +95,10 @@ package actor Circle {
             Task { [weak self] in
                 for await event in events {
                     switch event {
-                    case .identityChanged(let person), .identityConflict(let person): await self?.show([person])
+                    case .identityChanged(let person):
+                        await self?.follow(person)
+                        await self?.show([person])
+                    case .identityConflict(let person): await self?.show([person])
                     case .devicesChanged: await self?.checkOwnDevices()
                     default: break
                     }
@@ -104,6 +108,10 @@ package actor Circle {
         await refresh()
         if snapshot.current.codeSalt == nil { _ = try await resetCode() }
         if snapshot.current.finding == nil { try await rotateFinding() }
+        if let secret = await people.recoverySecret(), await recovery(of: me.person) != secret {
+            try await engine.apply(.set(key: Data(), value: secret), to: FriendKinds.recovery.name)
+        }
+        try await takeOwnMove()
         ownDevices = listedOwnDevices()
     }
 
@@ -132,6 +140,55 @@ package actor Circle {
               let secret = values[Data()], secret.count == 32
         else { return nil }
         return secret
+    }
+
+    package func recovery(of person: PersonID) async -> Data? {
+        let scope = person == me.person ? LogScope.own(person) : LogScope(.pair(person), me: me.person)
+        guard person == me.person || snapshot.current.friends.contains(person),
+              case .latest(let values) = try? await engine.records(of: FriendKinds.recovery.name, rule: .latestPerKey, in: scope, of: person),
+              let secret = values[Data()], secret.count == 32
+        else { return nil }
+        return secret
+    }
+
+    package nonisolated func restoreProof(_ secret: Data, for person: PersonID) -> Data {
+        Suite.one.digest(.restoreProof, secret, person.bytes).bytes
+    }
+
+    func follow(_ old: PersonID) async {
+        guard let move = try? people.book.moved(old), move.confirmed, !move.contested, move.new != me.person,
+              let friendship = snapshot.current.friendships[old], friendship.stage != .ended
+        else { return }
+        let state = snapshot.current
+        try? await engine.apply(.raise(key: move.new.bytes, to: friendship.number), to: FriendKinds.friendship.name)
+        if let nickname = state.nicknames[old] { try? await engine.apply(.set(key: move.new.bytes, value: Data(nickname.utf8)), to: FriendKinds.nickname.name) }
+        if state.muted.contains(old) { try? await engine.apply(.insert(move.new.bytes), to: FriendKinds.muted.name) }
+        if state.blocked.contains(old) { try? await engine.apply(.insert(move.new.bytes), to: FriendKinds.blocked.name) }
+        try? await engine.apply(.raise(key: old.bytes, to: friendship.moved(to: .ended).number), to: FriendKinds.friendship.name)
+        await refresh()
+    }
+
+    private func takeOwnMove() async throws(BurrowError) {
+        guard let old = try people.book.confirmedMove(to: me.person) else { return }
+        let marker = old.bytes
+        if case .latest(let values) = try await engine.state(of: FriendKinds.settings.name), values[FriendSetting.movedFrom.key] == marker { return }
+        for kind in FriendKinds.moved {
+            guard case .record(let rule, _) = kind.category else { continue }
+            switch try await engine.records(of: kind.name, rule: rule, in: .own(old), of: old) {
+            case .latest(let values):
+                for (key, value) in values where !(kind == FriendKinds.settings && key == FriendSetting.movedFrom.key) {
+                    try await engine.apply(.set(key: key, value: value), to: kind.name)
+                }
+            case .set(let values):
+                for value in values { try await engine.apply(.insert(value), to: kind.name) }
+            case .maximum(let values):
+                for (key, value) in values { try await engine.apply(.raise(key: key, to: value), to: kind.name) }
+            case .perDevice:
+                break
+            }
+        }
+        try await engine.apply(.set(key: FriendSetting.movedFrom.key, value: marker), to: FriendKinds.settings.name)
+        await refresh()
     }
 
     private nonisolated func listedOwnDevices() -> Set<DeviceID> {
@@ -213,6 +270,9 @@ package actor Circle {
         }
         if case .latest(let values) = try await engine.state(of: FriendKinds.finding.name), let secret = values[Data()], secret.count == 32 {
             state.finding = secret
+        }
+        if case .latest(let values) = try await engine.state(of: FriendKinds.recovery.name), let secret = values[Data()], secret.count == 32 {
+            state.recovery = secret
         }
         if case .latest(let values) = try await engine.state(of: FriendKinds.invite.name) {
             for (key, value) in values {
@@ -364,6 +424,8 @@ package actor Circle {
             return state.uses(of: ticket.id).subtracting([person]).count < Int(uses)
         case .code(let salt):
             return state.findableByCode && salt == state.codeSalt
+        case .restore(let proof):
+            return state.recovery.map { restoreProof($0, for: person) == proof } ?? false
         case nil:
             return false
         }

@@ -34,6 +34,37 @@ final class MemoryBoards: FindingBoards {
     }
 }
 
+final class MemoryLan: Sendable {
+    private let state = Mutex<(entries: [UUID: [LocalEntry]], watchers: [UUID: AsyncStream<LocalEntry>.Continuation])>(([:], [:]))
+
+    final class Node: LocalNetwork {
+        let id = UUID()
+        let lan: MemoryLan
+
+        init(_ lan: MemoryLan) { self.lan = lan }
+
+        func announce(_ entries: [LocalEntry]) async {
+            let watchers = lan.state.withLock { state in
+                state.entries[id] = entries
+                return Array(state.watchers.values)
+            }
+            for watcher in watchers { for entry in entries { watcher.yield(entry) } }
+        }
+
+        func found() -> AsyncStream<LocalEntry> {
+            let (stream, continuation) = AsyncStream<LocalEntry>.makeStream()
+            let existing = lan.state.withLock { state in
+                state.watchers[UUID()] = continuation
+                return state.entries.values.flatMap { $0 }
+            }
+            for entry in existing { continuation.yield(entry) }
+            return stream
+        }
+
+        func stop() async { lan.state.withLock { _ = $0.entries.removeValue(forKey: id) } }
+    }
+}
+
 struct FixedAddress: AddressSource {
     let address: DeviceAddress
 
@@ -53,6 +84,7 @@ struct Live: Sendable {
 final class FriendsWorld: Sendable {
     let network = MemoryNetwork()
     let boards = MemoryBoards()
+    let lan = MemoryLan()
     private let clock = Mutex<UInt64>(1_800_000_000_000)
     private let nodes = Mutex<[Node]>([])
     private let live: Bool
@@ -147,7 +179,7 @@ final class FriendsWorld: Sendable {
         let directory = await MainActor.run { FriendDirectory(me: peer.person) }
         let clock = HybridClock(device: peer.device) { [self] in now }
         let local = LocalDevice(peer: peer, signer: person.signer)
-        let addresses = FriendAddresses(me: peer, boards: live?.boards ?? boards) { [self] in now }
+        let addresses = FriendAddresses(me: peer, boards: live?.boards ?? boards, lan: live == nil ? MemoryLan.Node(lan) : nil) { [self] in now }
         let directory2 = PeopleDirectory(book: book, me: peer.person)
         let base: any Network = try await live?.wiring(local, directory2, addresses) ?? network.node(for: peer)
         let router = ChannelRouter(base)

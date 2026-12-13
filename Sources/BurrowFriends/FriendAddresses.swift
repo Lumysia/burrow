@@ -12,7 +12,9 @@ package actor FriendAddresses: AddressBook {
     let me: PeerDevice
     let boards: any FindingBoards
     let now: @Sendable () -> UInt64
+    let lan: (any LocalNetwork)?
     private var circle: Circle?
+    private var listener: Task<Void, Never>?
     private var known: [PeerDevice: Known] = [:]
     private var held: [Data: BoardPointer] = [:]
     private var publisher: Task<Void, Never>?
@@ -25,9 +27,10 @@ package actor FriendAddresses: AddressBook {
         let learned: ContinuousClock.Instant
     }
 
-    package init(me: PeerDevice, boards: any FindingBoards, now: @escaping @Sendable () -> UInt64) {
+    package init(me: PeerDevice, boards: any FindingBoards, lan: (any LocalNetwork)? = nil, now: @escaping @Sendable () -> UInt64) {
         self.me = me
         self.boards = boards
+        self.lan = lan
         self.now = now
     }
 
@@ -37,6 +40,16 @@ package actor FriendAddresses: AddressBook {
         watcher = Task { [weak self] in
             for await _ in changes { await self?.publishAgain() }
         }
+        if let found = lan?.found() {
+            listener = Task { [weak self] in
+                for await entry in found { await self?.heard(entry) }
+            }
+        }
+    }
+
+    private func heard(_ entry: LocalEntry) async {
+        guard let locator = Base32.decode(entry.name), locator.count == 32 else { return }
+        await take([BoardPointer(locator: locator, sequence: Int64(now()), value: entry.value)])
     }
 
     package func publish(from source: any AddressSource) {
@@ -53,8 +66,10 @@ package actor FriendAddresses: AddressBook {
     package func close() {
         publisher?.cancel()
         watcher?.cancel()
+        listener?.cancel()
         publisher = nil
         watcher = nil
+        listener = nil
     }
 
     package var thisAddress: DeviceAddress? { current }
@@ -87,21 +102,24 @@ package actor FriendAddresses: AddressBook {
         return nil
     }
 
-    private func publishAgain() async {
+    package func publishAgain() async {
         if let current { await publish(current) }
     }
 
     private func publish(_ address: DeviceAddress) async {
         current = address
         let sequence = Int64(now())
+        var local: [LocalEntry] = []
         await withTaskGroup(of: Void.self) { group in
             for (slot, salt) in await ownSlots() {
                 guard let value = slot.seal(AddressCard(device: me, address: address, salt: salt)) else { continue }
                 if salt == nil { held[slot.locator] = BoardPointer(locator: slot.locator, sequence: sequence, value: value) }
+                if slot.isFinding { local.append(LocalEntry(name: Base32.encode(slot.locator), value: value)) }
                 let boards = boards
                 group.addTask { try? await boards.put(value, sequence: sequence, at: slot.board) }
             }
         }
+        await lan?.announce(local)
     }
 
     private func ownSlots() async -> [(FindingSlot, Data?)] {
@@ -115,6 +133,9 @@ package actor FriendAddresses: AddressBook {
         }
         for invite in circle.openInvites() {
             slots.append((.door(Ticket(id: invite.id, secret: invite.terms.secret), day: day), nil))
+        }
+        if let recovery = await circle.people.recoverySecret() {
+            slots.append((.recovery(recovery, day: day), nil))
         }
         if state.findableByCode, let salt = state.codeSalt, let code = circle.code() {
             slots.append((.code(code, day: day), salt))

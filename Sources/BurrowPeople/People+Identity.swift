@@ -7,6 +7,10 @@ extension People {
         try await engine.apply(.set(key: Data(), value: try encoded(profile)), to: PeopleKinds.profile.name)
     }
 
+    package func recoverySecret() -> Data? {
+        root.map { Suite.one.derive(.recoverySecret, from: $0.seed) }
+    }
+
     package func identity(of person: PersonID) throws(BurrowError) -> IdentityStatus {
         if let move = try book.moved(person) {
             if move.contested { return .conflicting }
