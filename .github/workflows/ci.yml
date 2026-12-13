@@ -32,7 +32,7 @@ jobs:
           key: shim-linux-${{ hashFiles('shim/**', 'Sources/BurrowShim/**', '!shim/build/**', '!shim/target/**') }}
       - if: steps.shim.outputs.cache-hit != 'true'
         run: |
-          apt-get update && apt-get install -y curl
+          apt-get update && apt-get install -y curl build-essential
           curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - if: steps.shim.outputs.cache-hit != 'true'
