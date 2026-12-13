@@ -1,4 +1,5 @@
 import BurrowCore
+import BurrowFriends
 import BurrowNetwork
 import BurrowPeople
 import BurrowSync
@@ -30,6 +31,10 @@ enum FuzzTarget {
         roundTrip(DeviceRequestNote.self, data)
         roundTrip(HandoverNote.self, data)
         if let change = roundTrip(SignedRootChange.self, data) { _ = change.verified() }
+        roundTrip(Profile.self, data)
+        roundTrip(FriendNote.self, data)
+        roundTrip(InviteTerms.self, data)
+        roundTrip(InviteUse.self, data)
         roundTrip(KindDescriptor.self, data)
         roundTrip(PeerDevice.self, data)
         roundTrip(Hello.self, data)

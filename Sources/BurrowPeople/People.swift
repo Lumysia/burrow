@@ -86,6 +86,7 @@ package actor People {
 
     package func admits(_ peer: PeerDevice, signer key: VerifyingKey, credential: Data) async -> Bool {
         if linkPeers[peer] == key.digest { return true }
+        if membership.circle.refuses(peer.person) { return false }
         if let offered = SignedDeviceList.decode(credential), offered.verified()?.person == peer.person {
             presented[peer.person] = offered.digest
             _ = try? await learn(offered)

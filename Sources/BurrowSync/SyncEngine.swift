@@ -23,6 +23,7 @@ package actor SyncEngine {
     let history: HistoryStatus
     var registry = Registry()
     var sessions: [UUID: SessionState] = [:]
+    var links: [PeerDevice: any Link] = [:]
     var fetching: [LogScope: [DeviceID: UInt64]] = [:]
     var publishedGaps: [HistoryGap] = []
     var handed: [DeviceID: [LogScope: [DeviceID: UInt64]]] = [:]
@@ -31,6 +32,7 @@ package actor SyncEngine {
     static let advanceChunk = 64
     private var recordWatchers: [KindName: [UUID: AsyncStream<RecordState>.Continuation]] = [:]
     private var messageWatchers: [UUID: AsyncStream<LoggedMessage>.Continuation] = [:]
+    private var peopleWatchers: [KindName: [UUID: AsyncStream<PersonID>.Continuation]] = [:]
     private var listener: Task<Void, Never>?
 
     package init(me: LocalDevice, store: Store, membership: any Membership, network: any Network, clock: HybridClock, hub: EventHub, history: HistoryStatus) {
@@ -56,8 +58,11 @@ package actor SyncEngine {
         listener = nil
         for state in sessions.values { await state.session.close() }
         sessions = [:]
+        links = [:]
         for watchers in recordWatchers.values { for watcher in watchers.values { watcher.finish() } }
         for watcher in messageWatchers.values { watcher.finish() }
+        for watchers in peopleWatchers.values { for watcher in watchers.values { watcher.finish() } }
+        peopleWatchers = [:]
         recordWatchers = [:]
         messageWatchers = [:]
     }
@@ -72,6 +77,7 @@ package actor SyncEngine {
         } catch {
             pendingMessages = []
             changedKinds = []
+            changedPeople = [:]
             if let error = error as? BurrowError { throw error }
             throw .store(.unreadable(String(describing: error)))
         }
@@ -213,6 +219,7 @@ package actor SyncEngine {
             let placement = Placement(dot: origin?.dot ?? body.dot, time: origin?.time ?? body.time, isCopy: origin != nil)
             try Records.apply(change, at: placement, in: slot, sameAuthor: sameAuthor, db)
             if author == me.peer.person, body.scope == .own(me.peer.person) { changedKinds.insert(kind) }
+            if author != me.peer.person { changedPeople[kind, default: []].insert(author) }
         case .message(let payload):
             let joined = try db.joined(body.scope, at: clock.now())
             pendingMessages.append(LoggedMessage(scope: body.scope, dot: body.dot, time: body.time, basis: body.basis, payload: payload, arrival: body.time.milliseconds < joined ? .backfill : .live))
@@ -226,6 +233,7 @@ package actor SyncEngine {
     }
 
     var changedKinds: Set<KindName> = []
+    var changedPeople: [KindName: Set<PersonID>] = [:]
     private var pendingMessages: [LoggedMessage] = []
 
     func publishRecordChanges() {
@@ -237,6 +245,29 @@ package actor SyncEngine {
             }
             hub.publish(.recordsChanged(kind))
         }
+        let people = changedPeople
+        changedPeople = [:]
+        for (kind, persons) in people {
+            for watcher in peopleWatchers[kind]?.values.map({ $0 }) ?? [] {
+                for person in persons { watcher.yield(person) }
+            }
+        }
+    }
+
+    package nonisolated func changes(ofOthers kind: KindName) -> AsyncStream<PersonID> {
+        let (stream, continuation) = AsyncStream<PersonID>.makeStream()
+        let id = UUID()
+        Task { await self.watchPeople(kind, continuation, id: id) }
+        continuation.onTermination = { _ in Task { await self.unwatchPeople(kind, id) } }
+        return stream
+    }
+
+    func watchPeople(_ kind: KindName, _ continuation: AsyncStream<PersonID>.Continuation, id: UUID) {
+        peopleWatchers[kind, default: [:]][id] = continuation
+    }
+
+    func unwatchPeople(_ kind: KindName, _ id: UUID) {
+        peopleWatchers[kind]?[id] = nil
     }
 
     func ownSlot(_ kind: KindName, _ rule: MergeRule) -> RecordSlot {
