@@ -1,0 +1,25 @@
+import BurrowCore
+import BurrowNetwork
+import BurrowTestSupport
+import Testing
+
+struct LinkKeeperTests {
+    @Test func waitsLongerAfterEachFailureUpToTheLongest() {
+        let pace = LinkKeeper.Pace(sweep: .seconds(180), longest: .seconds(1800))
+        #expect([1, 2, 3, 4, 5, 40].map(pace.wait(afterFailures:)) == [180, 360, 720, 1440, 1800, 1800].map { Duration.seconds($0) })
+    }
+
+    @Test func linksAWantedPeerOnceItComesOnline() async throws {
+        let memory = MemoryNetwork()
+        let alice = PeerDevice(person: .random(), device: .random())
+        let bob = PeerDevice(person: .random(), device: .random())
+        let bobNode = memory.node(for: bob)
+        await memory.setOnline(false, bob)
+        let keeper = LinkKeeper(network: memory.node(for: alice), pace: .init(sweep: .milliseconds(20), longest: .milliseconds(40)))
+        await keeper.keep([bob])
+        try await Task.sleep(for: .milliseconds(100))
+        await memory.setOnline(true, bob)
+        #expect(await first(bobNode.links, within: .seconds(5))?.peer == alice)
+        await keeper.stop()
+    }
+}

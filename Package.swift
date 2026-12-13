@@ -67,6 +67,6 @@ let package = Package(
             resources: [.copy("Vectors")]
         ),
         .testTarget(name: "BurrowFakeTests", dependencies: ["BurrowCore", "BurrowFake"]),
-        .testTarget(name: "BurrowNetworkTests", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowTestNetwork"]),
+        .testTarget(name: "BurrowNetworkTests", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowTestNetwork", "BurrowTestSupport"]),
     ]
 )
