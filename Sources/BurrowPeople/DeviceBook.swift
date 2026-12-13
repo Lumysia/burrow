@@ -21,6 +21,7 @@ package final class DeviceBook: Sendable {
         "CREATE TABLE people_seen (person BLOB NOT NULL, chain INTEGER NOT NULL, version INTEGER NOT NULL, digest BLOB NOT NULL, previous BLOB, list BLOB NOT NULL, PRIMARY KEY (person, chain, version))",
         "CREATE TABLE people_devices (person BLOB NOT NULL, device BLOB NOT NULL, key BLOB NOT NULL, PRIMARY KEY (person, device))",
         "CREATE INDEX people_devices_device ON people_devices (device)",
+        "CREATE TABLE people_moves (old BLOB PRIMARY KEY, new BLOB NOT NULL, confirmed INTEGER NOT NULL DEFAULT 0, rival BLOB)",
     ])
 
     let store: Store
@@ -96,6 +97,45 @@ package final class DeviceBook: Sendable {
         try store.reading { db in
             try Data.fetchOne(db, sql: "SELECT list FROM people_seen WHERE person = ? AND digest = ?", arguments: [person.bytes, try Wire.encode(digest)])
         }.flatMap(Self.listing)
+    }
+
+    package func settle(_ person: PersonID, keeping chosen: Digest) throws(BurrowError) {
+        try store.writing { db in
+            guard let rivalBytes = try Data.fetchOne(db, sql: "SELECT rival FROM people_lists WHERE person = ?", arguments: [person.bytes]),
+                  let rival = SignedDeviceList.decode(rivalBytes)
+            else { return }
+            if rival.digest == chosen, let listing = rival.verified() {
+                try db.execute(sql: "UPDATE people_lists SET list = ?, rival = NULL WHERE person = ?", arguments: [rivalBytes, person.bytes])
+                try Self.record(listing, db)
+            } else {
+                try db.execute(sql: "UPDATE people_lists SET rival = NULL WHERE person = ?", arguments: [person.bytes])
+            }
+        }
+    }
+
+    package func move(_ old: PersonID, to new: PersonID) throws(BurrowError) -> Bool {
+        try store.writing { db in
+            if let known = try Data.fetchOne(db, sql: "SELECT new FROM people_moves WHERE old = ?", arguments: [old.bytes]) {
+                guard known != new.bytes else { return true }
+                try db.execute(sql: "UPDATE people_moves SET rival = ? WHERE old = ?", arguments: [new.bytes, old.bytes])
+                return false
+            }
+            try db.execute(sql: "INSERT INTO people_moves (old, new) VALUES (?, ?)", arguments: [old.bytes, new.bytes])
+            return true
+        }
+    }
+
+    package func moved(_ old: PersonID) throws(BurrowError) -> (new: PersonID, confirmed: Bool, contested: Bool)? {
+        try store.reading { db in
+            guard let row = try Row.fetchOne(db, sql: "SELECT new, confirmed, rival FROM people_moves WHERE old = ?", arguments: [old.bytes]),
+                  let new = try? PersonID(bytes: row["new"])
+            else { return nil }
+            return (new, (row["confirmed"] as Int64) != 0, (row["rival"] as Data?) != nil)
+        }
+    }
+
+    package func confirmMove(_ old: PersonID) throws(BurrowError) {
+        try store.writing { db in try db.execute(sql: "UPDATE people_moves SET confirmed = 1 WHERE old = ? AND rival IS NULL", arguments: [old.bytes]) }
     }
 
     package func published() throws(BurrowError) -> Digest? {

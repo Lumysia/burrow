@@ -41,8 +41,16 @@ package final class OpeningKeys: Sendable {
 
     package func forgetOld(at now: UInt64) throws(BurrowError) {
         guard now > Self.kept else { return }
+        try forget(issuedBefore: now - Self.kept)
+    }
+
+    package func forgetAll() throws(BurrowError) {
+        try forget(issuedBefore: UInt64(Int64.max))
+    }
+
+    private func forget(issuedBefore time: UInt64) throws(BurrowError) {
         let old = try store.reading { db in
-            try Data.fetchAll(db, sql: "SELECT id FROM people_opening WHERE issued < ?", arguments: [Int64(now - Self.kept)])
+            try Data.fetchAll(db, sql: "SELECT id FROM people_opening WHERE issued < ?", arguments: [Int64(time)])
         }
         for bytes in old {
             guard let id = try? Wire.decode(Digest.self, from: bytes, limit: 1024) else { continue }

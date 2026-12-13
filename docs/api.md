@@ -12,6 +12,10 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 
 - Removing a device can't take back what it wrote before the person's other devices and friends heard of the removal: whatever it wrote until then stays, on every device. After a fresh start that is until each friend's device hears of it. A friend's device that holds more of a removed device than the keeper can stretch its end in the conversations they share; a dishonest one working with a thief could use that to keep the thief's writes there.
 
+- `takeOverKeeper(with:)` on any listed device makes it the keeper when the keeper is lost; with every device lost, `Setup.recover` starts again on a new device, keeping the same person. `forgetThisDevice` throws `.notAllowed` on a keeper that still has other devices: hand over first.
+- `identityChanged` for yourself (after `replaceRootKey` on the keeper, or when another of your devices sees it) means this device now belongs to the new person: close and open Burrow again. For a friend it means they replaced their root (`IdentityStatus.changed(to:)`) or a conflict was settled; nothing follows them until `confirmIdentity`, done after comparing safety codes in person.
+- `deviceForked` names a device that signed two entries under one number; nothing more from it is accepted in that conversation.
+
 ## Calls and errors
 
 - Every call is `async` and safe from the main actor. Errors are `BurrowError`.

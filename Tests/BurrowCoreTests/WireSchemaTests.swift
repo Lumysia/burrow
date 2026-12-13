@@ -40,6 +40,8 @@ struct WireSchemaTests {
         "link-frame": LinkFrame.self,
         "device-request-note": DeviceRequestNote.self,
         "handover-note": HandoverNote.self,
+        "root-change": RootChange.self,
+        "signed-root-change": SignedRootChange.self,
     ]
 
     @Test func everyRuleHasAFixtureThatTheCodeReadsBackExactly() throws {

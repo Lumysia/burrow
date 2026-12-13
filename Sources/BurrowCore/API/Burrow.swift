@@ -18,6 +18,7 @@ public enum BurrowEvent: Sendable {
     case deviceRequested(DeviceRequest)
     case identityChanged(PersonID)
     case identityConflict(PersonID)
+    case deviceForked(PeerDevice)
     case roomGuestsChanged(RoomID, [PeerDevice])
     case networkChanged(NetworkReport)
     case storageFull

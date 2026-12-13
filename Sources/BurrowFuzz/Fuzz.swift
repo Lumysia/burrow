@@ -29,6 +29,7 @@ enum FuzzTarget {
         if case .hello(_, let list) = roundTrip(LinkFrame.self, data) { _ = list.verified() }
         roundTrip(DeviceRequestNote.self, data)
         roundTrip(HandoverNote.self, data)
+        if let change = roundTrip(SignedRootChange.self, data) { _ = change.verified() }
         roundTrip(KindDescriptor.self, data)
         roundTrip(PeerDevice.self, data)
         roundTrip(Hello.self, data)

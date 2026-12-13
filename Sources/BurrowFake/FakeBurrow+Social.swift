@@ -45,6 +45,10 @@ extension FakeBurrow: Identity {
         hub.publish(.devicesChanged)
     }
 
+    public func takeOverKeeper(with phrase: RecoveryPhrase) async throws(BurrowError) {
+        try await handOverKeeper(to: thisDevice)
+    }
+
     public func renameDevice(_ device: DeviceID, to name: String, color: String?) async throws(BurrowError) {
         guard let index = deviceEntries.firstIndex(where: { $0.id == device }) else { throw .notFound }
         deviceEntries[index].name = name

@@ -20,6 +20,8 @@ package actor People {
     var pendingLinks: [Data: [CheckedContinuation<Bool, Never>]] = [:]
     var asked: [Data: DeviceID] = [:]
     var linkPeers: [PeerDevice: Digest] = [:]
+    var presented: [PersonID: Digest] = [:]
+    var reportedForks: Set<DeviceID> = []
 
     package init(person: LocalPerson, secrets: any SecretStore, book: DeviceBook, ends: EndBook, opening: OpeningKeys, engine: SyncEngine, membership: PeopleMembership, hub: EventHub, devices: DeviceList, now: @escaping @Sendable () -> UInt64) {
         me = person.peer
@@ -66,6 +68,15 @@ package actor People {
             try await engine.apply(.setOwn(try encoded(fresh)), to: PeopleKinds.receivingKey.name)
         }
         try opening.forgetOld(at: time)
+        try await reportForks()
+    }
+
+    private func reportForks() async throws(BurrowError) {
+        for (_, author) in try await engine.forkedLogs() {
+            guard !reportedForks.contains(author), let owner = try book.owner(of: author) else { continue }
+            reportedForks.insert(author)
+            hub.publish(.deviceForked(PeerDevice(person: owner, device: author)))
+        }
     }
 
     package var isKeeper: Bool {
@@ -75,6 +86,7 @@ package actor People {
     package func admits(_ peer: PeerDevice, signer key: VerifyingKey, credential: Data) async -> Bool {
         if linkPeers[peer] == key.digest { return true }
         if let offered = SignedDeviceList.decode(credential), offered.verified()?.person == peer.person {
+            presented[peer.person] = offered.digest
             _ = try? await learn(offered)
         }
         return (try? book.listing(of: peer.person)?.device(peer.device)?.verifyingKey) == key
@@ -149,7 +161,7 @@ package actor People {
         try await publish(current)
     }
 
-    private func freezeRemoved(of person: PersonID) async throws(BurrowError) {
+    func freezeRemoved(of person: PersonID) async throws(BurrowError) {
         let removed = try book.devices(of: person).filter { !$0.isListed }.map(\.device.id)
         guard !removed.isEmpty else { return }
         let scopes = await membership.scopes(sharedWith: person)
@@ -177,6 +189,8 @@ package actor People {
             if let held = Self.decoded(DeviceEnd.self, payload, PeopleKinds.deviceHeld) { await takeHeld(held, message) }
         case PeopleKinds.deviceRequest.name:
             if let note = Self.decoded(DeviceRequestNote.self, payload, PeopleKinds.deviceRequest) { await takeRequest(note, message) }
+        case PeopleKinds.rootChange.name:
+            if let change = Self.decoded(SignedRootChange.self, payload, PeopleKinds.rootChange) { await takeRootChange(change, message) }
         case PeopleKinds.keeperHandover.name:
             if let note = Self.decoded(HandoverNote.self, payload, PeopleKinds.keeperHandover) { await takeHandover(note, message) }
         default:

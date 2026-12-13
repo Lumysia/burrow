@@ -53,7 +53,7 @@ Shapes: `entry-body`, `signed-entry`, `sync-frame`, `parcel` and their parts in 
 
 ## People
 
-Shapes: `listed-device`, `device-listing`, `signed-device-list`, `device-label`, `receiving-key`, `device-end`, `link-offer`, `link-frame`, `device-request-note`, `handover-note` in [wire.cddl](wire.cddl).
+Shapes: `listed-device`, `device-listing`, `signed-device-list`, `device-label`, `receiving-key`, `device-end`, `link-offer`, `link-frame`, `device-request-note`, `handover-note`, `root-change`, `signed-root-change` in [wire.cddl](wire.cddl).
 
 | Fact | Value |
 |---|---|
@@ -104,4 +104,6 @@ A mail is PGP/MIME (`multipart/encrypted`): the second part is an ASCII-armored 
 | Link code | a `link-offer`: the new device's temporary peer, the id of its verifying key and a 16-byte secret |
 | Linking | on channel `burrow.link`, one `link-frame` per message. The scanning device sends `hello` with proof Digest(`"link code"`, `"proof"`, secret, list id) and its list; both show the first four comparison words of Digest(`"link code"`, `"words"`, the CBOR `link-offer`, list id). The new device answers `join` with its name and key (whose id must match the code); the scanning device sends `waiting` while the keeper decides, then `done` with a list naming the new device, or `refused` |
 | Handover | the root seed sealed with purpose `"keeper handover"` to the new keeper's receiving key, additional data the CBOR array `[list id, recipient key id]`; the new keeper answers `received` |
+| Root change | `root-change` (old and new root verifying keys, time) signed by both roots with purpose `"root change"`, carried with the new person's first list as `signed-root-change` in message kind `burrow.root-change` (kept forever) in every scope of the person |
+| Safety code | the first eight comparison words of the two person ids concatenated in byte order |
 

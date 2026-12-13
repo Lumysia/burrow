@@ -2,9 +2,9 @@ import BurrowCore
 import Foundation
 
 extension RootKey {
-    package func startChain(with keeper: ListedDevice, at now: UInt64) throws(BurrowError) -> SignedDeviceList {
+    package func startChain(with keeper: ListedDevice, and others: [ListedDevice] = [], at now: UInt64) throws(BurrowError) -> SignedDeviceList {
         try SignedDeviceList(
-            DeviceListing(person: person, chain: now, version: 1, previous: nil, issued: now, keeper: keeper.id, devices: [keeper]),
+            DeviceListing(person: person, chain: now, version: 1, previous: nil, issued: now, keeper: keeper.id, devices: [keeper] + others),
             signedBy: self
         )
     }
