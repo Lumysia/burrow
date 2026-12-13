@@ -1,0 +1,40 @@
+[package]
+name = "burrow-shim"
+version = "0.1.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "The byte-moving layer under Burrow's Swift network module: iroh endpoints, boards and mail"
+publish = false
+
+[lib]
+name = "burrow_shim"
+crate-type = ["lib", "staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+bytes = "1.12"
+iroh = { version = "1.7", default-features = false, features = ["fast-apple-datapath", "portmapper", "tls-aws-lc-rs"] }
+iroh-relay = { version = "1.7", default-features = false, features = ["server", "tls-aws-lc-rs"] }
+n0-future = "0.3"
+n0-watcher = "1.0"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+thiserror = "2.0"
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
+uniffi = { version = "0.33", features = ["tokio"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"
+
+[profile.ci]
+inherits = "release"
+lto = false
+codegen-units = 16

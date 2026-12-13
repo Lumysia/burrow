@@ -2,6 +2,25 @@
 
 import PackageDescription
 
+#if os(Linux)
+let shimArtifact = "BurrowShimFFI.artifactbundle"
+#else
+let shimArtifact = "BurrowShimFFI.xcframework"
+#endif
+
+let shimRelease: (tag: String, checksums: [String: String])? = nil
+
+let shim: Target = {
+    guard let release = shimRelease, Context.environment["BURROW_SHIM"] != "source", let checksum = release.checksums[shimArtifact] else {
+        return .binaryTarget(name: "BurrowShimFFI", path: "shim/build/\(shimArtifact)")
+    }
+    return .binaryTarget(
+        name: "BurrowShimFFI",
+        url: "https://github.com/Lumysia/burrow/releases/download/\(release.tag)/\(shimArtifact).zip",
+        checksum: checksum
+    )
+}()
+
 let package = Package(
     name: "Burrow",
     platforms: [.macOS(.v26), .iOS(.v26)],
@@ -26,11 +45,28 @@ let package = Package(
         .target(name: "BurrowFake", dependencies: ["BurrowCore"]),
         .target(name: "BurrowTestSupport", dependencies: ["BurrowCore"]),
         .executableTarget(name: "BurrowFuzz", dependencies: ["BurrowCore"]),
+        shim,
+        .target(
+            name: "BurrowShim",
+            dependencies: ["BurrowShimFFI"],
+            linkerSettings: [
+                .linkedLibrary("gcc_s", .when(platforms: [.linux])),
+                .linkedLibrary("util", .when(platforms: [.linux])),
+                .linkedLibrary("rt", .when(platforms: [.linux])),
+                .linkedLibrary("m", .when(platforms: [.linux])),
+                .linkedLibrary("dl", .when(platforms: [.linux])),
+                .linkedFramework("Security", .when(platforms: [.macOS, .iOS])),
+                .linkedFramework("SystemConfiguration", .when(platforms: [.macOS, .iOS])),
+            ]
+        ),
+        .target(name: "BurrowNetwork", dependencies: ["BurrowCore", "BurrowShim"]),
+        .target(name: "BurrowTestNetwork", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowShim"]),
         .testTarget(
             name: "BurrowCoreTests",
             dependencies: ["BurrowCore", "BurrowTestSupport", .product(name: "SwiftCBOR", package: "SwiftCBOR")],
             resources: [.copy("Vectors")]
         ),
         .testTarget(name: "BurrowFakeTests", dependencies: ["BurrowCore", "BurrowFake"]),
+        .testTarget(name: "BurrowNetworkTests", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowTestNetwork"]),
     ]
 )
