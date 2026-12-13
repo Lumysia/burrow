@@ -149,8 +149,13 @@ package final class ExistingDeviceLink: Linking {
         self.people = people
         conversation.run { [weak self] conversation throws(BurrowError) in
             guard let offer = LinkOffer.read(code), let list = try people.book.current(of: people.me.person) else { throw .invalid }
+            await people.expectLink(from: offer.peer, key: offer.key)
             let channel: any Channel
-            do { channel = try await network.link(to: offer.peer).open(LinkOffer.channel) } catch { throw .unreachable }
+            do { channel = try await network.link(to: offer.peer).open(LinkOffer.channel) } catch {
+                await people.endLink(from: offer.peer)
+                throw .unreachable
+            }
+            await people.endLink(from: offer.peer)
             conversation.use(channel)
             var messages = channel.messages.makeAsyncIterator()
             try await conversation.send(.hello(proof: offer.proof(for: list), list: list))

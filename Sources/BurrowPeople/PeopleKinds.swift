@@ -53,5 +53,9 @@ package enum PeopleKinds {
     package static let deviceRequest = KindDescriptor(name: "burrow.device-request", category: .message(version: 1), maximumBytes: 4096, retention: .days(7))
     package static let keeperHandover = KindDescriptor(name: "burrow.keeper-handover", category: .message(version: 1), maximumBytes: 4096, retention: .days(30))
 
-    package static let all = [deviceLabel, receivingKey, deviceList, deviceEnd, deviceHeld, deviceRequest, keeperHandover]
+    package static let profile = KindDescriptor(name: "burrow.profile", category: .record(.latestPerKey, .ownAndFriends), maximumBytes: 16 * 1024, retention: .forever)
+
+    package static let rootChange = KindDescriptor(name: "burrow.root-change", category: .message(version: 1), maximumBytes: SignedRootChange.maximumBytes, retention: .forever)
+
+    package static let all = [rootChange, profile, deviceLabel, receivingKey, deviceList, deviceEnd, deviceHeld, deviceRequest, keeperHandover]
 }

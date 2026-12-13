@@ -48,6 +48,7 @@ public protocol Identity: Sendable {
     func deny(_ request: DeviceRequest) async
     func removeDevice(_ device: DeviceID) async throws(BurrowError)
     func handOverKeeper(to device: DeviceID) async throws(BurrowError)
+    func takeOverKeeper(with phrase: RecoveryPhrase) async throws(BurrowError)
     func renameDevice(_ device: DeviceID, to name: String, color: String?) async throws(BurrowError)
     func replaceRootKey() async throws(BurrowError) -> RecoveryPhrase
     func safetyCode(with person: PersonID) async throws(BurrowError) -> SafetyCode
