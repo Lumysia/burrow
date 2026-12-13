@@ -42,6 +42,7 @@ package struct BoardPointer: Hashable, Sendable, Codable {
 
 package struct FindingSlot: Hashable, Sendable {
     package let secret: Data
+    package var isFinding = false
 
     static let dayMilliseconds: UInt64 = 86_400_000
     static let plainBytes = Boards.valueLimit - 28
@@ -50,7 +51,7 @@ package struct FindingSlot: Hashable, Sendable {
     package static func day(at now: UInt64) -> UInt64 { now / dayMilliseconds }
 
     package static func finding(_ secret: Data, device: DeviceID, day: UInt64) -> FindingSlot {
-        FindingSlot(secret: Suite.one.derive(.findingSlot, from: secret, device.bytes, Self.bytes(day)))
+        FindingSlot(secret: Suite.one.derive(.findingSlot, from: secret, device.bytes, Self.bytes(day)), isFinding: true)
     }
 
     package static func reply(_ secret: Data, device: DeviceID, day: UInt64) -> FindingSlot {
@@ -63,6 +64,10 @@ package struct FindingSlot: Hashable, Sendable {
 
     package static func code(_ code: FriendCode, day: UInt64) -> FindingSlot {
         FindingSlot(secret: Suite.one.derive(.codeSlot, from: Data(code.text.utf8), Self.bytes(day)))
+    }
+
+    package static func recovery(_ secret: Data, day: UInt64) -> FindingSlot {
+        FindingSlot(secret: Suite.one.derive(.recoverySlot, from: secret, Self.bytes(day)))
     }
 
     package var board: BoardSlot { BoardSlot(secret: secret) }

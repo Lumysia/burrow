@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- After a fresh start friends reappear as friend requests once they find the new device, and confirming a friend's new identity carries the friendship over (docs/api.md, Friends). LAN discovery needs `NSLocalNetworkUsageDescription` and `_burrow._udp` in `NSBonjourServices`.
 - **Breaking** A friend code is no longer the person id's first 80 bits: read it with `Friends.friendCode()` and replace it with `Friends.resetFriendCode()`; friends made through the old code stay. A stranger's short code is `PersonID.shortCode` instead of `friendCode.shortCode`, and `FakeBurrow.friendCode(of:)` gives the code of a simulated person.
 - `Identity.takeOverKeeper(with:)` makes this device the keeper with the recovery phrase when the keeper is lost; `BurrowEvent.deviceForked` says a device signed two different entries under one number, so its writing has stopped (docs/api.md, Devices).
 - **Breaking** Burrow is a Swift package now: depend on `BurrowCore` (and `BurrowFake` for previews and tests) from this repository's root instead of `BurrowKit` and `BurrowModel` under `apple/`. It doesn't talk to the Rust releases; accounts move over with a one-time conversion that keeps each recovery phrase.

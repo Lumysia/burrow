@@ -89,20 +89,32 @@ package actor People {
         if membership.circle.refuses(peer.person) { return false }
         if let offered = SignedDeviceList.decode(credential), offered.verified()?.person == peer.person {
             presented[peer.person] = offered.digest
-            _ = try? await learn(offered)
+            let before = try? book.current(of: peer.person)
+            if let learned = try? book.learn(offered) {
+                Task { try? await self.settle(learned, after: before) }
+            }
         }
         return (try? book.listing(of: peer.person)?.device(peer.device)?.verifyingKey) == key
     }
 
     @discardableResult
     package func learn(_ list: SignedDeviceList) async throws(BurrowError) -> Learned {
+        let before = list.verified().flatMap { try? book.current(of: $0.person) }
         let learned = try book.learn(list)
+        try await settle(learned, after: before)
+        return learned
+    }
+
+    private func settle(_ learned: Learned, after before: SignedDeviceList?) async throws(BurrowError) {
         switch learned {
         case .rejected, .unchanged:
             break
         case .conflicting(let person):
             hub.publish(.identityConflict(person))
         case .updated(let listing):
+            if listing.person != me.person, let before, let previous = before.listing, previous.chain != listing.chain {
+                for scope in await membership.scopes(sharedWith: listing.person) { try await post(PeopleKinds.deviceList, before, in: scope) }
+            }
             try await freezeRemoved(of: listing.person)
             if listing.person == me.person { await showDevices() }
             settleLinks()
@@ -111,7 +123,6 @@ package actor People {
             try await freezeRemoved(of: person)
             await engine.membershipChanged()
         }
-        return learned
     }
 
     package func add(_ device: ListedDevice) async throws(BurrowError) {

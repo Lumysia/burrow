@@ -241,6 +241,6 @@ struct SetupTests {
         #expect(await !fresh.people.admits(phone.peer, signer: phone.people.signer.verifyingKey, credential: oldCredential))
         _ = await phone.people.admits(fresh.peer, signer: SigningKey.generate().verifyingKey, credential: credential)
         #expect(try await phone.list().listing?.chain == recovered.list.listing?.chain)
-        #expect(await MainActor.run { phone.devices.thisDevice } == nil)
+        #expect(try await eventually { await MainActor.run { phone.devices.thisDevice } == nil })
     }
 }

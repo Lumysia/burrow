@@ -1,0 +1,41 @@
+import BurrowCore
+@testable import BurrowFriends
+@testable import BurrowPeople
+@testable import BurrowSync
+import Foundation
+import Testing
+
+@Suite(.timeLimit(.minutes(1)))
+struct MoveTests {
+    let world = FriendsWorld()
+
+    @Test func aReplacedRootTakesTheFriendshipAlongOnceConfirmed() async throws {
+        let created = try LocalPerson.create(at: world.now)
+        let secrets = MemorySecrets()
+        let store = try Store.inMemory(schemas: FriendsWorld.schemas)
+        let memory = Live(store: store, secrets: secrets, boards: world.boards) { [world] local, _, _ in world.network.node(for: local.peer) }
+        let ana = try await world.node(created.person, list: created.list, live: memory)
+        try await ana.people.setProfile(Profile(name: "Ana"))
+        let ben = try await world.person(named: "Ben")
+        try await world.meet([ana, ben])
+        try await world.befriend(ana, ben)
+        try await ana.area.setNickname("Benny", for: ben.peer.person)
+
+        _ = try await ana.people.replaceRoot()
+        #expect(try await eventually { (try? ben.people.book.moved(ana.peer.person)) != nil })
+        let moved = try #require(try ben.people.book.moved(ana.peer.person))
+        #expect(try await eventually { (try? await ben.people.identity(of: ana.peer.person)) == .changed(to: moved.new) })
+        try await ben.people.confirm(ana.peer.person)
+        #expect(try await eventually { await ben.relation(of: moved.new) == .friend })
+        #expect(try await eventually { await ben.relation(of: ana.peer.person) == nil })
+
+        await ana.close()
+        let reopened = try #require(try LocalPerson.load(from: store, secrets: secrets))
+        #expect(reopened.peer.person == moved.new)
+        let newAna = try await world.node(reopened, list: nil, live: memory)
+        #expect(await newAna.relation(of: ben.peer.person) == .friend)
+        #expect(await MainActor.run { newAna.directory.person(ben.peer.person)?.nickname } == "Benny")
+        await newAna.engine.catchUp()
+        #expect(try await eventually { await ben.name(of: moved.new) == "Ana" })
+    }
+}
