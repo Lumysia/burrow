@@ -78,7 +78,7 @@ struct SuiteTests {
         let additional = vector.hex("additionalData")
         let signing = try SigningKey(seed: seed)
         let opening = try OpeningKey(seed: seed)
-        let envelope = try EnvelopeKey(bytes: seed)
+        let envelope = try EnvelopeKey(seed: seed)
         #expect(signing.verifyingKey.digest.bytes == vector.hex("verifyingKeyDigest"))
         #expect(opening.sealingKey.digest.bytes == vector.hex("sealingKeyDigest"))
         #expect(envelope.digest.bytes == vector.hex("envelopeKeyDigest"))

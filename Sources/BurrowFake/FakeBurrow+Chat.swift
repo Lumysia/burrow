@@ -21,7 +21,7 @@ extension FakeBurrow: Conversations {
         for draft in draft.attachments {
             attachments.append(Attachment(file: try await add(draft.source, readers: .messageReaders), name: draft.name, mediaType: draft.mediaType, thumbnail: draft.thumbnail))
         }
-        let message = Message(id: id, sender: me, sentAt: Date(), content: draft.content, attachments: attachments, replyTo: draft.replyTo, delivery: scope == .own ? .received : .local)
+        let message = Message(id: id, sender: me, sentAt: Date(), content: draft.content, attachments: attachments, replyTo: draft.replyTo, delivery: scope == .own ? .received : .local, isRead: true)
         store(message)
         if scope != .own { deliver(id) }
         return id

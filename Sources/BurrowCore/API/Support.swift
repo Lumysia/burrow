@@ -11,44 +11,9 @@ public enum BurrowError: Error, Hashable, Sendable {
     case peerNeedsUpdate
     case appNeedsUpdate
     case storageFull
+    case full
     case store(StoreError)
     case closed
-}
-
-public struct RoomTicket: Hashable, Sendable, Codable {
-    public let bytes: Data
-
-    public init(bytes: Data) {
-        self.bytes = bytes
-    }
-}
-
-public struct JoinRequest: Identifiable, Hashable, Sendable {
-    public let id: UUID
-    public let guest: PeerDevice
-
-    public init(id: UUID = UUID(), guest: PeerDevice) {
-        self.id = id
-        self.guest = guest
-    }
-}
-
-public protocol HostedRoom: Sendable {
-    var id: RoomID { get }
-    var ticket: RoomTicket { get }
-    var requests: AsyncStream<JoinRequest> { get }
-    var guests: AsyncStream<[PeerDevice]> { get }
-    func admit(_ request: JoinRequest) async throws(BurrowError) -> any Channel
-    func deny(_ request: JoinRequest) async
-    func remove(_ guest: PeerDevice) async
-    func close() async
-}
-
-public protocol JoinedRoom: Sendable {
-    var id: RoomID { get }
-    var host: PeerDevice { get }
-    var channel: any Channel { get }
-    func leave() async
 }
 
 public struct FileProgress: Hashable, Sendable {
@@ -72,7 +37,10 @@ public struct FileProgress: Hashable, Sendable {
         self.state = state
     }
 
-    public var toDownload: UInt64 { total - reusedLocally - downloaded }
+    public var toDownload: UInt64 {
+        let done = reusedLocally.addingReportingOverflow(downloaded)
+        return done.overflow || done.partialValue >= total ? 0 : total - done.partialValue
+    }
 }
 
 public protocol FileFetch: Sendable {
@@ -115,54 +83,6 @@ public struct HistoryGap: Identifiable, Hashable, Sendable {
     }
 
     public var id: ID { ID(scope: scope, author: author, first: sequences.lowerBound) }
-}
-
-public struct Relay: Hashable, Sendable, Codable {
-    public var url: URL
-    public var token: String?
-
-    public init(url: URL, token: String? = nil) {
-        self.url = url
-        self.token = token
-    }
-}
-
-public enum Proxy: Hashable, Sendable, Codable {
-    case none
-    case system
-    case http(URL)
-    case socks5(URL)
-}
-
-public struct NetworkSettings: Hashable, Sendable, Codable {
-    public var relays: [Relay]
-    public var mainlineDHT: Bool
-    public var nostrRelays: [URL]
-    public var pkarrRelays: [URL]
-    public var proxy: Proxy
-    public var localDiscovery: Bool
-    public var mail: Bool
-    public var pushURL: URL?
-
-    public init(
-        relays: [Relay],
-        mainlineDHT: Bool = true,
-        nostrRelays: [URL] = [],
-        pkarrRelays: [URL] = [],
-        proxy: Proxy = .system,
-        localDiscovery: Bool = true,
-        mail: Bool = true,
-        pushURL: URL? = nil
-    ) {
-        self.relays = relays
-        self.mainlineDHT = mainlineDHT
-        self.nostrRelays = nostrRelays
-        self.pkarrRelays = pkarrRelays
-        self.proxy = proxy
-        self.localDiscovery = localDiscovery
-        self.mail = mail
-        self.pushURL = pushURL
-    }
 }
 
 public struct NetworkReport: Hashable, Sendable {

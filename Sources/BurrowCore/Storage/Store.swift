@@ -62,7 +62,7 @@ package final class Store: Sendable {
     }
 
     static func fingerprint(_ schemas: [Schema]) -> String {
-        let text = schemas.map { ([$0.owner] + $0.statements).joined(separator: "\n") }.joined(separator: "\n\n")
+        let text = schemas.sorted { $0.owner < $1.owner }.map { ([$0.owner] + $0.statements).joined(separator: "\n") }.joined(separator: "\n\n")
         return Data(SHA256.hash(data: Data(text.utf8))).base64EncodedString()
     }
 

@@ -24,8 +24,11 @@ public final class FakeBurrow: Sendable {
     var findableByFriendCode = true
     var readReceipts = true
     var hiddenFromFriends = false
-    var activity: Activity?
-    var networkSettings = NetworkSettings(relays: [Relay(url: URL(string: "https://relay.example.net")!)])
+    var activity: Data?
+    var networkOptions = NetworkOptions()
+    var servers = FakeBurrow.defaultServers
+    var serverTokens: [URL: String] = [:]
+    var mailAddress: String? = "a1b2c3@chatmail.example.net"
     var storedFiles: [FileID: URL] = [:]
     var storageLimit: UInt64?
     var kinds: [KindName: KindDescriptor] = [:]
@@ -34,6 +37,9 @@ public final class FakeBurrow: Sendable {
     var statuses: [KindName: [String: StatusEntry<Data>]] = [:]
     var statusWatchers: [KindName: [UUID: AsyncStream<[StatusEntry<Data>]>.Continuation]] = [:]
     var rooms: [RoomID: FakeRoom] = [:]
+    var retiredTickets: [RoomTicket] = []
+    var listings: [PublicRoom] = []
+    var listingWatchers: [UUID: (topics: [RoomTopic], continuation: AsyncStream<[PublicRoom]>.Continuation)] = [:]
     private var nextSequence: UInt64 = 1
 
     public init(_ scenario: FakeScenario = .sample) {
@@ -76,6 +82,12 @@ public final class FakeBurrow: Sendable {
     public static func open(needsSetup: Bool = false) -> Opened {
         needsSetup ? .needsSetup(FakeSetup()) : .ready(FakeBurrow().burrow)
     }
+
+    static let defaultServers: [ServerList: [Server]] = [
+        .relays: [Server(url: URL(string: "https://relay-a.example.net")!, isDefault: true), Server(url: URL(string: "https://relay-b.example.net")!, isDefault: true)],
+        .nostrRelays: [Server(url: URL(string: "wss://nostr.example.net")!, isDefault: true)],
+        .pkarrRelays: [Server(url: URL(string: "https://pkarr.example.net")!, isDefault: true)],
+    ]
 
     func makeMessageID(in scope: Scope) -> MessageID {
         defer { nextSequence += 1 }

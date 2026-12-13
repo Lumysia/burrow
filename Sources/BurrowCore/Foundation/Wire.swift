@@ -1,17 +1,21 @@
 import Foundation
 import SwiftCBOR
 
-public enum WireError: Error, Sendable, Equatable {
+package enum WireError: Error, Sendable, Equatable {
     case tooLarge(limit: Int)
     case malformed
+    case unencodable
 }
 
 package enum Wire {
-    package static func encode(_ value: some Encodable) -> Data {
+    package static let maximumDepth = 64
+    static var options: CBOROptions { CBOROptions(maximumDepth: maximumDepth, rejectDuplicateMapKeys: true) }
+
+    package static func encode(_ value: some Encodable) throws(WireError) -> Data {
         do {
-            return try CodableCBOREncoder().encode(value)
+            return Data(try ItemEncoder.item(for: value).encode(options: options))
         } catch {
-            preconditionFailure("Burrow's own types always encode: \(error)")
+            throw .unencodable
         }
     }
 
@@ -19,8 +23,10 @@ package enum Wire {
         guard data.count <= limit else { throw .tooLarge(limit: limit) }
         do {
             let input = WholeInput(data)
-            guard try CBORDecoder(stream: input).decodeItem() != nil, input.bytes.isEmpty else { throw WireError.malformed }
-            return try CodableCBORDecoder().decode(type, from: data)
+            guard let item = try CBORDecoder(stream: input, options: options).decodeItem(), input.bytes.isEmpty,
+                  item.encode(options: options).elementsEqual(data)
+            else { throw WireError.malformed }
+            return try ItemDecoder.value(type, from: item)
         } catch {
             throw .malformed
         }

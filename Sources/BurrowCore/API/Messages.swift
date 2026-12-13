@@ -4,6 +4,7 @@ public enum Limits {
     public static let textBytes = 16 * 1024
     public static let attachments = 16
     public static let activityBytes = 1024
+    public static let roomDetailsBytes = 1024
     public static let devices = 12
     public static let groupMembers = 64
 }
@@ -123,7 +124,7 @@ public struct Message: Identifiable, Hashable, Sendable {
         isEdited: Bool = false,
         delivery: Delivery? = nil,
         readBy: Set<PersonID> = [],
-        isRead: Bool = true,
+        isRead: Bool,
         arrival: Arrival = .live
     ) {
         self.id = id

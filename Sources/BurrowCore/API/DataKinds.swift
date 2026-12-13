@@ -112,7 +112,7 @@ public struct MessageKind<Payload: Storable>: DataKind {
     }
 
     public func payload(_ value: Payload) throws(BurrowError) -> AppPayload {
-        let bytes = Wire.encode(value)
+        guard let bytes = try? Wire.encode(value) else { throw .invalid }
         guard bytes.count <= descriptor.maximumBytes else { throw .tooLarge(limit: descriptor.maximumBytes) }
         return AppPayload(kind: descriptor.name, version: version, bytes: bytes)
     }

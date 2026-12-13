@@ -107,11 +107,14 @@ public protocol Moments: Sendable {
 
 public protocol Live: Sendable {
     var incomingChannels: AsyncStream<any Channel> { get }
-    func setActivity(_ activity: Activity?) async throws(BurrowError)
+    func setActivity(_ payload: Data?) async throws(BurrowError)
     func setHiddenFromFriends(_ hidden: Bool) async throws(BurrowError)
     func openChannel(_ name: ChannelName, to peer: PeerDevice) async throws(BurrowError) -> any Channel
-    func openRoom() async throws(BurrowError) -> any HostedRoom
+    func openRoom(access: RoomAccess, guestLimit: Int?) async throws(BurrowError) -> any FriendRoom
     func join(_ ticket: RoomTicket) async throws(BurrowError) -> any JoinedRoom
+    func publicRooms(in topics: [RoomTopic]) -> AsyncStream<[PublicRoom]>
+    func openPublicRoom(topics: [RoomTopic], details: Data, guestLimit: Int?) async throws(BurrowError) -> any PublicRoomHost
+    func join(_ room: PublicRoom) async throws(BurrowError) -> any JoinedRoom
 }
 
 public protocol Files: Sendable {
@@ -123,7 +126,12 @@ public protocol Files: Sendable {
 
 public protocol NetworkControl: Sendable {
     func settings() async -> NetworkSettings
-    func update(_ settings: NetworkSettings) async throws(BurrowError)
+    func update(_ options: NetworkOptions) async throws(BurrowError)
+    func probe(_ url: URL, for list: ServerList, token: String?) async -> ProbeResult
+    func add(_ url: URL, to list: ServerList, token: String?) async throws(BurrowError)
+    func remove(_ url: URL, from list: ServerList) async throws(BurrowError)
+    func restoreDefaults(_ list: ServerList) async throws(BurrowError)
+    func replaceMailAccount() async throws(BurrowError) -> String
     func check() async -> NetworkReport
 }
 

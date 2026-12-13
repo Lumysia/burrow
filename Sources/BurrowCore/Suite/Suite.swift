@@ -29,24 +29,6 @@ package enum CryptoFailure: Error, Equatable, Sendable {
     case cannotOpen
 }
 
-package struct Purpose: Hashable, Sendable {
-    package let label: String
-
-    package init(_ label: String) {
-        self.label = label
-    }
-}
-
-extension Purpose {
-    static let mlDSASeed = Purpose("ml-dsa-65 seed")
-    static let ed25519Seed = Purpose("ed25519 seed")
-    static let hybridSignature = Purpose("hybrid signature")
-    static let verifyingKey = Purpose("verifying key")
-    static let sealingKey = Purpose("sealing key")
-    static let envelopeKey = Purpose("envelope key")
-    static let comparisonWords = Purpose("comparison words")
-}
-
 package struct Digest: Hashable, Comparable, Sendable, Codable {
     package let suite: Suite
     package let bytes: Data

@@ -20,6 +20,7 @@ public enum ChatTitle: Hashable, Sendable {
     case person(PersonName)
     case group(String)
     case leftGroup(String)
+    case unknownGroup
 }
 
 public struct ChatListItem: Identifiable, Hashable, Sendable {
@@ -69,7 +70,7 @@ public final class ChatList {
         case .pair(let person):
             return .person(directory.name(of: person))
         case .group(let id):
-            guard let group = directory.groups[id] else { return .leftGroup("") }
+            guard let group = directory.groups[id] else { return .unknownGroup }
             return group.myRole == nil ? .leftGroup(group.name) : .group(group.name)
         }
     }

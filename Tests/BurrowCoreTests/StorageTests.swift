@@ -16,6 +16,8 @@ struct StorageTests {
         #expect(try reopened.database.read { try String.fetchOne($0, sql: "SELECT body FROM notes") } == "kept")
         let changed = Schema(owner: "test", statements: schema.statements + ["CREATE INDEX notes_body ON notes (body)"])
         #expect(throws: StoreError.differentSchema) { try Store(folder: folder, schemas: [changed]) }
+        let other = Schema(owner: "other", statements: ["CREATE TABLE marks (id INTEGER PRIMARY KEY)"])
+        #expect(Store.fingerprint([schema, other]) == Store.fingerprint([other, schema]))
     }
 
     @Test func fileSecretsAreOwnerOnly() throws {
@@ -28,6 +30,8 @@ struct StorageTests {
         let file = folder.appending(path: "secrets/default/device")
         let permissions = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
         #expect(permissions == 0o600)
+        let folderPermissions = try FileManager.default.attributesOfItem(atPath: file.deletingLastPathComponent().path)[.posixPermissions] as? Int
+        #expect(folderPermissions == 0o700)
         try secrets.delete("device")
         #expect(try secrets.read("device") == nil)
     }

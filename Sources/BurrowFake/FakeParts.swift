@@ -40,52 +40,129 @@ final class LoopbackChannel: Channel {
     }
 }
 
-final class FakeRoom: HostedRoom {
+final class FakeRoom: FriendRoom, PublicRoomHost {
+    private struct State {
+        var ticket: RoomTicket
+        var access: RoomAccess
+        var guestLimit: Int?
+        var guests: [PeerDevice] = []
+        var removed: Set<PeerDevice> = []
+        var blocked: Set<PeerDevice> = []
+        var listing: PublicRoom?
+    }
+
     let id = RoomID.random()
-    let ticket = RoomTicket(bytes: Randomness.bytes(48))
     let host: PeerDevice
-    let requests: AsyncStream<JoinRequest>
+    let arrivals: AsyncStream<RoomMember>
     let guests: AsyncStream<[PeerDevice]>
-    private let requestInbox: AsyncStream<JoinRequest>.Continuation
+    let requests: AsyncStream<JoinRequest>
+    private let arrivalInbox: AsyncStream<RoomMember>.Continuation
     private let guestUpdates: AsyncStream<[PeerDevice]>.Continuation
-    private let admitted = Mutex<[PeerDevice]>([])
-    private let hub: EventHub
+    private let requestInbox: AsyncStream<JoinRequest>.Continuation
+    private let state: Mutex<State>
+    private weak let owner: FakeBurrow?
 
-    init(host: PeerDevice, hub: EventHub) {
+    init(host: PeerDevice, owner: FakeBurrow, access: RoomAccess, guestLimit: Int?, listing: PublicRoom?) throws(BurrowError) {
+        if let guestLimit, guestLimit < 1 { throw .invalid }
         self.host = host
-        self.hub = hub
-        (requests, requestInbox) = AsyncStream.makeStream()
+        self.owner = owner
+        state = Mutex(State(ticket: listing?.ticket ?? RoomTicket(bytes: Randomness.bytes(48)), access: access, guestLimit: guestLimit, listing: listing))
+        (arrivals, arrivalInbox) = AsyncStream.makeStream()
         (guests, guestUpdates) = AsyncStream.makeStream()
+        (requests, requestInbox) = AsyncStream.makeStream()
     }
 
-    func knock(_ guest: PeerDevice) {
-        requestInbox.yield(JoinRequest(guest: guest))
+    var ticket: RoomTicket { state.withLock { $0.ticket } }
+    var access: RoomAccess { state.withLock { $0.access } }
+    var isPublic: Bool { state.withLock { $0.listing != nil } }
+
+    func knock(_ guest: PeerDevice) throws(BurrowError) {
+        if isPublic {
+            guard !state.withLock({ $0.removed.contains(guest) }) else { throw .notAllowed }
+            requestInbox.yield(JoinRequest(guest: guest))
+        } else {
+            try enter(guest)
+        }
     }
 
-    func admit(_ request: JoinRequest) async throws(BurrowError) -> any Channel {
-        update { $0.append(request.guest) }
-        return LoopbackChannel(name: "room", peer: request.guest)
+    func enter(_ guest: PeerDevice) throws(BurrowError) {
+        let current = try state.withLock { state throws(BurrowError) -> [PeerDevice] in
+            guard !state.removed.contains(guest) else { throw .notAllowed }
+            if let limit = state.guestLimit, state.guests.count >= limit { throw .full }
+            if !state.guests.contains(guest) { state.guests.append(guest) }
+            return state.guests
+        }
+        arrivalInbox.yield(RoomMember(peer: guest, channel: LoopbackChannel(name: "room", peer: guest)))
+        announce(current)
+    }
+
+    func setGuestLimit(_ limit: Int?) async throws(BurrowError) {
+        if let limit, limit < 1 { throw .invalid }
+        state.withLock { $0.guestLimit = limit }
+    }
+
+    func setAccess(_ access: RoomAccess) async throws(BurrowError) {
+        guard !isPublic else { throw .notAllowed }
+        state.withLock { $0.access = access }
+    }
+
+    func renewTicket() async throws(BurrowError) -> RoomTicket {
+        guard !isPublic else { throw .notAllowed }
+        let (old, new) = state.withLock { state in
+            let old = state.ticket
+            state.ticket = RoomTicket(bytes: Randomness.bytes(48))
+            return (old, state.ticket)
+        }
+        await owner?.retire(old)
+        return new
+    }
+
+    func approve(_ request: JoinRequest) async throws(BurrowError) {
+        guard isPublic else { throw .notAllowed }
+        try enter(request.guest)
     }
 
     func deny(_ request: JoinRequest) async {}
 
+    func update(details: Data) async throws(BurrowError) {
+        guard details.count <= Limits.roomDetailsBytes else { throw .tooLarge(limit: Limits.roomDetailsBytes) }
+        let listing = state.withLock { state -> PublicRoom? in
+            guard let old = state.listing else { return nil }
+            state.listing = PublicRoom(id: old.id, topics: old.topics, details: details, guests: state.guests.count, guestLimit: state.guestLimit, expires: old.expires, ticket: old.ticket)
+            return state.listing
+        }
+        guard let listing else { throw .notAllowed }
+        await owner?.list(listing)
+    }
+
     func remove(_ guest: PeerDevice) async {
-        update { $0.removeAll { $0 == guest } }
+        let current = state.withLock { state in
+            state.guests.removeAll { $0 == guest }
+            state.removed.insert(guest)
+            return state.guests
+        }
+        announce(current)
+    }
+
+    func block(_ member: PeerDevice) async {
+        state.withLock { _ = $0.blocked.insert(member) }
     }
 
     func close() async {
-        update { $0 = [] }
+        let listing = state.withLock { state in
+            defer { state.guests = [] }
+            return state.listing
+        }
+        if let listing { await owner?.list(nil, removing: listing.id) }
+        guestUpdates.yield([])
+        arrivalInbox.finish()
         requestInbox.finish()
         guestUpdates.finish()
     }
 
-    private func update(_ change: (inout [PeerDevice]) -> Void) {
-        let current = admitted.withLock { guests in
-            change(&guests)
-            return guests
-        }
+    private func announce(_ current: [PeerDevice]) {
         guestUpdates.yield(current)
-        hub.publish(.roomGuestsChanged(id, current))
+        Task { @MainActor [owner, id] in owner?.hub.publish(.roomGuestsChanged(id, current)) }
     }
 }
 
@@ -93,6 +170,9 @@ struct FakeJoinedRoom: JoinedRoom {
     let id: RoomID
     let host: PeerDevice
     let channel: any Channel
+    var members: AsyncStream<[PeerDevice]> { AsyncStream { $0.yield([host]) } }
+
+    func block(_ member: PeerDevice) async {}
 
     func leave() async {
         await channel.close()

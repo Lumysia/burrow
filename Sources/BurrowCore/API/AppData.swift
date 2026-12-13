@@ -41,7 +41,7 @@ public struct AppData: Sendable {
     }
 
     public func set<Key, Value>(_ value: Value?, for key: Key, in kind: LatestRecords<Key, Value>) async throws(BurrowError) {
-        try await apply(.set(key: Wire.encode(key), value: try value.map { value throws(BurrowError) in try encoded(value, for: kind) }), to: kind)
+        try await apply(.set(key: encoded(key, for: kind), value: try value.map { value throws(BurrowError) in try encoded(value, for: kind) }), to: kind)
     }
 
     public func values<Key, Value>(in kind: LatestRecords<Key, Value>) async throws(BurrowError) -> [Key: Value] {
@@ -57,7 +57,7 @@ public struct AppData: Sendable {
     }
 
     public func remove<Element>(_ element: Element, from kind: RecordSet<Element>) async throws(BurrowError) {
-        try await apply(.remove(Wire.encode(element)), to: kind)
+        try await apply(.remove(encoded(element, for: kind)), to: kind)
     }
 
     public func elements<Element>(in kind: RecordSet<Element>) async throws(BurrowError) -> Set<Element> {
@@ -121,7 +121,7 @@ public struct AppData: Sendable {
     }
 
     private func encoded(_ value: some Encodable, for kind: some DataKind) throws(BurrowError) -> Data {
-        let bytes = Wire.encode(value)
+        guard let bytes = try? Wire.encode(value) else { throw .invalid }
         guard bytes.count <= kind.descriptor.maximumBytes else { throw .tooLarge(limit: kind.descriptor.maximumBytes) }
         return bytes
     }

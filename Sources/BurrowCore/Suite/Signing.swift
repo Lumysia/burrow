@@ -45,7 +45,7 @@ package struct VerifyingKey: Hashable, Sendable, Codable {
     package let mlDSA: Data
     package let ed25519: Data
 
-    package var digest: Digest { suite.digest(.verifyingKey, mlDSA, ed25519) }
+    package var digest: Digest { suite.digest(.verifyingKeyID, mlDSA, ed25519) }
 
     package func isValidSignature(_ signature: Signature, for message: Data, purpose: Purpose) -> Bool {
         guard signature.suite == suite, (try? suite.check()) != nil,

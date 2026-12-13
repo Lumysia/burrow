@@ -1,0 +1,69 @@
+import BurrowCore
+import BurrowFake
+import Foundation
+import Testing
+
+@MainActor
+struct LiveTests {
+    let fake = FakeBurrow(.sample)
+    let topic = RoomTopic(bytes: Data("racer 1.2".utf8))
+
+    func guest() -> PeerDevice { PeerDevice(person: .random(), device: .random()) }
+
+    @Test func aFriendRoomLetsAValidTicketInWithoutTheHost() async throws {
+        let room = try await fake.burrow.live.openRoom(access: .allFriends, guestLimit: 2)
+        var arrivals = room.arrivals.makeAsyncIterator()
+        let first = guest()
+        try fake.knock(on: room.id, from: first)
+        #expect(await arrivals.next()?.peer == first)
+        try await room.setAccess(.inviteOnly)
+        #expect(room.access == .inviteOnly)
+        let leaked = room.ticket
+        let renewed = try await room.renewTicket()
+        #expect(renewed != leaked)
+        await #expect(throws: BurrowError.notAllowed) { try await fake.burrow.live.join(leaked) }
+        _ = try await fake.burrow.live.join(renewed)
+        #expect(throws: BurrowError.full) { try fake.knock(on: room.id, from: guest()) }
+        await room.remove(first)
+        #expect(throws: BurrowError.notAllowed) { try fake.knock(on: room.id, from: first) }
+    }
+
+    @Test func aPublicRoomIsListedByTopicAndAsksTheHost() async throws {
+        var listings = fake.burrow.live.publicRooms(in: [topic]).makeAsyncIterator()
+        #expect(await listings.next() == [])
+        let room = try await fake.burrow.live.openPublicRoom(topics: [topic], details: Data("4 seats".utf8), guestLimit: nil)
+        let listed = try #require(await listings.next())
+        #expect(listed.count == 1 && listed[0].details == Data("4 seats".utf8))
+        var requests = room.requests.makeAsyncIterator()
+        var arrivals = room.arrivals.makeAsyncIterator()
+        let stranger = guest()
+        try fake.knock(on: room.id, from: stranger)
+        let request = try #require(await requests.next())
+        #expect(request.guest == stranger)
+        try await room.approve(request)
+        #expect(await arrivals.next()?.peer == stranger)
+        await #expect(throws: BurrowError.tooLarge(limit: Limits.roomDetailsBytes)) {
+            try await room.update(details: Data(count: Limits.roomDetailsBytes + 1))
+        }
+        await room.close()
+        #expect(await listings.next() == [])
+    }
+
+    @Test func serverListsKeepTheirDefaultsAndTheLastRelay() async throws {
+        let network = fake.burrow.network
+        let defaults = await network.settings().servers[.relays] ?? []
+        #expect(defaults.count > 1 && defaults.allSatisfy(\.isDefault))
+        let own = URL(string: "https://relay.home.example")!
+        #expect(await network.probe(URL(string: "wss://relay.home.example")!, for: .relays, token: nil) != .reachable(latency: .milliseconds(40)))
+        await #expect(throws: BurrowError.invalid) { try await network.add(URL(string: "ftp://relay.home.example")!, to: .relays, token: nil) }
+        try await network.add(own, to: .relays, token: "relay token")
+        let added = try #require(await network.settings().servers[.relays]?.first { $0.url == own })
+        #expect(added.hasToken && !added.isDefault)
+        for server in defaults { try await network.remove(server.url, from: .relays) }
+        await #expect(throws: BurrowError.notAllowed) { try await network.remove(own, from: .relays) }
+        try await network.restoreDefaults(.relays)
+        #expect(await network.settings().servers[.relays] == defaults)
+        let address = try await network.replaceMailAccount()
+        #expect(await network.settings().mailAddress == address)
+    }
+}

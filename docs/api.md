@@ -40,4 +40,14 @@ A `FileRef` is the root digest of the file's chunk list plus its size, so the sa
 
 ## Rooms and channels
 
-A `RoomTicket` is opaque bytes the app may put into its own invite message. A guest with a ticket still needs the host's `admit`. Channels carry ordered messages and unordered datagrams; a channel survives path changes between direct and relay without the app noticing, and `paths` reports them.
+- Channels carry ordered messages and unordered datagrams; a channel survives path changes between direct and relay without the app noticing, and `paths` reports them.
+- A friend room (`openRoom(access:guestLimit:)`) lets in anyone who holds its current ticket and proves a real Burrow identity, without asking the host: friends, or someone given an invite message (a group member who isn't a friend). The host sees who arrived (`arrivals`, `guests`) and can `remove` them. `.allFriends` (the default) puts the ticket into this device's status for friends (`Activity.room`, filled by Burrow, hidden while hidden from friends); `.inviteOnly` leaves it out, so only invite messages carry it. `setAccess` changes that at any time. `renewTicket()` voids the old ticket for new arrivals; people inside stay. Past `setGuestLimit`, joining throws `.full`.
+- A `RoomTicket` is opaque bytes the app may put into its own invite message or link; equal tickets compare in constant time.
+- A public room (`openPublicRoom`, `publicRooms(in:)`, `join(_: PublicRoom)`) runs under a temporary identity kept only in memory, relay only, so strangers never see the person's identity, devices or friends. Its `details` are app bytes up to `Limits.roomDetailsBytes`. Every guest waits for the host's `approve`; a removed guest can't come back while the room lives. `block` is local to the one who blocks. The app shows its privacy notice before calling these.
+- A left room is gone for that guest; a dropped guest keeps their place for 60 seconds.
+
+## Network
+
+- Relays, Nostr relays and pkarr relays are per-device lists (`ServerList`), defaults marked `isDefault`, `restoreDefaults` puts a list back. `probe` checks reachability and speed before `add`. The last relay can't be removed (`.notAllowed`); the other lists may be emptied.
+- An access token given to `add` is kept in the secret store, never in settings; `Server.hasToken` says one is set.
+- `replaceMailAccount` makes a new address for this device's mailbox.

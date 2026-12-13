@@ -59,7 +59,18 @@ extension FakeBurrow {
 
     public func knock(on room: RoomID, from guest: PeerDevice) throws(BurrowError) {
         guard let room = rooms[room] else { throw .notFound }
-        room.knock(guest)
+        try room.knock(guest)
+    }
+
+    @discardableResult
+    public func listPublicRoom(topics: [RoomTopic], details: Data, guests: Int = 1, guestLimit: Int? = 8) -> PublicRoom {
+        let listing = PublicRoom(id: .random(), topics: topics, details: details, guests: guests, guestLimit: guestLimit, expires: Date().addingTimeInterval(600), ticket: RoomTicket(bytes: Randomness.bytes(48)))
+        list(listing)
+        return listing
+    }
+
+    func retire(_ ticket: RoomTicket) {
+        retiredTickets.append(ticket)
     }
 
     public func setHistory(overall: BackfillState, gaps: [HistoryGap]) {
@@ -79,6 +90,7 @@ extension FakeBurrow {
                 sender: source.person,
                 sentAt: oldest.addingTimeInterval(-Double(count - Int(sequence) + 1) * 60),
                 content: .text("Earlier message \(sequence)"),
+                isRead: true,
                 arrival: .backfill
             )
             store(message)

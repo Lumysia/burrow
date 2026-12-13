@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 #if canImport(Security)
 import Security
 #endif
@@ -43,14 +48,20 @@ package struct FileSecrets: SecretStore {
     }
 
     package func write(_ secret: Data, as name: String) throws(SecretError) {
+        let file = folder.appending(path: name)
+        let temporary = folder.appending(path: ".\(name).\(UUID().uuidString)")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
-            let file = folder.appending(path: name)
-            try secret.write(to: file, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         } catch {
             throw .unavailable(String(describing: error))
+        }
+        guard FileManager.default.createFile(atPath: temporary.path, contents: secret, attributes: [.posixPermissions: 0o600]) else {
+            throw .unavailable("cannot create \(temporary.lastPathComponent)")
+        }
+        guard rename(temporary.path, file.path) == 0 else {
+            try? FileManager.default.removeItem(at: temporary)
+            throw .unavailable("cannot replace \(name): errno \(errno)")
         }
     }
 
@@ -89,7 +100,9 @@ package struct KeychainSecrets: SecretStore {
     }
 
     package func write(_ secret: Data, as name: String) throws(SecretError) {
-        try delete(name)
+        let update = SecItemUpdate(query(name) as CFDictionary, [kSecValueData: secret] as CFDictionary)
+        if update == errSecSuccess { return }
+        guard update == errSecItemNotFound else { throw .unavailable("OSStatus \(update)") }
         var query = query(name)
         query[kSecValueData] = secret
         query[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly

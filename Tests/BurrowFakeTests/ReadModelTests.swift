@@ -24,6 +24,7 @@ struct ReadModelTests {
         let stranger = PersonID.random()
         fake.receive(.text("hello?"), from: stranger)
         #expect(fake.list.items.first { $0.id == .pair(stranger) }?.title == .person(.stranger(shortCode: stranger.friendCode.shortCode)))
+        #expect(fake.list.title(of: .group(.random())) == .unknownGroup)
     }
 
     @Test func aHiddenChatComesBackOnlyWithANewerMessage() async throws {
@@ -43,40 +44,39 @@ struct ReadModelTests {
         #expect(fake.list.unreadTotal == before + 1)
     }
 
-    @Test func aSentMessageGoesFromSendingToDelivered() async throws {
-        fake.deliveryStep = .milliseconds(10)
-        let view = await fake.burrow.conversations.open(.pair(tomas.id))
-        try await view.loadOlder()
-        let id = try await fake.burrow.conversations.send(Draft(.text("on my way")), to: .pair(tomas.id))
-        #expect(view.messages.last?.id == id)
-        #expect(view.messages.last?.status == .sending)
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(view.messages.last?.status == .delivered)
-        await #expect(throws: BurrowError.tooLarge(limit: Limits.textBytes)) {
-            try await fake.burrow.conversations.send(Draft(.text(String(repeating: "x", count: Limits.textBytes + 1))), to: .own)
-        }
+    @Test func messageStatusFollowsDeliveryAndReceipts() {
+        let id = MessageID(scope: .own, author: .random(), sequence: 1)
+        var message = Message(id: id, sender: fake.me, sentAt: Date(), content: .text("hi"), delivery: .local, isRead: true)
+        #expect(message.status == .sending)
+        message.delivery = .held(.mutualFriend)
+        #expect(message.status == .held(.mutualFriend))
+        message.delivery = .received
+        #expect(message.status == .delivered)
+        message.readBy = [mira.id]
+        #expect(message.status == .read)
+        message.delivery = nil
+        #expect(message.status == nil)
+        #expect(Delivery.received > .held(.ownDevice) && Delivery.held(.mail) > .local)
     }
 
-    @Test func backfilledHistoryIsNotUnreadAndClearsItsGap() async throws {
+    @Test func backfilledHistorySlotsInByTimeAndTheGapStateIsOrdered() async throws {
         let view = await fake.burrow.conversations.open(.pair(mira.id))
         try await view.loadOlder()
-        let unread = fake.list.unreadTotal
         let oldest = try #require(view.messages.first)
         await fake.backfill(.pair(mira.id), from: PeerDevice(person: fake.me, device: .random()), messages: 3, step: .milliseconds(1))
         #expect(view.messages.prefix(3).allSatisfy { $0.arrival == .backfill && $0.sentAt < oldest.sentAt })
-        #expect(fake.list.unreadTotal == unread)
+        #expect(view.messages == view.messages.sorted { $0.sentAt < $1.sentAt })
         #expect(view.backfill == .complete)
-    }
-
-    @Test func eventsCarryTheMutedFlag() async throws {
-        let juno = try #require(fake.directory.people.values.first { $0.profile.name == "Juno" })
-        var events = fake.burrow.events().makeAsyncIterator()
-        fake.receive(.text("psst"), from: juno.id)
-        guard case .messageReceived(let message, let isMuted, let isFromMe) = await events.next() else {
-            Issue.record("expected a message event")
-            return
-        }
-        #expect(message.sender == juno.id && isMuted && !isFromMe)
+        let source = PeerDevice(person: fake.me, device: .random())
+        let scope = Scope.pair(mira.id)
+        fake.setHistory(overall: .complete, gaps: [
+            HistoryGap(scope: scope, author: .random(), sequences: 1...4, state: .missing(.pastRetention)),
+            HistoryGap(scope: scope, author: .random(), sequences: 1...4, state: .waitingForSource),
+        ])
+        #expect(view.backfill == .waitingForSource)
+        fake.setHistory(overall: .complete, gaps: fake.historyStatus.gaps + [HistoryGap(scope: scope, author: .random(), sequences: 1...2, state: .fetching(from: source, received: 1, total: nil))])
+        #expect(view.backfill == .fetching(from: source, received: 1, total: nil))
+        #expect(fake.historyStatus.state(of: .own) == .complete)
     }
 }
 

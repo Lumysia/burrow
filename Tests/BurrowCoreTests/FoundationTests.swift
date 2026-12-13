@@ -28,7 +28,7 @@ struct FoundationTests {
         #expect(PersonID(person.description) == person)
         #expect(PersonID(person.description.uppercased()) == person)
         #expect(PersonID(String(person.description.dropLast())) == nil)
-        #expect(try Wire.decode(PersonID.self, from: Wire.encode(person), limit: 64) == person)
+        #expect(try Wire.decode(PersonID.self, from: try Wire.encode(person), limit: 64) == person)
     }
 
     @Test func friendCodesAreTheFirstEightyBits() throws {
@@ -43,7 +43,7 @@ struct FoundationTests {
     }
 
     @Test func wireRejectsTrailingBytesAndOversizedInput() throws {
-        let encoded = Wire.encode(MessageID(scope: .own, author: .random(), sequence: 7))
+        let encoded = try Wire.encode(MessageID(scope: .own, author: .random(), sequence: 7))
         #expect(throws: WireError.malformed) { try Wire.decode(MessageID.self, from: encoded + Data([0]), limit: 1024) }
         #expect(throws: WireError.tooLarge(limit: 8)) { try Wire.decode(MessageID.self, from: encoded, limit: 8) }
         #expect(throws: WireError.malformed) { try Wire.decode(MessageID.self, from: Data([0xff, 0x00]), limit: 1024) }

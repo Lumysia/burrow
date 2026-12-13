@@ -31,10 +31,10 @@ One Swift package (`Package.swift` at the root). Each work package is one module
 - The public API is what apps depend on: every change to it adds one line to `CHANGELOG.md` in the same pull request, breaking ones marked **Breaking** with what to do. The owner of an interface changes it and every caller in one go, and says so on the team's board.
 - Every kind of synced data, Burrow's own included, is registered once (`KindDescriptor`): name, category, readers, merge rule, size limit, retention. Nothing gets its own sync path. Merge rules are the fixed list in `MergeRule`; apps never bring their own.
 - A wire change updates `docs/protocol.md` in the same pull request, and an incompatible one bumps the protocol version, so apps can say "needs an update" instead of failing.
-- Cryptography comes only from CryptoKit (swift-crypto on Linux), composed in `Suite/`; no other module calls an algorithm directly and no primitive is written here. New suites come with test vectors, and the vectors in `Tests/BurrowCoreTests/Vectors` must keep passing in every release.
+- Cryptography comes only from CryptoKit (swift-crypto on Linux), composed in `Suite/`; no other module calls an algorithm directly and no primitive is written here. Every purpose label is in `Suite/Purposes.swift`; a module that needs one asks B1. New suites come with test vectors, and the vectors in `Tests/BurrowCoreTests/Vectors` must keep passing in every release.
 - Trust never rests on one classical algorithm: what is signed is signed with both halves of a hybrid key (ML-DSA-65 and Ed25519), and what is secret is keyed through X-Wing.
 - Signatures cover the exact bytes that travel; nothing is re-encoded before verifying.
-- Untrusted bytes are decoded strictly (`Wire.decode`: size limit first, one item, no trailing bytes).
+- Untrusted bytes are decoded strictly (`Wire.decode`: size limit first, one item at most 64 deep, the deterministic encoding only, integers checked against their field). Nothing traps on input from outside.
 - No migrations before a release has users: each module declares its tables as a `Schema`, and a store with a different schema fails to open with `StoreError.differentSchema` instead of being changed or reset.
 
 ## Working on the project

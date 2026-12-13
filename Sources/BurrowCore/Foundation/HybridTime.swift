@@ -39,7 +39,13 @@ package final class HybridClock: Sendable {
     package func now() -> HybridTime {
         let wall = wall()
         return last.withLock { last in
-            last = wall > last.milliseconds ? (wall, 0) : (last.milliseconds, last.counter + 1)
+            if wall > last.milliseconds {
+                last = (wall, 0)
+            } else if last.counter == .max {
+                last = (last.milliseconds + 1, 0)
+            } else {
+                last.counter += 1
+            }
             return HybridTime(milliseconds: last.milliseconds, counter: last.counter, device: device)
         }
     }

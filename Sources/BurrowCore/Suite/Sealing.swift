@@ -12,7 +12,7 @@ package struct OpeningKey: Sendable {
         try suite.check()
         guard seed.count == Self.seedByteCount else { throw .malformed }
         do {
-            key = try XWingMLKEM768X25519.PrivateKey(seedRepresentation: seed, publicKey: nil)
+            key = try XWingMLKEM768X25519.PrivateKey(seedRepresentation: suite.derive(.xWingSeed, from: seed), publicKey: nil)
         } catch {
             throw .malformed
         }
@@ -34,7 +34,7 @@ package struct OpeningKey: Sendable {
             var recipient = try HPKE.Recipient(
                 privateKey: key,
                 ciphersuite: suite.hpke,
-                info: suite.framed(.sealingKey, [Data(purpose.label.utf8)]),
+                info: suite.framed(.sealing, [Data(purpose.label.utf8)]),
                 encapsulatedKey: sealed.encapsulated
             )
             return try recipient.open(sealed.ciphertext, authenticating: additionalData)
@@ -48,7 +48,7 @@ package struct SealingKey: Hashable, Sendable, Codable {
     package let suite: Suite
     package let bytes: Data
 
-    package var digest: Digest { suite.digest(.sealingKey, bytes) }
+    package var digest: Digest { suite.digest(.sealingKeyID, bytes) }
 
     package func seal(_ plaintext: Data, for purpose: Purpose, authenticating additionalData: Data) throws(CryptoFailure) -> Sealed {
         try suite.check()
@@ -57,7 +57,7 @@ package struct SealingKey: Hashable, Sendable, Codable {
             var sender = try HPKE.Sender(
                 recipientKey: recipientKey,
                 ciphersuite: suite.hpke,
-                info: suite.framed(.sealingKey, [Data(purpose.label.utf8)])
+                info: suite.framed(.sealing, [Data(purpose.label.utf8)])
             )
             let ciphertext = try sender.seal(plaintext, authenticating: additionalData)
             return Sealed(suite: suite, encapsulated: sender.encapsulatedKey, ciphertext: ciphertext)
@@ -74,27 +74,29 @@ package struct Sealed: Hashable, Sendable, Codable {
 }
 
 package struct EnvelopeKey: Sendable {
-    package static let byteCount = 32
+    package static let seedByteCount = 32
 
     package let suite: Suite
-    package let bytes: Data
+    package let seed: Data
+    private let key: SymmetricKey
 
-    package init(bytes: Data, suite: Suite = .one) throws(CryptoFailure) {
+    package init(seed: Data, suite: Suite = .one) throws(CryptoFailure) {
         try suite.check()
-        guard bytes.count == Self.byteCount else { throw .malformed }
+        guard seed.count == Self.seedByteCount else { throw .malformed }
         self.suite = suite
-        self.bytes = bytes
+        self.seed = seed
+        key = SymmetricKey(data: suite.derive(.envelopeKey, from: seed))
     }
 
     package static func generate() -> EnvelopeKey {
-        try! EnvelopeKey(bytes: Randomness.bytes(byteCount))
+        try! EnvelopeKey(seed: Randomness.bytes(seedByteCount))
     }
 
-    package var digest: Digest { suite.digest(.envelopeKey, bytes) }
+    package var digest: Digest { suite.digest(.envelopeKeyID, seed) }
 
     package func seal(_ plaintext: Data, authenticating additionalData: Data) -> Data {
         do {
-            return try ChaChaPoly.seal(plaintext, using: SymmetricKey(data: bytes), authenticating: additionalData).combined
+            return try ChaChaPoly.seal(plaintext, using: key, authenticating: additionalData).combined
         } catch {
             preconditionFailure("sealing with a valid key cannot fail: \(error)")
         }
@@ -102,7 +104,7 @@ package struct EnvelopeKey: Sendable {
 
     package func open(_ combined: Data, authenticating additionalData: Data) throws(CryptoFailure) -> Data {
         do {
-            return try ChaChaPoly.open(ChaChaPoly.SealedBox(combined: combined), using: SymmetricKey(data: bytes), authenticating: additionalData)
+            return try ChaChaPoly.open(ChaChaPoly.SealedBox(combined: combined), using: key, authenticating: additionalData)
         } catch {
             throw .cannotOpen
         }
