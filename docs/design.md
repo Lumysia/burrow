@@ -80,6 +80,7 @@ What others do with device lists, recovery and identity checks, and what we take
 | The person id is the digest of the root key's public halves (`person id`), and the root is the seed of the root signing key | Anyone holding a list checks who signed it with no other lookup; the recovery phrase still names the same person after every device is lost. |
 | A list is accepted at any higher version of its chain, and a fresh start is a new chain dated when it started | Only knowing version 10 must not block version 83, and the device restoring from the phrase can't know the last version. |
 | Every version seen is remembered as (chain, version, id, previous); a person in conflict stays at the current list and keeps the rival for the person to settle | Forks show even when versions are skipped, and neither side wins by being heard first. |
+| A device id is the digest of its person and its key | Nobody can list my device id with my public key, so an entry in a shared group can't be attributed to another person. |
 | Every device ever listed is kept with its key | Entries written before a removal keep verifying, and a fresh start doesn't erase what old devices wrote. |
 | The handshake credential is the device's current signed list, and admitting a peer first learns the list it brought | Lists spread on every connection, so a removal reaches whoever the person's devices meet. |
 

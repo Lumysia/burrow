@@ -59,8 +59,9 @@ Shapes: `listed-device`, `device-listing`, `signed-device-list` in [wire.cddl](w
 |---|---|
 | Root key | the 32-byte root (the recovery phrase) is the seed of a hybrid signing key |
 | Person id | Digest(`"person id"`, root ML-DSA public key, root Ed25519 public key) bytes |
+| Device id | Digest(`"device id"`, person id, device ML-DSA public key, device Ed25519 public key) bytes |
 | Device list | a `device-listing` signed by the root key with purpose `"device list"`; the `signed-device-list` carries the body bytes, the root's verifying key and the signature. Its id is Digest(`"device list id"`, body bytes) |
-| Well formed | 1 to 12 devices with distinct ids, the keeper among them, `person` equal to the root key's person id, `version` 1 exactly when there is no `previous`, `issued` not before `chain` |
+| Well formed | 1 to 12 devices with distinct ids, each id derived from the person and its key, the keeper among them, `person` equal to the root key's person id, `version` 1 exactly when there is no `previous`, `issued` not before `chain` |
 | Chain | `chain` is the time (ms) its version 1 was issued; each later version names the id of the one before as `previous`. A fresh start after losing every device is a new chain |
 | Accepting a list | a higher version of the current chain, or a new chain started after the current list was issued; versions in between aren't needed |
 | Conflict | two lists for one chain and version, a list whose `previous` differs from the version before it that was seen, or a new chain started no later than the current list, or a list of an older chain issued after the current chain started. The person is held at the current list until the conflict is settled |
