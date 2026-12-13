@@ -48,7 +48,7 @@ nostr = { version = "0.45", default-features = false, features = ["std", "os-rng
 percent-encoding = "2"
 pgp = { version = "0.22", default-features = false }
 postcard = { version = "1", features = ["use-std"] }
-rand = "0.8"
+rand = "0.10"
 simple-dns = "0.13"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
