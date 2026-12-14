@@ -23,6 +23,7 @@ package actor LiveSession {
     package enum Outcome: Sendable {
         case accepted
         case refused
+        case full
         case lost
     }
 
@@ -130,6 +131,10 @@ package actor LiveSession {
             detach()
             await attachment.writer.finish()
             answer.resume(returning: .refused)
+        case (.full, .opening(let answer)):
+            detach()
+            await attachment.writer.finish()
+            answer.resume(returning: .full)
         case (.message(let sequence, let bytes), .live):
             guard sequence == received + 1 else {
                 if sequence > received { await lost(generation) }
@@ -293,7 +298,7 @@ package actor LiveSession {
                 case .accepted:
                     redialing = nil
                     return
-                case .refused:
+                case .refused, .full:
                     redialing = nil
                     return await finish(error: ChannelError.closed)
                 case .lost:

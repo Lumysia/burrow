@@ -82,6 +82,10 @@ struct WireSchemaTests {
         "moment-action": MomentAction.self,
         "moment-change": MomentChange.self,
         "moment-copy": MomentCopy.self,
+        "room-ticket": RoomTicketContent.self,
+        "room-path": RoomPath.self,
+        "room-seat": RoomSeat.self,
+        "room-frame": RoomFrame.self,
     ]
 
     @Test func everyRuleHasAFixtureThatTheCodeReadsBackExactly() throws {

@@ -19,11 +19,14 @@ struct NetworkLiveTests {
         }
     }
 
+    func node(on net: TestNetwork, _ boards: TestBoards) async throws -> World.Node {
+        let created = try LocalPerson.create(at: world.now)
+        return try await world.node(created.person, list: created.list, wiring: try await wiring(net, boards))
+    }
+
     func friends(on net: TestNetwork, _ boards: TestBoards) async throws -> (World.Node, World.Node) {
-        let createdAna = try LocalPerson.create(at: world.now)
-        let ana = try await world.node(createdAna.person, list: createdAna.list, wiring: try await wiring(net, boards))
-        let createdBen = try LocalPerson.create(at: world.now)
-        let ben = try await world.node(createdBen.person, list: createdBen.list, wiring: try await wiring(net, boards))
+        let ana = try await node(on: net, boards)
+        let ben = try await node(on: net, boards)
         let invite = try await ana.area.makeInvite(uses: 1, validFor: .seconds(3600))
         try await ben.area.sendRequest(to: try await ben.area.lookUp(invite: invite.link))
         try await until(.seconds(30)) { await ana.relation(of: ben.peer.person) == .requestReceived }
@@ -83,6 +86,38 @@ struct NetworkLiveTests {
         #expect(!inbox.isEnded)
 
         for node in [ana, ben] { await node.close() }
+        await boards.stop()
+        await net.stop()
+    }
+
+    @Test func aStrangerWithTheTicketPlaysThroughTheHostAndRidesOutALostConnection() async throws {
+        let net = try await TestNetwork.start()
+        let boards = try await TestBoards.start()
+        let (ana, ben) = try await friends(on: net, boards)
+        let cleo = try await node(on: net, boards)
+        let room = try await ana.live.openRoom(access: .allFriends, guestLimit: nil)
+        try await until(.seconds(30)) { await ben.presence(of: ana.peer.person)?.activity?.room == room.ticket }
+        let atBen = try await ben.live.join(try #require(await ben.presence(of: ana.peer.person)?.activity?.room))
+        let atCleo = try await cleo.live.join(room.ticket)
+        let (host, benView, cleoView) = (RoomView(room), RoomView(atBen), RoomView(atCleo))
+        #expect(try await eventually(.seconds(10)) { cleoView.seated == [ana.peer, ben.peer, cleo.peer] })
+        #expect(try await eventually(.seconds(10)) { host.members.withLock { $0.dropFirst().allSatisfy { $0.path != nil } } })
+
+        for tick in 1...20 {
+            try atCleo.sendDatagram(Data(text: "tick \(tick)"), to: .everyone)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(try await eventually(.seconds(10)) { benView.heard(by: cleo.peer).count > 10 && host.heard(by: cleo.peer).count > 10 })
+
+        await (try await ana.network.link(to: cleo.peer)).close()
+        for number in 1...30 { try await atCleo.send(Data(text: String(number)), to: .everyone) }
+        #expect(try await eventually(.seconds(30)) { benView.said(by: cleo.peer) == (1...30).map(String.init) })
+        #expect(try await eventually(.seconds(10)) { host.seated == [ana.peer, ben.peer, cleo.peer] && !host.isAway(cleo.peer) })
+
+        await room.close()
+        #expect(await atBen.ended() == .closed)
+        #expect(await atCleo.ended() == .closed)
+        for node in [ana, ben, cleo] { await node.close() }
         await boards.stop()
         await net.stop()
     }

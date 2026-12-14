@@ -3,6 +3,11 @@ import Foundation
 
 package enum LivePurpose: Hashable, Sendable, Codable {
     case app(String)
+    case room(ticket: Data)
+
+    var isApp: Bool {
+        if case .app = self { true } else { false }
+    }
 }
 
 package enum LiveFrame: Hashable, Sendable, Codable {
@@ -11,6 +16,7 @@ package enum LiveFrame: Hashable, Sendable, Codable {
     case resume(id: Data, received: UInt64)
     case resumed(received: UInt64)
     case refused
+    case full
     case message(UInt64, Data)
     case datagram(Data)
     case received(UInt64)
