@@ -90,6 +90,17 @@ Shapes: `listed-device`, `device-listing`, `signed-device-list`, `device-label`,
 | LAN | Bonjour service `_burrow._udp`; instance name the Crockford base32 of the locator of the device's finding slot for the day; TXT entries `0`, `1`, … holding the sealed address record in 200-byte pieces |
 | Telling | a device tells a person while its `friend-note` for them has `heard` false and belongs to the current `burrow.friendship` value (sent, friend or ended), first to the note's `device`, then to their listed devices. The note goes when the other side answers with the same stage (`asked` counts `heard` for a sent note); until then its `route` finds them: a reply secret through their reply slot, a finding secret through their finding slot |
 
+## Chats
+
+Shapes: `chat-message`, `chat-change`, `receipt`, `message-mark`, `read-key`, `attachment`, `chat-content` in [wire.cddl](wire.cddl).
+
+| Fact | Value |
+|---|---|
+| Kinds | messages in the conversation's scope: `burrow.chat` (v1, a `chat-message`, kept forever), `burrow.chat-change` (v1, a `chat-change`, forever), `burrow.receipt` (v1, a `receipt`: for each author device, the position read through, 30 days). Records of the person's own scope: `burrow.read` (maximum; key a `read-key`), `burrow.read-beyond` and `burrow.deleted-message` (grow-only sets of `message-mark`), `burrow.chat-cleared` and `burrow.chat-hidden` (latest per key; key the `log-scope`, value the time in ms as a CBOR uint), `burrow.chat-settings` (latest per key; `read-receipts` to a CBOR bool, true when absent) |
+| References | a reply or change names its target by author device and sequence in the same scope |
+| Changes | count only when the change's author is the same person as the target's; any unsend hides the message; otherwise the edit with the highest (time, author device, sequence) shows |
+| Text | at most 16 KiB of UTF-8; a `burrow.chat` payload at most 120 KiB |
+
 ## Links
 
 Each device is an iroh endpoint (ALPN `burrow/1`) whose Ed25519 key is Derive(`"endpoint key"`, device signing seed). TLS 1.3 key exchange is X25519MLKEM768 only; there is no 0-RTT.

@@ -1,0 +1,134 @@
+import BurrowCore
+import BurrowSync
+import Foundation
+import GRDB
+
+extension Chats {
+    package func send(_ draft: Draft, to scope: Scope) async throws(BurrowError) -> MessageID {
+        guard let content = ChatContent(draft.content) else { throw .invalid }
+        try Self.check(content)
+        guard draft.attachments.count <= Limits.attachments else { throw .tooLarge(limit: Limits.attachments) }
+        guard draft.attachments.isEmpty else { throw .notAllowed }
+        if let reply = draft.replyTo, reply.scope != scope { throw .invalid }
+        let logScope = LogScope(scope, me: me.person)
+        guard await canWrite(logScope) else { throw .notAllowed }
+        let chat = ChatMessage(content: content, attachments: [], replyTo: draft.replyTo.map { Dot(device: $0.author, sequence: $0.sequence) })
+        let dot = try await engine.append(try ChatKinds.payload(ChatKinds.message, chat), to: logScope)
+        return MessageID(scope: scope, author: dot.device, sequence: dot.sequence)
+    }
+
+    package func edit(_ id: MessageID, to content: MessageContent) async throws(BurrowError) {
+        guard let content = ChatContent(content) else { throw .invalid }
+        try Self.check(content)
+        try await change(id, .edit(target: Self.dot(id), content: content))
+    }
+
+    package func retract(_ id: MessageID) async throws(BurrowError) {
+        try await change(id, .retract(target: Self.dot(id)))
+    }
+
+    private func change(_ id: MessageID, _ change: ChatChange) async throws(BurrowError) {
+        let scope = LogScope(id.scope, me: me.person)
+        guard let stored = try read({ db in try StoredMessage.fetch(scope, Self.dot(id), db) }) else { throw .notFound }
+        guard stored.sender == me.person, stored.current.content != nil, await canWrite(scope) else { throw .notAllowed }
+        _ = try await engine.append(try ChatKinds.payload(ChatKinds.change, change), to: scope)
+    }
+
+    package func deleteForMe(_ id: MessageID) async throws(BurrowError) {
+        let mark = MessageMark(scope: LogScope(id.scope, me: me.person), dot: Self.dot(id))
+        guard try read({ db in try StoredMessage.fetch(mark.scope, mark.dot, db) }) != nil else { throw .notFound }
+        try await applyMark(.insert(try Self.encoded(mark)), ChatKinds.deleted)
+    }
+
+    package func clear(_ scope: Scope) async throws(BurrowError) {
+        try await mark(scope, ChatKinds.cleared)
+    }
+
+    package func hide(_ scope: Scope) async throws(BurrowError) {
+        try await mark(scope, ChatKinds.hidden)
+    }
+
+    private func mark(_ scope: Scope, _ kind: KindDescriptor) async throws(BurrowError) {
+        let logScope = LogScope(scope, me: me.person)
+        let newest = try read { db in try Int64.fetchOne(db, sql: "SELECT MAX(time) FROM chat_messages WHERE scope = ?", arguments: [logScope.key]) } ?? 0
+        let time = max(now(), UInt64(max(0, newest)))
+        try await applyMark(.set(key: logScope.key, value: try Self.encoded(time)), kind)
+    }
+
+    package func markRead(_ ids: [MessageID]) async throws(BurrowError) {
+        let marks = ids.map { MessageMark(scope: LogScope($0.scope, me: me.person), dot: Self.dot($0)) }
+        let positions = try write { db -> [ReadKey: (through: UInt64, raised: Bool, beyond: [Dot])] in
+            var keys = Set<ReadKey>()
+            for mark in marks {
+                try db.execute(sql: "UPDATE chat_messages SET read = 1 WHERE scope = ? AND author = ? AND sequence = ? AND mine = 0", arguments: [mark.scope.key, mark.dot.device.bytes, Int64(mark.dot.sequence)])
+                if db.changesCount > 0 { keys.insert(ReadKey(scope: mark.scope, author: mark.dot.device)) }
+            }
+            var positions: [ReadKey: (through: UInt64, raised: Bool, beyond: [Dot])] = [:]
+            for key in keys {
+                let arguments: StatementArguments = [key.scope.key, key.author.bytes]
+                let firstUnread = try Int64.fetchOne(db, sql: "SELECT MIN(sequence) FROM chat_messages WHERE scope = ? AND author = ? AND read = 0 AND deleted = 0", arguments: arguments)
+                let last = try Int64.fetchOne(db, sql: "SELECT MAX(sequence) FROM chat_messages WHERE scope = ? AND author = ?", arguments: arguments) ?? 0
+                let known = try Int64.fetchOne(db, sql: "SELECT through FROM chat_read WHERE scope = ? AND author = ?", arguments: arguments) ?? 0
+                let through = UInt64(max(known, firstUnread.map { $0 - 1 } ?? last))
+                let beyond = marks.filter { $0.scope == key.scope && $0.dot.device == key.author && $0.dot.sequence > through }.map(\.dot)
+                positions[key] = (through, Int64(through) > known, beyond)
+            }
+            return positions
+        }
+        var receipts: [LogScope: [Dot]] = [:]
+        for (key, position) in positions.sorted(by: { $0.key.scope.key.lexicographicallyPrecedes($1.key.scope.key) }) {
+            if position.raised {
+                try await applyMark(.raise(key: try Self.encoded(key), to: position.through), ChatKinds.read)
+                receipts[key.scope, default: []].append(Dot(device: key.author, sequence: position.through))
+            }
+            for dot in position.beyond {
+                try await applyMark(.insert(try Self.encoded(MessageMark(scope: key.scope, dot: dot))), ChatKinds.readBeyond)
+            }
+            await refresh(key.scope)
+        }
+        guard readReceipts else { return }
+        for (scope, marks) in receipts where scope != .own(me.person) {
+            guard await canWrite(scope) else { continue }
+            _ = try await engine.append(try ChatKinds.payload(ChatKinds.receipt, marks.sorted()), to: scope)
+        }
+    }
+
+    package func setReadReceipts(_ enabled: Bool) async throws(BurrowError) {
+        try await applyMark(.set(key: ChatKinds.readReceipts, value: try Self.encoded(enabled)), ChatKinds.settings)
+    }
+
+    package func search(_ text: String, in scope: Scope?) async throws(BurrowError) -> [Message] {
+        let query = text.precomposedStringWithCanonicalMapping
+        guard !query.isEmpty else { return [] }
+        let pattern = "%" + query.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_") + "%"
+        let rows = try read { db -> [StoredMessage] in
+            var sql = "SELECT m.scope, m.author, m.sequence, m.sender, m.time, m.live, m.body, m.mine, m.read, m.deleted FROM chat_search s JOIN chat_messages m ON m.scope = s.scope AND m.author = s.author AND m.sequence = s.sequence LEFT JOIN chat_scopes c ON c.scope = m.scope WHERE s.text LIKE ? ESCAPE '\\' AND m.deleted = 0 AND m.time > COALESCE(c.cleared, -1)"
+            var arguments: StatementArguments = [pattern]
+            if let scope {
+                sql += " AND m.scope = ?"
+                arguments += [LogScope(scope, me: me.person).key]
+            }
+            sql += " ORDER BY m.time, m.author, m.sequence"
+            return try Row.fetchAll(db, sql: sql, arguments: arguments).compactMap { try StoredMessage(row: $0, db) }
+        }
+        return await built(rows)
+    }
+
+    private func applyMark(_ operation: RecordOperation, _ kind: KindDescriptor) async throws(BurrowError) {
+        try await engine.apply(operation, to: kind.name)
+        await reconcile(kind, try await engine.state(of: kind.name))
+    }
+
+    static func dot(_ id: MessageID) -> Dot {
+        Dot(device: id.author, sequence: id.sequence)
+    }
+
+    static func check(_ content: ChatContent) throws(BurrowError) {
+        if case .text(let text) = content, text.utf8.count > Limits.textBytes { throw .tooLarge(limit: Limits.textBytes) }
+    }
+
+    static func encoded(_ value: some Encodable) throws(BurrowError) -> Data {
+        guard let bytes = try? Wire.encode(value) else { throw .invalid }
+        return bytes
+    }
+}

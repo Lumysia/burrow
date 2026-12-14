@@ -78,7 +78,7 @@ struct IdentityTests {
         let held = try await mac.engine.database { db in try db.entries(.own(mac.peer.person), mac.peer.device, after: 0, through: try db.log(.own(mac.peer.person), mac.peer.device).contiguous) }
         let message = try #require(held.compactMap { entry -> LoggedMessage? in
             guard let body = entry.decoded(), case .message(let payload) = body.content, payload.kind == PeopleKinds.rootChange.name else { return nil }
-            return LoggedMessage(scope: body.scope, dot: body.dot, time: body.time, basis: body.basis, payload: payload, arrival: .live)
+            return LoggedMessage(scope: body.scope, dot: body.dot, author: mac.peer.person, time: body.time, basis: body.basis, payload: payload, arrival: .live)
         }.first)
         let change = try Wire.decode(SignedRootChange.self, from: message.payload.bytes, limit: 1 << 17)
         await friend.people.takeRootChange(change, message)

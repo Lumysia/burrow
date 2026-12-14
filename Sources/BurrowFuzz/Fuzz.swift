@@ -1,3 +1,4 @@
+import BurrowChats
 import BurrowCore
 import BurrowFriends
 import BurrowNetwork
@@ -38,6 +39,11 @@ enum FuzzTarget {
         roundTrip(FriendFrame.self, data)
         roundTrip(InviteLink.self, data)
         roundTrip(AddressCard.self, data)
+        roundTrip(ChatMessage.self, data)
+        roundTrip(ChatChange.self, data)
+        roundTrip([Dot].self, data)
+        roundTrip(MessageMark.self, data)
+        roundTrip(ReadKey.self, data)
         roundTrip(KindDescriptor.self, data)
         roundTrip(PeerDevice.self, data)
         roundTrip(Hello.self, data)

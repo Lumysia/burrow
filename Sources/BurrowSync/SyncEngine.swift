@@ -5,10 +5,16 @@ import GRDB
 package struct LoggedMessage: Hashable, Sendable {
     package let scope: LogScope
     package let dot: Dot
+    package let author: PersonID
     package let time: HybridTime
     package let basis: Digest?
     package let payload: AppPayload
     package let arrival: Arrival
+}
+
+package protocol LogProjection: Sendable {
+    func apply(_ message: LoggedMessage, _ db: Database) throws
+    func holdingsChanged(in scope: LogScope) async
 }
 
 package actor SyncEngine {
@@ -34,6 +40,7 @@ package actor SyncEngine {
     private var messageWatchers: [UUID: AsyncStream<LoggedMessage>.Continuation] = [:]
     private var peopleWatchers: [KindName: [UUID: AsyncStream<PersonID>.Continuation]] = [:]
     private var listener: Task<Void, Never>?
+    var projections: [any LogProjection] = []
 
     package init(me: LocalDevice, store: Store, membership: any Membership, network: any Network, clock: HybridClock, hub: EventHub, history: HistoryStatus) {
         self.me = me
@@ -90,6 +97,10 @@ package actor SyncEngine {
         let body = try database { db in try write(.message(payload), to: scope, basis: basis, db) }
         await spread(scope)
         return body.dot
+    }
+
+    package func project(into projection: any LogProjection) {
+        projections.append(projection)
     }
 
     package func messages() -> AsyncStream<LoggedMessage> {
@@ -222,7 +233,9 @@ package actor SyncEngine {
             if author != me.peer.person { changedPeople[kind, default: []].insert(author) }
         case .message(let payload):
             let joined = try db.joined(body.scope, at: clock.now())
-            pendingMessages.append(LoggedMessage(scope: body.scope, dot: body.dot, time: body.time, basis: body.basis, payload: payload, arrival: body.time.milliseconds < joined ? .backfill : .live))
+            let message = LoggedMessage(scope: body.scope, dot: body.dot, author: author, time: body.time, basis: body.basis, payload: payload, arrival: body.time.milliseconds < joined ? .backfill : .live)
+            for projection in projections { try projection.apply(message, db) }
+            pendingMessages.append(message)
         case .pruned(let ranges):
             for range in ranges where body.author == me.peer.device && range.upperBound < body.sequence {
                 try db.recordPruned(range, unseen: false, body.scope, body.author)

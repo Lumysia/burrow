@@ -22,7 +22,7 @@ package enum LogScope: Hashable, Sendable, Codable {
         }
     }
 
-    var key: Data { try! Wire.encode(self) }
+    package var key: Data { try! Wire.encode(self) }
 }
 
 package struct Dot: Hashable, Comparable, Sendable, Codable {
