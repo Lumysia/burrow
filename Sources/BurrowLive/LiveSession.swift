@@ -20,7 +20,8 @@ package struct LiveTiming: Sendable {
 
 package actor LiveSession {
     static let ackEvery = 16
-    static let unackedBytes = 16 << 20
+    static let ackBytes = 1 << 20
+    static let unackedBytes = LiveFrame.messageLimit + ackBytes
 
     package enum Outcome: Sendable {
         case accepted
@@ -61,6 +62,7 @@ package actor LiveSession {
     private var unacked: [(sequence: UInt64, bytes: Data)] = []
     private var received: UInt64 = 0
     private var sinceAck = 0
+    private var sinceAckBytes = 0
     private var roomWaiters: [CheckedContinuation<Void, Never>] = []
     private var grace: Task<Void, Never>?
     private var redialing: Task<Void, Never>?
@@ -145,8 +147,10 @@ package actor LiveSession {
             received = sequence
             inbox.yield(bytes)
             sinceAck += 1
-            if sinceAck >= Self.ackEvery {
+            sinceAckBytes += bytes.count
+            if sinceAck >= Self.ackEvery || sinceAckBytes >= Self.ackBytes {
                 sinceAck = 0
+                sinceAckBytes = 0
                 attachment.writer.post(.received(received))
             }
         case (.datagram(let bytes), .live):

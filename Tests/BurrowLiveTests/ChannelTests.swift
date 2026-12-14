@@ -131,4 +131,20 @@ struct ChannelTests {
         try await ben.area.remove(ana.peer.person)
         #expect(try await eventually { anaInbox.isEnded })
     }
+
+    @Test func twoLargeMessagesInARowBothArrive() async throws {
+        let world = World.live()
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        var arrivals = ben.live.incomingChannels.makeAsyncIterator()
+        let sender = try await ana.live.openChannel("data", to: ben.peer)
+        let inbox = Inbox(try #require(await arrivals.next()))
+        let data = Data(repeating: 65, count: 9 << 20)
+        let sending = Task { try await sender.send(data); try await sender.send(data) }
+        defer { sending.cancel() }
+        try await until { inbox.messages.withLock { $0.count == 2 } }
+        try await sending.value
+        await sender.close()
+    }
 }
