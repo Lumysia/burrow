@@ -175,7 +175,7 @@ Shapes: `chunk-info`, `chunk-list`, `file-frame` in [wire.cddl](wire.cddl).
 |---|---|
 | Channel | `live`, one `live-frame` per message, at most 16 MiB. A device opens an `app` one only toward its own devices and friends, and answers others with `refused`; a `room` one goes to any device that proves its identity |
 | Opening | the opener sends `open` with a random 16-byte id and the purpose (the app's channel name, or a room ticket); the other side answers `opened`, `refused`, or `full` for a room past its guest limit |
-| Messages | `message` carries the sender's count of messages so far (from 1) and the bytes; the receiver takes the next number only and answers `received` with its count every 16 messages |
+| Messages | `message` carries the sender's count of messages so far (from 1) and the bytes; the receiver takes the next number only and answers `received` with its count every 16 messages or 1 MiB, whichever comes first; a sender keeps at most the largest message plus 1 MiB unacknowledged, so a full sender always has an ack coming |
 | Datagrams | link datagrams under the channel's tag; one too big for the path goes as a `datagram` frame on the stream instead |
 | Resuming | when the stream ends without `end`, the opener opens a new `live` stream (on whatever link reaches the device) and sends `resume` with the id and its count received; the other side answers `resumed` with its own count, and both send again every message after the count they were told. After 60 s without one the channel is gone; `refused` ends it at once |
 | Ending | `end`, then the stream closes |
