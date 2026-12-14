@@ -8,7 +8,9 @@ package final class RoomGuest: JoinedRoom {
         var disconnected = false
         var end: RoomEnd?
         var finished = false
+        var seated = false
         var waiters: [CheckedContinuation<RoomEnd, Never>] = []
+        var arrivals: [CheckedContinuation<Bool, Never>] = []
     }
 
     package let id: RoomID
@@ -16,11 +18,13 @@ package final class RoomGuest: JoinedRoom {
     private let session: LiveSession
     private let inbox = RoomInbox()
     private let state = Mutex(State())
+    private let gone: @Sendable () async -> Void
 
-    init(room: RoomID, host: PeerDevice, session: LiveSession) {
+    init(room: RoomID, host: PeerDevice, session: LiveSession, gone: @escaping @Sendable () async -> Void = {}) {
         id = room
         self.host = host
         self.session = session
+        self.gone = gone
         inbox.show([RoomMember(peer: host, isHost: true)])
         Task { [weak self] in
             var lost = false
@@ -32,7 +36,7 @@ package final class RoomGuest: JoinedRoom {
             } catch {
                 lost = true
             }
-            self?.finish(lost ? .unreachable : .closed)
+            await self?.finish(lost ? .unreachable : .closed)
         }
         Task { [weak self] in
             for await datagram in session.datagrams {
@@ -43,6 +47,19 @@ package final class RoomGuest: JoinedRoom {
         Task { [weak self] in
             for await paths in session.paths { self?.connected(!paths.isEmpty) }
         }
+    }
+
+    static func join(_ content: RoomTicketContent, with ticket: RoomTicket, through channels: LiveChannels, gone: @escaping @Sendable () async -> Void = {}) async throws(BurrowError) -> RoomGuest {
+        let session: LiveSession
+        do {
+            session = try await channels.session(to: content.host, for: .room(ticket: ticket.bytes))
+        } catch {
+            await gone()
+            throw error
+        }
+        let guest = RoomGuest(room: content.room, host: content.host, session: session, gone: gone)
+        try await guest.seated()
+        return guest
     }
 
     package var members: AsyncStream<[RoomMember]> { inbox.members }
@@ -68,6 +85,19 @@ package final class RoomGuest: JoinedRoom {
     package func leave() async {
         state.withLock { $0.end = $0.end ?? .left }
         await session.close()
+    }
+
+    func seated() async throws(BurrowError) {
+        let seated = await withCheckedContinuation { arrival in
+            let known = state.withLock { state -> Bool? in
+                if state.seated || state.finished { return state.seated }
+                state.arrivals.append(arrival)
+                return nil
+            }
+            if let known { arrival.resume(returning: known) }
+        }
+        guard !seated else { return }
+        throw await ended() == .removed ? .notAllowed : .unreachable
     }
 
     package func ended() async -> RoomEnd {
@@ -101,9 +131,15 @@ package final class RoomGuest: JoinedRoom {
         case .say(let slot, let bytes):
             guard let sender = device(at: slot) else { return }
             inbox.deliver(RoomPacket(from: sender, bytes: bytes), datagram: false)
-        case .roster(_, let seats):
-            state.withLock { $0.seats = seats }
+        case .roster(let you, let seats):
+            let arrivals = state.withLock { state in
+                state.seats = seats
+                state.seated = state.seated || seats.contains { $0.slot == you }
+                defer { if state.seated { state.arrivals = [] } }
+                return state.seated ? state.arrivals : []
+            }
             show()
+            for arrival in arrivals { arrival.resume(returning: true) }
         case .removed:
             state.withLock { $0.end = $0.end ?? .removed }
         case .closed:
@@ -122,14 +158,16 @@ package final class RoomGuest: JoinedRoom {
         inbox.show(members.map { $0.isHost && away ? RoomMember(peer: $0.peer, isHost: true, isAway: true, path: $0.path) : $0 })
     }
 
-    private func finish(_ fallback: RoomEnd) {
-        let (end, waiters) = state.withLock { state in
+    private func finish(_ fallback: RoomEnd) async {
+        let (end, waiters, arrivals) = state.withLock { state in
             state.end = state.end ?? fallback
             state.finished = true
-            defer { state.waiters = [] }
-            return (state.end ?? fallback, state.waiters)
+            defer { (state.waiters, state.arrivals) = ([], []) }
+            return (state.end ?? fallback, state.waiters, state.arrivals)
         }
         inbox.finish()
+        for arrival in arrivals { arrival.resume(returning: false) }
         for waiter in waiters { waiter.resume(returning: end) }
+        await gone()
     }
 }

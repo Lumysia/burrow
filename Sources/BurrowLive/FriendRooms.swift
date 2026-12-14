@@ -9,6 +9,7 @@ package actor FriendRooms {
     private let addresses: FriendAddresses
     private let hub: EventHub
     private var hosted: [RoomHost] = []
+    private var shown: RoomTicket?
 
     init(me: PeerDevice, channels: LiveChannels, presences: Presences, addresses: FriendAddresses, hub: EventHub) {
         self.me = me
@@ -34,8 +35,7 @@ package actor FriendRooms {
     package func join(_ ticket: RoomTicket) async throws(BurrowError) -> RoomGuest {
         guard let content = RoomTicketContent(ticket), content.host != me else { throw .invalid }
         if let address = content.address { await addresses.learn(address, for: content.host, sequence: 0) }
-        let session = try await channels.session(to: content.host, for: .room(ticket: ticket.bytes))
-        return RoomGuest(room: content.room, host: content.host, session: session)
+        return try await RoomGuest.join(content, with: ticket, through: channels)
     }
 
     package func close() async {
@@ -51,6 +51,9 @@ package actor FriendRooms {
     }
 
     private func showTicket() async {
-        await presences.setRoom(hosted.last { $0.access == .allFriends }?.ticket)
+        let ticket = hosted.last { $0.access == .allFriends }?.ticket
+        guard ticket != shown else { return }
+        shown = ticket
+        await presences.setRoom(ticket)
     }
 }

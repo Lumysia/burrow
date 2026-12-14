@@ -34,13 +34,13 @@ package actor LiveChannels {
     nonisolated let incoming: AsyncStream<any Channel>
     private let announce: AsyncStream<any Channel>.Continuation
     private let network: any Network
-    private let circle: Circle
+    private let circle: Circle?
     private let timing: LiveTiming
     private var sessions: [Data: LiveSession] = [:]
     private var rooms: [RoomID: RoomHost] = [:]
     private var tasks: [Task<Void, Never>] = []
 
-    package init(me: PeerDevice, network: any Network, circle: Circle, timing: LiveTiming = LiveTiming()) {
+    package init(me: PeerDevice, network: any Network, circle: Circle?, timing: LiveTiming = LiveTiming()) {
         self.me = me
         self.network = network
         self.circle = circle
@@ -50,7 +50,6 @@ package actor LiveChannels {
 
     package func start() async {
         let links = network.links
-        let changes = await circle.watch()
         tasks = [
             Task { [weak self] in
                 for await link in links {
@@ -60,10 +59,12 @@ package actor LiveChannels {
                     }
                 }
             },
-            Task { [weak self] in
-                for await _ in changes { await self?.closeUnfriended() }
-            },
         ]
+        if let changes = await circle?.watch() {
+            tasks.append(Task { [weak self] in
+                for await _ in changes { await self?.closeUnfriended() }
+            })
+        }
     }
 
     package func close() async {
@@ -107,7 +108,7 @@ package actor LiveChannels {
     }
 
     private func allows(_ person: PersonID) -> Bool {
-        person == me.person || circle.state.friends.contains(person)
+        person == me.person || circle?.state.friends.contains(person) == true
     }
 
     private func serve(_ channel: any Channel) async {

@@ -13,15 +13,16 @@ import Testing
 struct NetworkLiveTests {
     let world = World.live(true)
 
-    func wiring(_ net: TestNetwork, _ boards: TestBoards) async throws -> Wiring {
+    func wiring(_ net: TestNetwork, _ boards: TestBoards, in world: World) async throws -> Wiring {
         Wiring(store: try Store.inMemory(schemas: world.schemas), secrets: MemorySecrets(), boards: try await Boards.start(boards.settings(only: [.nostr]))) { local, directory, addresses in
             try await net.device(local, directory: directory, addresses: addresses).network
         }
     }
 
-    func node(on net: TestNetwork, _ boards: TestBoards) async throws -> World.Node {
+    func node(on net: TestNetwork, _ boards: TestBoards, in world: World? = nil) async throws -> World.Node {
+        let world = world ?? self.world
         let created = try LocalPerson.create(at: world.now)
-        return try await world.node(created.person, list: created.list, wiring: try await wiring(net, boards))
+        return try await world.node(created.person, list: created.list, wiring: try await wiring(net, boards, in: world))
     }
 
     func friends(on net: TestNetwork, _ boards: TestBoards) async throws -> (World.Node, World.Node) {
@@ -118,6 +119,44 @@ struct NetworkLiveTests {
         #expect(await atBen.ended() == .closed)
         #expect(await atCleo.ended() == .closed)
         for node in [ana, ben, cleo] { await node.close() }
+        await boards.stop()
+        await net.stop()
+    }
+
+    @Test func aPublicRoomRunsOverTheRelayBetweenOneTimeIdentities() async throws {
+        let net = try await TestNetwork.start()
+        let boards = try await TestBoards.start()
+        let board = try await AnnouncementBoard(relays: [boards.nostrRelay], work: 8)
+        let world = World.live(true, strangers: .relayOnly([RelayServer(url: net.relayURL)], proxy: nil, board: board))
+        let ana = try await node(on: net, boards, in: world)
+        let ben = try await node(on: net, boards, in: world)
+        let kart = RoomTopic(bytes: Data(text: "kart"))
+        let room = try await ana.live.openPublicRoom(topics: [kart], details: Data(text: "v1"), guestLimit: nil)
+        try await until(.seconds(30)) { await !PublicRooms.current([kart], on: ben.live).isEmpty }
+        let listed = try #require(await PublicRooms.current([kart], on: ben.live).first)
+
+        var requests = room.requests.makeAsyncIterator()
+        let joining = Task { try await ben.live.join(listed) }
+        let request = try #require(await requests.next())
+        #expect(request.guest.person != ben.peer.person)
+        try await room.approve(request)
+        let atBen = try await joining.value
+        let (host, benView) = (RoomView(room), RoomView(atBen))
+        for tick in 1...20 {
+            try atBen.sendDatagram(Data(text: "tick \(tick)"), to: .member(atBen.host))
+            try room.sendDatagram(Data(text: "tock \(tick)"), to: .everyone)
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(try await eventually(.seconds(10)) { host.heard(by: request.guest).count > 10 && benView.heard(by: atBen.host).count > 10 })
+        #expect(try await eventually(.seconds(10)) {
+            guard case .relay = host.members.withLock({ $0.last?.path?.route }) else { return false }
+            return true
+        })
+
+        await room.close()
+        #expect(await atBen.ended() == .closed)
+        try await until(.seconds(30)) { await PublicRooms.current([kart], on: ben.live).isEmpty }
+        for node in [ana, ben] { await node.close() }
         await boards.stop()
         await net.stop()
     }

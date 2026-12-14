@@ -3,18 +3,20 @@ import BurrowFriends
 import BurrowSync
 import Foundation
 
-package final class LiveArea: StatusEngine {
+package final class LiveArea: Live, StatusEngine {
     let board: StatusBoard
     let presences: Presences
     let channels: LiveChannels
     let rooms: FriendRooms
+    let publicRooms: PublicRooms
     let engine: SyncEngine
 
-    package init(me: PeerDevice, router: ChannelRouter, engine: SyncEngine, circle: Circle, hub: EventHub, directory: FriendDirectory, addresses: FriendAddresses, timing: LiveTiming = LiveTiming(), now: @escaping @Sendable () -> UInt64) {
+    package init(me: PeerDevice, router: ChannelRouter, engine: SyncEngine, circle: Circle, hub: EventHub, directory: FriendDirectory, addresses: FriendAddresses, strangers: Strangers, timing: LiveTiming = LiveTiming(), now: @escaping @Sendable () -> UInt64) {
         board = StatusBoard(me: me, network: router.network(for: [StatusItem.channel]), circle: circle)
         presences = Presences(me: me, board: board, engine: engine, circle: circle, hub: hub, directory: directory, now: now)
         channels = LiveChannels(me: me, network: router.network(for: [LiveFrame.channel]), circle: circle, timing: timing)
         rooms = FriendRooms(me: me, channels: channels, presences: presences, addresses: addresses, hub: hub)
+        publicRooms = PublicRooms(strangers: strangers, hub: hub, timing: timing, now: now)
         self.engine = engine
     }
 
@@ -26,6 +28,7 @@ package final class LiveArea: StatusEngine {
 
     package func close() async {
         await rooms.close()
+        await publicRooms.close()
         await channels.close()
         await presences.close()
         await board.close()
@@ -43,6 +46,18 @@ package final class LiveArea: StatusEngine {
 
     package func join(_ ticket: RoomTicket) async throws(BurrowError) -> any JoinedRoom {
         try await rooms.join(ticket)
+    }
+
+    package nonisolated func publicRooms(in topics: [RoomTopic]) -> AsyncStream<[PublicRoom]> {
+        publicRooms.list(in: topics)
+    }
+
+    package func openPublicRoom(topics: [RoomTopic], details: Data, guestLimit: Int?) async throws(BurrowError) -> any PublicRoomHost {
+        try await publicRooms.open(topics: topics, details: details, guestLimit: guestLimit)
+    }
+
+    package func join(_ room: PublicRoom) async throws(BurrowError) -> any JoinedRoom {
+        try await publicRooms.join(room)
     }
 
     package func setActivity(_ payload: Data?) async throws(BurrowError) {

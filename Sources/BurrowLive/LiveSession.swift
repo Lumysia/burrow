@@ -7,12 +7,14 @@ package struct LiveTiming: Sendable {
     package let answer: Duration
     package let firstRetry: Duration
     package let longestRetry: Duration
+    package let listing: Duration
 
-    package init(grace: Duration = .seconds(60), answer: Duration = .seconds(10), firstRetry: Duration = .milliseconds(250), longestRetry: Duration = .seconds(4)) {
+    package init(grace: Duration = .seconds(60), answer: Duration = .seconds(10), firstRetry: Duration = .milliseconds(250), longestRetry: Duration = .seconds(4), listing: Duration = .seconds(20)) {
         self.grace = grace
         self.answer = answer
         self.firstRetry = firstRetry
         self.longestRetry = longestRetry
+        self.listing = listing
     }
 }
 

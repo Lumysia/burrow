@@ -222,6 +222,8 @@ Sync learns who is in a scope only through `Membership` (`Sources/BurrowSync/Mem
 | A room is one live channel per guest to the host, which forwards; seats are 2-byte slots and datagrams carry the slot in front | Rooms ride the resumable channel, so a dropped guest keeps its seat for the grace with nothing new; slots keep game datagrams 2 bytes heavier instead of 64 |
 | A friend-room ticket has no expiry: it lasts while the room is open and until `renewTicket` | Closing and renewing already end it, and an expiry would cut a long session or force a ticket change mid-game |
 | The guest dials the host with the address in the ticket, learned like a board record of sequence 0 | A group member who isn't a friend has no other way to find the host's device |
+| A public room is the same `RoomHost` and `live` channel on a one-time identity's own relay-only network, with approval as a seat state (asked seats get no packets and aren't in the roster) | One admission and forwarding path for both kinds of room; the stranger side never touches the person's links, store or friends |
+| Joining any room returns once the host's first roster names the guest | Friend and public rooms join the same way, and a denial surfaces as `.notAllowed` from `join` |
 | A datagram too big for the current path is sent reliably on the channel's stream instead of failing | The path's datagram size changes with the path (relay vs direct); a send that worked a second ago must not start throwing |
 | Last seen is a per-device record of the person: each device writes when it last saw each own or friend device, at most once a minute and when it stops, and readers take the newest | Any of my devices that saw a friend counts, at one signed entry a minute at most |
 
