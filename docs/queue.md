@@ -27,6 +27,7 @@ Known gaps, most likely to matter first.
 - The headless Linux device (a small command line over `Burrow.open`) isn't built yet; the network module already builds and runs headless on Linux (CI).
 - Public-room announcements live on Nostr only; a DHT path needs a pointer format that fits 1000 bytes.
 - Nostr reads are one-shot queries; a room list that updates live would want a subscription.
+- A board get or put waits the shim's full 8 s `WAIT` for every Nostr relay that doesn't answer (`join_all` over the relays), so with two of the default relays unreachable from a network, each read, write and notes catch-up takes 8 s even when pkarr and the other relays answered in about a second. It could finish once the relays that answer have answered (a short grace after the first answer for reads, the first stored copy for writes), or skip a relay that failed in the last few minutes.
 - Mail is fetched on demand; IMAP IDLE would let a device that stays up (the Mac, the Linux device) hear mail at once.
 - A chatmail address unused for 90 days is deleted by the relay; mail then fails to log in, and nothing makes a new account by itself yet (`replaceAccount()` does).
 - Mail has no daily send or receive limits (the Rust code kept 64 MiB a day received, 8 MiB per sender).
