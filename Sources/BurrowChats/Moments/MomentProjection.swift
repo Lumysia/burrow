@@ -8,7 +8,7 @@ package final class MomentProjection: LogProjection {
         "CREATE TABLE moment_posts (id BLOB PRIMARY KEY NOT NULL, author BLOB NOT NULL, time INTEGER NOT NULL, body BLOB NOT NULL, origin BLOB NOT NULL) WITHOUT ROWID",
         "CREATE INDEX moment_posts_time ON moment_posts (time, id)",
         "CREATE TABLE moment_scopes (moment BLOB NOT NULL, scope BLOB NOT NULL, PRIMARY KEY (moment, scope)) WITHOUT ROWID",
-        "CREATE TABLE moment_changes (moment BLOB NOT NULL, via BLOB NOT NULL, scope BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, person BLOB NOT NULL, copier BLOB, time INTEGER NOT NULL, action TEXT NOT NULL, change BLOB NOT NULL, PRIMARY KEY (moment, via, scope, device, sequence)) WITHOUT ROWID",
+        "CREATE TABLE moment_changes (moment BLOB NOT NULL, via BLOB NOT NULL, scope BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, person BLOB NOT NULL, copier BLOB, time INTEGER NOT NULL, counter INTEGER NOT NULL, action TEXT NOT NULL, change BLOB NOT NULL, PRIMARY KEY (moment, via, scope, device, sequence)) WITHOUT ROWID",
     ])
 
     static let admitted = "((c.copier IS NULL AND EXISTS (SELECT 1 FROM moment_scopes s WHERE s.moment = c.moment AND s.scope = c.scope)) OR c.copier = m.author)"
@@ -59,8 +59,8 @@ package final class MomentProjection: LogProjection {
     }
 
     private func insert(_ change: MomentChange, via: LogScope, scope: LogScope, dot: Dot, person: PersonID, copier: PersonID?, time: HybridTime, _ db: Database) throws {
-        try db.execute(sql: "INSERT OR IGNORE INTO moment_changes (moment, via, scope, device, sequence, person, copier, time, action, change) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", arguments: [
-            change.moment.bytes, via.key, scope.key, dot.device.bytes, Int64(dot.sequence), person.bytes, copier?.bytes, Int64(clamping: time.milliseconds), change.action.name, try Wire.encode(change),
+        try db.execute(sql: "INSERT OR IGNORE INTO moment_changes (moment, via, scope, device, sequence, person, copier, time, counter, action, change) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", arguments: [
+            change.moment.bytes, via.key, scope.key, dot.device.bytes, Int64(dot.sequence), person.bytes, copier?.bytes, Int64(clamping: time.milliseconds), Int64(time.counter), change.action.name, try Wire.encode(change),
         ])
     }
 }

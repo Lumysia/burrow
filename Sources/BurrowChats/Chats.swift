@@ -97,12 +97,7 @@ package actor Chats {
     private func take(_ logged: LoggedMessage) async {
         switch logged.payload.kind {
         case ChatKinds.message.name:
-            guard let scope = visible(logged.scope), let stored = try? read({ db in try StoredMessage.fetch(logged.scope, logged.dot, db) }) else { return }
-            let message = await show([stored], in: logged.scope)[0]
-            if logged.dot.device != me.device, logged.arrival == .live, !stored.deleted {
-                let muted = await MainActor.run { list.directory.isMuted(scope) }
-                hub.publish(.messageReceived(message, isMuted: muted, isFromMe: stored.mine))
-            }
+            await announce(logged.dot, in: logged.scope, live: logged.arrival == .live)
         case ChatKinds.change.name:
             guard let change = ChatKinds.decoded(ChatChange.self, logged.payload, ChatKinds.change),
                   let stored = try? read({ db in try StoredMessage.fetch(logged.scope, change.target, db) })
@@ -114,6 +109,25 @@ package actor Chats {
         default:
             await takeMoment(logged)
         }
+    }
+
+    func announce(_ dot: Dot, in scope: LogScope, live: Bool) async {
+        guard let visible = visible(scope), let stored = try? read({ db in try StoredMessage.fetch(scope, dot, db) }) else { return }
+        let message = await show([stored], in: scope)[0]
+        guard dot.device != me.device, live, !stored.deleted else { return }
+        if stored.note == .replacedNote { return hub.publish(.messageChanged(message)) }
+        let muted = await MainActor.run { list.directory.isMuted(visible) }
+        hub.publish(.messageReceived(message, isMuted: muted, isFromMe: stored.mine))
+    }
+
+    package func receiveNote(in scope: LogScope, dot: Dot, time: HybridTime, payload: AppPayload) async {
+        guard case .pair(let other) = visible(scope),
+              await membership.devices(in: scope).contains(where: { $0.peer.device == dot.device && $0.peer.person == other && $0.isActive }),
+              let chat = ChatKinds.decoded(ChatMessage.self, payload, ChatKinds.message),
+              (try? read({ db in try StoredMessage.fetch(scope, dot, db) })) == nil,
+              (try? write({ db in try projection.insert(chat, scope: scope, dot: dot, sender: other, time: time, live: true, note: .note, db) })) != nil
+        else { return }
+        await announce(dot, in: scope, live: true)
     }
 
     @discardableResult

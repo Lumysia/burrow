@@ -160,6 +160,7 @@ What others do with edits, unsending and group membership, and what we take:
 | Deleting for me, clearing and hiding are records of the person (a grow-only set of positions; the newest time per conversation) | They follow the person to every device, and nothing brings a cleared chat back; a hidden chat returns with a newer message. |
 | Delivery comes from what devices report holding (`holders(of:in:)`): another person's device past the message is received, another of my devices is held | The sync reports already say it, on every device alike, with no new record. |
 | Backfilled messages count as read | History restored to a new device isn't news. |
+| A carrier's note (`Chats.receiveNote`: pair scope, a device of the other person, the `burrow.chat` payload and its position) is a message row marked as a note until the signed entry at that position replaces it; the read position never passes a note | The person reads the text at once, the replacement changes the row instead of announcing it twice, and an earlier message still on its way stays unread when it lands. |
 | Search is FTS5 with the trigram tokenizer, queried with `LIKE` | It finds substrings in any script (Chinese has no spaces), is case-insensitive, and needs no language-specific tokenizer. |
 
 ## Moments
