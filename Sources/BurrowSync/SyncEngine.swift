@@ -52,6 +52,8 @@ package actor SyncEngine {
     var growthWatchers: [UUID: AsyncStream<LogScope>.Continuation] = [:]
     var owedReceipts: Set<DeviceID> = []
     var pendingAdvances: Set<LogKey> = []
+    var catching: Task<Void, Never>?
+    var catchAgain = false
     static let advanceChunk = 64
     private var recordWatchers: [KindName: [UUID: AsyncStream<RecordState>.Continuation]] = [:]
     private var messageWatchers: [UUID: AsyncStream<LoggedMessage>.Continuation] = [:]
@@ -80,6 +82,8 @@ package actor SyncEngine {
     package func close() async {
         listener?.cancel()
         listener = nil
+        catching?.cancel()
+        catching = nil
         for state in sessions.values { await state.session.close() }
         sessions = [:]
         links = [:]

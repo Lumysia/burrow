@@ -89,7 +89,8 @@ Each line is a choice made in code and the reason for it. A newer choice replace
 | A note ack raises `burrow.noted` (own `maximum` per (scope, author device)) only up to just before that author's first undelivered chat message that couldn't go on a sheet (attachment, too long, older than 7 days) | The record is a maximum, so raising it past such a message would tick a message the friend never got. |
 | A note is built when the sheet is, from the conversation's current state of the message (latest edit, or no text once retracted), and the note table only lists which messages may go out; a reader acks an author's notes only up to the first one it failed to store | The conversation is the one source of a message's text, so a sheet can't republish text the author edited or took back, and a failed write never reads as delivered. |
 | Sheet sequences only rise per scope on a device, even within one millisecond | Boards keep the higher sequence, so a second sheet in the same millisecond would be dropped. |
-| The assembly runs a catch-up's parts (sync, friends, carriers, notes) side by side | The sync catch-up dials friends one after another and waits out each offline one; notes and mail exist for exactly that case and shouldn't wait behind it. |
+| The assembly runs a catch-up's parts (sync, friends, carriers, notes) side by side, and the sync catch-up dials every device at once | An offline device takes up to a minute to give up on; notes and mail exist for exactly that case and shouldn't wait behind it. |
+| A membership change (a friend, a device, a group) starts a sync catch-up and doesn't wait for it; a change during one runs another after it | Opening, accepting a friend or joining a group would otherwise wait out every offline device's dial: an open with one offline friend took 62 s. |
 
 ## People and devices
 

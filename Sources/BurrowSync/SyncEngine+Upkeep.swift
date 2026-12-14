@@ -26,7 +26,25 @@ extension SyncEngine {
         }
         await reattach()
         await refreshHistory()
-        await catchUp()
+        catchUpSoon()
+    }
+
+    func catchUpSoon() {
+        guard catching == nil else {
+            catchAgain = true
+            return
+        }
+        catching = Task { [weak self] in
+            await self?.catchUp()
+            await self?.caughtUp()
+        }
+    }
+
+    private func caughtUp() {
+        catching = nil
+        guard catchAgain, !Task.isCancelled else { return }
+        catchAgain = false
+        catchUpSoon()
     }
 
     package func records(of kind: KindName, rule: MergeRule, in scope: LogScope, of person: PersonID) throws(BurrowError) -> RecordState {
