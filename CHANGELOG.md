@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- When a group member replaces their root key, their seat, role and history move to the new identity on every member's device (`groupChanged`); `FakeBurrow.changeIdentity(of:)` moves the simulated person's seats the same way.
 - **Breaking** `FakeBurrow.knock(on:from:)` is `async`: add `await`. A fake room's public listing is updated before `remove`, `leave` and a join return.
 - `FakeBurrow` follows the real group and moment rules: groups take only friends, inviters add only readers and members, adding a member twice is refused, posting, commenting and liking in a group needs member or above; `changeMyRole(to:in:)` simulates an admin changing your role. A group can be created with 63 others (64 in all).
 - **Breaking** Rooms are one `Room` for host and guest: `members` (host first, with `isAway` and the selected `path`), `messages` and `datagrams` as `RoomPacket`s, and `send(_:to:)` / `sendDatagram(_:to:)` to a `.member` or `.everyone`; the host forwards between guests. `HostedRoom.arrivals`, `guests`, `RoomMember.channel` and `JoinedRoom.channel` are gone (read `members`, send through the room); `JoinedRoom.ended()` says why a room ended.

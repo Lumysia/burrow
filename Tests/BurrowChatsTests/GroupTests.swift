@@ -1,5 +1,6 @@
 import BurrowCore
 @testable import BurrowChats
+@testable import BurrowPeople
 @testable import BurrowSync
 import BurrowTestWorld
 import Foundation
@@ -100,5 +101,40 @@ struct GroupTests {
         await ben.setOnline(true)
         try await until { await group(ana, id)?.members.isEmpty == true }
         try await until { await group(ben, id)?.members.isEmpty == true }
+    }
+
+    @Test
+    func aMembersNewIdentityTakesTheSeatWhileTheOldDevicesStillVerify() async throws {
+        let ana = try await world.person(named: "Ana")
+        let cy = try await world.person(named: "Cy")
+        let created = try LocalPerson.create(at: world.now)
+        let secrets = MemorySecrets()
+        let wiring = Wiring(store: try Store.inMemory(schemas: world.schemas), secrets: secrets, boards: world.boards) { [world] local, _, _ in world.network.node(for: local.peer) }
+        let ben = try await world.node(created.person, list: created.list, wiring: wiring)
+        try await world.meet([ana, ben, cy])
+        try await world.befriend(ben, ana)
+        try await world.befriend(cy, ana)
+        let id = try await ana.groups.create(name: "Crew", members: [GroupMember(person: ben.peer.person, role: .member), GroupMember(person: cy.peer.person, role: .member)])
+        try await until { await group(ben, id)?.myRole == .member }
+        try await until { await group(cy, id)?.myRole == .member }
+        _ = try await ben.conversations.send(Draft(.text("before")), to: .group(id))
+        try await until { try await texts(cy, id) == ["before"] }
+
+        _ = try await ben.people.replaceRoot()
+        let new = try #require(try ben.people.book.moved(ben.peer.person)?.new)
+        try await until { await group(cy, id)?.members.first { $0.person == new }?.role == .member }
+        #expect(await group(cy, id)?.members.contains { $0.person == ben.peer.person } == false)
+
+        await ben.close()
+        let reopened = try #require(try LocalPerson.load(from: wiring.store, secrets: secrets))
+        let newBen = try await world.node(reopened, list: nil, wiring: wiring)
+        try await world.meet([ana, newBen, cy])
+        try await until { await group(newBen, id)?.myRole == .member }
+        world.advance(seconds: 1)
+        _ = try await newBen.conversations.send(Draft(.text("after")), to: .group(id))
+        try await until { try await texts(cy, id) == ["before", "after"] }
+
+        let cyPhone = try await world.device(of: cy)
+        try await until { try await texts(cyPhone, id) == ["before", "after"] }
     }
 }

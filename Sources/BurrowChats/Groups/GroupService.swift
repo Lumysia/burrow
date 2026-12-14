@@ -30,7 +30,7 @@ package actor GroupService {
         watchers = [
             Task { [weak self] in
                 for await message in messages {
-                    guard message.payload.kind == GroupBook.change.name || message.payload.kind == GroupBook.invite.name else { continue }
+                    guard [GroupBook.change.name, GroupBook.invite.name, PeopleKinds.rootChange.name].contains(message.payload.kind) else { continue }
                     await self?.changed(message)
                 }
             },
@@ -51,6 +51,7 @@ package actor GroupService {
         let group: GroupID
         switch message.scope {
         case .roster(let id): group = id
+        case _ where message.payload.kind == PeopleKinds.rootChange.name: return
         default:
             guard let invite = ChatKinds.decoded(GroupInvite.self, message.payload, GroupBook.invite) else { return }
             group = invite.group
@@ -63,9 +64,10 @@ package actor GroupService {
     private func settled(_ group: GroupID) async {
         guard let graph = book.graph(group) else { return await show(group) }
         for change in graph.changes.values {
-            switch change.change.operation {
-            case .create(_, _, let seats): for seat in seats { _ = try? await people.learn(seat.list) }
-            case .add(let seat, _): _ = try? await people.learn(seat.list)
+            switch change.node.step {
+            case .operation(.create(_, _, let seats)): for seat in seats { _ = try? await people.learn(seat.list) }
+            case .operation(.add(let seat, _)): _ = try? await people.learn(seat.list)
+            case .move(_, let list): _ = try? await people.learn(list)
             default: break
             }
         }
@@ -162,7 +164,7 @@ package actor GroupService {
 
     private func write(_ operation: GroupOperation, in group: GroupID) async throws(BurrowError) {
         let change = GroupChange(parents: book.graph(group)?.heads ?? [], operation: operation)
-        let author = LoggedChange(id: GroupGraph.id(of: Dot(device: me.device, sequence: 0)), author: me.person, dot: Dot(device: me.device, sequence: 0), change: change)
+        let author = LoggedChange(id: GroupGraph.id(of: Dot(device: me.device, sequence: 0)), author: me.person, dot: Dot(device: me.device, sequence: 0), node: GroupNode(change))
         guard GroupGraph.allows(author, in: book.current(group), group: group) else { throw .notAllowed }
         _ = try await engine.append(try ChatKinds.payload(GroupBook.change, change), to: .roster(group))
         await settled(group)

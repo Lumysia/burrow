@@ -14,6 +14,7 @@ package final class GroupBook: LogProjection, GroupRoster {
     static let invite = KindDescriptor(name: "burrow.group-invite", category: .message(version: 1), maximumBytes: 256, retention: .forever)
     static let muted = KindDescriptor(name: "burrow.group-muted", category: .record(.addRemoveSet, .own), maximumBytes: 64, retention: .forever)
     static let kinds = [change, invite, muted]
+    static let nodeBytes = max(change.maximumBytes, PeopleKinds.rootChange.maximumBytes) + 1024
 
     let me: PersonID
     private let state = Mutex<(graphs: [GroupID: GroupGraph], invited: [GroupID: PersonID])>(([:], [:]))
@@ -40,10 +41,10 @@ package final class GroupBook: LogProjection, GroupRoster {
 
     static func logged(_ row: Row) -> LoggedChange? {
         guard let author = try? PersonID(bytes: row["author"]), let device = try? DeviceID(bytes: row["device"]),
-              let change = try? Wire.decode(GroupChange.self, from: row["change"], limit: Self.change.maximumBytes)
+              let node = try? Wire.decode(GroupNode.self, from: row["change"], limit: Self.nodeBytes)
         else { return nil }
         let dot = Dot(device: device, sequence: UInt64(row["sequence"] as Int64))
-        return LoggedChange(id: GroupGraph.id(of: dot), author: author, dot: dot, change: change)
+        return LoggedChange(id: GroupGraph.id(of: dot), author: author, dot: dot, node: node)
     }
 
     private func remember(_ logged: LoggedChange, in group: GroupID) {
@@ -58,17 +59,26 @@ package final class GroupBook: LogProjection, GroupRoster {
         switch (message.payload.kind, message.scope) {
         case (Self.change.name, .roster(let group)):
             guard let change = ChatKinds.decoded(GroupChange.self, message.payload, Self.change) else { return }
-            let id = GroupGraph.id(of: message.dot)
-            try db.execute(sql: "INSERT OR IGNORE INTO group_changes (grp, id, author, device, sequence, change) VALUES (?, ?, ?, ?, ?, ?)", arguments: [
-                group.bytes, id.bytes, message.author.bytes, message.dot.device.bytes, Int64(message.dot.sequence), message.payload.bytes,
-            ])
-            remember(LoggedChange(id: id, author: message.author, dot: message.dot, change: change), in: group)
+            try record(GroupNode(change), from: message, in: group, db)
+        case (PeopleKinds.rootChange.name, .roster(let group)):
+            guard let signed = ChatKinds.decoded(SignedRootChange.self, message.payload, PeopleKinds.rootChange), let basis = message.basis,
+                  let change = signed.verified(), change.old == message.author
+            else { return }
+            try record(GroupNode(parents: [basis], step: .move(to: change.new, list: signed.list)), from: message, in: group, db)
         case (Self.invite.name, .own), (Self.invite.name, .pair):
             guard let invite = ChatKinds.decoded(GroupInvite.self, message.payload, Self.invite) else { return }
             try invited(invite.group, by: message.author, db)
         default:
             break
         }
+    }
+
+    private func record(_ node: GroupNode, from message: LoggedMessage, in group: GroupID, _ db: Database) throws {
+        let id = GroupGraph.id(of: message.dot)
+        try db.execute(sql: "INSERT OR IGNORE INTO group_changes (grp, id, author, device, sequence, change) VALUES (?, ?, ?, ?, ?, ?)", arguments: [
+            group.bytes, id.bytes, message.author.bytes, message.dot.device.bytes, Int64(message.dot.sequence), try Wire.encode(node),
+        ])
+        remember(LoggedChange(id: id, author: message.author, dot: message.dot, node: node), in: group)
     }
 
     func invited(_ group: GroupID, by inviter: PersonID, _ db: Database) throws {
@@ -112,6 +122,10 @@ package final class GroupBook: LogProjection, GroupRoster {
 
     package func former(of group: GroupID) -> [PersonID: [DeviceID: UInt64]] {
         current(group).cuts.mapValues(GroupGraph.positions)
+    }
+
+    package func moved(from group: GroupID) -> [PersonID] {
+        current(group).moved.keys.sorted()
     }
 
     package func basis(of group: GroupID) -> Digest? {

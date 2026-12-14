@@ -28,16 +28,41 @@ package struct GroupInvite: Hashable, Sendable, Codable {
     package let group: GroupID
 }
 
+enum GroupStep: Hashable, Sendable, Codable {
+    case operation(GroupOperation)
+    case move(to: PersonID, list: SignedDeviceList)
+}
+
+struct GroupNode: Hashable, Sendable, Codable {
+    let parents: [Digest]
+    let step: GroupStep
+
+    init(parents: [Digest], step: GroupStep) {
+        self.parents = parents
+        self.step = step
+    }
+
+    init(_ change: GroupChange) {
+        self.init(parents: change.parents, step: .operation(change.operation))
+    }
+}
+
 struct LoggedChange: Sendable {
     let id: Digest
     let author: PersonID
     let dot: Dot
-    let change: GroupChange
+    let node: GroupNode
+
+    var operation: GroupOperation? {
+        guard case .operation(let operation) = node.step else { return nil }
+        return operation
+    }
 }
 
 package struct GroupState: Hashable, Sendable {
     package var members: [PersonID: GroupRole] = [:]
     package var cuts: [PersonID: [Dot]] = [:]
+    package var moved: [PersonID: PersonID] = [:]
     package var name = ""
     package var avatar: FileRef?
     package var created = false
@@ -74,7 +99,7 @@ struct GroupGraph: Sendable {
 
     var heads: [Digest] {
         let ids = Set(complete)
-        let parents = Set(ids.flatMap { changes[$0]?.change.parents ?? [] })
+        let parents = Set(ids.flatMap { changes[$0]?.node.parents ?? [] })
         return ids.subtracting(parents).sorted { $0.bytes.lexicographicallyPrecedes($1.bytes) }
     }
 
@@ -96,7 +121,7 @@ struct GroupGraph: Sendable {
         if let known = depths[id] { return known }
         guard let change = changes[id] else { return nil }
         var deepest = 0
-        for parent in change.change.parents {
+        for parent in change.node.parents {
             guard let parentDepth = depth(parent) else { return nil }
             deepest = max(deepest, parentDepth + 1)
         }
@@ -106,10 +131,10 @@ struct GroupGraph: Sendable {
 
     private func ancestors(of id: Digest) -> Set<Digest> {
         var seen = Set<Digest>()
-        var stack = changes[id]?.change.parents ?? []
+        var stack = changes[id]?.node.parents ?? []
         while let next = stack.popLast() {
             guard seen.insert(next).inserted else { continue }
-            stack.append(contentsOf: changes[next]?.change.parents ?? [])
+            stack.append(contentsOf: changes[next]?.node.parents ?? [])
         }
         return seen
     }
@@ -129,15 +154,20 @@ struct GroupGraph: Sendable {
 
     func windows(of person: PersonID) -> ReaderWindows {
         mutatingCopy { graph in
+            let applied = graph.applied(Set(graph.complete))
+            var names: Set<PersonID> = [person]
+            for change in applied.reversed() {
+                if case .move(let new, _) = change.node.step, names.contains(new) { names.insert(change.author) }
+            }
             var periods: [ReaderWindows.Period] = []
             var open: [DeviceID: UInt64]?
-            for change in graph.applied(Set(graph.complete)) {
-                switch change.change.operation {
-                case .create(_, _, let members) where change.author == person || members.contains(where: { $0.person == person }):
+            for change in applied {
+                switch change.operation {
+                case .create(_, _, let members) where names.contains(change.author) || members.contains(where: { names.contains($0.person) }):
                     open = [:]
-                case .add(let seat, let positions) where seat.person == person:
+                case .add(let seat, let positions) where names.contains(seat.person):
                     open = Self.positions(positions)
-                case .remove(let removed, let positions) where removed == person:
+                case .remove(let removed, let positions) where names.contains(removed):
                     if let from = open { periods.append(.init(from: from, through: Self.positions(positions))) }
                     open = nil
                 default:
@@ -157,13 +187,13 @@ struct GroupGraph: Sendable {
         var result: [LoggedChange] = []
         let order = ordered(ids)
         let removals = order.filter { id in
-            guard case .remove = changes[id]?.change.operation else { return false }
+            guard case .remove = changes[id]?.operation else { return false }
             return isValid(id)
         }
         for id in order where isValid(id) {
             guard let change = changes[id] else { continue }
-            if case .remove = change.change.operation {} else if removals.contains(where: { removal in
-                guard case .remove(let person, _) = changes[removal]?.change.operation, person == change.author else { return false }
+            if case .remove = change.operation {} else if removals.contains(where: { removal in
+                guard case .remove(let person, _) = changes[removal]?.operation, person == change.author else { return false }
                 return !ancestors(of: id).contains(removal) && !ancestors(of: removal).contains(id)
             }) { continue }
             result.append(change)
@@ -174,7 +204,7 @@ struct GroupGraph: Sendable {
     private mutating func isValid(_ id: Digest) -> Bool {
         if let known = validity[id] { return known }
         guard let change = changes[id] else { return false }
-        let before = change.change.parents.isEmpty ? GroupState() : state(of: ancestors(of: id))
+        let before = change.node.parents.isEmpty ? GroupState() : state(of: ancestors(of: id))
         let valid = Self.allows(change, in: before, group: group)
         validity[id] = valid
         return valid
@@ -182,9 +212,18 @@ struct GroupGraph: Sendable {
 
     static func allows(_ change: LoggedChange, in state: GroupState, group: GroupID) -> Bool {
         let role = state.members[change.author]
-        switch change.change.operation {
+        switch change.node.step {
+        case .move(let new, _):
+            return state.created && role != nil && state.members[new] == nil && !change.node.parents.isEmpty
+        case .operation(let operation):
+            return allows(operation, by: change, role: role, in: state, group: group)
+        }
+    }
+
+    private static func allows(_ operation: GroupOperation, by change: LoggedChange, role: GroupRole?, in state: GroupState, group: GroupID) -> Bool {
+        switch operation {
         case .create(let salt, _, let members):
-            return change.change.parents.isEmpty && !state.created && groupID(creator: change.author, salt: salt) == group
+            return change.node.parents.isEmpty && !state.created && groupID(creator: change.author, salt: salt) == group
                 && members.count < Limits.groupMembers && members.allSatisfy(seated)
         case .add(let seat, _):
             guard state.created, state.members[seat.person] == nil, state.members.count < Limits.groupMembers, seated(seat), let role else { return false }
@@ -205,7 +244,13 @@ struct GroupGraph: Sendable {
     }
 
     static func apply(_ change: LoggedChange, to state: inout GroupState) {
-        switch change.change.operation {
+        guard let operation = change.operation else {
+            guard case .move(let new, _) = change.node.step, let role = state.members.removeValue(forKey: change.author) else { return }
+            state.members[new] = role
+            state.moved[change.author] = new
+            return
+        }
+        switch operation {
         case .create(_, let name, let members):
             state.created = true
             state.name = name
