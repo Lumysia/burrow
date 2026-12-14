@@ -23,14 +23,22 @@ extension Chats {
         case (ChatKinds.deleted.name, .set(let elements)):
             touched = mark(elements, .deleted, kind)
         case (ChatKinds.cleared.name, .latest(let values)), (ChatKinds.hidden.name, .latest(let values)):
-            let column = kind.name == ChatKinds.cleared.name ? "cleared" : "hidden"
+            let cut: Cut = kind.name == ChatKinds.cleared.name ? .cleared : .hidden
             touched = (try? write { db in
                 var touched = Set<LogScope>()
                 for (key, value) in values {
-                    guard let scope = try? Wire.decode(LogScope.self, from: key, limit: 1024), let time = try? Wire.decode(UInt64.self, from: value, limit: 16) else { continue }
-                    try db.execute(sql: "INSERT INTO chat_scopes (scope, cleared, hidden) VALUES (?, -1, -1) ON CONFLICT DO NOTHING", arguments: [scope.key])
-                    try db.execute(sql: "UPDATE chat_scopes SET \(column) = ? WHERE scope = ? AND \(column) != ?", arguments: [Int64(clamping: time), scope.key, Int64(clamping: time)])
-                    if db.changesCount > 0 { touched.insert(scope) }
+                    guard let scope = try? Wire.decode(LogScope.self, from: key, limit: 1024), let cutoff = try? Wire.decode(ChatCutoff.self, from: value, limit: kind.maximumBytes),
+                          try Cut.fetch(cut, in: scope, db) != cutoff
+                    else { continue }
+                    try db.execute(sql: "INSERT INTO chat_cutoffs (scope, kind, cutoff) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET cutoff = excluded.cutoff", arguments: [scope.key, cut.rawValue, value])
+                    try db.execute(sql: "UPDATE chat_messages SET \(cut.column) = 0 WHERE scope = ?", arguments: [scope.key])
+                    for dot in cutoff.through {
+                        try db.execute(sql: "UPDATE chat_messages SET \(cut.column) = 1 WHERE scope = ? AND author = ? AND sequence <= ?", arguments: [scope.key, dot.device.bytes, Int64(clamping: dot.sequence)])
+                    }
+                    for dot in cutoff.notes {
+                        try db.execute(sql: "UPDATE chat_messages SET \(cut.column) = 1 WHERE scope = ? AND author = ? AND sequence = ?", arguments: [scope.key, dot.device.bytes, Int64(clamping: dot.sequence)])
+                    }
+                    touched.insert(scope)
                 }
                 return touched
             }) ?? []
@@ -66,7 +74,7 @@ extension Chats {
     private func forgetGone(in scope: LogScope) async {
         guard let visible = visible(scope), let view = views[visible] else { return }
         let gone = (try? read { db in
-            try Row.fetchAll(db, sql: "SELECT m.author, m.sequence FROM chat_messages m LEFT JOIN chat_scopes c ON c.scope = m.scope WHERE m.scope = ? AND (m.deleted = 1 OR m.time <= COALESCE(c.cleared, -1))", arguments: [scope.key])
+            try Row.fetchAll(db, sql: "SELECT author, sequence FROM chat_messages WHERE scope = ? AND (deleted = 1 OR cleared = 1)", arguments: [scope.key])
                 .compactMap { row in (try? DeviceID(bytes: row["author"])).map { MessageID(scope: visible, author: $0, sequence: UInt64(row["sequence"] as Int64)) } }
         }) ?? []
         await MainActor.run { for id in gone { view.forget(id) } }

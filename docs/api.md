@@ -49,7 +49,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 ## Conversations
 
 - `send` to `.pair` needs a friend, to `.group` a role of member or above; a reply must be in the same conversation. Only the sender edits or unsends; unsending is a request: someone who already got the message, or a changed app, may keep it, so screens say so.
-- `deleteForMe`, `clear` and `hide` follow the person to every device; a hidden chat comes back with its next message. `markRead` is shared with your devices, and with the conversation while read receipts are on (`setReadReceipts`, on by default, a setting of the person).
+- `deleteForMe`, `clear` and `hide` follow the person to every device. `clear` and `hide` cover only messages the device held when they were used; a message that arrives later, even one sent earlier, shows, and brings a hidden chat back. `markRead` is shared with your devices, and with the conversation while read receipts are on (`setReadReceipts`, on by default, a setting of the person).
 - `search` matches any part of the text in any script, ignoring case.
 - Groups: you can add your friends; members need not be friends with each other. A new member reads from the moment of their add, a removed member nothing after the removal; what a removed member wrote before others heard of the removal may be lost. Changes made at the same time settle the same way everywhere: a removal wins over what the removed person did meanwhile, and two admins removing each other both leave.
 

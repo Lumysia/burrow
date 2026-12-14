@@ -119,7 +119,7 @@ public final class FakeBurrow: Sendable {
             scope: scope,
             last: stored.last,
             unread: stored.filter { !$0.isRead && $0.sender != me }.count,
-            hiddenAt: hiddenAt[scope]
+            isHidden: hiddenAt[scope].map { (stored.last?.sentAt ?? .distantPast) <= $0 } ?? false
         ))
     }
 

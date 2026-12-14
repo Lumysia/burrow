@@ -49,15 +49,37 @@ package struct MessageMark: Hashable, Sendable, Codable {
     package let dot: Dot
 }
 
+package struct ChatCutoff: Hashable, Sendable, Codable {
+    package var through: [Dot]
+    package var notes: [Dot]
+
+    func covers(_ dot: Dot) -> Bool {
+        notes.contains(dot) || through.contains { $0.device == dot.device && dot.sequence <= $0.sequence }
+    }
+
+    func merged(with other: ChatCutoff?) -> ChatCutoff {
+        var highest: [DeviceID: UInt64] = [:]
+        for dot in through + (other?.through ?? []) { highest[dot.device] = max(highest[dot.device] ?? 0, dot.sequence) }
+        let through = highest.map { Dot(device: $0.key, sequence: $0.value) }.sorted()
+        let cut = ChatCutoff(through: through, notes: [])
+        return ChatCutoff(through: through, notes: Set(notes + (other?.notes ?? [])).filter { !cut.covers($0) }.sorted())
+    }
+}
+
+package struct Receipt: Hashable, Sendable, Codable {
+    package let through: [Dot]
+    package let beyond: [Dot]
+}
+
 package enum ChatKinds {
     package static let message = KindDescriptor(name: "burrow.chat", category: .message(version: 1), maximumBytes: 120 * 1024, retention: .forever)
     package static let change = KindDescriptor(name: "burrow.chat-change", category: .message(version: 1), maximumBytes: 20 * 1024, retention: .forever)
-    package static let receipt = KindDescriptor(name: "burrow.receipt", category: .message(version: 1), maximumBytes: 8 * 1024, retention: .days(30))
+    package static let receipt = KindDescriptor(name: "burrow.receipt", category: .message(version: 2), maximumBytes: 8 * 1024, retention: .days(30))
     package static let read = KindDescriptor(name: "burrow.read", category: .record(.maximum, .own), maximumBytes: 256, retention: .forever)
     package static let readBeyond = KindDescriptor(name: "burrow.read-beyond", category: .record(.growOnlySet, .own), maximumBytes: 256, retention: .forever)
     package static let deleted = KindDescriptor(name: "burrow.deleted-message", category: .record(.growOnlySet, .own), maximumBytes: 256, retention: .forever)
-    package static let cleared = KindDescriptor(name: "burrow.chat-cleared", category: .record(.latestPerKey, .own), maximumBytes: 256, retention: .forever)
-    package static let hidden = KindDescriptor(name: "burrow.chat-hidden", category: .record(.latestPerKey, .own), maximumBytes: 256, retention: .forever)
+    package static let cleared = KindDescriptor(name: "burrow.chat-cleared", category: .record(.latestPerKey, .own), maximumBytes: Limits.kindBytes, retention: .forever)
+    package static let hidden = KindDescriptor(name: "burrow.chat-hidden", category: .record(.latestPerKey, .own), maximumBytes: Limits.kindBytes, retention: .forever)
     package static let settings = KindDescriptor(name: "burrow.chat-settings", category: .record(.latestPerKey, .own), maximumBytes: 64, retention: .forever)
 
     package static let all = [message, change, receipt, read, readBeyond, deleted, cleared, hidden, settings, HeldMark.kind, NotedMark.kind]

@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- **Breaking** `ConversationSummary.hiddenAt` is now `isHidden`: engines decide whether a hidden chat is back. `clear` and `hide` now cover only the messages the device held at that moment, so a message still on its way from an offline friend, or one you send in the same millisecond, no longer disappears. Reading a message after an unread one was cleared now reaches the sender as read without marking the cleared one read.
 - A short text edited or retracted before an offline friend caught up through the boards now reaches them edited, or not at all; the board note no longer keeps the original text for up to seven days. A note the friend's device failed to store no longer comes back `received`.
 - A file fetch checks what it resumes and the finished file before it replaces the destination, so a retry after a storage error can no longer overwrite a good copy with zeros. Each fetch keeps its partial as a hidden `.<name>.<file id>.partial` beside the destination, and a new fetch to the same destination ends the earlier one's progress stream.
 - Posting a moment, creating a group, adding a member and `replaceRootKey` either finish everywhere or change nothing; a failed `replaceRootKey` keeps the old root, so the keeper can still manage devices after reopening.

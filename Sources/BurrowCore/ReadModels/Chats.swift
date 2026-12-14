@@ -5,13 +5,13 @@ public struct ConversationSummary: Hashable, Sendable {
     public let scope: Scope
     public var last: Message?
     public var unread: Int
-    public var hiddenAt: Date?
+    public var isHidden: Bool
 
-    public init(scope: Scope, last: Message?, unread: Int, hiddenAt: Date? = nil) {
+    public init(scope: Scope, last: Message?, unread: Int, isHidden: Bool = false) {
         self.scope = scope
         self.last = last
         self.unread = unread
-        self.hiddenAt = hiddenAt
+        self.isHidden = isHidden
     }
 }
 
@@ -77,7 +77,7 @@ public final class ChatList {
 
     private func isListed(_ scope: Scope) -> Bool {
         let summary = summaries[scope]
-        if let hiddenAt = summary?.hiddenAt, (summary?.last?.sentAt ?? .distantPast) <= hiddenAt { return false }
+        if summary?.isHidden == true { return false }
         switch scope {
         case .own, .pair: return summary?.last != nil
         case .group(let id): return directory.groups[id]?.myRole != nil
