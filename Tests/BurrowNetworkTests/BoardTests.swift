@@ -35,9 +35,11 @@ struct BoardTests {
     @Test func withNoBoardReachableAPutFails() async throws {
         let net = try await TestBoards.start()
         let boards = try await Boards.start(net.settings(only: [.nostr]))
+        let slot = BoardSlot(secret: Data(repeating: 1, count: 32))
+        try await boards.put(Data("x".utf8), sequence: 1, at: slot)
         await net.stop()
         await #expect(throws: BoardError.unreachable) {
-            try await boards.put(Data("x".utf8), sequence: 1, at: BoardSlot(secret: Data(repeating: 1, count: 32)))
+            try await boards.put(Data("y".utf8), sequence: 2, at: slot)
         }
     }
 
