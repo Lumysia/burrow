@@ -72,3 +72,4 @@ Known gaps, most likely to matter first.
 - A note row is forgotten after 30 days, so an ack can tick an undelivered chat message older than that whose row is gone.
 - An edit or retraction made after the friend took a note reaches them only by sync: notes carry chat messages, not their changes, and an acknowledged message leaves the sheet.
 - On a macOS runner the whole `swift test` process once went silent for 33 minutes with about 80 tests in flight, live network tests among them (run 49220244693); the same code passed in 5.5 minutes on main. A stall of the whole process looks like a starved or deadlocked thread pool, not one slow test.
+- Two chat messages with the same millisecond from different devices can be ordered differently in the live chat list and after a reopen: `chat_messages` keeps only milliseconds, and the tie falls to device ids.

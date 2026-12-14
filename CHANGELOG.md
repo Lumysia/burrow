@@ -4,6 +4,8 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- **Breaking** Stores made before this version fail to open with `StoreError.differentSchema` once more (start over as before). From now on a change to the tables of chats, moments or groups no longer does: Burrow rebuilds them from the log on open and keeps identities, history, read state and receipts.
+- After reopening, a group chat is listed with its last message and unread count again, and the chat list no longer keeps an older summary when messages arrive close together.
 - `Files.fetch(_:to:route:)`: a `.directOnly` fetch waits in `waitingForDirectPath` while its sources are reachable only through a relay, and `FileFetch.allowRelay()` lets it go on.
 - `Burrow.forget(_:)` removes a closed identity from the device without opening it, for apps with several identities; `Identity.myProfile()` reads your own profile, and `profileChanged(me)` now arrives when it changes here or on another of your devices.
 - Removing a friend who just replaced their root, then confirming their new identity before the removal reached them, now ends the friendship on their side too: the removal goes to the new identity until it confirms.

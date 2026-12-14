@@ -13,6 +13,7 @@ package final class GroupBook: LogProjection, GroupRoster {
     ], derived: true)
 
     package var owner: String { Self.schema.owner }
+
     static let change = KindDescriptor(name: "burrow.group-change", category: .message(version: 1), maximumBytes: 120 * 1024, retention: .forever)
     static let invite = KindDescriptor(name: "burrow.group-invite", category: .message(version: 1), maximumBytes: 256, retention: .forever)
     static let muted = KindDescriptor(name: "burrow.group-muted", category: .record(.addRemoveSet, .own), maximumBytes: 64, retention: .forever)
