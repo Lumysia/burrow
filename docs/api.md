@@ -65,6 +65,12 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 
 A `FileRef` is the root digest of the file's chunk list plus its size, so the same bytes always give the same id. Files added `inPlace` stay where the app keeps them, named as a `FileLocation` (a root the app names in `BurrowConfiguration.fileRoots` plus a relative path), so they survive the app's container moving; Burrow stops offering one that changes or disappears. Fetch destinations are `FileLocation`s too.
 
+## Presence and statuses
+
+- `setActivity` (app bytes up to 1 KiB) reaches the person's own devices and friends over the links they have now; nothing is stored or relayed. A friend is online in `FriendDirectory` while any of their devices is linked to any of mine and shows the newest activity; offline carries when any of my devices last saw them.
+- `setHiddenFromFriends` hides every device of the person from friends, including `ownAndFriends` statuses and the room in the activity; own devices still see each other.
+- A status reaches its readers while linked and lasts until its kind's `expiry`; publish again to keep it, `nil` clears it. Values are at most 64 KiB.
+
 ## Rooms and channels
 
 - Channels carry ordered messages and unordered datagrams; a channel survives path changes between direct and relay without the app noticing, and `paths` reports them.

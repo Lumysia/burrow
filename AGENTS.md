@@ -11,6 +11,7 @@ One Swift package (`Package.swift` at the root). Each work package is one module
 | `BurrowCore` | B1 | Identifiers and hybrid time, the cipher suite (`Suite/`), the wire codec, the store and secrets, the network interface, the public API (`API/`): area protocols, value types, events, app data kinds, and the read models (`ReadModels/`) with their display rules |
 | `BurrowFake` | B1 | An in-memory implementation of the whole public API with simulation controls, for app UI work, previews and tests |
 | `BurrowTestSupport` | B1 | An in-memory network for other modules' tests (not a product) |
+| `BurrowTestWorld` | B5 | A multi-device world of people, friends and a channel router that later modules' tests plug into (not a product) |
 | `BurrowNetwork` | B2 | Connections, handshake, channels, boards, proxy, network check, the test network, the headless Linux device; builds `shim/` |
 | `BurrowSync` | B3 | The data registry, logs, records, sender keys, merge rules, catching up, the carrier interface |
 | `BurrowPeople`, `BurrowFriends`, `BurrowChats`, `BurrowLive`, `BurrowCarriers` | B4–B8 | People and devices; friends; conversations, groups, moments and files; presence, channels and rooms; offline carriers |

@@ -101,6 +101,16 @@ Shapes: `chat-message`, `chat-change`, `receipt`, `message-mark`, `read-key`, `a
 | Changes | count only when the change's author is the same person as the target's; any unsend hides the message; otherwise the edit with the highest (time, author device, sequence) shows |
 | Text | at most 16 KiB of UTF-8; a `burrow.chat` payload at most 120 KiB |
 
+## Presence and statuses
+
+| Fact | Value |
+|---|---|
+| Channel | `status`, opened by each side of a link toward its own devices and friends (toward friends only while not hidden); one `status-item` per message, at most 96 KiB. The opener sends every live item that device may read, then each change |
+| Item | `kind` and `key` name the slot; no `value` clears it; `ttl` is milliseconds until it expires, at most a day. Every item from a device goes when its channel closes |
+| Readers | a kind with readers `own` goes to own devices only, `ownAndFriends` also to friends |
+| Presence | kind `burrow.presence` (status, own and friends, 90 s, sent again every 45 s), key empty, value `presence-status`: the app's activity bytes and the ticket of an all-friends room |
+| Kinds | `burrow.presence-settings` (record, latest per key, own; `hidden` to a CBOR bool), `burrow.last-seen` (record, per device, own; an array of `seen-device`: when this device last saw each own or friend device, ms) |
+
 ## Links
 
 Each device is an iroh endpoint (ALPN `burrow/1`) whose Ed25519 key is Derive(`"endpoint key"`, device signing seed). TLS 1.3 key exchange is X25519MLKEM768 only; there is no 0-RTT.

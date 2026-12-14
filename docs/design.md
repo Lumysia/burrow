@@ -176,6 +176,17 @@ Sync learns who is in a scope only through `Membership` (`Sources/BurrowSync/Mem
 | `membershipChanged()` | Called whenever any of the above changes | Re-checks open sessions, seeds new pair scopes and dials new devices |
 | `forkedLogs()` | Read by B4 to tell the person | A device that signed two entries under one number has its log stopped |
 
+## Live
+
+| Choice | Why |
+|---|---|
+| Burrow's presence is its own status kind; statuses travel on a `status` channel each side opens toward own devices and friends, one item per message, carrying a time to live instead of an expiry time | One path for presence and app statuses, nothing stored or relayed, and no clocks compared between devices (burrow.md §7, §9) |
+| A status lives until its time to live runs out or the channel that brought it closes; presence lives 90 s and is sent again every 45 s | A dropped link takes everything with it at once, and a half-open link can't show someone online for more than 90 s |
+| Items from a device that isn't a friend here yet are kept but not shown until the friendship arrives; an ended friend's items are dropped | The accepting side opens its channel before the asker has heard the answer; refusing it would leave the asker blind until the next link |
+| Hiding is a record of the person; while hidden, every device closes its status channels to friends | All devices hide together and own devices still see each other; to a friend a closed channel is "offline" |
+| A person is online while any device is; the activity shown is the newest among devices that have one | burrow.md §7, "the most active device" |
+| Last seen is a per-device record of the person: each device writes when it last saw each own or friend device, at most once a minute and when it stops, and readers take the newest | Any of my devices that saw a friend counts, at one signed entry a minute at most |
+
 ## Network
 
 | Choice | Why |
