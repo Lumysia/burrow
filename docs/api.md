@@ -41,9 +41,15 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 - `ConversationView` and `MomentFeed` start empty; `loadOlder()` pages back. New and changed messages appear in an open view by themselves.
 - `HistoryStatus` says per conversation and per gap whether history is complete, being fetched (from which device, how many, total only when known), waiting for a device that has it, or missing (past retention, or no device kept it). An expired carrier or mail copy is never a reason for missing. `overall` is fetching while any gap is, else waiting while any gap waits, else missing if a gap is missing, else complete.
 
+## Conversations
+
+- `send` to `.pair` needs a friend, to `.group` a role of member or above; a reply must be in the same conversation. Only the sender edits or unsends; unsending is a request: someone who already got the message, or a changed app, may keep it, so screens say so.
+- `deleteForMe`, `clear` and `hide` follow the person to every device; a hidden chat comes back with its next message. `markRead` is shared with your devices, and with the conversation while read receipts are on (`setReadReceipts`, on by default, a setting of the person).
+- `search` matches any part of the text in any script, ignoring case.
+
 ## Message status
 
-`Message.status` is `nil` for other people's messages. Own messages go `sending` (only on this device), `held` (another of my devices, a mutual friend or a mail server took it; not a delivery and not a backup), `delivered` (one of their devices stored it), `read` (a receipt arrived, when receipts are on).
+`Message.status` is `nil` for other people's messages. Own messages go `sending` (only on this device), `held` (another of my devices, a mutual friend or a mail server took it; not a delivery and not a backup), `delivered` (one of their devices stored it), `read` (a receipt arrived, when receipts are on). Saved messages are `delivered` once stored.
 
 ## App data
 

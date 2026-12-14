@@ -175,6 +175,8 @@ extension SyncEngine {
             }
         }
         handed[reporter]?[scope] = nil
+        let projections = projections
+        Task { for projection in projections { await projection.holdingsChanged(in: scope) } }
     }
 
     func spread(_ scope: LogScope) async {

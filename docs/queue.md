@@ -37,3 +37,6 @@ Known gaps, most likely to matter first.
 - Two devices of a person writing a door or code card in the same millisecond leave one of them on the boards at random; a finder that reaches an offline device tries again later.
 - The address book's cache and the held pointers are in memory; after a restart the first dials read the boards.
 - A request's reply slot is published until the request is answered or ends; a request nobody answers keeps it for as long as the asker keeps the request.
+- Chat attachments wait for files: `send` with attachments throws `.notAllowed` until B6's files land.
+- `held` from a mutual friend or mail needs B8's held marks; only `held(.ownDevice)` shows today.
+- Unread counts and summaries are recomputed per conversation on every change; a very long chat list would want them kept incrementally.

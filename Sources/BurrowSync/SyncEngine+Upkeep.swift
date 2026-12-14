@@ -36,6 +36,10 @@ extension SyncEngine {
         try database { db in try Records.state(of: RecordSlot(kind: kind, rule: rule, scope: scope, person: person), db) }
     }
 
+    package func holders(of author: DeviceID, in scope: LogScope) throws(BurrowError) -> [DeviceID: UInt64] {
+        try database { db in try db.reports(scope, author).mapValues(\.contiguous) }
+    }
+
     package func positions(of device: DeviceID) throws(BurrowError) -> [LogScope: UInt64] {
         try database { db in
             var positions: [LogScope: UInt64] = [:]

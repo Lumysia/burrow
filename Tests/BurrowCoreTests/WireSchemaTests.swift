@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import BurrowChats
 @testable import BurrowCore
 import BurrowFriends
 import BurrowNetwork
@@ -57,6 +58,13 @@ struct WireSchemaTests {
         "invite-link": InviteLink.self,
         "address-card": AddressCard.self,
         "board-pointer": BoardPointer.self,
+        "attachment": Attachment.self,
+        "chat-content": ChatContent.self,
+        "chat-message": ChatMessage.self,
+        "chat-change": ChatChange.self,
+        "receipt": [Dot].self,
+        "message-mark": MessageMark.self,
+        "read-key": ReadKey.self,
     ]
 
     @Test func everyRuleHasAFixtureThatTheCodeReadsBackExactly() throws {

@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- Conversations work between real devices: one-to-one chats with friends and saved messages, edits and unsending, read state and receipts shared across your devices, delete for me, clear, hide and search (docs/api.md, Conversations).
 - After a fresh start friends reappear as friend requests once they find the new device, and confirming a friend's new identity carries the friendship over (docs/api.md, Friends). LAN discovery needs `NSLocalNetworkUsageDescription` and `_burrow._udp` in `NSBonjourServices`.
 - **Breaking** A friend code is no longer the person id's first 80 bits: read it with `Friends.friendCode()` and replace it with `Friends.resetFriendCode()`; friends made through the old code stay. A stranger's short code is `PersonID.shortCode` instead of `friendCode.shortCode`, and `FakeBurrow.friendCode(of:)` gives the code of a simulated person.
 - `Identity.takeOverKeeper(with:)` makes this device the keeper with the recovery phrase when the keeper is lost; `BurrowEvent.deviceForked` says a device signed two different entries under one number, so its writing has stopped (docs/api.md, Devices).

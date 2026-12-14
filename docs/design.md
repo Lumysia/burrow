@@ -141,7 +141,25 @@ What others do with invites, requests and finding people, and what we take:
 | LAN discovery uses Bonjour through Network.framework on Apple platforms (`BonjourNetwork`): each device advertises `_burrow._udp` under the base32 locator of its daily finding slot with its sealed address in TXT entries, and browses for the same; Linux has none | Network.framework needs only the local network usage text and the Bonjour service in Info.plist, while our own multicast sockets on iOS would need the multicast entitlement Apple grants on request ([TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)). The name changes daily and only friends can open the value; the headless Linux device is reachable through relays and boards. |
 
 
+## Conversations
 
+What others do with edits, unsending and group membership, and what we take:
+
+| System | What it does | What we take, or why not |
+|---|---|---|
+| Matrix ([event replacements](https://spec.matrix.org/latest/client-server-api/#event-replacements), [redactions](https://spec.matrix.org/latest/client-server-api/#redactions)) | An edit is an event pointing at the original, valid only from the same sender; the most recent by timestamp shows, ties by event id; redacting the original hides it and every edit | Adopted: an edit names its target, only the sender's own changes count, the latest by time then position shows, and an unsend wins over every edit whatever its time |
+| SimpleX ([chat protocol](https://simplex.chat/docs/protocol/simplex-chat.html)) | `x.msg.update` and `x.msg.del` name the message id; receivers ignore them from anyone else and delete softly ("message is deleted"); group membership messages are broadcast by admins and ignored from lower roles, with no conflict resolution | Adopted: unsend leaves a marker, not a hole. Not its group rule: without ordering, members can end up disagreeing, which strong remove fixes |
+| Signal ([groups](https://support.signal.org/hc/en-us/articles/360007319331-Group-chats)) | Group state lives encrypted on the server, which orders changes; new members get no history; edits have a time window | Not adopted: no server to order changes. Taken: no history before joining. No time window, as the design says: an edit is a request either way |
+
+| Choice | Why |
+|---|---|
+| Chats keep their own tables (`ChatProjection`), written inside the sync transaction that applies each message (`LogProjection`) | A crash can't leave a stored entry without its chat row, and paging, unread counts and search are plain SQL. Events and read models follow from the messages stream after the commit. |
+| Message kinds: `burrow.chat` (the message), `burrow.chat-change` (edit or unsend, naming the target's position), `burrow.receipt` (read positions told to the conversation, 30 days) | Each is a plain message in the conversation's log, so every carrier and backfill path handles them; a change that arrives before its target waits in the table. |
+| Read state is a `maximum` record per (conversation, author device): everything up to that number is read; a message read past an unread one goes into a grow-only set | One entry per author device per read, not per message; entries of one author arrive in order, so a later message can never fall under the position. |
+| Deleting for me, clearing and hiding are records of the person (a grow-only set of positions; the newest time per conversation) | They follow the person to every device, and nothing brings a cleared chat back; a hidden chat returns with a newer message. |
+| Delivery comes from what devices report holding (`holders(of:in:)`): another person's device past the message is received, another of my devices is held | The sync reports already say it, on every device alike, with no new record. |
+| Backfilled messages count as read | History restored to a new device isn't news. |
+| Search is FTS5 with the trigram tokenizer, queried with `LIKE` | It finds substrings in any script (Chinese has no spaces), is case-insensitive, and needs no language-specific tokenizer. |
 
 ## What sync needs from people, friends and groups
 

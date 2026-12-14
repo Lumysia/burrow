@@ -1,0 +1,256 @@
+import BurrowCore
+import BurrowSync
+import Foundation
+import GRDB
+
+package actor Chats {
+    let me: PeerDevice
+    let engine: SyncEngine
+    let store: Store
+    let membership: any Membership
+    package nonisolated let projection: ChatProjection
+    let hub: EventHub
+    package nonisolated let list: ChatList
+    let history: HistoryStatus
+    let now: @Sendable () -> UInt64
+    var views: [Scope: ConversationView] = [:]
+    var readReceipts = true
+    private var watchers: [Task<Void, Never>] = []
+
+    package init(me: PeerDevice, engine: SyncEngine, store: Store, membership: any Membership, hub: EventHub, list: ChatList, history: HistoryStatus, now: @escaping @Sendable () -> UInt64) {
+        self.me = me
+        self.engine = engine
+        self.store = store
+        self.membership = membership
+        self.hub = hub
+        self.list = list
+        self.history = history
+        self.now = now
+        projection = ChatProjection(me: me.person)
+    }
+
+    package func start() async throws(BurrowError) {
+        try await engine.register(ChatKinds.all)
+        for kind in ChatKinds.marks {
+            await reconcile(kind, try await engine.state(of: kind.name))
+        }
+        let messages = await engine.messages()
+        let holdings = projection.holdings
+        var tasks = [
+            Task { [weak self] in
+                for await message in messages { await self?.take(message) }
+            },
+            Task { [weak self] in
+                for await scope in holdings { await self?.refresh(scope) }
+            },
+        ]
+        for kind in ChatKinds.marks {
+            let changes = engine.changes(of: kind.name)
+            tasks.append(Task { [weak self] in
+                for await state in changes { await self?.reconcile(kind, state) }
+            })
+        }
+        watchers = tasks
+        for scope in (try? read { db in try Data.fetchAll(db, sql: "SELECT DISTINCT scope FROM chat_messages UNION SELECT scope FROM chat_scopes") }) ?? [] {
+            guard let scope = try? Wire.decode(LogScope.self, from: scope, limit: 1024) else { continue }
+            await refresh(scope)
+        }
+    }
+
+    package func close() {
+        for watcher in watchers { watcher.cancel() }
+        watchers = []
+    }
+
+    func read<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
+        do { return try store.database.read(body) } catch { throw .store(.unreadable(String(describing: error))) }
+    }
+
+    func write<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
+        do { return try store.database.write(body) } catch { throw .store(.unreadable(String(describing: error))) }
+    }
+
+    func visible(_ scope: LogScope) -> Scope? {
+        scope.scope(for: me.person)
+    }
+
+    func canWrite(_ scope: LogScope) async -> Bool {
+        await membership.scopes().contains(scope)
+    }
+
+    private func take(_ logged: LoggedMessage) async {
+        switch logged.payload.kind {
+        case ChatKinds.message.name:
+            guard let scope = visible(logged.scope), let stored = try? read({ db in try StoredMessage.fetch(logged.scope, logged.dot, db) }) else { return }
+            let message = await show([stored], in: logged.scope)[0]
+            if logged.dot.device != me.device, logged.arrival == .live, !stored.deleted {
+                let muted = await MainActor.run { list.directory.isMuted(scope) }
+                hub.publish(.messageReceived(message, isMuted: muted, isFromMe: stored.mine))
+            }
+        case ChatKinds.change.name:
+            guard let change = ChatKinds.decoded(ChatChange.self, logged.payload, ChatKinds.change),
+                  let stored = try? read({ db in try StoredMessage.fetch(logged.scope, change.target, db) })
+            else { return }
+            let message = await show([stored], in: logged.scope)[0]
+            hub.publish(.messageChanged(message))
+        case ChatKinds.receipt.name:
+            await refresh(logged.scope)
+        default:
+            break
+        }
+    }
+
+    @discardableResult
+    func show(_ rows: [StoredMessage], in scope: LogScope) async -> [Message] {
+        let messages = await built(rows)
+        if let visible = visible(scope), let view = views[visible] {
+            let cleared = (try? read { db in try ScopeMarks.fetch(scope, db) })?.cleared
+            let gone = Set(zip(rows, messages).filter { row, message in row.deleted || Self.isGone(message, cleared: cleared) }.map(\.1.id))
+            await MainActor.run {
+                for message in messages {
+                    if gone.contains(message.id) { view.forget(message.id) } else { view.apply(message) }
+                }
+            }
+        }
+        await summarize(scope)
+        return messages
+    }
+
+    static func isGone(_ message: Message, cleared: UInt64?) -> Bool {
+        guard let cleared else { return false }
+        return UInt64(max(0, message.sentAt.timeIntervalSince1970 * 1000).rounded()) <= cleared
+    }
+
+    func refresh(_ scope: LogScope) async {
+        guard let visible = visible(scope) else { return }
+        guard let view = views[visible] else { return await summarize(scope) }
+        let ids = await MainActor.run { view.messages.map(\.id) }
+        let before = await MainActor.run { Dictionary(view.messages.map { ($0.id, $0) }, uniquingKeysWith: { $1 }) }
+        let rows = (try? read { db in try ids.compactMap { id in try StoredMessage.fetch(scope, Dot(device: id.author, sequence: id.sequence), db) } }) ?? []
+        let present = Set(rows.map(\.dot))
+        let missing = ids.filter { !present.contains(Dot(device: $0.author, sequence: $0.sequence)) }
+        await MainActor.run { for id in missing { view.forget(id) } }
+        for message in await show(rows, in: scope) where message.sender == me.person {
+            if let old = before[message.id], old != message { hub.publish(.messageChanged(message)) }
+        }
+    }
+
+    func summarize(_ scope: LogScope) async {
+        guard let visible = visible(scope) else { return }
+        guard let (last, unread, marks) = try? read({ db -> (StoredMessage?, Int, ScopeMarks?) in
+            let marks = try ScopeMarks.fetch(scope, db)
+            let after = Int64(clamping: marks?.cleared ?? 0) - (marks?.cleared == nil ? 1 : 0)
+            let last = try Row.fetchOne(db, sql: "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND deleted = 0 AND time > ? ORDER BY time DESC, author DESC, sequence DESC LIMIT 1", arguments: [scope.key, after])
+                .flatMap { try StoredMessage(row: $0, db) }
+            let unread = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM chat_messages WHERE scope = ? AND deleted = 0 AND read = 0 AND time > ?", arguments: [scope.key, after]) ?? 0
+            return (last, unread, marks)
+        }) else { return }
+        let message = if let last { await built([last]).first } else { Message?.none }
+        let summary = ConversationSummary(scope: visible, last: message, unread: unread, hiddenAt: marks?.hidden.map { Date(milliseconds: $0) })
+        let list = list
+        await MainActor.run { list.update(summary) }
+    }
+
+    func built(_ rows: [StoredMessage]) async -> [Message] {
+        var holders: [LogKey: [DeviceID: UInt64]] = [:]
+        var owners: [LogScope: [DeviceID: PersonID]] = [:]
+        var messages: [Message] = []
+        for row in rows {
+            guard let scope = visible(row.scope) else { continue }
+            var delivery: Delivery?
+            var readBy: Set<PersonID> = []
+            if row.mine {
+                let key = LogKey(scope: row.scope, author: row.dot.device)
+                if owners[row.scope] == nil {
+                    owners[row.scope] = Dictionary(await membership.devices(in: row.scope).map { ($0.peer.device, $0.peer.person) }, uniquingKeysWith: { first, _ in first })
+                }
+                if holders[key] == nil { holders[key] = (try? await engine.holders(of: row.dot.device, in: row.scope)) ?? [:] }
+                delivery = Self.delivery(of: row, holders: holders[key] ?? [:], owners: owners[row.scope] ?? [:], me: me.person)
+                readBy = Set((try? read { db in
+                    try Data.fetchAll(db, sql: "SELECT reader FROM chat_receipts WHERE scope = ? AND author = ? AND through >= ? AND reader != ?", arguments: [row.scope.key, row.dot.device.bytes, Int64(row.dot.sequence), me.person.bytes])
+                }).map { $0.compactMap { try? PersonID(bytes: $0) } } ?? [])
+            }
+            let retracted = row.current.content == nil
+            messages.append(Message(
+                id: MessageID(scope: scope, author: row.dot.device, sequence: row.dot.sequence),
+                sender: row.sender,
+                sentAt: Date(milliseconds: row.time),
+                content: row.current.content?.content ?? .retracted,
+                attachments: retracted ? [] : row.chat.attachments,
+                replyTo: row.chat.replyTo.map { MessageID(scope: scope, author: $0.device, sequence: $0.sequence) },
+                isEdited: row.current.isEdited,
+                delivery: delivery,
+                readBy: readBy,
+                isRead: row.read,
+                arrival: row.live ? .live : .backfill
+            ))
+        }
+        return messages
+    }
+
+    static func delivery(of row: StoredMessage, holders: [DeviceID: UInt64], owners: [DeviceID: PersonID], me: PersonID) -> Delivery {
+        if case .own = row.scope { return .received }
+        var delivery = Delivery.local
+        for (reporter, through) in holders where through >= row.dot.sequence && reporter != row.dot.device {
+            guard let owner = owners[reporter] else { continue }
+            if owner != me { return .received }
+            delivery = .held(.ownDevice)
+        }
+        return delivery
+    }
+
+    package func open(_ scope: Scope) async -> ConversationView {
+        if let view = views[scope] { return view }
+        let logScope = LogScope(scope, me: me.person)
+        let (list, history) = (list, history)
+        let view = await MainActor.run {
+            ConversationView(scope: scope, list: list, history: history) { [weak self] before, limit throws(BurrowError) in
+                guard let self else { throw .closed }
+                return try await self.page(in: logScope, before: before, limit: limit)
+            }
+        }
+        views[scope] = view
+        return view
+    }
+
+    func page(in scope: LogScope, before: Message?, limit: Int) async throws(BurrowError) -> MessagePage {
+        let rows = try read { db -> [StoredMessage] in
+            let marks = try ScopeMarks.fetch(scope, db)
+            let after = Int64(clamping: marks?.cleared ?? 0) - (marks?.cleared == nil ? 1 : 0)
+            var sql = "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND deleted = 0 AND time > ?"
+            var arguments: StatementArguments = [scope.key, after]
+            if let before {
+                sql += " AND (time, author, sequence) < (?, ?, ?)"
+                arguments += [Int64(clamping: UInt64(max(0, (before.sentAt.timeIntervalSince1970 * 1000).rounded()))), before.id.author.bytes, Int64(before.id.sequence)]
+            }
+            sql += " ORDER BY time DESC, author DESC, sequence DESC LIMIT ?"
+            arguments += [limit + 1]
+            return try Row.fetchAll(db, sql: sql, arguments: arguments).compactMap { try StoredMessage(row: $0, db) }
+        }
+        return MessagePage(messages: await built(Array(rows.prefix(limit))), hasOlder: rows.count > limit)
+    }
+}
+
+struct LogKey: Hashable {
+    let scope: LogScope
+    let author: DeviceID
+}
+
+struct ScopeMarks {
+    let cleared: UInt64?
+    let hidden: UInt64?
+
+    static func fetch(_ scope: LogScope, _ db: Database) throws -> ScopeMarks? {
+        try Row.fetchOne(db, sql: "SELECT cleared, hidden FROM chat_scopes WHERE scope = ?", arguments: [scope.key]).map { row in
+            let cleared: Int64 = row["cleared"]
+            let hidden: Int64 = row["hidden"]
+            return ScopeMarks(cleared: cleared < 0 ? nil : UInt64(cleared), hidden: hidden < 0 ? nil : UInt64(hidden))
+        }
+    }
+}
+
+extension Date {
+    init(milliseconds: UInt64) {
+        self.init(timeIntervalSince1970: TimeInterval(milliseconds) / 1000)
+    }
+}
