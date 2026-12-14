@@ -220,4 +220,48 @@ struct GroupTests {
         await #expect(throws: BurrowError.self) { try await ana.groups.create(name: "Hike", members: [GroupMember(person: ben.peer.person, role: .member)]) }
         #expect(try await ana.payloads(of: GroupBook.invite).isEmpty)
     }
+
+    func logged(_ author: PeerDevice, _ sequence: UInt64, _ change: GroupChange) -> LoggedChange {
+        let dot = Dot(device: author.device, sequence: sequence)
+        return LoggedChange(id: GroupGraph.id(of: dot), author: author.person, dot: dot, node: GroupNode(change))
+    }
+
+    @Test func aGroupOfTheLargestSizeCanBeCreated() throws {
+        let creator = try LocalPerson.create(at: world.now).person.peer
+        let salt = Data(repeating: 2, count: 16)
+        let group = try #require(GroupGraph.groupID(creator: creator.person, salt: salt))
+        var seats: [GroupSeat] = []
+        for _ in 1..<Limits.groupMembers {
+            let created = try LocalPerson.create(at: world.now)
+            seats.append(GroupSeat(person: created.person.peer.person, role: .member, list: created.list))
+        }
+        let changes = try GroupService.creation(salt: salt, name: "Hike", seats: seats, after: Dot(device: creator.device, sequence: 4))
+        var graph = GroupGraph(group: group)
+        for (offset, change) in changes.enumerated() {
+            _ = try ChatKinds.payload(GroupBook.change, change)
+            graph.insert(logged(creator, 5 + UInt64(offset), change))
+        }
+        #expect(graph.state.members.count == Limits.groupMembers)
+    }
+
+    @Test func concurrentAddsAtTheCapKeepTheGroupWithinIt() throws {
+        let admin = try LocalPerson.create(at: world.now).person.peer
+        let salt = Data(repeating: 2, count: 16)
+        let group = try #require(GroupGraph.groupID(creator: admin.person, salt: salt))
+        var graph = GroupGraph(group: group)
+        let other = try LocalPerson.create(at: world.now)
+        let start = logged(admin, 1, GroupChange(parents: [], operation: .create(salt: salt, name: "Hike", members: [GroupSeat(person: other.person.peer.person, role: .admin, list: other.list)])))
+        graph.insert(start)
+        var parent = start.id
+        for sequence in 2...64 {
+            let created = try LocalPerson.create(at: world.now)
+            let seat = GroupSeat(person: created.person.peer.person, role: .member, list: created.list)
+            let change = sequence == 64 ? logged(other.person.peer, 1, GroupChange(parents: [parent], operation: .add(seat: seat, positions: [])))
+                : logged(admin, UInt64(sequence), GroupChange(parents: [parent], operation: .add(seat: seat, positions: [])))
+            graph.insert(change)
+            if sequence < 63 { parent = change.id }
+        }
+        try #require(graph.state(at: parent)?.members.count == 63)
+        #expect(graph.state.members.count == Limits.groupMembers)
+    }
 }

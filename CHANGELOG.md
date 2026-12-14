@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- Creating a group with many members no longer fails with `.tooLarge` well below 64; two admins adding the 64th member at once no longer leave 65: one add loses and that person isn't in `members`.
 - Two large messages in a row on a live channel (each under 16 MiB but together over it) no longer stall the channel: the receiver acknowledges by bytes as well as by count.
 - **Breaking** `ConversationSummary.hiddenAt` is now `isHidden`: engines decide whether a hidden chat is back. `clear` and `hide` now cover only the messages the device held at that moment, so a message still on its way from an offline friend, or one you send in the same millisecond, no longer disappears. Reading a message after an unread one was cleared now reaches the sender as read without marking the cleared one read.
 - A short text edited or retracted before an offline friend caught up through the boards now reaches them edited, or not at all; the board note no longer keeps the original text for up to seven days. A note the friend's device failed to store no longer comes back `received`.
