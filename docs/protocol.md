@@ -112,11 +112,11 @@ Shapes: `listed-device`, `device-listing`, `signed-device-list`, `device-label`,
 
 ## Chats
 
-Shapes: `chat-message`, `chat-change`, `receipt`, `message-mark`, `log-key`, `attachment`, `chat-content` in [wire.cddl](wire.cddl).
+Shapes: `chat-message`, `chat-change`, `receipt`, `chat-cutoff`, `message-mark`, `log-key`, `attachment`, `chat-content` in [wire.cddl](wire.cddl).
 
 | Fact | Value |
 |---|---|
-| Kinds | messages in the conversation's scope: `burrow.chat` (v1, a `chat-message`, kept forever), `burrow.chat-change` (v1, a `chat-change`, forever), `burrow.receipt` (v1, a `receipt`: for each author device, the position read through, 30 days). Records of the person's own scope: `burrow.read` (maximum; key a `log-key`), `burrow.read-beyond` and `burrow.deleted-message` (grow-only sets of `message-mark`), `burrow.chat-cleared` and `burrow.chat-hidden` (latest per key; key the `log-scope`, value the time in ms as a CBOR uint), `burrow.chat-settings` (latest per key; `read-receipts` to a CBOR bool, true when absent) |
+| Kinds | messages in the conversation's scope: `burrow.chat` (v1, a `chat-message`, kept forever), `burrow.chat-change` (v1, a `chat-change`, forever), `burrow.receipt` (v2, a `receipt`: `through` for each author device the position read through, `beyond` single messages read above it, 30 days). Records of the person's own scope: `burrow.read` (maximum; key a `log-key`), `burrow.read-beyond` and `burrow.deleted-message` (grow-only sets of `message-mark`), `burrow.chat-cleared` and `burrow.chat-hidden` (latest per key; key the `log-scope`, value a `chat-cutoff`: `through` for each author device the highest message sequence the device held, `notes` messages above that it held as notes; a message is cut when its position is covered, so one it hadn't seen or written later never is; a new mark is merged with the one before), `burrow.chat-settings` (latest per key; `read-receipts` to a CBOR bool, true when absent) |
 | References | a reply or change names its target by author device and sequence in the same scope |
 | Changes | count only when the change's author is the same person as the target's; any unsend hides the message; otherwise the edit with the highest (time, author device, sequence) shows |
 | Text | at most 16 KiB of UTF-8; a `burrow.chat` payload at most 120 KiB |

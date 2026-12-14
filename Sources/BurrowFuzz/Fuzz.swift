@@ -53,6 +53,8 @@ enum FuzzTarget {
         roundTrip(ChatChange.self, data)
         roundTrip([Dot].self, data)
         roundTrip(MessageMark.self, data)
+        roundTrip(Receipt.self, data)
+        roundTrip(ChatCutoff.self, data)
         roundTrip(LogKey.self, data)
         roundTrip(ChunkList.self, data)
         roundTrip(FileFrame.self, data)

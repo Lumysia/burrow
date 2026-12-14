@@ -9,6 +9,23 @@ enum NoteState: Int {
     case replacedNote = 2
 }
 
+enum Cut: Int, CaseIterable {
+    case cleared = 1
+    case hidden = 2
+
+    var column: String {
+        switch self {
+        case .cleared: "cleared"
+        case .hidden: "hidden"
+        }
+    }
+
+    static func fetch(_ cut: Cut, in scope: LogScope, _ db: Database) throws -> ChatCutoff? {
+        try Data.fetchOne(db, sql: "SELECT cutoff FROM chat_cutoffs WHERE scope = ? AND kind = ?", arguments: [scope.key, cut.rawValue])
+            .flatMap { try? Wire.decode(ChatCutoff.self, from: $0, limit: ChatKinds.cleared.maximumBytes) }
+    }
+}
+
 enum Mark: Int {
     case read = 1
     case deleted = 2
@@ -16,14 +33,15 @@ enum Mark: Int {
 
 package final class ChatProjection: LogProjection {
     package static let schema = Schema(owner: "chats", statements: [
-        "CREATE TABLE chat_messages (scope BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, sender BLOB NOT NULL, time INTEGER NOT NULL, live INTEGER NOT NULL, body BLOB NOT NULL, mine INTEGER NOT NULL, read INTEGER NOT NULL, deleted INTEGER NOT NULL, note INTEGER NOT NULL, PRIMARY KEY (scope, author, sequence)) WITHOUT ROWID",
+        "CREATE TABLE chat_messages (scope BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, sender BLOB NOT NULL, time INTEGER NOT NULL, live INTEGER NOT NULL, body BLOB NOT NULL, mine INTEGER NOT NULL, read INTEGER NOT NULL, deleted INTEGER NOT NULL, note INTEGER NOT NULL, cleared INTEGER NOT NULL, hidden INTEGER NOT NULL, PRIMARY KEY (scope, author, sequence)) WITHOUT ROWID",
         "CREATE INDEX chat_messages_time ON chat_messages (scope, time, author, sequence)",
         "CREATE TABLE chat_changes (scope BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, sender BLOB NOT NULL, time INTEGER NOT NULL, target_author BLOB NOT NULL, target_sequence INTEGER NOT NULL, change BLOB NOT NULL, PRIMARY KEY (scope, author, sequence)) WITHOUT ROWID",
         "CREATE INDEX chat_changes_target ON chat_changes (scope, target_author, target_sequence)",
         "CREATE TABLE chat_receipts (scope BLOB NOT NULL, reader BLOB NOT NULL, author BLOB NOT NULL, through INTEGER NOT NULL, PRIMARY KEY (scope, reader, author)) WITHOUT ROWID",
         "CREATE TABLE chat_read (scope BLOB NOT NULL, author BLOB NOT NULL, through INTEGER NOT NULL, PRIMARY KEY (scope, author)) WITHOUT ROWID",
         "CREATE TABLE chat_marked (scope BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY (scope, author, sequence, mark)) WITHOUT ROWID",
-        "CREATE TABLE chat_scopes (scope BLOB PRIMARY KEY NOT NULL, cleared INTEGER NOT NULL, hidden INTEGER NOT NULL) WITHOUT ROWID",
+        "CREATE TABLE chat_receipts_beyond (scope BLOB NOT NULL, reader BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (scope, reader, author, sequence)) WITHOUT ROWID",
+        "CREATE TABLE chat_cutoffs (scope BLOB NOT NULL, kind INTEGER NOT NULL, cutoff BLOB NOT NULL, PRIMARY KEY (scope, kind)) WITHOUT ROWID",
         "CREATE VIRTUAL TABLE chat_search USING fts5(text, scope UNINDEXED, author UNINDEXED, sequence UNINDEXED, tokenize = 'trigram')",
     ])
 
@@ -52,10 +70,15 @@ package final class ChatProjection: LogProjection {
             ])
             try reindex(message.scope, change.target, db)
         case ChatKinds.receipt.name:
-            guard let marks = ChatKinds.decoded([Dot].self, message.payload, ChatKinds.receipt) else { return }
-            for mark in marks {
+            guard let receipt = ChatKinds.decoded(Receipt.self, message.payload, ChatKinds.receipt) else { return }
+            for mark in receipt.through {
                 try db.execute(sql: "INSERT INTO chat_receipts (scope, reader, author, through) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET through = max(through, excluded.through)", arguments: [
                     message.scope.key, message.author.bytes, mark.device.bytes, Int64(clamping: mark.sequence),
+                ])
+            }
+            for dot in receipt.beyond {
+                try db.execute(sql: "INSERT OR IGNORE INTO chat_receipts_beyond (scope, reader, author, sequence) VALUES (?, ?, ?, ?)", arguments: [
+                    message.scope.key, message.author.bytes, dot.device.bytes, Int64(clamping: dot.sequence),
                 ])
             }
         default:
@@ -73,10 +96,11 @@ package final class ChatProjection: LogProjection {
         let marks = try Set(Int.fetchAll(db, sql: "SELECT mark FROM chat_marked WHERE scope = ? AND author = ? AND sequence = ?", arguments: arguments))
         let through = try Int64.fetchOne(db, sql: "SELECT through FROM chat_read WHERE scope = ? AND author = ?", arguments: [scope.key, dot.device.bytes]) ?? 0
         let read = mine || !live || Int64(dot.sequence) <= through || marks.contains(Mark.read.rawValue)
+        let cuts = try Cut.allCases.map { try Cut.fetch($0, in: scope, db)?.covers(dot) ?? false }
         try db.execute(sql: """
-            INSERT INTO chat_messages (scope, author, sequence, sender, time, live, body, mine, read, deleted, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO chat_messages (scope, author, sequence, sender, time, live, body, mine, read, deleted, note, cleared, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT DO UPDATE SET sender = excluded.sender, time = excluded.time, body = excluded.body, note = \(NoteState.replacedNote.rawValue) WHERE note = \(NoteState.note.rawValue) AND excluded.note = \(NoteState.entry.rawValue)
-            """, arguments: arguments + [sender.bytes, Int64(clamping: time.milliseconds), live, try Wire.encode(chat), mine, read, marks.contains(Mark.deleted.rawValue), note.rawValue])
+            """, arguments: arguments + [sender.bytes, Int64(clamping: time.milliseconds), live, try Wire.encode(chat), mine, read, marks.contains(Mark.deleted.rawValue), note.rawValue] + StatementArguments(cuts))
         for attachment in chat.attachments {
             try db.execute(sql: "INSERT OR IGNORE INTO file_scopes (file, scope) VALUES (?, ?)", arguments: [attachment.file.id.bytes, scope.key])
         }
@@ -134,6 +158,7 @@ struct StoredMessage {
     let read: Bool
     let deleted: Bool
     let note: NoteState
+    let cleared: Bool
     let current: Current
 
     struct Current {
@@ -141,7 +166,7 @@ struct StoredMessage {
         let isEdited: Bool
     }
 
-    static let columns = "scope, author, sequence, sender, time, live, body, mine, read, deleted, note"
+    static let columns = "scope, author, sequence, sender, time, live, body, mine, read, deleted, note, cleared"
 
     static func fetch(_ scope: LogScope, _ dot: Dot, _ db: Database) throws -> StoredMessage? {
         try Row.fetchOne(db, sql: "SELECT \(columns) FROM chat_messages WHERE scope = ? AND author = ? AND sequence = ?", arguments: [scope.key, dot.device.bytes, Int64(dot.sequence)])
@@ -164,6 +189,7 @@ struct StoredMessage {
         read = row["read"]
         deleted = row["deleted"]
         note = NoteState(rawValue: row["note"]) ?? .entry
+        cleared = row["cleared"]
         current = try Self.current(of: chat, scope: scope, dot: dot, sender: sender, db)
     }
 

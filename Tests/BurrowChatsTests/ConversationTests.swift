@@ -219,4 +219,68 @@ struct ConversationTests {
         await ben.setOnline(true)
         try await until { try await ana.message(id)?.status == .delivered }
     }
+
+    @Test func aMessageSentRightAfterClearingStaysVisible() async throws {
+        let (ana, ben) = try await friends()
+        let scope = Scope.pair(ben.peer.person)
+        _ = try await ana.conversations.send(Draft(.text("old")), to: scope)
+        try await ana.conversations.clear(scope)
+        try #require(try await ana.messages(scope).isEmpty)
+        let next = try await ana.conversations.send(Draft(.text("new")), to: scope)
+        try await until { try await ben.messages(.pair(ana.peer.person)).contains { $0.content == .text("new") } }
+        #expect(try await ana.messages(scope).map(\.id) == [next])
+        #expect(try await ana.conversations.search("new", in: scope).count == 1)
+    }
+
+    @Test func clearingKeepsMessagesThisDeviceHadNotSeen() async throws {
+        let (ana, ben) = try await friends()
+        let scope = Scope.pair(ana.peer.person)
+        let target = Scope.pair(ben.peer.person)
+        _ = try await ana.conversations.send(Draft(.text("old")), to: target)
+        try await until { await ben.item(scope)?.unread == 1 }
+        await ben.setOnline(false)
+        world.advance(seconds: 10)
+        let pending = try await ana.conversations.send(Draft(.text("pending")), to: target)
+        world.advance(seconds: 10)
+        try await ben.conversations.clear(scope)
+        try #require(try await ben.messages(scope).isEmpty)
+        await ben.setOnline(true)
+        await ana.engine.catchUp()
+        try await until { try await ana.message(pending)?.status == .delivered }
+        #expect(try await ben.messages(scope).map(\.content) == [.text("pending")])
+        #expect(try await ben.conversations.search("pending", in: scope).count == 1)
+        #expect(try await ben.conversations.search("old", in: scope).isEmpty)
+    }
+
+    @Test func aHiddenChatComesBackForAMessageThisDeviceHadNotSeen() async throws {
+        let (ana, ben) = try await friends()
+        let scope = Scope.pair(ana.peer.person)
+        _ = try await ana.conversations.send(Draft(.text("old")), to: .pair(ben.peer.person))
+        try await until { await ben.item(scope) != nil }
+        await ben.setOnline(false)
+        world.advance(seconds: 10)
+        _ = try await ana.conversations.send(Draft(.text("pending")), to: .pair(ben.peer.person))
+        world.advance(seconds: 10)
+        try await ben.conversations.hide(scope)
+        try #require(await ben.item(scope) == nil)
+        await ben.setOnline(true)
+        await ana.engine.catchUp()
+        try await until { await ben.item(scope)?.last?.content == .text("pending") }
+    }
+
+    @Test func readingAfterAClearStillSendsAReceipt() async throws {
+        let (ana, ben) = try await friends()
+        let scope = Scope.pair(ana.peer.person)
+        let old = try await ana.conversations.send(Draft(.text("old")), to: .pair(ben.peer.person))
+        try await until { await ben.item(scope)?.unread == 1 }
+        try await ben.conversations.clear(scope)
+        try #require(try await ben.messages(scope).isEmpty)
+        world.advance(seconds: 10)
+        let next = try await ana.conversations.send(Draft(.text("new")), to: .pair(ben.peer.person))
+        try await until { await ben.item(scope)?.unread == 1 }
+        try await ben.conversations.markRead([MessageID(scope: scope, author: next.author, sequence: next.sequence)])
+        #expect(await ben.item(scope)?.unread == 0)
+        try await until { try await ana.message(next)?.status == .read }
+        #expect(try await ana.message(old)?.status != .read)
+    }
 }

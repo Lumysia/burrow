@@ -58,9 +58,19 @@ extension Chats {
 
     private func mark(_ scope: Scope, _ kind: KindDescriptor) async throws(BurrowError) {
         let logScope = LogScope(scope, me: me.person)
-        let newest = try read { db in try Int64.fetchOne(db, sql: "SELECT MAX(time) FROM chat_messages WHERE scope = ?", arguments: [logScope.key]) } ?? 0
-        let time = max(now(), UInt64(max(0, newest)))
-        try await applyMark(.set(key: logScope.key, value: try Self.encoded(time)), kind)
+        let cut: Cut = kind.name == ChatKinds.cleared.name ? .cleared : .hidden
+        let cutoff = try read { db -> ChatCutoff in
+            var through: [Dot] = []
+            for row in try Row.fetchAll(db, sql: "SELECT author, MAX(sequence) AS sequence FROM chat_messages WHERE scope = ? AND note != \(NoteState.note.rawValue) GROUP BY author", arguments: [logScope.key]) {
+                if let device = try? DeviceID(bytes: row["author"]) { through.append(Dot(device: device, sequence: UInt64(row["sequence"] as Int64))) }
+            }
+            var notes: [Dot] = []
+            for row in try Row.fetchAll(db, sql: "SELECT author, sequence FROM chat_messages WHERE scope = ? AND note = \(NoteState.note.rawValue)", arguments: [logScope.key]) {
+                if let device = try? DeviceID(bytes: row["author"]) { notes.append(Dot(device: device, sequence: UInt64(row["sequence"] as Int64))) }
+            }
+            return ChatCutoff(through: through, notes: notes).merged(with: try Cut.fetch(cut, in: logScope, db))
+        }
+        try await applyMark(.set(key: logScope.key, value: try Self.encoded(cutoff)), kind)
     }
 
     package func markRead(_ ids: [MessageID]) async throws(BurrowError) {
@@ -83,21 +93,22 @@ extension Chats {
             }
             return positions
         }
-        var receipts: [LogScope: [Dot]] = [:]
+        var receipts: [LogScope: (through: [Dot], beyond: [Dot])] = [:]
         for (key, position) in positions.sorted(by: { $0.key.scope.key.lexicographicallyPrecedes($1.key.scope.key) }) {
             if position.raised {
                 try await applyMark(.raise(key: try Self.encoded(key), to: position.through), ChatKinds.read)
-                receipts[key.scope, default: []].append(Dot(device: key.author, sequence: position.through))
+                receipts[key.scope, default: ([], [])].through.append(Dot(device: key.author, sequence: position.through))
             }
             for dot in position.beyond {
                 try await applyMark(.insert(try Self.encoded(MessageMark(scope: key.scope, dot: dot))), ChatKinds.readBeyond)
+                receipts[key.scope, default: ([], [])].beyond.append(dot)
             }
             await refresh(key.scope)
         }
         guard readReceipts else { return }
-        for (scope, marks) in receipts where scope != .own(me.person) {
+        for (scope, receipt) in receipts where scope != .own(me.person) {
             guard await canWrite(scope) else { continue }
-            _ = try await engine.append(try ChatKinds.payload(ChatKinds.receipt, marks.sorted()), to: scope)
+            _ = try await engine.append(try ChatKinds.payload(ChatKinds.receipt, Receipt(through: receipt.through.sorted(), beyond: receipt.beyond.sorted())), to: scope)
         }
     }
 
@@ -110,7 +121,7 @@ extension Chats {
         guard !query.isEmpty else { return [] }
         let pattern = "%" + query.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_") + "%"
         let rows = try read { db -> [StoredMessage] in
-            var sql = "SELECT m.scope, m.author, m.sequence, m.sender, m.time, m.live, m.body, m.mine, m.read, m.deleted, m.note FROM chat_search s JOIN chat_messages m ON m.scope = s.scope AND m.author = s.author AND m.sequence = s.sequence LEFT JOIN chat_scopes c ON c.scope = m.scope WHERE s.text LIKE ? ESCAPE '\\' AND m.deleted = 0 AND m.time > COALESCE(c.cleared, -1)"
+            var sql = "SELECT \(StoredMessage.columns.split(separator: ", ").map { "m." + $0 }.joined(separator: ", ")) FROM chat_search s JOIN chat_messages m ON m.scope = s.scope AND m.author = s.author AND m.sequence = s.sequence WHERE s.text LIKE ? ESCAPE '\\' AND m.deleted = 0 AND m.cleared = 0"
             var arguments: StatementArguments = [pattern]
             if let scope {
                 sql += " AND m.scope = ?"

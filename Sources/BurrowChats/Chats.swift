@@ -166,8 +166,7 @@ package actor Chats {
     func show(_ rows: [StoredMessage], in scope: LogScope) async -> [Message] {
         let messages = await built(rows)
         if let visible = visible(scope), let view = views[visible] {
-            let cleared = (try? read { db in try ScopeMarks.fetch(scope, db) })?.cleared
-            let gone = Set(zip(rows, messages).filter { row, message in row.deleted || Self.isGone(message, cleared: cleared) }.map(\.1.id))
+            let gone = Set(zip(rows, messages).filter { row, _ in row.deleted || row.cleared }.map(\.1.id))
             await MainActor.run {
                 for message in messages {
                     if gone.contains(message.id) { view.forget(message.id) } else { view.apply(message) }
@@ -176,11 +175,6 @@ package actor Chats {
         }
         await summarize(scope)
         return messages
-    }
-
-    static func isGone(_ message: Message, cleared: UInt64?) -> Bool {
-        guard let cleared else { return false }
-        return UInt64(max(0, message.sentAt.timeIntervalSince1970 * 1000).rounded()) <= cleared
     }
 
     func refresh(_ scope: LogScope) async {
@@ -199,16 +193,15 @@ package actor Chats {
 
     func summarize(_ scope: LogScope) async {
         guard let visible = visible(scope) else { return }
-        guard let (last, unread, marks) = try? read({ db -> (StoredMessage?, Int, ScopeMarks?) in
-            let marks = try ScopeMarks.fetch(scope, db)
-            let after = Int64(clamping: marks?.cleared ?? 0) - (marks?.cleared == nil ? 1 : 0)
-            let last = try Row.fetchOne(db, sql: "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND deleted = 0 AND time > ? ORDER BY time DESC, author DESC, sequence DESC LIMIT 1", arguments: [scope.key, after])
+        guard let (last, unread, hidden) = try? read({ db -> (StoredMessage?, Int, Bool) in
+            let last = try Row.fetchOne(db, sql: "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND deleted = 0 AND cleared = 0 ORDER BY time DESC, author DESC, sequence DESC LIMIT 1", arguments: [scope.key])
                 .flatMap { try StoredMessage(row: $0, db) }
-            let unread = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM chat_messages WHERE scope = ? AND deleted = 0 AND read = 0 AND time > ?", arguments: [scope.key, after]) ?? 0
-            return (last, unread, marks)
+            let unread = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM chat_messages WHERE scope = ? AND deleted = 0 AND read = 0 AND cleared = 0", arguments: [scope.key]) ?? 0
+            let shown = try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM chat_messages WHERE scope = ? AND deleted = 0 AND cleared = 0 AND hidden = 0)", arguments: [scope.key]) ?? false
+            return (last, unread, try Cut.fetch(.hidden, in: scope, db) != nil && !shown)
         }) else { return }
         let message = if let last { await built([last]).first } else { Message?.none }
-        let summary = ConversationSummary(scope: visible, last: message, unread: unread, hiddenAt: marks?.hidden.map { Date(milliseconds: $0) })
+        let summary = ConversationSummary(scope: visible, last: message, unread: unread, isHidden: hidden)
         let list = list
         await MainActor.run { list.update(summary) }
     }
@@ -229,7 +222,7 @@ package actor Chats {
                 if holders[key] == nil { holders[key] = (try? await engine.holders(of: row.dot.device, in: row.scope)) ?? [:] }
                 delivery = Self.delivery(of: row, holders: holders[key] ?? [:], owners: owners[row.scope] ?? [:], carried: carried(row), me: me.person)
                 readBy = Set((try? read { db in
-                    try Data.fetchAll(db, sql: "SELECT reader FROM chat_receipts WHERE scope = ? AND author = ? AND through >= ? AND reader != ?", arguments: [row.scope.key, row.dot.device.bytes, Int64(row.dot.sequence), me.person.bytes])
+                    try Data.fetchAll(db, sql: "SELECT reader FROM chat_receipts WHERE scope = ?1 AND author = ?2 AND through >= ?3 AND reader != ?4 UNION SELECT reader FROM chat_receipts_beyond WHERE scope = ?1 AND author = ?2 AND sequence = ?3 AND reader != ?4", arguments: [row.scope.key, row.dot.device.bytes, Int64(row.dot.sequence), me.person.bytes])
                 }).map { $0.compactMap { try? PersonID(bytes: $0) } } ?? [])
             }
             let retracted = row.current.content == nil
@@ -283,10 +276,8 @@ package actor Chats {
 
     func page(in scope: LogScope, before: Message?, limit: Int) async throws(BurrowError) -> MessagePage {
         let rows = try read { db -> [StoredMessage] in
-            let marks = try ScopeMarks.fetch(scope, db)
-            let after = Int64(clamping: marks?.cleared ?? 0) - (marks?.cleared == nil ? 1 : 0)
-            var sql = "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND deleted = 0 AND time > ?"
-            var arguments: StatementArguments = [scope.key, after]
+            var sql = "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND deleted = 0 AND cleared = 0"
+            var arguments: StatementArguments = [scope.key]
             if let before {
                 sql += " AND (time, author, sequence) < (?, ?, ?)"
                 arguments += [Int64(clamping: UInt64(max(0, (before.sentAt.timeIntervalSince1970 * 1000).rounded()))), before.id.author.bytes, Int64(before.id.sequence)]
@@ -296,19 +287,6 @@ package actor Chats {
             return try Row.fetchAll(db, sql: sql, arguments: arguments).compactMap { try StoredMessage(row: $0, db) }
         }
         return MessagePage(messages: await built(Array(rows.prefix(limit))), hasOlder: rows.count > limit)
-    }
-}
-
-struct ScopeMarks {
-    let cleared: UInt64?
-    let hidden: UInt64?
-
-    static func fetch(_ scope: LogScope, _ db: Database) throws -> ScopeMarks? {
-        try Row.fetchOne(db, sql: "SELECT cleared, hidden FROM chat_scopes WHERE scope = ?", arguments: [scope.key]).map { row in
-            let cleared: Int64 = row["cleared"]
-            let hidden: Int64 = row["hidden"]
-            return ScopeMarks(cleared: cleared < 0 ? nil : UInt64(cleared), hidden: hidden < 0 ? nil : UInt64(hidden))
-        }
     }
 }
 
