@@ -99,7 +99,7 @@ package actor FriendTalk {
         guard let link = try? await network.link(to: device) else { throw .unreachable }
         switch await exchange(.hello(way: way), on: link, about: nil) {
         case .introduce(let profile):
-            introduced[device.person] = Introduced(device: device.device, address: await addresses?.known(device), way: way, profile: profile)
+            introduced[device.person] = Introduced(device: device.device, address: await addresses?.cachedAddress(of: device), way: way, profile: profile)
             return Introduction(person: device.person, profile: profile)
         case .unknown:
             throw .notFound

@@ -92,7 +92,7 @@ extension Circle {
     package func hear(_ theirs: TalkStage, request: FriendRequest?, from peer: PeerDevice, about told: UInt64?, allowed: Bool) async -> Bond.Heard? {
         let person = peer.person
         let incoming = request.flatMap { request in
-            request.reply.count == 32 ? Incoming(reply: request.reply, profile: request.profile, device: peer.device, admitted: allowed && admits(request.way, from: person)) : nil
+            allowed && request.reply.count == 32 ? Incoming(reply: request.reply, profile: request.profile, device: peer.device, admitted: admits(request.way, from: person)) : nil
         }
         var heard: Bond.Heard?
         do {
@@ -104,7 +104,7 @@ extension Circle {
         } catch {
             return nil
         }
-        if heard?.took == true, case .invite(let ticket) = request?.way { try? await use(ticket.id, by: person) }
+        if heard?.took == true, case .invite(let ticket) = request?.way, !snapshot.current.uses(of: ticket.id).contains(person) { try? await use(ticket.id, by: person) }
         return heard
     }
 

@@ -78,7 +78,7 @@ package actor FriendAddresses: AddressBook {
         if let entry = known[peer], ContinuousClock.now - entry.learned < Self.trusted { return entry.address }
         guard let circle else { return known[peer]?.address }
         let reach = await circle.reach(peer.person)
-        if let address = reach.addresses[peer.device] { learn(address, for: peer, sequence: 0) }
+        if known[peer] == nil, let address = reach.addresses[peer.device] { learn(address, for: peer, sequence: 0) }
         for slot in slots(for: peer, reach) {
             for record in await boards.get(slot.board) {
                 guard let card = slot.open(record.value), card.device.person == peer.person else { continue }
@@ -89,7 +89,7 @@ package actor FriendAddresses: AddressBook {
         return known[peer]?.address
     }
 
-    package func known(_ peer: PeerDevice) -> DeviceAddress? {
+    package func cachedAddress(of peer: PeerDevice) -> DeviceAddress? {
         known[peer]?.address
     }
 
