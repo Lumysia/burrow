@@ -31,9 +31,7 @@ extension Chats {
         let salt = MomentKinds.salt()
         guard let id = MomentKinds.id(author: me.person, salt: salt) else { throw .invalid }
         let payload = try ChatKinds.payload(MomentKinds.post, MomentPost(salt: salt, text: text, attachments: try await attach(attachments)))
-        for scope in scopes.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
-            _ = try await engine.append(payload, to: scope)
-        }
+        _ = try await engine.commit(scopes.sorted { $0.key.lexicographicallyPrecedes($1.key) }.map { Post(payload, to: $0) })
         return id
     }
 

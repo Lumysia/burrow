@@ -12,6 +12,16 @@ package struct LoggedMessage: Hashable, Sendable {
     package let arrival: Arrival
 }
 
+package struct Post: Sendable {
+    package let payload: AppPayload
+    package let scope: LogScope
+
+    package init(_ payload: AppPayload, to scope: LogScope) {
+        self.payload = payload
+        self.scope = scope
+    }
+}
+
 package protocol LogProjection: Sendable {
     func apply(_ message: LoggedMessage, _ db: Database) throws
     func holdingsChanged(in scope: LogScope) async
@@ -94,12 +104,24 @@ package actor SyncEngine {
     }
 
     package func append(_ payload: AppPayload, to scope: LogScope) async throws(BurrowError) -> Dot {
-        let descriptor = try registry.message(payload.kind).get()
-        guard payload.bytes.count <= descriptor.maximumBytes else { throw .tooLarge(limit: descriptor.maximumBytes) }
-        let basis = await membership.basis(of: scope)
-        let body = try database { db in try write(.message(payload), to: scope, basis: basis, db) }
-        await spread(scope)
-        return body.dot
+        try await commit([Post(payload, to: scope)])[0]
+    }
+
+    package func commit(_ posts: [Post], alongside: @Sendable (Database) throws -> Void = { _ in }) async throws(BurrowError) -> [Dot] {
+        var bases: [LogScope: Digest] = [:]
+        for post in posts {
+            let descriptor = try registry.message(post.payload.kind).get()
+            guard post.payload.bytes.count <= descriptor.maximumBytes else { throw .tooLarge(limit: descriptor.maximumBytes) }
+            if bases[post.scope] == nil, let basis = await membership.basis(of: post.scope) { bases[post.scope] = basis }
+        }
+        let bodies = try database { db in
+            let bodies = try posts.map { post in try write(.message(post.payload), to: post.scope, basis: bases[post.scope], db) }
+            try alongside(db)
+            return bodies
+        }
+        var spread: Set<LogScope> = []
+        for post in posts where spread.insert(post.scope).inserted { await self.spread(post.scope) }
+        return bodies.map(\.dot)
     }
 
     package func project(into projection: any LogProjection) {

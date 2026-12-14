@@ -207,4 +207,17 @@ struct GroupTests {
         _ = await cy.engine.receive(draft.sealed)
         try await until { try await texts(cy, id) == ["parcel"] }
     }
+
+    @Test
+    func aGroupCreateThatFailsLeavesNoInvitationBehind() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let own = LogScope.own(ana.peer.person).key.map { String(format: "%02x", $0) }.joined()
+        try await ana.engine.database { db in
+            try db.execute(sql: "CREATE TRIGGER failing BEFORE INSERT ON sync_entries WHEN NEW.scope != X'\(own)' BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        }
+        await #expect(throws: BurrowError.self) { try await ana.groups.create(name: "Hike", members: [GroupMember(person: ben.peer.person, role: .member)]) }
+        #expect(try await ana.payloads(of: GroupBook.invite).isEmpty)
+    }
 }

@@ -26,7 +26,6 @@ package actor FileService {
         "CREATE INDEX file_chunks_file ON file_chunks (file, offset)",
         "CREATE TABLE file_blocks (hash BLOB NOT NULL, file BLOB NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (hash, file)) WITHOUT ROWID",
         "CREATE TABLE file_scopes (file BLOB NOT NULL, scope BLOB NOT NULL, PRIMARY KEY (file, scope)) WITHOUT ROWID",
-        "CREATE TABLE file_fetched (file BLOB NOT NULL, destination TEXT NOT NULL, offset INTEGER NOT NULL, PRIMARY KEY (file, destination, offset)) WITHOUT ROWID",
         "CREATE TABLE file_settings (name TEXT PRIMARY KEY NOT NULL, value INTEGER NOT NULL) WITHOUT ROWID",
     ])
     static let storedRoot = ""

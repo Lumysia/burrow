@@ -240,8 +240,12 @@ package actor People {
     }
 
     func post(_ kind: KindDescriptor, _ value: some Encodable, in scope: LogScope) async throws(BurrowError) {
-        guard case .message(let version) = kind.category else { return }
-        _ = try await engine.append(AppPayload(kind: kind.name, version: version, bytes: try encoded(value)), to: scope)
+        _ = try await engine.append(try payload(kind, value), to: scope)
+    }
+
+    func payload(_ kind: KindDescriptor, _ value: some Encodable) throws(BurrowError) -> AppPayload {
+        guard case .message(let version) = kind.category else { throw .invalid }
+        return AppPayload(kind: kind.name, version: version, bytes: try encoded(value))
     }
 
     package func showDevices() async {

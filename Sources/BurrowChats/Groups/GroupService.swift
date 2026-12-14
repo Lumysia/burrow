@@ -170,17 +170,14 @@ package actor GroupService: GroupFinding {
         for member in others { seats.append(try await seat(member)) }
         let salt = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
         guard let group = GroupGraph.groupID(creator: me.person, salt: salt) else { throw .invalid }
-        try await invite(to: group, people: [me.person])
-        try await write(.create(salt: salt, name: name, members: seats), in: group)
-        try await invite(to: group, people: seats.map(\.person))
+        try await write(.create(salt: salt, name: name, members: seats), in: group, inviting: [me.person] + seats.map(\.person))
         return group
     }
 
     package func add(_ person: PersonID, as role: GroupRole, to group: GroupID) async throws(BurrowError) {
         let seat = try await seat(GroupMember(person: person, role: role))
         let positions = try await engine.contiguous(in: .group(group))
-        try await write(.add(seat: seat, positions: positions), in: group)
-        try await invite(to: group, people: [person])
+        try await write(.add(seat: seat, positions: positions), in: group, inviting: [person])
     }
 
     package func remove(_ person: PersonID, from group: GroupID) async throws(BurrowError) {
@@ -217,21 +214,16 @@ package actor GroupService: GroupFinding {
         book.current(group).members[me.person]
     }
 
-    private func write(_ operation: GroupOperation, in group: GroupID) async throws(BurrowError) {
+    private func write(_ operation: GroupOperation, in group: GroupID, inviting people: [PersonID] = []) async throws(BurrowError) {
         let change = GroupChange(parents: book.graph(group)?.heads ?? [], operation: operation)
         let author = LoggedChange(id: GroupGraph.id(of: Dot(device: me.device, sequence: 0)), author: me.person, dot: Dot(device: me.device, sequence: 0), node: GroupNode(change))
         guard GroupGraph.allows(author, in: book.current(group), group: group) else { throw .notAllowed }
-        _ = try await engine.append(try ChatKinds.payload(GroupBook.change, change), to: .roster(group))
+        let invite = try ChatKinds.payload(GroupBook.invite, GroupInvite(group: group))
+        let invitations = people.map { Post(invite, to: $0 == me.person ? .own(me.person) : LogScope(.pair($0), me: me.person)) }
+        let own = invitations.filter { $0.scope == .own(me.person) }
+        _ = try await engine.commit(own + [Post(try ChatKinds.payload(GroupBook.change, change), to: .roster(group))] + invitations.filter { $0.scope != .own(me.person) })
         await settled(group)
         await engine.membershipChanged()
         hub.publish(.groupChanged(group))
-    }
-
-    private func invite(to group: GroupID, people: [PersonID]) async throws(BurrowError) {
-        let payload = try ChatKinds.payload(GroupBook.invite, GroupInvite(group: group))
-        for person in people {
-            _ = try await engine.append(payload, to: person == me.person ? .own(me.person) : LogScope(.pair(person), me: me.person))
-        }
-        await engine.membershipChanged()
     }
 }

@@ -42,11 +42,24 @@ extension People {
         let keeper = ListedDevice(of: new.person, verifyingKey: signer.verifyingKey)
         let others = current.listing.devices.filter { $0.id != me.device }.map { ListedDevice(of: new.person, verifyingKey: $0.verifyingKey) }
         let change = try SignedRootChange(from: old, to: new, list: try new.startChain(with: keeper, and: others, at: now()), at: now())
-        try secrets.writing(new.seed, as: LocalPerson.rootSecret)
-        root = new
-        for scope in await membership.scopes() {
-            try await post(PeopleKinds.rootChange, change, in: scope)
+        let payload = try payload(PeopleKinds.rootChange, change)
+        let bytes = payload.bytes
+        let posts = await membership.scopes().map { Post(payload, to: $0) }
+        let (person, signer) = (me.person, signer)
+        try secrets.writing(new.seed, as: LocalPerson.pendingRootSecret)
+        do {
+            _ = try book.learn(change.list)
+            _ = try await engine.commit(posts) { db in
+                _ = try DeviceBook.move(person, to: new.person, by: bytes, db)
+                try DeviceBook.confirmMove(person, db)
+                try LocalPerson.move(to: new.person, signer: signer, db)
+            }
+        } catch {
+            try? secrets.deleting(LocalPerson.pendingRootSecret)
+            throw error
         }
+        root = try LocalPerson.settledRoot(of: new.person, in: secrets)
+        hub.publish(.identityChanged(person))
         return new.phrase
     }
 
@@ -89,9 +102,6 @@ extension People {
     }
 
     private func moveSelf(to person: PersonID) throws(BurrowError) {
-        let device = ListedDevice(of: person, verifyingKey: signer.verifyingKey).id
-        try book.store.writing { db in
-            try db.execute(sql: "UPDATE people_self SET person = ?, device = ?, published = NULL", arguments: [person.bytes, device.bytes])
-        }
+        try book.store.writing { db in try LocalPerson.move(to: person, signer: signer, db) }
     }
 }

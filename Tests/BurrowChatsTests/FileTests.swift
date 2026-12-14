@@ -123,6 +123,61 @@ struct FileTests {
         let third = ben.files.fetch(ref, to: FileLocation(root: "app", path: "third.mov"))
         #expect(try await eventually { await latest(third)?.state == .waitingForSource })
     }
+
+    @Test
+    func aRetryAfterAFailedRegistrationKeepsTheFetchedBytes() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let bytes = Self.noise(70_000, seed: 37)
+        try bytes.write(to: ana.folder.appending(path: "original"))
+        let ref = try await ana.files.add(.inPlace(FileLocation(root: "app", path: "original")), readers: .messageReaders)
+        let destination = FileLocation(root: "app", path: "copy")
+        try await ben.fileService.write { db in
+            try db.execute(sql: "CREATE TRIGGER failing BEFORE INSERT ON file_entries BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        }
+        let first = ben.files.fetch(ref, to: destination)
+        try await until { if case .failed = await latest(first)?.state { true } else { false } }
+        try await ben.fileService.write { db in try db.execute(sql: "DROP TRIGGER failing") }
+        let second = ben.files.fetch(ref, to: destination)
+        #expect(try await finished(second)?.state == .done)
+        #expect(try Data(contentsOf: ben.folder.appending(path: "copy")) == bytes)
+    }
+
+    @Test
+    func aResumedFetchChecksThePartialFileInsteadOfTrustingIt() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let bytes = Self.noise(70_000, seed: 41)
+        try bytes.write(to: ana.folder.appending(path: "original"))
+        let ref = try await ana.files.add(.inPlace(FileLocation(root: "app", path: "original")), readers: .messageReaders)
+        let url = ben.folder.appending(path: "copy")
+        try Data(count: bytes.count).write(to: FileService.partial(url, for: ref.id))
+        let fetch = ben.files.fetch(ref, to: FileLocation(root: "app", path: "copy"))
+        #expect(try await finished(fetch)?.state == .done)
+        #expect(try Data(contentsOf: url) == bytes)
+    }
+
+    @Test
+    func twoVersionsFetchedToOnePathKeepTheirOwnPartialFiles() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let old = Self.noise(70_000, seed: 43)
+        let new = Self.noise(70_000, seed: 47)
+        try old.write(to: ana.folder.appending(path: "old"))
+        try new.write(to: ana.folder.appending(path: "new"))
+        let oldRef = try await ana.files.add(.inPlace(FileLocation(root: "app", path: "old")), readers: .messageReaders)
+        let newRef = try await ana.files.add(.inPlace(FileLocation(root: "app", path: "new")), readers: .messageReaders)
+        let url = ben.folder.appending(path: "copy")
+        #expect(FileService.partial(url, for: oldRef.id) != FileService.partial(url, for: newRef.id))
+        let first = ben.files.fetch(oldRef, to: FileLocation(root: "app", path: "copy"))
+        let second = ben.files.fetch(newRef, to: FileLocation(root: "app", path: "copy"))
+        await first.cancel()
+        #expect(try await finished(second)?.state == .done)
+        #expect(try Data(contentsOf: url) == new)
+    }
 }
 
 let progressSeen = ProgressLog()

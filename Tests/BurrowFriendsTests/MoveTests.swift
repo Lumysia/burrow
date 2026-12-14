@@ -44,4 +44,24 @@ struct MoveTests {
         await newAna.engine.catchUp()
         #expect(try await eventually { await ben.name(of: moved.new) == "Ana" })
     }
+
+    @Test func aFailedRootReplacementKeepsTheKeeperRootAcrossAReopen() async throws {
+        let created = try LocalPerson.create(at: world.now)
+        let secrets = MemorySecrets()
+        let store = try Store.inMemory(schemas: world.schemas)
+        let wiring = Wiring(store: store, secrets: secrets, boards: world.boards) { [world] local, _, _ in world.network.node(for: local.peer) }
+        let ana = try await world.node(created.person, list: created.list, wiring: wiring)
+        _ = try await ana.people.keeperList()
+        try await store.database.write { db in
+            try db.execute(sql: "CREATE TRIGGER failing BEFORE INSERT ON sync_entries BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        }
+        await #expect(throws: BurrowError.self) { _ = try await ana.people.replaceRoot() }
+        try await store.database.write { db in try db.execute(sql: "DROP TRIGGER failing") }
+        await ana.close()
+        let reopened = try #require(try LocalPerson.load(from: store, secrets: secrets))
+        #expect(reopened.peer == ana.peer)
+        #expect(reopened.root?.person == ana.peer.person)
+        let again = try await world.node(reopened, list: nil, wiring: wiring)
+        #expect((try? await again.people.keeperList()) != nil)
+    }
 }
