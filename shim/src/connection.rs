@@ -8,6 +8,7 @@ use n0_future::StreamExt;
 use tokio::sync::Mutex;
 
 use crate::ShimError;
+use crate::byte_string::Bytes;
 
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct PathInfo {
@@ -118,14 +119,15 @@ impl MessageStream {
 
 #[uniffi::export(async_runtime = "tokio")]
 impl MessageStream {
-    pub async fn send(&self, message: Vec<u8>, limit: u32) -> Result<(), ShimError> {
+    pub async fn send(&self, message: Bytes, limit: u32) -> Result<(), ShimError> {
+        let Bytes(message) = message;
         let length = u32::try_from(message.len()).ok().filter(|length| *length <= limit).ok_or(ShimError::TooLarge { limit: limit.into() })?;
         let mut send = self.send.lock().await;
         send.write_all(&length.to_be_bytes()).await.map_err(ShimError::closed)?;
         send.write_all(&message).await.map_err(ShimError::closed)
     }
 
-    pub async fn receive(&self, limit: u32) -> Result<Option<Vec<u8>>, ShimError> {
+    pub async fn receive(&self, limit: u32) -> Result<Option<Bytes>, ShimError> {
         let mut recv = self.recv.lock().await;
         let mut prefix = [0u8; 4];
         match recv.read_exact(&mut prefix).await {
@@ -139,7 +141,7 @@ impl MessageStream {
         }
         let mut message = vec![0; length as usize];
         recv.read_exact(&mut message).await.map_err(ShimError::closed)?;
-        Ok(Some(message))
+        Ok(Some(Bytes(message)))
     }
 
     pub async fn finish(&self) {
