@@ -68,6 +68,42 @@ struct FileTests {
     }
 
     @Test
+    func aDirectOnlyFetchWaitsForADirectPathAndGoesOnWhenOneAppears() async throws {
+        let (ana, ben, file, bytes) = try await sharedFile(seed: 11)
+        world.network.setRoute(.relay("https://relay.example"), between: ana.peer, and: ben.peer)
+        let fetch = ben.files.fetch(file, to: FileLocation(root: "app", path: "big.bin"), route: .directOnly)
+        #expect(try await eventually { await latest(fetch)?.state == .waitingForDirectPath })
+        #expect(!FileManager.default.fileExists(atPath: ben.folder.appending(path: "big.bin").path))
+        world.network.setRoute(.direct, between: ana.peer, and: ben.peer)
+        #expect(try await finished(fetch)?.state == .done)
+        #expect(try Data(contentsOf: ben.folder.appending(path: "big.bin")) == bytes)
+    }
+
+    @Test
+    func aDirectOnlyFetchUsesTheRelayOnceAllowed() async throws {
+        let (ana, ben, file, bytes) = try await sharedFile(seed: 12)
+        world.network.setRoute(.relay("https://relay.example"), between: ana.peer, and: ben.peer)
+        let fetch = ben.files.fetch(file, to: FileLocation(root: "app", path: "big.bin"), route: .directOnly)
+        #expect(try await eventually { await latest(fetch)?.state == .waitingForDirectPath })
+        await fetch.allowRelay()
+        #expect(try await finished(fetch)?.state == .done)
+        #expect(try Data(contentsOf: ben.folder.appending(path: "big.bin")) == bytes)
+    }
+
+    private func sharedFile(seed: UInt64) async throws -> (World.Node, World.Node, FileRef, Data) {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let bytes = Self.noise(1_500_000, seed: seed)
+        try bytes.write(to: ana.folder.appending(path: "big.bin"))
+        let draft = AttachmentDraft(source: .inPlace(FileLocation(root: "app", path: "big.bin")), name: "big.bin", mediaType: "application/octet-stream")
+        _ = try await ana.conversations.send(Draft(.text("the build"), attachments: [draft]), to: .pair(ben.peer.person))
+        #expect(try await eventually { try await ben.messages(.pair(ana.peer.person)).first?.attachments.count == 1 })
+        let file = try #require(try await ben.messages(.pair(ana.peer.person)).first?.attachments.first?.file)
+        return (ana, ben, file, bytes)
+    }
+
+    @Test
     func aNewVersionReusesTheChunksAlreadyOnTheDevice() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

@@ -6,8 +6,19 @@ package final class MemoryNetwork: Sendable {
     private let nodes = Mutex<[PeerDevice: MemoryNode]>([:])
     private let open = Mutex<[Set<PeerDevice>: MemoryLink]>([:])
     private let failing = Mutex<[ChannelName: Int]>([:])
+    private let routes = Mutex<[Set<PeerDevice>: NetworkPath.Route]>([:])
 
     package init() {}
+
+    package func setRoute(_ route: NetworkPath.Route, between first: PeerDevice, and second: PeerDevice) {
+        let pair: Set = [first, second]
+        routes.withLock { $0[pair] = route }
+        open.withLock { $0[pair] }?.carry(route)
+    }
+
+    fileprivate func route(between first: PeerDevice, and second: PeerDevice) -> NetworkPath.Route {
+        routes.withLock { $0[[first, second]] } ?? .direct
+    }
 
     package func failNextOpen(of name: ChannelName) {
         failing.withLock { $0[name, default: 0] += 1 }
@@ -120,11 +131,17 @@ final class MemoryLink: Link {
     func open(_ name: ChannelName) async throws(ChannelError) -> any Channel {
         guard let other = state.withLock({ $0.closed ? nil : $0.other }) else { throw .closed }
         if network?.failsOpening(name) == true { throw .unreachable }
-        let (near, far) = MemoryChannel.pair(name: name, near: peer, far: me)
+        let (near, far) = MemoryChannel.pair(name: name, near: peer, far: me, route: network?.route(between: me, and: peer) ?? .direct)
         state.withLock { $0.channels.append(near) }
         other.state.withLock { $0.channels.append(far) }
         other.accept.yield(far)
         return near
+    }
+
+    func carry(_ route: NetworkPath.Route) {
+        let (other, channels) = state.withLock { ($0.other, $0.channels) }
+        let far = other?.state.withLock { $0.channels } ?? []
+        for channel in channels + far { channel.carry(route) }
     }
 
     func close() async {
@@ -149,21 +166,25 @@ final class MemoryChannel: Channel {
     private let pathUpdates: AsyncStream<[NetworkPath]>.Continuation
     private let other = Mutex<MemoryChannel?>(nil)
 
-    private init(name: ChannelName, peer: PeerDevice) {
+    private init(name: ChannelName, peer: PeerDevice, route: NetworkPath.Route) {
         self.name = name
         self.peer = peer
         (messages, inbox) = AsyncThrowingStream.makeStream()
         (datagrams, datagramInbox) = AsyncStream.makeStream()
         (paths, pathUpdates) = AsyncStream.makeStream()
-        pathUpdates.yield([NetworkPath(route: .direct, latency: .zero, isSelected: true)])
+        carry(route)
     }
 
-    static func pair(name: ChannelName, near: PeerDevice, far: PeerDevice) -> (MemoryChannel, MemoryChannel) {
-        let nearChannel = MemoryChannel(name: name, peer: near)
-        let farChannel = MemoryChannel(name: name, peer: far)
+    static func pair(name: ChannelName, near: PeerDevice, far: PeerDevice, route: NetworkPath.Route) -> (MemoryChannel, MemoryChannel) {
+        let nearChannel = MemoryChannel(name: name, peer: near, route: route)
+        let farChannel = MemoryChannel(name: name, peer: far, route: route)
         nearChannel.other.withLock { $0 = farChannel }
         farChannel.other.withLock { $0 = nearChannel }
         return (nearChannel, farChannel)
+    }
+
+    func carry(_ route: NetworkPath.Route) {
+        pathUpdates.yield([NetworkPath(route: route, latency: .zero, isSelected: true)])
     }
 
     func send(_ message: Data) async throws(ChannelError) {
