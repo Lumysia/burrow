@@ -1,5 +1,6 @@
 import BurrowCore
 import BurrowNetwork
+import BurrowPeople
 import BurrowSync
 import Foundation
 import Synchronization
@@ -8,7 +9,7 @@ package struct MailAddress: Hashable, Sendable, Codable {
     package let address: String
     package let key: Data
 
-    package static let kind = KindDescriptor(name: "burrow.mail-address", category: .record(.perDevice, .ownAndFriends), maximumBytes: 1024, retention: .forever)
+    package static let kind = KindDescriptor(name: "burrow.mail-address", category: .record(.perDevice, .ownFriendsAndGroups), maximumBytes: 1024, retention: .forever)
 }
 
 struct MailAccount: Hashable, Sendable, Codable {
@@ -29,6 +30,7 @@ package final class Mailing: Carrier {
         var account: MailAccount?
         var transport: MailTransport?
         var receive: (@Sendable (SealedParcel) async -> Bool)?
+        var settling: Task<BurrowError?, Never>?
     }
 
     package var route: CarrierRoute { Self.route }
@@ -37,14 +39,16 @@ package final class Mailing: Carrier {
     private let opened: AsyncStream<Void>.Continuation
     private let me: PeerDevice
     private let engine: SyncEngine
+    private let membership: PeopleMembership
     private let secrets: any SecretStore
     private let proxy: URL?
     private let makeAccount: AccountMaker
     private let state: Mutex<State>
 
-    package init(me: PeerDevice, engine: SyncEngine, secrets: any SecretStore, enabled: Bool, proxy: URL? = nil, delay: Duration = .seconds(10), makeAccount: @escaping AccountMaker = Mailing.chatmailAccount) {
+    package init(me: PeerDevice, engine: SyncEngine, membership: PeopleMembership, secrets: any SecretStore, enabled: Bool, proxy: URL? = nil, delay: Duration = .seconds(10), makeAccount: @escaping AccountMaker = Mailing.chatmailAccount) {
         self.me = me
         self.engine = engine
+        self.membership = membership
         self.secrets = secrets
         self.proxy = proxy
         self.delay = delay
@@ -65,12 +69,12 @@ package final class Mailing: Carrier {
             state.receive = receiving
             state.account = saved
         }
-        try? await settle()
+        _ = queueSettling()
     }
 
     package func setEnabled(_ enabled: Bool) async throws(BurrowError) {
         state.withLock { $0.enabled = enabled }
-        try await settle()
+        try await settled()
     }
 
     package func replaceAccount() async throws(BurrowError) -> String {
@@ -79,9 +83,30 @@ package final class Mailing: Carrier {
             state.transport = nil
         }
         try secret { () throws(SecretError) in try secrets.delete(Self.secretName) }
-        try await settle()
+        try await settled()
         guard let address else { throw .unreachable }
         return address
+    }
+
+    private func settled() async throws(BurrowError) {
+        if let error = await queueSettling().value { throw error }
+    }
+
+    private func queueSettling() -> Task<BurrowError?, Never> {
+        state.withLock { state in
+            let previous = state.settling
+            let next = Task { () async -> BurrowError? in
+                _ = await previous?.value
+                do throws(BurrowError) {
+                    try await self.settle()
+                    return nil
+                } catch {
+                    return error
+                }
+            }
+            state.settling = next
+            return next
+        }
     }
 
     private func settle() async throws(BurrowError) {
@@ -145,10 +170,7 @@ package final class Mailing: Carrier {
     }
 
     private func address(of device: PeerDevice) async -> MailAddress? {
-        let scope = device.person == me.person ? LogScope.own(me.person) : LogScope(.pair(device.person), me: me.person)
-        guard case .perDevice(let values) = try? await engine.records(of: MailAddress.kind.name, rule: .perDevice, in: scope, of: device.person),
-              let bytes = values[device.device], !bytes.isEmpty
-        else { return nil }
+        guard let bytes = await membership.record(MailAddress.kind, of: device), !bytes.isEmpty else { return nil }
         return try? Wire.decode(MailAddress.self, from: bytes, limit: MailAddress.kind.maximumBytes)
     }
 }

@@ -21,7 +21,7 @@ struct Carriers: WorldModule {
         keys = parts.membership.opening
         keeping = Keeping(me: parts.local.peer, network: parts.router.network(for: [KeepFrame.channel]), circle: parts.membership.circle, keys: parts.membership.opening, kept: kept, delay: delay)
         mailing = mail.map { server in
-            Mailing(me: parts.local.peer, engine: parts.engine, secrets: MemorySecrets(), enabled: true, delay: delay) { _ in server.login(for: "\(UUID().uuidString.lowercased())@test.example") }
+            Mailing(me: parts.local.peer, engine: parts.engine, membership: parts.membership, secrets: MemorySecrets(), enabled: true, delay: delay) { _ in server.login(for: "\(UUID().uuidString.lowercased())@test.example") }
         }
         courier = Courier(me: parts.local.peer, engine: parts.engine, membership: parts.membership, carriers: (keeps ? [keeping] : []) + (mailing.map { [$0] } ?? []))
     }

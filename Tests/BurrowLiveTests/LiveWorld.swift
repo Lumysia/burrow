@@ -60,7 +60,7 @@ final class MemoryRoomBoard: RoomBoard {
     private let posted = Mutex<[(announcement: Announcement, topics: [Data])]>([])
 
     func announce(_ content: Data, room: String, topics: [Data], author secret: Data, until expires: Date) async throws(BoardError) {
-        let announcement = Announcement(author: secret, room: room, content: content, published: .now, expires: expires)
+        let announcement = Announcement(id: UUID().uuidString, author: secret, room: room, content: content, published: .now, expires: expires)
         posted.withLock { posted in
             posted.removeAll { $0.announcement.author == secret && $0.announcement.room == room }
             posted.append((announcement, topics))

@@ -34,7 +34,7 @@ struct KeepingTests {
         await ana.setOnline(false)
         await ben.setOnline(true)
         #expect(try await eventually { await ben.heard(from: ana) > before })
-        #expect(try await eventually { cai.keptCount() == 0 })
+        #expect(try await eventually { cai.kept(for: ben) == 0 })
     }
 
     @Test func nothingIsKeptWhenTheFriendIsOnline() async throws {
