@@ -22,14 +22,40 @@ public enum RoomAccess: Hashable, Sendable {
     case inviteOnly
 }
 
-public struct RoomMember: Sendable {
+public struct RoomMember: Hashable, Sendable {
     public let peer: PeerDevice
-    public let channel: any Channel
+    public let isHost: Bool
+    public let isAway: Bool
+    public let path: NetworkPath?
 
-    public init(peer: PeerDevice, channel: any Channel) {
+    public init(peer: PeerDevice, isHost: Bool, isAway: Bool = false, path: NetworkPath? = nil) {
         self.peer = peer
-        self.channel = channel
+        self.isHost = isHost
+        self.isAway = isAway
+        self.path = path
     }
+}
+
+public enum RoomRecipient: Hashable, Sendable {
+    case member(PeerDevice)
+    case everyone
+}
+
+public struct RoomPacket: Hashable, Sendable {
+    public let from: PeerDevice
+    public let bytes: Data
+
+    public init(from: PeerDevice, bytes: Data) {
+        self.from = from
+        self.bytes = bytes
+    }
+}
+
+public enum RoomEnd: Hashable, Sendable {
+    case left
+    case closed
+    case removed
+    case unreachable
 }
 
 public struct JoinRequest: Identifiable, Hashable, Sendable {
@@ -70,13 +96,19 @@ public struct PublicRoom: Identifiable, Hashable, Sendable {
     }
 }
 
-public protocol HostedRoom: Sendable {
+public protocol Room: Sendable {
     var id: RoomID { get }
-    var arrivals: AsyncStream<RoomMember> { get }
-    var guests: AsyncStream<[PeerDevice]> { get }
+    var members: AsyncStream<[RoomMember]> { get }
+    var messages: AsyncStream<RoomPacket> { get }
+    var datagrams: AsyncStream<RoomPacket> { get }
+    func send(_ message: Data, to recipient: RoomRecipient) async throws(ChannelError)
+    func sendDatagram(_ datagram: Data, to recipient: RoomRecipient) throws(ChannelError)
+    func block(_ member: PeerDevice) async
+}
+
+public protocol HostedRoom: Room {
     func setGuestLimit(_ limit: Int?) async throws(BurrowError)
     func remove(_ guest: PeerDevice) async
-    func block(_ member: PeerDevice) async
     func close() async
 }
 
@@ -94,13 +126,10 @@ public protocol PublicRoomHost: HostedRoom {
     func update(details: Data) async throws(BurrowError)
 }
 
-public protocol JoinedRoom: Sendable {
-    var id: RoomID { get }
+public protocol JoinedRoom: Room {
     var host: PeerDevice { get }
-    var channel: any Channel { get }
-    var members: AsyncStream<[PeerDevice]> { get }
-    func block(_ member: PeerDevice) async
     func leave() async
+    func ended() async -> RoomEnd
 }
 
 public enum ServerList: String, Hashable, Sendable, CaseIterable, Codable {

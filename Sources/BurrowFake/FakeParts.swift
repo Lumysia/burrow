@@ -41,24 +41,54 @@ final class LoopbackChannel: Channel {
     }
 }
 
+final class RoomOutlet: Sendable {
+    let messages: AsyncStream<RoomPacket>
+    let datagrams: AsyncStream<RoomPacket>
+    let endings: AsyncStream<RoomEnd>
+    private let messageInbox: AsyncStream<RoomPacket>.Continuation
+    private let datagramInbox: AsyncStream<RoomPacket>.Continuation
+    private let ending: AsyncStream<RoomEnd>.Continuation
+    private let blocked = Mutex<Set<PeerDevice>>([])
+
+    init() {
+        (messages, messageInbox) = AsyncStream.makeStream()
+        (datagrams, datagramInbox) = AsyncStream.makeStream()
+        (endings, ending) = AsyncStream.makeStream(bufferingPolicy: .bufferingOldest(1))
+    }
+
+    func deliver(_ packet: RoomPacket, datagram: Bool) {
+        guard !blocked.withLock({ $0.contains(packet.from) }) else { return }
+        if datagram { datagramInbox.yield(packet) } else { messageInbox.yield(packet) }
+    }
+
+    func block(_ member: PeerDevice) {
+        _ = blocked.withLock { $0.insert(member) }
+    }
+
+    func end(_ reason: RoomEnd) {
+        ending.yield(reason)
+        ending.finish()
+        messageInbox.finish()
+        datagramInbox.finish()
+    }
+}
+
 final class FakeRoom: FriendRoom, PublicRoomHost {
     private struct State {
         var ticket: RoomTicket
         var access: RoomAccess
         var guestLimit: Int?
         var guests: [PeerDevice] = []
+        var outlets: [PeerDevice: RoomOutlet] = [:]
         var removed: Set<PeerDevice> = []
-        var blocked: Set<PeerDevice> = []
         var listing: PublicRoom?
+        var watchers: [UUID: AsyncStream<[RoomMember]>.Continuation] = [:]
     }
 
     let id: RoomID
     let host: PeerDevice
-    let arrivals: AsyncStream<RoomMember>
-    let guests: AsyncStream<[PeerDevice]>
     let requests: AsyncStream<JoinRequest>
-    private let arrivalInbox: AsyncStream<RoomMember>.Continuation
-    private let guestUpdates: AsyncStream<[PeerDevice]>.Continuation
+    private let outlet = RoomOutlet()
     private let requestInbox: AsyncStream<JoinRequest>.Continuation
     private let state: Mutex<State>
     private weak let owner: FakeBurrow?
@@ -69,41 +99,82 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
         self.host = host
         self.owner = owner
         state = Mutex(State(ticket: listing?.ticket ?? RoomTicket(bytes: Randomness.bytes(48)), access: access, guestLimit: guestLimit, listing: listing))
-        (arrivals, arrivalInbox) = AsyncStream.makeStream()
-        (guests, guestUpdates) = AsyncStream.makeStream()
         (requests, requestInbox) = AsyncStream.makeStream()
     }
 
     var ticket: RoomTicket { state.withLock { $0.ticket } }
     var access: RoomAccess { state.withLock { $0.access } }
     var isPublic: Bool { state.withLock { $0.listing != nil } }
+    var messages: AsyncStream<RoomPacket> { outlet.messages }
+    var datagrams: AsyncStream<RoomPacket> { outlet.datagrams }
 
-    func knock(_ guest: PeerDevice) throws(BurrowError) {
+    var members: AsyncStream<[RoomMember]> {
+        let (stream, continuation) = AsyncStream<[RoomMember]>.makeStream()
+        let id = UUID()
+        let current = state.withLock { state in
+            state.watchers[id] = continuation
+            return roster(state)
+        }
+        continuation.yield(current)
+        continuation.onTermination = { [weak self] _ in self?.state.withLock { _ = $0.watchers.removeValue(forKey: id) } }
+        return stream
+    }
+
+    func knock(_ guest: PeerDevice) throws(BurrowError) -> RoomOutlet? {
         if isPublic {
             guard !state.withLock({ $0.removed.contains(guest) }) else { throw .notAllowed }
             requestInbox.yield(JoinRequest(guest: guest))
-        } else {
-            try enter(guest)
+            return nil
         }
+        return try enter(guest)
     }
 
-    func enter(_ guest: PeerDevice) throws(BurrowError) {
-        let current = try state.withLock { state throws(BurrowError) -> [PeerDevice] in
+    @discardableResult
+    func enter(_ guest: PeerDevice) throws(BurrowError) -> RoomOutlet {
+        let (outlet, current) = try state.withLock { state throws(BurrowError) -> (RoomOutlet, [PeerDevice]) in
             guard !state.removed.contains(guest) else { throw .notAllowed }
+            if let outlet = state.outlets[guest] { return (outlet, state.guests) }
             if let limit = state.guestLimit, state.guests.count >= limit { throw .full }
-            if !state.guests.contains(guest) { state.guests.append(guest) }
-            return state.guests
+            let outlet = RoomOutlet()
+            state.guests.append(guest)
+            state.outlets[guest] = outlet
+            return (outlet, state.guests)
         }
-        arrivalInbox.yield(RoomMember(peer: guest, channel: LoopbackChannel(name: "room", peer: guest, relayOnly: isPublic)))
+        announce(current)
+        return outlet
+    }
+
+    func depart(_ guest: PeerDevice, as reason: RoomEnd = .left) {
+        let (outlet, current) = state.withLock { state in
+            state.guests.removeAll { $0 == guest }
+            return (state.outlets.removeValue(forKey: guest), state.guests)
+        }
+        outlet?.end(reason)
         announce(current)
     }
 
-    func depart(_ guest: PeerDevice) {
-        let current = state.withLock { state in
-            state.guests.removeAll { $0 == guest }
-            return state.guests
+    func deliver(_ bytes: Data, from sender: PeerDevice, to recipient: RoomRecipient, datagram: Bool) throws(ChannelError) {
+        let outlets = try state.withLock { state throws(ChannelError) -> [RoomOutlet] in
+            guard sender == host || state.outlets[sender] != nil else { throw .closed }
+            let guests = state.outlets.filter { $0.key != sender && (recipient == .everyone || recipient == .member($0.key)) }.map(\.value)
+            let toHost = sender != host && (recipient == .everyone || recipient == .member(host))
+            return guests + (toHost ? [outlet] : [])
         }
-        announce(current)
+        for target in outlets { target.deliver(RoomPacket(from: sender, bytes: bytes), datagram: datagram) }
+    }
+
+    private func roster(_ state: State) -> [RoomMember] {
+        let relayed = state.listing != nil
+        let path = NetworkPath(route: relayed ? .relay("relay.example.net") : .direct, latency: .milliseconds(relayed ? 80 : 12), isSelected: true)
+        return [RoomMember(peer: host, isHost: true)] + state.guests.map { RoomMember(peer: $0, isHost: false, path: path) }
+    }
+
+    func send(_ message: Data, to recipient: RoomRecipient) async throws(ChannelError) {
+        try deliver(message, from: host, to: recipient, datagram: false)
+    }
+
+    func sendDatagram(_ datagram: Data, to recipient: RoomRecipient) throws(ChannelError) {
+        try deliver(datagram, from: host, to: recipient, datagram: true)
     }
 
     func setGuestLimit(_ limit: Int?) async throws(BurrowError) {
@@ -143,33 +214,32 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
     }
 
     func remove(_ guest: PeerDevice) async {
-        let current = state.withLock { state in
-            state.guests.removeAll { $0 == guest }
-            state.removed.insert(guest)
-            return state.guests
-        }
-        announce(current)
-        await republish()
+        state.withLock { _ = $0.removed.insert(guest) }
+        depart(guest, as: .removed)
     }
 
     func block(_ member: PeerDevice) async {
-        state.withLock { _ = $0.blocked.insert(member) }
+        outlet.block(member)
     }
 
     func close() async {
-        let listing = state.withLock { state in
-            defer { (state.guests, state.listing) = ([], nil) }
-            return state.listing
+        let (listing, outlets, watchers) = state.withLock { state in
+            defer { (state.guests, state.listing, state.outlets, state.watchers) = ([], nil, [:], [:]) }
+            return (state.listing, Array(state.outlets.values), Array(state.watchers.values))
         }
         if let listing { await owner?.list(nil, removing: listing.id) }
-        guestUpdates.yield([])
-        arrivalInbox.finish()
+        for outlet in outlets { outlet.end(.closed) }
+        for watcher in watchers {
+            watcher.yield([])
+            watcher.finish()
+        }
+        outlet.end(.closed)
         requestInbox.finish()
-        guestUpdates.finish()
     }
 
     private func announce(_ current: [PeerDevice]) {
-        guestUpdates.yield(current)
+        let (members, watchers) = state.withLock { (roster($0), Array($0.watchers.values)) }
+        for watcher in watchers { watcher.yield(members) }
         Task { @MainActor [owner, id] in owner?.hub.publish(.roomGuestsChanged(id, current)) }
         Task { await republish() }
     }
@@ -187,16 +257,41 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
 struct FakeJoinedRoom: JoinedRoom {
     let id: RoomID
     let host: PeerDevice
-    let channel: any Channel
-    var room: FakeRoom? = nil
-    var guest: PeerDevice? = nil
-    var members: AsyncStream<[PeerDevice]> { AsyncStream { $0.yield([host]) } }
+    let guest: PeerDevice
+    let room: FakeRoom?
+    let outlet: RoomOutlet
 
-    func block(_ member: PeerDevice) async {}
+    init(id: RoomID, host: PeerDevice, guest: PeerDevice, room: FakeRoom? = nil, outlet: RoomOutlet = RoomOutlet()) {
+        self.id = id
+        self.host = host
+        self.guest = guest
+        self.room = room
+        self.outlet = outlet
+    }
+
+    var messages: AsyncStream<RoomPacket> { outlet.messages }
+    var datagrams: AsyncStream<RoomPacket> { outlet.datagrams }
+    var members: AsyncStream<[RoomMember]> { room?.members ?? AsyncStream { $0.yield([RoomMember(peer: host, isHost: true)]) } }
+
+    func send(_ message: Data, to recipient: RoomRecipient) async throws(ChannelError) {
+        try room?.deliver(message, from: guest, to: recipient, datagram: false)
+    }
+
+    func sendDatagram(_ datagram: Data, to recipient: RoomRecipient) throws(ChannelError) {
+        try room?.deliver(datagram, from: guest, to: recipient, datagram: true)
+    }
+
+    func block(_ member: PeerDevice) async {
+        outlet.block(member)
+    }
 
     func leave() async {
-        if let room, let guest { room.depart(guest) }
-        await channel.close()
+        if let room { room.depart(guest) } else { outlet.end(.left) }
+    }
+
+    func ended() async -> RoomEnd {
+        for await reason in outlet.endings { return reason }
+        return .left
     }
 }
 

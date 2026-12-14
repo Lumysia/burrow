@@ -27,12 +27,11 @@ extension FakeBurrow: Live {
     public func join(_ ticket: RoomTicket) async throws(BurrowError) -> any JoinedRoom {
         guard !ticket.bytes.isEmpty, !retiredTickets.contains(ticket) else { throw .notAllowed }
         guard let room = rooms.values.first(where: { $0.ticket == ticket }) else {
-            let host = PeerDevice(person: .random(), device: .random())
-            return FakeJoinedRoom(id: .random(), host: host, channel: LoopbackChannel(name: "room", peer: host))
+            return FakeJoinedRoom(id: .random(), host: PeerDevice(person: .random(), device: .random()), guest: PeerDevice(person: me, device: thisDevice))
         }
-        let guest = PeerDevice(person: me, device: thisDevice)
-        try room.enter(guest)
-        return FakeJoinedRoom(id: room.id, host: room.host, channel: LoopbackChannel(name: "room", peer: room.host), room: room, guest: guest)
+        let guest = PeerDevice(person: me, device: .random())
+        let outlet = try room.enter(guest)
+        return FakeJoinedRoom(id: room.id, host: room.host, guest: guest, room: room, outlet: outlet)
     }
 
     public nonisolated func publicRooms(in topics: [RoomTopic]) -> AsyncStream<[PublicRoom]> {
@@ -61,8 +60,7 @@ extension FakeBurrow: Live {
     public func join(_ room: PublicRoom) async throws(BurrowError) -> any JoinedRoom {
         guard let current = listings.first(where: { $0.id == room.id }) else { throw .notFound }
         if let limit = current.guestLimit, current.guests >= limit { throw .full }
-        let host = PeerDevice(person: .random(), device: .random())
-        return FakeJoinedRoom(id: room.id, host: host, channel: LoopbackChannel(name: "room", peer: host, relayOnly: true))
+        return FakeJoinedRoom(id: room.id, host: PeerDevice(person: .random(), device: .random()), guest: PeerDevice(person: .random(), device: .random()))
     }
 
     func listings(in topics: [RoomTopic]) -> [PublicRoom] {

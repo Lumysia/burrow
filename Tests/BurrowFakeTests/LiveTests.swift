@@ -12,17 +12,24 @@ struct LiveTests {
 
     @Test func aFriendRoomLetsAValidTicketInWithoutTheHost() async throws {
         let room = try await fake.burrow.live.openRoom(access: .allFriends, guestLimit: 2)
-        var arrivals = room.arrivals.makeAsyncIterator()
+        var members = room.members.makeAsyncIterator()
+        #expect(await members.next()?.map(\.isHost) == [true])
         let first = guest()
         try fake.knock(on: room.id, from: first)
-        #expect(await arrivals.next()?.peer == first)
+        #expect(await members.next()?.last?.peer == first)
         try await room.setAccess(.inviteOnly)
         #expect(room.access == .inviteOnly)
         let leaked = room.ticket
         let renewed = try await room.renewTicket()
         #expect(renewed != leaked)
         await #expect(throws: BurrowError.notAllowed) { try await fake.burrow.live.join(leaked) }
-        _ = try await fake.burrow.live.join(renewed)
+        let joined = try await fake.burrow.live.join(renewed)
+        var atHost = room.messages.makeAsyncIterator()
+        var atGuest = joined.messages.makeAsyncIterator()
+        try await joined.send(Data("hi".utf8), to: .member(joined.host))
+        #expect(await atHost.next()?.bytes == Data("hi".utf8))
+        try await room.send(Data("all".utf8), to: .everyone)
+        #expect(await atGuest.next()?.bytes == Data("all".utf8))
         #expect(throws: BurrowError.full) { try fake.knock(on: room.id, from: guest()) }
         await room.remove(first)
         #expect(throws: BurrowError.notAllowed) { try fake.knock(on: room.id, from: first) }
@@ -35,13 +42,16 @@ struct LiveTests {
         let listed = try #require(await listings.next())
         #expect(listed.count == 1 && listed[0].details == Data("4 seats".utf8))
         var requests = room.requests.makeAsyncIterator()
-        var arrivals = room.arrivals.makeAsyncIterator()
+        var members = room.members.makeAsyncIterator()
+        _ = await members.next()
         let stranger = guest()
         try fake.knock(on: room.id, from: stranger)
         let request = try #require(await requests.next())
         #expect(request.guest == stranger)
         try await room.approve(request)
-        #expect(await arrivals.next()?.peer == stranger)
+        let seated = try #require(await members.next()?.last)
+        #expect(seated.peer == stranger)
+        #expect(seated.path.map { if case .relay = $0.route { true } else { false } } == true)
         await #expect(throws: BurrowError.tooLarge(limit: Limits.roomDetailsBytes)) {
             try await room.update(details: Data(count: Limits.roomDetailsBytes + 1))
         }
