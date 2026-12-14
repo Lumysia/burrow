@@ -121,6 +121,17 @@ Shapes: `chunk-info`, `chunk-list`, `file-frame` in [wire.cddl](wire.cddl).
 | Ids | a chunk is SHA-256 of its bytes; a `chunk-list` level 0 lists the file's chunks in order; while its encoding is over 256 KiB it is chunked the same way and listed at the next level; the file id is SHA-256 of the top list's encoding, which travels as a chunk of its own |
 | Channel | `files`; the asker sends `want` with the file id and at most 8 chunk or list ids, the holder answers each with `chunk` or names it in `missing` |
 
+## Live channels
+
+| Fact | Value |
+|---|---|
+| Channel | `live`, one `live-frame` per message, at most 16 MiB. A device opens one only toward its own devices and friends, and answers others with `refused` |
+| Opening | the opener sends `open` with a random 16-byte id and the app's channel name; the other side answers `opened` or `refused` |
+| Messages | `message` carries the sender's count of messages so far (from 1) and the bytes; the receiver takes the next number only and answers `received` with its count every 16 messages |
+| Datagrams | link datagrams under the channel's tag; one too big for the path goes as a `datagram` frame on the stream instead |
+| Resuming | when the stream ends without `end`, the opener opens a new `live` stream (on whatever link reaches the device) and sends `resume` with the id and its count received; the other side answers `resumed` with its own count, and both send again every message after the count they were told. After 60 s without one the channel is gone; `refused` ends it at once |
+| Ending | `end`, then the stream closes |
+
 ## Links
 
 Each device is an iroh endpoint (ALPN `burrow/1`) whose Ed25519 key is Derive(`"endpoint key"`, device signing seed). TLS 1.3 key exchange is X25519MLKEM768 only; there is no 0-RTT.

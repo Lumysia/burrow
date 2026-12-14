@@ -16,9 +16,9 @@ struct LiveNode: WorldModule {
 }
 
 extension World {
-    static func live(_ live: Bool = false) -> World {
+    static func live(_ live: Bool = false, timing: LiveTiming = LiveTiming()) -> World {
         World(live: live) { parts in
-            LiveNode(area: LiveArea(me: parts.local.peer, router: parts.router, engine: parts.engine, circle: parts.circle, hub: parts.hub, directory: parts.directory, now: parts.now))
+            LiveNode(area: LiveArea(me: parts.local.peer, router: parts.router, engine: parts.engine, circle: parts.circle, hub: parts.hub, directory: parts.directory, timing: timing, now: parts.now))
         }
     }
 }

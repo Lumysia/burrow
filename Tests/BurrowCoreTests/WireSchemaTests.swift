@@ -69,6 +69,8 @@ struct WireSchemaTests {
         "status-item": StatusItem.self,
         "presence-status": PresenceStatus.self,
         "seen-device": SeenDevice.self,
+        "live-purpose": LivePurpose.self,
+        "live-frame": LiveFrame.self,
     ]
 
     @Test func everyRuleHasAFixtureThatTheCodeReadsBackExactly() throws {

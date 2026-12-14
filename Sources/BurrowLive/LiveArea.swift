@@ -6,22 +6,32 @@ import Foundation
 package final class LiveArea: StatusEngine {
     let board: StatusBoard
     let presences: Presences
+    let channels: LiveChannels
     let engine: SyncEngine
 
-    package init(me: PeerDevice, router: ChannelRouter, engine: SyncEngine, circle: Circle, hub: EventHub, directory: FriendDirectory, now: @escaping @Sendable () -> UInt64) {
+    package init(me: PeerDevice, router: ChannelRouter, engine: SyncEngine, circle: Circle, hub: EventHub, directory: FriendDirectory, timing: LiveTiming = LiveTiming(), now: @escaping @Sendable () -> UInt64) {
         board = StatusBoard(me: me, network: router.network(for: [StatusItem.channel]), circle: circle)
         presences = Presences(me: me, board: board, engine: engine, circle: circle, hub: hub, directory: directory, now: now)
+        channels = LiveChannels(me: me, network: router.network(for: [LiveFrame.channel]), circle: circle, timing: timing)
         self.engine = engine
     }
 
     package func start() async throws(BurrowError) {
         await board.start()
+        await channels.start()
         try await presences.start()
     }
 
     package func close() async {
+        await channels.close()
         await presences.close()
         await board.close()
+    }
+
+    package nonisolated var incomingChannels: AsyncStream<any Channel> { channels.incoming }
+
+    package func openChannel(_ name: ChannelName, to peer: PeerDevice) async throws(BurrowError) -> any Channel {
+        try await channels.open(name, to: peer)
     }
 
     package func setActivity(_ payload: Data?) async throws(BurrowError) {

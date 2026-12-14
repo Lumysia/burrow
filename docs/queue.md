@@ -45,3 +45,5 @@ Known gaps, most likely to matter first.
 - File reads, writes and digests run on the file service's actor; a many-GB fetch should move them off it.
 - A fetch dials every holder it knows at once; a 64-person group would want a few at a time.
 - `setStorageLimit` covers only Burrow's own copies (`.copy` adds); fetched files live where the app put them.
+- iroh's own relay-to-direct switch inside one connection isn't exercised by a test: on the loopback test network iroh holepunches before the Burrow handshake ends, and nothing can take a direct path away mid-connection. A test switch in the shim that drops a device's direct UDP would let us measure failover time for game traffic (iroh's path idle timeout is 15 s); per-path keepalive and idle can be set on noq paths but iroh 1.7 doesn't expose them.
+- A live channel buffers up to 16 MiB of unacknowledged messages per direction while its connection is being replaced; `send` waits beyond that.

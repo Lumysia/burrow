@@ -196,6 +196,9 @@ Sync learns who is in a scope only through `Membership` (`Sources/BurrowSync/Mem
 | Items from a device that isn't a friend here yet are kept but not shown until the friendship arrives; an ended friend's items are dropped | The accepting side opens its channel before the asker has heard the answer; refusing it would leave the asker blind until the next link |
 | Hiding is a record of the person; while hidden, every device closes its status channels to friends | All devices hide together and own devices still see each other; to a friend a closed channel is "offline" |
 | A person is online while any device is; the activity shown is the newest among devices that have one | burrow.md §7, "the most active device" |
+| App channels ride one link channel name, `live`, whose first frame names the app's channel | Channel names stay off the router and off the wire in clear (they're inside the link); the router keeps exact names |
+| A live channel numbers its messages and keeps those not yet acknowledged; if its stream ends without `end`, the opener reopens it on any link to that device within 60 s and both sides resend what the other hasn't counted | iroh already keeps one connection across relay and direct paths; this covers the connection itself being replaced (a peer redialing, a network change past the idle timeout), so apps never see a reconnect, a lost or a doubled message |
+| A datagram too big for the current path is sent reliably on the channel's stream instead of failing | The path's datagram size changes with the path (relay vs direct); a send that worked a second ago must not start throwing |
 | Last seen is a per-device record of the person: each device writes when it last saw each own or friend device, at most once a minute and when it stops, and readers take the newest | Any of my devices that saw a friend counts, at one signed entry a minute at most |
 
 ## Network

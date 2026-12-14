@@ -50,6 +50,7 @@ enum FuzzTarget {
         roundTrip(StatusItem.self, data)
         roundTrip(PresenceStatus.self, data)
         roundTrip([SeenDevice].self, data)
+        roundTrip(LiveFrame.self, data)
         roundTrip(KindDescriptor.self, data)
         roundTrip(PeerDevice.self, data)
         roundTrip(Hello.self, data)

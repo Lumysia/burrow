@@ -6,6 +6,7 @@ import BurrowPeople
 import BurrowTestNetwork
 import BurrowTestWorld
 import Foundation
+import Synchronization
 import Testing
 
 @Suite(.serialized, .timeLimit(.minutes(3)))
@@ -44,6 +45,44 @@ struct NetworkLiveTests {
         #expect(try await eventually(.seconds(60)) { await ana.presence(of: ben.peer.person)?.isOnline == false })
 
         await ana.close()
+        await boards.stop()
+        await net.stop()
+    }
+
+    @Test func aChannelRidesThroughALostConnectionAndCarriesBulkyDatagrams() async throws {
+        let net = try await TestNetwork.start()
+        let boards = try await TestBoards.start()
+        let (ana, ben) = try await friends(on: net, boards)
+        let arrivals = ben.live.incomingChannels
+        let fromAna = try await ana.live.openChannel("game", to: ben.peer)
+        var iterator = arrivals.makeAsyncIterator()
+        let atBen = try #require(await iterator.next())
+        let inbox = Inbox(atBen)
+        let routes = Mutex<[[NetworkPath.Route]]>([])
+        Task {
+            for await paths in fromAna.paths { routes.withLock { $0.append(paths.filter(\.isSelected).map(\.route)) } }
+        }
+
+        for sequence in 1...50 {
+            try await fromAna.send(Data(String(sequence).utf8))
+            try fromAna.sendDatagram(Data("tick".utf8))
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let bulky = Data(repeating: 7, count: 8000)
+        try fromAna.sendDatagram(bulky)
+        #expect(try await eventually(.seconds(10)) { inbox.numbers == Array(1...50) })
+        #expect(try await eventually(.seconds(10)) { inbox.datagrams.withLock { $0.filter { $0 == Data("tick".utf8) }.count } > 25 })
+        #expect(try await eventually(.seconds(10)) { inbox.datagrams.withLock { $0.contains(bulky) } })
+        #expect(routes.withLock { $0.first?.isEmpty == false })
+
+        await (try await ana.network.link(to: ben.peer)).close()
+        for sequence in 51...80 { try await fromAna.send(Data(String(sequence).utf8)) }
+        #expect(try await eventually(.seconds(30)) { inbox.numbers == Array(1...80) })
+        #expect(routes.withLock { $0.contains([]) && $0.last?.isEmpty == false })
+        try await atBen.send(Data("still here".utf8))
+        #expect(!inbox.isEnded)
+
+        for node in [ana, ben] { await node.close() }
         await boards.stop()
         await net.stop()
     }
