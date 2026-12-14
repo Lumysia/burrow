@@ -49,11 +49,6 @@ package struct MessageMark: Hashable, Sendable, Codable {
     package let dot: Dot
 }
 
-package struct ReadKey: Hashable, Sendable, Codable {
-    package let scope: LogScope
-    package let author: DeviceID
-}
-
 package enum ChatKinds {
     package static let message = KindDescriptor(name: "burrow.chat", category: .message(version: 1), maximumBytes: 120 * 1024, retention: .forever)
     package static let change = KindDescriptor(name: "burrow.chat-change", category: .message(version: 1), maximumBytes: 20 * 1024, retention: .forever)
@@ -65,8 +60,8 @@ package enum ChatKinds {
     package static let hidden = KindDescriptor(name: "burrow.chat-hidden", category: .record(.latestPerKey, .own), maximumBytes: 256, retention: .forever)
     package static let settings = KindDescriptor(name: "burrow.chat-settings", category: .record(.latestPerKey, .own), maximumBytes: 64, retention: .forever)
 
-    package static let all = [message, change, receipt, read, readBeyond, deleted, cleared, hidden, settings, HeldMark.kind]
-    package static let marks = [read, readBeyond, deleted, cleared, hidden, settings, HeldMark.kind]
+    package static let all = [message, change, receipt, read, readBeyond, deleted, cleared, hidden, settings, HeldMark.kind, NotedMark.kind]
+    package static let marks = [read, readBeyond, deleted, cleared, hidden, settings, HeldMark.kind, NotedMark.kind]
     static let readReceipts = Data("read-receipts".utf8)
 
     static func payload(_ kind: KindDescriptor, _ value: some Encodable) throws(BurrowError) -> AppPayload {
@@ -75,7 +70,7 @@ package enum ChatKinds {
         return AppPayload(kind: kind.name, version: version, bytes: bytes)
     }
 
-    static func decoded<Value: Decodable>(_ type: Value.Type, _ payload: AppPayload, _ kind: KindDescriptor) -> Value? {
+    package static func decoded<Value: Decodable>(_ type: Value.Type, _ payload: AppPayload, _ kind: KindDescriptor) -> Value? {
         guard payload.kind == kind.name, case .message(let version) = kind.category, payload.version == version else { return nil }
         return try? Wire.decode(type, from: payload.bytes, limit: kind.maximumBytes)
     }

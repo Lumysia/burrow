@@ -65,13 +65,13 @@ extension Chats {
 
     package func markRead(_ ids: [MessageID]) async throws(BurrowError) {
         let marks = ids.map { MessageMark(scope: LogScope($0.scope, me: me.person), dot: Self.dot($0)) }
-        let positions = try write { db -> [ReadKey: (through: UInt64, raised: Bool, beyond: [Dot])] in
-            var keys = Set<ReadKey>()
+        let positions = try write { db -> [LogKey: (through: UInt64, raised: Bool, beyond: [Dot])] in
+            var keys = Set<LogKey>()
             for mark in marks {
                 try db.execute(sql: "UPDATE chat_messages SET read = 1 WHERE scope = ? AND author = ? AND sequence = ? AND mine = 0", arguments: [mark.scope.key, mark.dot.device.bytes, Int64(mark.dot.sequence)])
-                if db.changesCount > 0 { keys.insert(ReadKey(scope: mark.scope, author: mark.dot.device)) }
+                if db.changesCount > 0 { keys.insert(LogKey(scope: mark.scope, author: mark.dot.device)) }
             }
-            var positions: [ReadKey: (through: UInt64, raised: Bool, beyond: [Dot])] = [:]
+            var positions: [LogKey: (through: UInt64, raised: Bool, beyond: [Dot])] = [:]
             for key in keys {
                 let arguments: StatementArguments = [key.scope.key, key.author.bytes]
                 let firstUnread = try Int64.fetchOne(db, sql: "SELECT MIN(sequence) FROM chat_messages WHERE scope = ? AND author = ? AND read = 0 AND deleted = 0", arguments: arguments)

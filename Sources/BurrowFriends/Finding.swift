@@ -47,6 +47,7 @@ package struct FindingSlot: Hashable, Sendable {
     static let dayMilliseconds: UInt64 = 86_400_000
     static let plainBytes = Boards.valueLimit - 28
     static let lengthBytes = 2
+    package static let capacity = plainBytes - lengthBytes
 
     package static func day(at now: UInt64) -> UInt64 { now / dayMilliseconds }
 
@@ -70,6 +71,10 @@ package struct FindingSlot: Hashable, Sendable {
         FindingSlot(secret: Suite.one.derive(.groupSlot, from: secret, device.bytes, Self.bytes(day)))
     }
 
+    package static func note(_ key: Data, day: UInt64) -> FindingSlot {
+        FindingSlot(secret: Suite.one.derive(.noteSlot, from: key, Self.bytes(day)))
+    }
+
     package static func recovery(_ secret: Data, day: UInt64) -> FindingSlot {
         FindingSlot(secret: Suite.one.derive(.recoverySlot, from: secret, Self.bytes(day)))
     }
@@ -84,11 +89,7 @@ package struct FindingSlot: Hashable, Sendable {
         var card = card
         while true {
             guard let bytes = try? Wire.encode(card) else { return nil }
-            if bytes.count + Self.lengthBytes <= Self.plainBytes {
-                var plain = withUnsafeBytes(of: UInt16(bytes.count).bigEndian) { Data($0) } + bytes
-                plain.append(Data(count: Self.plainBytes - plain.count))
-                return key.seal(plain, authenticating: locator)
-            }
+            if let sealed = seal(bytes) { return sealed }
             guard !card.address.direct.isEmpty || card.address.relays.count > 1 else { return nil }
             let address = card.address.direct.isEmpty
                 ? DeviceAddress(endpoint: card.address.endpoint, relays: Array(card.address.relays.dropLast()), direct: [])
@@ -98,10 +99,21 @@ package struct FindingSlot: Hashable, Sendable {
     }
 
     package func open(_ value: Data) -> AddressCard? {
+        opened(value).flatMap { try? Wire.decode(AddressCard.self, from: $0, limit: Self.plainBytes) }
+    }
+
+    package func seal(_ bytes: Data) -> Data? {
+        guard bytes.count <= Self.capacity else { return nil }
+        var plain = withUnsafeBytes(of: UInt16(bytes.count).bigEndian) { Data($0) } + bytes
+        plain.append(Data(count: Self.plainBytes - plain.count))
+        return key.seal(plain, authenticating: locator)
+    }
+
+    package func opened(_ value: Data) -> Data? {
         guard let plain = try? key.open(value, authenticating: locator), plain.count == Self.plainBytes else { return nil }
         let length = Int(plain[plain.startIndex]) << 8 | Int(plain[plain.startIndex + 1])
         guard length <= plain.count - Self.lengthBytes else { return nil }
-        return try? Wire.decode(AddressCard.self, from: plain.dropFirst(Self.lengthBytes).prefix(length), limit: Self.plainBytes)
+        return plain.dropFirst(Self.lengthBytes).prefix(length)
     }
 
     private static func bytes(_ day: UInt64) -> Data {
