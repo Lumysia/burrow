@@ -29,6 +29,10 @@ extension SyncEngine: RecordEngine {
         publishRecordChanges()
     }
 
+    package func descriptor(of kind: KindName) -> KindDescriptor? {
+        registry.kinds[kind]
+    }
+
     package func state(of kind: KindName) async throws(BurrowError) -> RecordState {
         try stateOfRegistered(kind)
     }

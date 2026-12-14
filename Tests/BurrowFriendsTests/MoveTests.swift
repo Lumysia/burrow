@@ -2,19 +2,20 @@ import BurrowCore
 @testable import BurrowFriends
 @testable import BurrowPeople
 @testable import BurrowSync
+import BurrowTestWorld
 import Foundation
 import Testing
 
 @Suite(.timeLimit(.minutes(1)))
 struct MoveTests {
-    let world = FriendsWorld()
+    let world = World()
 
     @Test func aReplacedRootTakesTheFriendshipAlongOnceConfirmed() async throws {
         let created = try LocalPerson.create(at: world.now)
         let secrets = MemorySecrets()
-        let store = try Store.inMemory(schemas: FriendsWorld.schemas)
-        let memory = Live(store: store, secrets: secrets, boards: world.boards) { [world] local, _, _ in world.network.node(for: local.peer) }
-        let ana = try await world.node(created.person, list: created.list, live: memory)
+        let store = try Store.inMemory(schemas: world.schemas)
+        let memory = Wiring(store: store, secrets: secrets, boards: world.boards) { [world] local, _, _ in world.network.node(for: local.peer) }
+        let ana = try await world.node(created.person, list: created.list, wiring: memory)
         try await ana.people.setProfile(Profile(name: "Ana"))
         let ben = try await world.person(named: "Ben")
         try await world.meet([ana, ben])
@@ -33,7 +34,7 @@ struct MoveTests {
         await ben.setOnline(false)
         let reopened = try #require(try LocalPerson.load(from: store, secrets: secrets))
         #expect(reopened.peer.person == moved.new)
-        let newAna = try await world.node(reopened, list: nil, live: memory)
+        let newAna = try await world.node(reopened, list: nil, wiring: memory)
         #expect(await newAna.relation(of: ben.peer.person) == .friend)
         #expect(await MainActor.run { newAna.directory.person(ben.peer.person)?.nickname } == "Benny")
         await newAna.addresses.publishAgain()

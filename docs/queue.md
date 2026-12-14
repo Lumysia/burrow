@@ -14,7 +14,9 @@ Known gaps, most likely to matter first.
 - `Setup` and `Linking.ready` are wrapped by the assembly: `BurrowPeople` gives `LocalPerson.create`, `.recover`, `NewDeviceLink` and the saved person, not a `Burrow`.
 - A link code's short code is three words for display only; typing it instead of scanning needs a board lookup.
 - If the keeper stops between applying a held note and writing its raised end note, that raise waits for another held note: notes are handled as they arrive, not replayed on start.
-- `Device.lastSeen` isn't filled yet.
+- `Device.lastSeen` isn't filled yet; the times are in `burrow.last-seen` (`Presences`), `DeviceList` doesn't read them.
+- Hiding and last seen don't follow a root move (`FriendKinds.moved`).
+- Presence travels only on links that exist; nothing dials friends to show them online until the assembly wires `LinkKeeper`.
 - A removed device learns it was removed but keeps its data and keeps writing locally; peers refuse what it writes.
 - A hostile peer can report a huge `highest` in its holdings and keep a gap "waiting" forever.
 - Devices other than the author keep entries past retention until the author's prune note reaches them.

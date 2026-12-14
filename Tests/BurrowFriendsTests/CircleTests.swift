@@ -2,12 +2,13 @@ import BurrowCore
 @testable import BurrowFriends
 @testable import BurrowPeople
 @testable import BurrowSync
+import BurrowTestWorld
 import Foundation
 import Testing
 
 @Suite(.timeLimit(.minutes(1)))
 struct CircleTests {
-    let world = FriendsWorld()
+    let world = World()
 
     @Test func friendsShareAPairScopeAndSeeEachOthersProfile() async throws {
         let ana = try await world.person(named: "Ana")

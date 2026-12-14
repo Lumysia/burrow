@@ -62,3 +62,6 @@ chat-change = { "edit": { "target": dot, "content": chat-content } } / { "retrac
 receipt = [* dot]
 message-mark = { "scope": log-scope, "dot": dot }
 read-key = { "scope": log-scope, "author": identifier }
+status-item = { "kind": tstr, "key": tstr, ? "value": bstr, "ttl": uint }
+presence-status = { ? "payload": bstr, ? "room": bstr }
+seen-device = { "device": peer-device, "at": uint }

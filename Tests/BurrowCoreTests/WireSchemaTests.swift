@@ -3,6 +3,7 @@ import Testing
 import BurrowChats
 @testable import BurrowCore
 import BurrowFriends
+import BurrowLive
 import BurrowNetwork
 import BurrowPeople
 import BurrowSync
@@ -65,6 +66,9 @@ struct WireSchemaTests {
         "receipt": [Dot].self,
         "message-mark": MessageMark.self,
         "read-key": ReadKey.self,
+        "status-item": StatusItem.self,
+        "presence-status": PresenceStatus.self,
+        "seen-device": SeenDevice.self,
     ]
 
     @Test func everyRuleHasAFixtureThatTheCodeReadsBackExactly() throws {

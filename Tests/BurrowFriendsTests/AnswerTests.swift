@@ -2,14 +2,15 @@ import BurrowCore
 @testable import BurrowFriends
 @testable import BurrowPeople
 @testable import BurrowSync
+import BurrowTestWorld
 import Foundation
 import Testing
 
 @Suite(.timeLimit(.minutes(1)))
 struct AnswerTests {
-    let world = FriendsWorld()
+    let world = World()
 
-    func asked(_ ana: FriendsWorld.Node, by ben: FriendsWorld.Node) async throws {
+    func asked(_ ana: World.Node, by ben: World.Node) async throws {
         try await ben.talk.sendRequest(to: try await ben.talk.lookUp(try await ana.invite()))
         #expect(try await eventually { await ana.relation(of: ben.peer.person) == .requestReceived })
     }
@@ -32,7 +33,7 @@ struct AnswerTests {
     }
 
     @Test func anotherDeviceThatNeverMetTheAskerDeliversTheAnswer() async throws {
-        let world = FriendsWorld(meets: false)
+        let world = World(meets: false)
         let ana = try await world.person(named: "Ana")
         let tablet = try await world.device(of: ana)
         let ben = try await world.person(named: "Ben")

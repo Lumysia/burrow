@@ -1,6 +1,7 @@
 import BurrowChats
 import BurrowCore
 import BurrowFriends
+import BurrowLive
 import BurrowNetwork
 import BurrowPeople
 import BurrowSync
@@ -44,6 +45,9 @@ enum FuzzTarget {
         roundTrip([Dot].self, data)
         roundTrip(MessageMark.self, data)
         roundTrip(ReadKey.self, data)
+        roundTrip(StatusItem.self, data)
+        roundTrip(PresenceStatus.self, data)
+        roundTrip([SeenDevice].self, data)
         roundTrip(KindDescriptor.self, data)
         roundTrip(PeerDevice.self, data)
         roundTrip(Hello.self, data)

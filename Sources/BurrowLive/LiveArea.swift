@@ -1,0 +1,59 @@
+import BurrowCore
+import BurrowFriends
+import BurrowSync
+import Foundation
+
+package final class LiveArea: StatusEngine {
+    let board: StatusBoard
+    let presences: Presences
+    let engine: SyncEngine
+
+    package init(me: PeerDevice, router: ChannelRouter, engine: SyncEngine, circle: Circle, hub: EventHub, directory: FriendDirectory, now: @escaping @Sendable () -> UInt64) {
+        board = StatusBoard(me: me, network: router.network(for: [StatusItem.channel]), circle: circle)
+        presences = Presences(me: me, board: board, engine: engine, circle: circle, hub: hub, directory: directory, now: now)
+        self.engine = engine
+    }
+
+    package func start() async throws(BurrowError) {
+        await board.start()
+        try await presences.start()
+    }
+
+    package func close() async {
+        await presences.close()
+        await board.close()
+    }
+
+    package func setActivity(_ payload: Data?) async throws(BurrowError) {
+        if let payload, payload.count > Limits.activityBytes { throw .tooLarge(limit: Limits.activityBytes) }
+        await presences.setActivity(payload)
+    }
+
+    package func setHiddenFromFriends(_ hidden: Bool) async throws(BurrowError) {
+        try await presences.setHidden(hidden)
+    }
+
+    package func publish(_ value: Data?, key: String, as kind: KindName) async throws(BurrowError) {
+        guard let descriptor = await engine.descriptor(of: kind) else { throw .unregisteredKind(kind) }
+        guard case .status(let readers, let expiry) = descriptor.category else { throw .wrongCategory(kind) }
+        let limit = min(descriptor.maximumBytes, StatusItem.valueLimit)
+        if let value, value.count > limit { throw .tooLarge(limit: limit) }
+        let lifetime = min(expiry, .milliseconds(Int64(StatusItem.longestTTL)))
+        await board.publish(value, at: StatusSlot(kind: kind, key: key), readers: readers, lifetime: lifetime)
+    }
+
+    package nonisolated func entries(of kind: KindName) -> AsyncStream<[StatusEntry<Data>]> {
+        let (stream, continuation) = AsyncStream<[StatusEntry<Data>]>.makeStream()
+        let board = board
+        let task = Task {
+            let changes = await board.watch()
+            continuation.yield(await board.entries(of: kind))
+            for await change in changes where change.kinds.contains(kind) {
+                continuation.yield(await board.entries(of: kind))
+            }
+            continuation.finish()
+        }
+        continuation.onTermination = { _ in task.cancel() }
+        return stream
+    }
+}
