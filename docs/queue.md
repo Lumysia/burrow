@@ -31,7 +31,7 @@ Known gaps, most likely to matter first.
 - Nostr reads are one-shot queries; a room list that updates live would want a subscription.
 - Mail is fetched on demand; IMAP IDLE would let a device that stays up (the Mac, the Linux device) hear mail at once.
 - `NetworkReport` has no copyable text form yet; the report's text belongs next to the public type.
-- After a root replacement or a confirmed change, groups still name the old person (a seat move like the old `Moved` is B6's next group piece).
+- A person who lost every device and starts over gets no group back by a root change alone: their keeper is in no group to post the move, so a friend in the group must add the new identity.
 - `forgetThisDevice` on an ordinary device doesn't ask the keeper to remove it; it stays listed until removed.
 - Fork reports are kept in memory, so a restart reports a forked device again.
 

@@ -136,6 +136,7 @@ Shapes: `group-seat`, `group-operation`, `group-change`, `group-invite`; `log-sc
 | Windows | a person reads author A's content entries s with from[A] < s ≤ through[A] for each membership period: from an add's (or the create's, all zero) positions to the next removal's; a missing author counts as 0 |
 | Basis | content and roster entries carry the id of the writer's head; a writer with several heads first appends `merge` |
 | Posting | a `burrow.chat` in a group counts when its author is a member or above in the state at its basis |
+| Moves | a `burrow.root-change` in the `roster` scope whose old person is its author is a change with parents `[basis]`: the new person takes the old one's role and windows; it needs the author to be a member and the new person not to be |
 
 ## Moments
 

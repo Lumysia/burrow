@@ -100,6 +100,7 @@ struct MomentTests {
         try await until { try await cy.moment(first)?.audience == .group(group) }
         await #expect(throws: BurrowError.notAllowed) { try await cy.moments.comment("me too", on: first) }
         await #expect(throws: BurrowError.notAllowed) { _ = try await cy.moments.post("hi", attachments: [], to: .group(group)) }
+        try await until { try await ben.moment(first) != nil }
         try await ben.moments.comment("See you there", on: first)
         try await until { try await cy.moment(first)?.comments.map(\.text) == ["See you there"] }
 

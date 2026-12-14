@@ -45,6 +45,7 @@ package protocol GroupRoster: Sendable {
     func rosters(sharedWith person: PersonID) -> [GroupID]
     func members(of group: GroupID) -> [PersonID]
     func former(of group: GroupID) -> [PersonID: [DeviceID: UInt64]]
+    func moved(from group: GroupID) -> [PersonID]
     func basis(of group: GroupID) -> Digest?
     func windows(of person: PersonID, in group: GroupID) -> ReaderWindows?
 }
@@ -110,7 +111,18 @@ package struct PeopleMembership: Membership {
         case .group(let group): roster.current?.members(of: group) ?? []
         case .roster(let group): (roster.current?.members(of: group) ?? []) + (roster.current?.former(of: group).keys.sorted() ?? [])
         }
-        return known(people, in: scope) + formerMembers(in: scope)
+        return known(people, in: scope) + formerMembers(in: scope) + movedMembers(in: scope)
+    }
+
+    private func movedMembers(in scope: LogScope) -> [ScopeDevice] {
+        let group: GroupID
+        switch scope {
+        case .group(let id), .roster(let id): group = id
+        case .own, .pair: return []
+        }
+        return known(roster.current?.moved(from: group) ?? [], in: scope).map { device in
+            device.isActive ? ScopeDevice(peer: device.peer, verifyingKey: device.verifyingKey, standing: .removed(through: nil)) : device
+        }
     }
 
     private func formerMembers(in scope: LogScope) -> [ScopeDevice] {

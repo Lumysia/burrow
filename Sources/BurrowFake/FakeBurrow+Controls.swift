@@ -45,9 +45,17 @@ extension FakeBurrow {
 
     public func changeIdentity(of person: PersonID, conflicting: Bool = false) throws(BurrowError) {
         var entry = try self.person(person)
-        entry.identity = conflicting ? .conflicting : .changed(to: .random())
+        let new = PersonID.random()
+        entry.identity = conflicting ? .conflicting : .changed(to: new)
         directory.update(entry)
         hub.publish(conflicting ? .identityConflict(person) : .identityChanged(person))
+        guard !conflicting else { return }
+        for var group in directory.groups.values {
+            guard let index = group.members.firstIndex(where: { $0.person == person }) else { continue }
+            group.members[index] = GroupMember(person: new, role: group.members[index].role)
+            directory.update(group)
+            hub.publish(.groupChanged(group.id))
+        }
     }
 
     @discardableResult

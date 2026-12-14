@@ -23,6 +23,15 @@ struct GroupRuleTests {
         #expect(night.members.contains(GroupMember(person: juno.id, role: .member)))
     }
 
+    @Test func aMembersNewIdentityTakesTheirSeat() throws {
+        let seat = try #require(night.members.first { $0.person == mira.id })
+        let old = mira.id
+        try fake.changeIdentity(of: old)
+        guard case .changed(let new) = fake.directory.person(old)?.identity else { throw BurrowError.notFound }
+        #expect(night.members.contains(GroupMember(person: new, role: seat.role)))
+        #expect(!night.members.contains { $0.person == old })
+    }
+
     @Test func momentsFollowTheRealRules() async throws {
         let moments = fake.burrow.moments
         await #expect(throws: BurrowError.notAllowed) { _ = try await moments.post("hi", attachments: [], to: .friends([kai.id])) }
