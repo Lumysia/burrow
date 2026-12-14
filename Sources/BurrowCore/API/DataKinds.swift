@@ -11,6 +11,7 @@ public enum MergeRule: String, Hashable, Sendable, Codable, CaseIterable {
 public enum Readers: String, Hashable, Sendable, Codable {
     case own
     case ownAndFriends
+    case ownFriendsAndGroups
 }
 
 public enum Retention: Hashable, Sendable, Codable {

@@ -97,6 +97,7 @@ package struct PeopleMembership: Membership {
         switch readers {
         case .own: [.own(me.person)]
         case .ownAndFriends: [.own(me.person)] + pairs
+        case .ownFriendsAndGroups: [.own(me.person)] + pairs + (roster.current?.groups() ?? []).sorted().map(LogScope.roster)
         }
     }
 
@@ -152,10 +153,18 @@ package struct PeopleMembership: Membership {
         }
     }
 
+    package func record(_ kind: KindDescriptor, of device: PeerDevice) async -> Data? {
+        let scopes = device.person == me.person ? [LogScope.own(me.person)]
+            : [LogScope(.pair(device.person), me: me.person)] + (roster.current?.groups(sharedWith: device.person) ?? []).map(LogScope.roster)
+        for scope in scopes {
+            if let value = await records.perDevice(kind, in: scope, of: device.person)[device.device] { return value }
+        }
+        return nil
+    }
+
     package func sealingKey(of device: PeerDevice) async -> SealingKey? {
-        let scope = device.person == me.person ? LogScope.own(me.person) : LogScope(.pair(device.person), me: me.person)
         guard (try? book.listing(of: device.person)?.device(device.device)) != nil,
-              let bytes = await records.perDevice(PeopleKinds.receivingKey, in: scope, of: device.person)[device.device],
+              let bytes = await record(PeopleKinds.receivingKey, of: device),
               let receiving = try? Wire.decode(ReceivingKey.self, from: bytes, limit: PeopleKinds.receivingKey.maximumBytes),
               receiving.isSealable(at: now())
         else { return nil }

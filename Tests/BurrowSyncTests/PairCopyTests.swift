@@ -55,7 +55,7 @@ import Testing
         try await cast.c.deliver(cast.a.held(in: cast.pair))
         #expect(try await pairState(on: cast.c, cast) == .set([]))
         cast.world.advance(days: 75)
-        try await cast.b.engine.seed(cast.pair)
+        try await cast.b.engine.seed(cast.pair, for: .ownAndFriends)
         try await cast.b.data.insert("medal", into: shown)
         try await cast.b.deliver(cast.a.held(in: cast.own))
         try await cast.b.deliver(cast.a.held(in: cast.pair))

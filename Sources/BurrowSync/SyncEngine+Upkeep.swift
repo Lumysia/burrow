@@ -11,8 +11,10 @@ extension SyncEngine {
                 await state.session.close()
             }
         }
-        for scope in await membership.scopes(for: .ownAndFriends) where scope != .own(me.peer.person) {
-            try? await seed(scope)
+        for readers in [Readers.ownAndFriends, .ownFriendsAndGroups] {
+            for scope in await membership.scopes(for: readers) where scope != .own(me.peer.person) {
+                try? await seed(scope, for: readers)
+            }
         }
         let waiting = (try? database { db in
             try Row.fetchAll(db, sql: "SELECT DISTINCT scope, author FROM sync_entries WHERE applied = 0").compactMap { row -> LogKey? in

@@ -102,6 +102,7 @@ import Testing
         let changed = try await updated.restarted()
         await #expect(throws: BurrowError.invalid) { try await changed.data.register([RecordSet<String>("settings", readers: .own, maximumBytes: 64)]) }
         await #expect(throws: BurrowError.invalid) { try await changed.data.register([LatestRecords<String, String>("settings", readers: .ownAndFriends, maximumBytes: 64)]) }
+        await #expect(throws: BurrowError.invalid) { try await changed.data.register([StatusKind<String>("mood", readers: .ownFriendsAndGroups, expiry: .seconds(60), maximumBytes: 64)]) }
         await #expect(throws: BurrowError.unregisteredKind("other")) {
             try await changed.data.set("x", for: "y", in: LatestRecords<String, String>("other", readers: .own, maximumBytes: 64))
         }
