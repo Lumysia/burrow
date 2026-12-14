@@ -37,6 +37,7 @@ package actor LiveChannels {
     private let circle: Circle
     private let timing: LiveTiming
     private var sessions: [Data: LiveSession] = [:]
+    private var rooms: [RoomID: RoomHost] = [:]
     private var tasks: [Task<Void, Never>] = []
 
     package init(me: PeerDevice, network: any Network, circle: Circle, timing: LiveTiming = LiveTiming()) {
@@ -75,21 +76,34 @@ package actor LiveChannels {
 
     package func open(_ name: ChannelName, to peer: PeerDevice) async throws(BurrowError) -> any Channel {
         guard allows(peer.person) else { throw .notAllowed }
+        return LiveChannel(name: name, session: try await session(to: peer, for: .app(name.rawValue)))
+    }
+
+    func session(to peer: PeerDevice, for purpose: LivePurpose) async throws(BurrowError) -> LiveSession {
         let network = network
         let dial: @Sendable () async -> (any Channel)? = {
             guard let link = try? await network.link(to: peer) else { return nil }
             return try? await link.open(LiveFrame.channel)
         }
         guard let channel = await dial() else { throw .unreachable }
-        let session = LiveSession(id: Randomness.bytes(LiveFrame.idBytes), peer: peer, purpose: .app(name.rawValue), timing: timing, dial: dial) { [weak self] ended in
+        let session = LiveSession(id: Randomness.bytes(LiveFrame.idBytes), peer: peer, purpose: purpose, timing: timing, dial: dial) { [weak self] ended in
             await self?.forget(ended)
         }
         sessions[session.id] = session
         switch await session.open(on: channel) {
-        case .accepted: return LiveChannel(name: name, session: session)
+        case .accepted: return session
         case .refused: throw .notAllowed
+        case .full: throw .full
         case .lost: throw .unreachable
         }
+    }
+
+    func host(_ room: RoomHost) {
+        rooms[room.id] = room
+    }
+
+    func unhost(_ room: RoomID) {
+        rooms[room] = nil
     }
 
     private func allows(_ person: PersonID) -> Bool {
@@ -113,6 +127,21 @@ package actor LiveChannels {
             let generation = await session.accept(on: channel)
             announce.yield(LiveChannel(name: ChannelName(name), session: session))
             return (session, generation)
+        case .open(let id, .room(let bytes)) where sessions[id] == nil:
+            let ticket = RoomTicket(bytes: bytes)
+            guard let room = RoomTicketContent(ticket).flatMap({ rooms[$0.room] }) else { break }
+            let session = LiveSession(id: id, peer: channel.peer, purpose: .room(ticket: bytes), timing: timing, dial: nil) { [weak self] ended in
+                await self?.forget(ended)
+            }
+            switch await room.admit(ticket, session: session) {
+            case .accepted:
+                sessions[id] = session
+                return (session, await session.accept(on: channel))
+            case .full:
+                return await refuse(channel, with: .full)
+            case .refused, .lost:
+                break
+            }
         case .resume(let id, let received):
             guard let session = sessions[id], session.peer == channel.peer,
                   let generation = await session.resume(on: channel, peerReceived: received)
@@ -121,7 +150,11 @@ package actor LiveChannels {
         default:
             break
         }
-        if let bytes = try? Wire.encode(LiveFrame.refused) { try? await channel.send(bytes) }
+        return await refuse(channel, with: .refused)
+    }
+
+    private func refuse(_ channel: any Channel, with frame: LiveFrame) async -> (LiveSession, Int)? {
+        if let bytes = try? Wire.encode(frame) { try? await channel.send(bytes) }
         await channel.close()
         return nil
     }
@@ -131,7 +164,7 @@ package actor LiveChannels {
     }
 
     private func closeUnfriended() async {
-        for session in sessions.values where !allows(session.peer.person) {
+        for session in sessions.values where session.purpose.isApp && !allows(session.peer.person) {
             await session.close()
         }
     }

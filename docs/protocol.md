@@ -152,12 +152,23 @@ Shapes: `chunk-info`, `chunk-list`, `file-frame` in [wire.cddl](wire.cddl).
 
 | Fact | Value |
 |---|---|
-| Channel | `live`, one `live-frame` per message, at most 16 MiB. A device opens one only toward its own devices and friends, and answers others with `refused` |
-| Opening | the opener sends `open` with a random 16-byte id and the app's channel name; the other side answers `opened` or `refused` |
+| Channel | `live`, one `live-frame` per message, at most 16 MiB. A device opens an `app` one only toward its own devices and friends, and answers others with `refused`; a `room` one goes to any device that proves its identity |
+| Opening | the opener sends `open` with a random 16-byte id and the purpose (the app's channel name, or a room ticket); the other side answers `opened`, `refused`, or `full` for a room past its guest limit |
 | Messages | `message` carries the sender's count of messages so far (from 1) and the bytes; the receiver takes the next number only and answers `received` with its count every 16 messages |
 | Datagrams | link datagrams under the channel's tag; one too big for the path goes as a `datagram` frame on the stream instead |
 | Resuming | when the stream ends without `end`, the opener opens a new `live` stream (on whatever link reaches the device) and sends `resume` with the id and its count received; the other side answers `resumed` with its own count, and both send again every message after the count they were told. After 60 s without one the channel is gone; `refused` ends it at once |
 | Ending | `end`, then the stream closes |
+
+## Rooms
+
+| Fact | Value |
+|---|---|
+| Ticket | a `room-ticket`: room id, host device, the host's address when it fits in 512 bytes (direct addresses dropped first), and a random 16-byte secret. Valid while the room is open and until the host renews it; no expiry |
+| Joining | the guest opens a `live` channel to the host device with purpose `room` and the ticket bytes; the host compares them in constant time with its current ticket, refuses a removed person, and answers `full` past the limit. A device that opens again gets its old seat |
+| Seats | slot 0 is the host, 65535 means everyone, guests take the lowest free slot from 1 |
+| Messages | each live message is a `room-frame`. Guest to host `say` names the recipient's slot; host to guest `say` names the sender's. `roster` gives the guest its slot and every seat (away, the selected path to the host), sent on each change and at most every 2 s for path changes alone. `removed` or `closed` comes before the host ends the channel |
+| Datagrams | a 2-byte big-endian slot (recipient from a guest, sender from the host), then the payload |
+| Away | a guest whose live channel is resuming is away; past the 60 s grace its seat is free |
 
 ## Links
 

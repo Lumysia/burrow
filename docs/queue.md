@@ -49,3 +49,4 @@ Known gaps, most likely to matter first.
 - Group members who aren't friends find each other only over links that already exist; group address records (under a key from the group) would let them dial each other.
 - Parcels can't be sealed to a group member who isn't a friend: their receiving keys are records in pair scopes only.
 - Group state is replayed from all changes on each question; a long-lived group would want the state cached per head.
+- A room host forwards a guest's messages in order, so one guest whose channel holds 16 MiB unacknowledged stalls that sender's messages to everyone; a per-recipient queue would isolate it.
