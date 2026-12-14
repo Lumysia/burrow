@@ -173,10 +173,8 @@ package struct Bond: Hashable, Sendable {
         case (_, nil):
             reply = .ended
         }
-        if Self.agree(theirs, next.stage) {
-            next.told = max(next.told, next.number)
-        } else if let told, Self.agree(theirs, Friendship(number: told)?.stage) {
-            next.told = max(next.told, told)
+        if let acknowledged = theirs == .heard ? told : next.number, acknowledged <= next.number, Self.agree(theirs, Friendship(number: acknowledged)?.stage) {
+            next.told = max(next.told, acknowledged)
         }
         return Heard(bond: next, reply: reply, took: took)
     }
