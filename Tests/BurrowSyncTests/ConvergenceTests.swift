@@ -16,6 +16,26 @@ struct SplitMix: RandomNumberGenerator {
     }
 }
 
+final class Crowd: Sendable {
+    let size: Int
+    private let state = Mutex((inside: 0, gathered: false))
+
+    init(size: Int) {
+        self.size = size
+    }
+
+    var gathered: Bool { state.withLock { $0.gathered } }
+
+    func stay(until deadline: ContinuousClock.Instant) {
+        state.withLock { state in
+            state.inside += 1
+            if state.inside == size { state.gathered = true }
+        }
+        while !gathered, ContinuousClock.now < deadline { usleep(1_000) }
+        state.withLock { $0.inside -= 1 }
+    }
+}
+
 @Suite(.serialized) struct ConvergenceTests {
     let settings = LatestRecords<String, String>("settings", readers: .own, maximumBytes: 256)
     let blocked = RecordSet<String>("blocked", readers: .own, maximumBytes: 256)
@@ -27,25 +47,14 @@ struct SplitMix: RandomNumberGenerator {
         let count = ProcessInfo.processInfo.activeProcessorCount + 1
         var devices: [Device] = []
         for _ in 0..<count { devices.append(try await world.device(of: world.person())) }
-        let inside = Mutex(0)
-        let together = Mutex(false)
-        let release = DispatchSemaphore(value: 0)
-        DispatchQueue.global().asyncAfter(deadline: .now() + 30) { for _ in 0..<count { release.signal() } }
+        let crowd = Crowd(size: count)
+        let deadline = ContinuousClock.now + .seconds(30)
         await withTaskGroup(of: Void.self) { group in
             for device in devices {
-                group.addTask {
-                    _ = try? await device.engine.database { _ in
-                        if inside.withLock({ $0 += 1; return $0 == count }) {
-                            together.withLock { $0 = true }
-                            for _ in 0..<count { release.signal() }
-                        }
-                        release.wait()
-                        inside.withLock { $0 -= 1 }
-                    }
-                }
+                group.addTask { _ = try? await device.engine.database { _ in crowd.stay(until: deadline) } }
             }
         }
-        #expect(together.withLock { $0 })
+        #expect(crowd.gathered)
     }
 
     @Test func aBacklogLargerThanOneSendArrivesPagedByAcknowledgements() async throws {
