@@ -3,13 +3,15 @@ import BurrowShim
 import Foundation
 
 package struct Announcement: Hashable, Sendable {
+    package let id: String
     package let author: Data
     package let room: String
     package let content: Data
     package let published: Date
     package let expires: Date
 
-    package init(author: Data, room: String, content: Data, published: Date, expires: Date) {
+    package init(id: String, author: Data, room: String, content: Data, published: Date, expires: Date) {
+        self.id = id
         self.author = author
         self.room = room
         self.content = content
@@ -60,7 +62,7 @@ package struct AnnouncementBoard: Sendable {
             limit: 64
         )
         let events = (try? await nostr.query(filter: filter)) ?? []
-        let valid = events.compactMap { event -> (id: String, announcement: Announcement)? in
+        let valid = events.compactMap { event -> Announcement? in
             guard Self.leadingZeroBits(event.id) >= work,
                   let room = event.tags.first(where: { $0.first == "d" && $0.count > 1 })?[1],
                   let expiry = event.tags.first(where: { $0.first == "expiration" && $0.count > 1 }).flatMap({ TimeInterval($0[1]) }),
@@ -68,10 +70,10 @@ package struct AnnouncementBoard: Sendable {
                   let content = Data(base64Encoded: event.content), content.count <= Self.contentLimit
             else { return nil }
             let published = Date(timeIntervalSince1970: TimeInterval(event.createdAt))
-            return (event.id, Announcement(author: event.author, room: room, content: content, published: published, expires: Date(timeIntervalSince1970: expiry)))
+            return Announcement(id: event.id, author: event.author, room: room, content: content, published: published, expires: Date(timeIntervalSince1970: expiry))
         }
-        let newest = Dictionary(grouping: valid) { RoomKey(author: $0.announcement.author, room: $0.announcement.room) }.values.compactMap { versions in
-            versions.max { ($0.announcement.published, $0.id) < ($1.announcement.published, $1.id) }?.announcement
+        let newest = Dictionary(grouping: valid) { RoomKey(author: $0.author, room: $0.room) }.values.compactMap { versions in
+            versions.max { ($0.published, $0.id) < ($1.published, $1.id) }
         }
         return newest.sorted { ($0.published, $0.room) > ($1.published, $1.room) }
     }
@@ -85,7 +87,7 @@ package struct AnnouncementBoard: Sendable {
         Suite.one.digest(.announcementTopic, topic).bytes.hex
     }
 
-    static func leadingZeroBits(_ hex: String) -> UInt8 {
+    package static func leadingZeroBits(_ hex: String) -> UInt8 {
         var bits: UInt8 = 0
         for character in hex {
             guard let nibble = character.hexDigitValue else { return 0 }

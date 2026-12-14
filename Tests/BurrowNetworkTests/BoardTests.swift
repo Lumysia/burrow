@@ -50,6 +50,10 @@ struct BoardTests {
         try await board.announce(Data("open room".utf8), room: "r1", topics: [topic], author: host, until: .now + 120)
         try await board.announce(Data("gone".utf8), room: "r2", topics: [topic], author: host, until: .now - 1)
         try await lazy.announce(Data("no work".utf8), room: "r3", topics: [topic], author: Data(repeating: 8, count: 32), until: .now + 120)
+        while let id = await lazy.list(topic).first(where: { $0.room == "r3" })?.id, AnnouncementBoard.leadingZeroBits(id) >= 8 {
+            try await Task.sleep(for: .milliseconds(1100))
+            try await lazy.announce(Data("no work".utf8), room: "r3", topics: [topic], author: Data(repeating: 8, count: 32), until: .now + 120)
+        }
         let listed = await board.list(topic)
         #expect(listed.map(\.room) == ["r1"])
         #expect(listed.first?.content == Data("open room".utf8))
