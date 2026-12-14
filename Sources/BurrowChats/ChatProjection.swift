@@ -92,6 +92,25 @@ package final class ChatProjection: LogProjection {
     }
 }
 
+package enum CarriedText: Hashable, Sendable {
+    case message(AppPayload)
+    case retracted
+}
+
+extension ChatProjection {
+    package static func carried(in scope: LogScope, _ dot: Dot, _ db: Database) throws -> CarriedText? {
+        guard let stored = try StoredMessage.fetch(scope, dot, db), stored.chat.attachments.isEmpty else { return nil }
+        switch stored.current.content {
+        case nil:
+            return .retracted
+        case .text(let text):
+            return (try? ChatKinds.payload(ChatKinds.message, ChatMessage(content: .text(text), attachments: [], replyTo: stored.chat.replyTo))).map(CarriedText.message)
+        case .app:
+            return nil
+        }
+    }
+}
+
 struct EditOrder: Comparable {
     let time: Int64
     let author: Data

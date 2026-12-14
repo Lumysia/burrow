@@ -151,31 +151,47 @@ package actor Notes {
         }
     }
 
-    private func fetch(_ wanted: [(LogScope, FindingSlot)]) async -> [LogScope: [NoteSheet]] {
-        await withTaskGroup(of: (LogScope, [NoteSheet]).self) { [boards] group in
+    private func fetch(_ wanted: [(LogScope, FindingSlot)]) async -> [LogScope: [(sequence: Int64, sheet: NoteSheet)]] {
+        await withTaskGroup(of: (LogScope, [(sequence: Int64, sheet: NoteSheet)]).self) { [boards] group in
             for (scope, slot) in wanted {
                 group.addTask {
                     (scope, await boards.get(slot.board).compactMap { record in
-                        slot.opened(record.value).flatMap { try? Wire.decode(NoteSheet.self, from: $0, limit: FindingSlot.capacity) }
+                        slot.opened(record.value).flatMap { try? Wire.decode(NoteSheet.self, from: $0, limit: FindingSlot.capacity) }.map { (record.sequence, $0) }
                     })
                 }
             }
-            var found: [LogScope: [NoteSheet]] = [:]
+            var found: [LogScope: [(sequence: Int64, sheet: NoteSheet)]] = [:]
             for await (scope, sheets) in group { found[scope, default: []] += sheets }
             return found
         }
     }
 
-    private func take(_ sheets: [NoteSheet], in scope: LogScope) async {
-        guard !sheets.isEmpty else { return }
+    private func take(_ found: [(sequence: Int64, sheet: NoteSheet)], in scope: LogScope) async {
+        guard !found.isEmpty else { return }
+        let sheets = found.map(\.sheet)
         let others = await others(in: scope)
         let theirs = Set(others.map(\.device))
         let mine = Set(await membership.devices(in: scope).filter { $0.peer.person == me.person }.map(\.peer.device))
         let holding = await holding(in: scope)
+        var newest: [Dot: (rank: Int64, withdrawn: Bool, note: Note)] = [:]
+        for (sequence, sheet) in found {
+            for note in sheet.notes where theirs.contains(note.dot.device) && note.dot.sequence > holding[note.dot.device] ?? 0 {
+                let candidate = (rank: sequence, withdrawn: note.payload == nil, note: note)
+                guard let known = newest[note.dot] else {
+                    newest[note.dot] = candidate
+                    continue
+                }
+                if (candidate.withdrawn ? 1 : 0, candidate.rank) > (known.withdrawn ? 1 : 0, known.rank) { newest[note.dot] = candidate }
+            }
+        }
         var taken: [DeviceID: UInt64] = [:]
-        for note in sheets.flatMap(\.notes) where theirs.contains(note.dot.device) && note.dot.sequence > holding[note.dot.device] ?? 0 {
-            await chats.receiveNote(in: scope, dot: note.dot, time: note.hybridTime, payload: note.payload)
-            taken[note.dot.device] = max(taken[note.dot.device] ?? 0, note.dot.sequence)
+        var stopped: Set<DeviceID> = []
+        for note in newest.values.map(\.note).sorted(by: { ($0.dot.device, $0.dot.sequence) < ($1.dot.device, $1.dot.sequence) }) where !stopped.contains(note.dot.device) {
+            if await chats.receiveNote(in: scope, dot: note.dot, time: note.hybridTime, payload: note.payload) {
+                taken[note.dot.device] = note.dot.sequence
+            } else {
+                stopped.insert(note.dot.device)
+            }
         }
         book.acknowledge(taken.map { Dot(device: $0.key, sequence: $0.value) }, in: scope, at: now())
         var acked: [DeviceID: UInt64] = [:]
