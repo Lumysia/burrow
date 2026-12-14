@@ -60,6 +60,7 @@ package struct BoardSettings: Hashable, Sendable {
 
 package final class Boards: Sendable {
     package static let valueLimit = 960
+    static let trace = Trace(.relays)
     package let boards: [any Board]
     private let bridge: ProxyBridge?
 
@@ -89,22 +90,34 @@ package final class Boards: Sendable {
 
     package func put(_ value: Data, sequence: Int64, at slot: BoardSlot) async throws(BoardError) {
         guard value.count <= Self.valueLimit else { throw .tooLarge(limit: Self.valueLimit) }
-        let stored = await withTaskGroup(of: Bool.self) { group in
+        let results = await withTaskGroup(of: (BoardKind, Bool, Int64).self) { group in
             for board in boards {
-                group.addTask { (try? await board.put(value, sequence: sequence, at: slot)) != nil }
+                group.addTask {
+                    let start = ContinuousClock.now
+                    let stored = (try? await board.put(value, sequence: sequence, at: slot)) != nil
+                    return (board.kind, stored, start.millisecondsSince)
+                }
             }
-            return await group.contains(true)
+            return await group.reduce(into: []) { $0.append($1) }
         }
+        let stored = results.contains { $0.1 }
+        Self.trace.note("put \(stored ? "stored" : "failed"): \(results.map { "\($0.0.rawValue) \($0.1 ? "ok" : "failed") \($0.2) ms" }.sorted().joined(separator: ", "))")
         guard stored else { throw .unreachable }
     }
 
     package func get(_ slot: BoardSlot) async -> [BoardRecord] {
-        let found = await withTaskGroup(of: [BoardRecord].self) { group in
+        let results = await withTaskGroup(of: (BoardKind, [BoardRecord], Int64).self) { group in
             for board in boards {
-                group.addTask { await board.get(slot) }
+                group.addTask {
+                    let start = ContinuousClock.now
+                    let records = await board.get(slot)
+                    return (board.kind, records, start.millisecondsSince)
+                }
             }
-            return await group.reduce(into: Set<BoardRecord>()) { $0.formUnion($1) }
+            return await group.reduce(into: []) { $0.append($1) }
         }
+        let found = results.reduce(into: Set<BoardRecord>()) { $0.formUnion($1.1) }
+        Self.trace.note("get \(found.count) records: \(results.map { "\($0.0.rawValue) \($0.1.count) in \($0.2) ms" }.sorted().joined(separator: ", "))")
         return found.sorted { $0.sequence != $1.sequence ? $0.sequence > $1.sequence : $0.value.lexicographicallyPrecedes($1.value) }
     }
 

@@ -1,4 +1,5 @@
 import BurrowCore
+import BurrowNetwork
 import BurrowPeople
 import Foundation
 
@@ -6,21 +7,26 @@ package actor FriendTalk {
     static let answerWait: Duration = .seconds(10)
     static let asksPerWindow = 10
     static let askWindow: Duration = .seconds(600)
+    package static let retryPace = LinkKeeper.Pace(sweep: .seconds(15), longest: .seconds(120))
 
     let circle: Circle
     let people: People
     let network: any Network
     let addresses: FriendAddresses?
+    let retryPace: LinkKeeper.Pace
+    private let trace = Trace(.requests)
+    private var retries: [PersonID: (count: Int, task: Task<Void, Never>)] = [:]
     private var introduced: [PersonID: Introduced] = [:]
     private var asks: [ContinuousClock.Instant] = []
     private var watchers: [Task<Void, Never>] = []
     private var linked: [PeerDevice: Int] = [:]
 
-    package init(circle: Circle, people: People, network: any Network, addresses: FriendAddresses?) {
+    package init(circle: Circle, people: People, network: any Network, addresses: FriendAddresses?, retryPace: LinkKeeper.Pace = FriendTalk.retryPace) {
         self.circle = circle
         self.people = people
         self.network = network
         self.addresses = addresses
+        self.retryPace = retryPace
     }
 
     package func start() async {
@@ -41,9 +47,13 @@ package actor FriendTalk {
     package func close() {
         for watcher in watchers { watcher.cancel() }
         watchers = []
+        for retry in retries.values { retry.task.cancel() }
+        retries = [:]
     }
 
     package func catchUp() async {
+        for retry in retries.values { retry.task.cancel() }
+        retries = [:]
         for person in circle.state.bonds.keys where needsTelling(person) {
             await tell(person)
         }
@@ -96,8 +106,17 @@ package actor FriendTalk {
 
     package func lookUp(_ device: PeerDevice, way: Way?) async throws(BurrowError) -> Introduction {
         guard device.person != circle.me.person else { throw .invalid }
-        guard let link = try? await network.link(to: device) else { throw .unreachable }
-        switch await exchange(.hello(way: way), on: link) {
+        let start = ContinuousClock.now
+        let link: any Link
+        do {
+            link = try await network.link(to: device)
+        } catch {
+            trace.problem("hello to \(device.logCode) via \(way.logName): no link (\(error)) in \(start.millisecondsSince) ms")
+            throw .unreachable
+        }
+        let answer = await exchange(.hello(way: way), on: link)
+        trace.note("hello to \(device.logCode) via \(way.logName): \(answer.logName) in \(start.millisecondsSince) ms")
+        switch answer {
         case .introduce(let profile):
             introduced[device.person] = Introduced(device: device.device, address: await addresses?.cachedAddress(of: device), way: way, profile: profile)
             return Introduction(person: device.person, profile: profile)
@@ -109,8 +128,12 @@ package actor FriendTalk {
     }
 
     package func sendRequest(to introduction: Introduction) async throws(BurrowError) {
-        guard let introduced = introduced[introduction.person] else { throw .notFound }
+        guard let introduced = introduced[introduction.person] else {
+            trace.problem("request to \(introduction.person.shortCode): not introduced on this run")
+            throw .notFound
+        }
         try await circle.send(introduced, to: introduction.person)
+        trace.note("request to \(introduction.person.shortCode) stored, way \(introduced.way.logName)")
         await tell(introduction.person)
     }
 
@@ -121,15 +144,54 @@ package actor FriendTalk {
     }
 
     func tell(_ person: PersonID) async {
-        guard needsTelling(person), let bond = circle.state.bonds[person] else { return }
+        guard needsTelling(person), let bond = circle.state.bonds[person] else { return await told(person) }
         let routed = bond.devices.keys.sorted { $0.bytes.lexicographicallyPrecedes($1.bytes) }
         let frame = await sayFrame(for: person)
+        let word = bond.mine?.word.logName ?? "nothing"
         let target = (try? people.book.moved(person)).flatMap { $0.contested ? nil : $0.new } ?? person
         let listed = ((try? people.book.listing(of: target))?.devices ?? []).map(\.id)
-        for device in routed + listed.filter({ !routed.contains($0) }) {
-            guard let link = try? await network.link(to: PeerDevice(person: target, device: device)) else { continue }
-            if case .say = await exchange(frame, on: link) { return }
+        let devices = routed + listed.filter { !routed.contains($0) }
+        await tried(person)
+        for device in devices {
+            let peer = PeerDevice(person: target, device: device)
+            let start = ContinuousClock.now
+            let link: any Link
+            do {
+                link = try await network.link(to: peer)
+            } catch {
+                trace.problem("tell \(word) to \(peer.logCode): no link (\(error)) in \(start.millisecondsSince) ms")
+                continue
+            }
+            let answer = await exchange(frame, on: link)
+            trace.note("tell \(word) to \(peer.logCode): \(answer.logName) in \(start.millisecondsSince) ms")
+            if case .say = answer { return await told(person) }
         }
+        guard needsTelling(person) else { return await told(person) }
+        retry(person, word: word, devices: devices.count)
+    }
+
+    private func retry(_ person: PersonID, word: String, devices: Int) {
+        let count = (retries[person]?.count ?? 0) + 1
+        let wait = retryPace.wait(afterFailures: count)
+        retries[person]?.task.cancel()
+        retries[person] = (count, Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled else { return }
+            await self?.tell(person)
+        })
+        trace.problem("\(word) to \(person.shortCode) not delivered to \(devices) devices, try \(count), next in \(wait.components.seconds) s")
+    }
+
+    private func tried(_ person: PersonID) async {
+        let directory = circle.directory
+        let now = Date()
+        await MainActor.run { directory.tried(person, at: now) }
+    }
+
+    private func told(_ person: PersonID) async {
+        retries.removeValue(forKey: person)?.task.cancel()
+        let directory = circle.directory
+        await MainActor.run { directory.tried(person, at: nil) }
     }
 
     private func sayFrame(for person: PersonID) async -> FriendFrame {
@@ -181,12 +243,16 @@ package actor FriendTalk {
     private func answer(_ frame: FriendFrame, from peer: PeerDevice) async -> FriendFrame? {
         switch frame {
         case .hello(let way):
-            guard circle.admits(way, from: peer.person) else { return .unknown }
+            let admitted = circle.admits(way, from: peer.person)
+            trace.note("hello from \(peer.logCode) via \(way.logName): \(admitted ? "introduced" : "unknown")")
+            guard admitted else { return .unknown }
             return .introduce(profile: await circle.myProfile())
         case .say(let said, let seen, let request, let moved, let isAnswer):
             if let moved { await people.learn(moved) }
             let allowed = canAsk()
-            guard let heard = await circle.hear(said, seen: seen, request: request, from: peer, allowed: allowed) else { return nil }
+            let heard = await circle.hear(said, seen: seen, request: request, from: peer, allowed: allowed)
+            trace.note("heard \(said?.word.logName ?? "nothing")\(request == nil ? "" : " with request") from \(peer.logCode): \(heard.map { $0.took ? "new" : $0.taken ? "taken" : "not yet" } ?? "failed")\(allowed ? "" : ", over the ask limit")")
+            guard let heard else { return nil }
             if heard.took { recordAsk() }
             guard !isAnswer else { return nil }
             return heard.taken ? .say(heard.bond.mine, seen: heard.bond.theirs, request: nil, moved: try? people.book.change(to: circle.me.person), answer: true) : .notYet
@@ -208,4 +274,33 @@ package actor FriendTalk {
     private func recordAsk() {
         asks.append(.now)
     }
+}
+
+extension Optional where Wrapped == Way {
+    var logName: String {
+        switch self {
+        case .invite: "invite"
+        case .code: "code"
+        case .restore: "restore"
+        case nil: "none"
+        }
+    }
+}
+
+extension Optional where Wrapped == FriendFrame {
+    var logName: String {
+        switch self {
+        case .hello: "hello"
+        case .introduce: "introduced"
+        case .unknown: "unknown"
+        case .say(_, _, _, _, let isAnswer): isAnswer ? "answered" : "said"
+        case .notYet: "not yet"
+        case .pointers: "pointers"
+        case nil: "no answer"
+        }
+    }
+}
+
+extension Say.Word {
+    var logName: String { "\(self)" }
 }

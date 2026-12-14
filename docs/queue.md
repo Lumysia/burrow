@@ -2,6 +2,7 @@
 
 Known gaps, most likely to matter first.
 
+- A friend request to someone who isn't online when it's sent waits until both are online at once (the sender keeps dialing): board notes and keepers need a pair scope, which a stranger doesn't share, and the only thing the asker shares with them is the friend code or invite ticket, whose board slot every holder can overwrite (last writer wins), so it can't hold several pending requests. An offline request box needs its own design: a wire object, slots that askers can't overwrite for each other, and limits against spam.
 - `KeychainSecrets` has no automated test: the data-protection keychain needs a signed app with a keychain access group, which `swift test` doesn't have. Check it in the first signed app build.
 - Record entries are never pruned and a new device replays all of them; snapshots (state plus the dots they cover) would let new devices start from one entry. Their test: a record at 1, a message at 2, a removal at 3, a snapshot covering 1 and 3; 2 must still arrive, the old add stay removed, and a new concurrent add survive.
 - Tombstones of retired origins in friends' copies are kept for good (one row per removed or replaced value per friend); dropping them needs to know every device of the writer has seen the removal.

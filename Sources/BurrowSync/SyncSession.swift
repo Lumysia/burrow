@@ -63,9 +63,12 @@ extension SyncEngine {
                 peers.insert(device.peer)
             }
         }
+        let start = ContinuousClock.now
+        var linked = 0
         for peer in peers {
-            _ = try? await network.link(to: peer)
+            if (try? await network.link(to: peer)) != nil { linked += 1 }
         }
+        Trace(.sync).note("catch-up: \(linked) of \(peers.count) devices linked in \(start.millisecondsSince) ms")
         await refreshHistory()
     }
 

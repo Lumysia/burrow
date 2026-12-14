@@ -47,7 +47,9 @@ package actor Courier {
     }
 
     package func catchUp() async {
+        let start = ContinuousClock.now
         for carrier in carriers.values { await carrier.collect() }
+        Trace(.delivery).note("carriers collected: \(carriers.count) carriers in \(start.millisecondsSince) ms")
     }
 
     package func close() {
