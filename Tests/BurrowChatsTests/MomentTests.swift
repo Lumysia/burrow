@@ -95,6 +95,7 @@ struct MomentTests {
         for friend in [ben, cy, dan] { try await world.befriend(friend, ana) }
         let group = try await ana.groups.create(name: "Crag", members: [GroupMember(person: ben.peer.person, role: .member), GroupMember(person: cy.peer.person, role: .reader)])
         try await until { await MainActor.run { cy.directory.groups[group]?.name } == "Crag" }
+        try await until { await MainActor.run { ben.directory.groups[group]?.myRole } == .member }
 
         let first = try await ana.moments.post("Opening day", attachments: [], to: .group(group))
         try await until { try await cy.moment(first)?.audience == .group(group) }

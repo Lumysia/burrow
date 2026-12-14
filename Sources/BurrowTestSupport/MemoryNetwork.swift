@@ -5,8 +5,21 @@ import Synchronization
 package final class MemoryNetwork: Sendable {
     private let nodes = Mutex<[PeerDevice: MemoryNode]>([:])
     private let open = Mutex<[Set<PeerDevice>: MemoryLink]>([:])
+    private let failing = Mutex<[ChannelName: Int]>([:])
 
     package init() {}
+
+    package func failNextOpen(of name: ChannelName) {
+        failing.withLock { $0[name, default: 0] += 1 }
+    }
+
+    fileprivate func failsOpening(_ name: ChannelName) -> Bool {
+        failing.withLock { failing in
+            guard let count = failing[name], count > 0 else { return false }
+            failing[name] = count - 1
+            return true
+        }
+    }
 
     package func node(for peer: PeerDevice) -> MemoryNode {
         nodes.withLock { nodes in
@@ -43,7 +56,7 @@ package final class MemoryNetwork: Sendable {
             if let existing = open[pair], !existing.isClosed {
                 return (existing.side(for: near.peer), nil as (MemoryLink, MemoryLink)?)
             }
-            let (nearSide, farSide) = MemoryLink.pair(near: near.peer, far: far)
+            let (nearSide, farSide) = MemoryLink.pair(near: near.peer, far: far, network: self)
             open[pair] = nearSide
             return (nearSide, (nearSide, farSide))
         }
@@ -80,17 +93,19 @@ final class MemoryLink: Link {
     let incoming: AsyncStream<any Channel>
     private let accept: AsyncStream<any Channel>.Continuation
     private let me: PeerDevice
+    private weak let network: MemoryNetwork?
     private let state = Mutex<(other: MemoryLink?, channels: [MemoryChannel], closed: Bool)>((nil, [], false))
 
-    private init(me: PeerDevice, peer: PeerDevice) {
+    private init(me: PeerDevice, peer: PeerDevice, network: MemoryNetwork) {
         self.me = me
         self.peer = peer
+        self.network = network
         (incoming, accept) = AsyncStream.makeStream()
     }
 
-    static func pair(near: PeerDevice, far: PeerDevice) -> (MemoryLink, MemoryLink) {
-        let nearLink = MemoryLink(me: near, peer: far)
-        let farLink = MemoryLink(me: far, peer: near)
+    static func pair(near: PeerDevice, far: PeerDevice, network: MemoryNetwork) -> (MemoryLink, MemoryLink) {
+        let nearLink = MemoryLink(me: near, peer: far, network: network)
+        let farLink = MemoryLink(me: far, peer: near, network: network)
         nearLink.state.withLock { $0.other = farLink }
         farLink.state.withLock { $0.other = nearLink }
         return (nearLink, farLink)
@@ -104,6 +119,7 @@ final class MemoryLink: Link {
 
     func open(_ name: ChannelName) async throws(ChannelError) -> any Channel {
         guard let other = state.withLock({ $0.closed ? nil : $0.other }) else { throw .closed }
+        if network?.failsOpening(name) == true { throw .unreachable }
         let (near, far) = MemoryChannel.pair(name: name, near: peer, far: me)
         state.withLock { $0.channels.append(near) }
         other.state.withLock { $0.channels.append(far) }

@@ -52,7 +52,6 @@ Known gaps, most likely to matter first.
 - A device that has a group's content but not yet the removal it was written after serves it to the removed member as if they were still in (the group secret included); serving content only once its basis is known would close it.
 - Group state is replayed from all changes on each question; a long-lived group would want the state cached per head.
 - A room host forwards a guest's messages in order, so one guest whose channel holds 16 MiB unacknowledged stalls that sender's messages to everyone; a per-recipient queue would isolate it.
-- `FileTests.anAttachmentTravelsWithItsMessageAndIsFetchedByItsReadersOnly` failed once on a loaded macOS runner (run 49205632725: the fetch didn't finish in its wait); not reproduced on Linux and not yet explained.
 - Network settings changed through `NetworkControl` apply only when Burrow next opens (mail on or off applies at once); applying them live means rebuilding the endpoint, boards and stranger networks under running modules.
 - `NetworkOptions.pushURL` isn't used yet.
 - `BurrowTestWorld` composes the modules its tests need on its own rather than through `Node.open`, so a wiring mistake that only `Node.open` makes is caught only by `BurrowAssemblyTests`.

@@ -88,6 +88,20 @@ struct FileTests {
     }
 
     @Test
+    func aFetchTriesAgainWhenAHolderStillLinkedFailsOnce() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let bytes = Self.noise(300_000, seed: 11)
+        try bytes.write(to: ana.folder.appending(path: "map.bin"))
+        let ref = try await ana.files.add(.inPlace(FileLocation(root: "app", path: "map.bin")), readers: .messageReaders)
+        world.network.failNextOpen(of: FileFrame.channel)
+        let fetch = ben.files.fetch(ref, to: FileLocation(root: "app", path: "map.bin"))
+        #expect(try await finished(fetch)?.state == .done)
+        #expect(try Data(contentsOf: ben.folder.appending(path: "map.bin")) == bytes)
+    }
+
+    @Test
     func aFetchWaitsForAnOfflineHolderAndAChangedFileIsNoLongerOffered() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
