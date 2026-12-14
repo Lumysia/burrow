@@ -18,6 +18,7 @@ package final class FileFetchJob: FileFetch {
         var paused = false
         var stopped = false
         var waiting = false
+        var retries = 0
     }
 
     init(file: FileRef, destination: FileLocation, service: FileService) {
@@ -72,6 +73,17 @@ package final class FileFetchJob: FileFetch {
         start()
     }
 
+    func retryLater() {
+        let delay = state.withLock { state -> Duration in
+            defer { state.retries += 1 }
+            return .seconds(1 << min(state.retries, 6))
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            self?.sourceAppeared()
+        }
+    }
+
     func ended(waiting: Bool) {
         state.withLock { state in
             state.task = nil
@@ -81,7 +93,9 @@ package final class FileFetchJob: FileFetch {
 
     func update(_ change: (inout FileProgress) -> Void) {
         let progress = state.withLock { state -> FileProgress in
+            let before = state.progress.downloaded
             change(&state.progress)
+            if state.progress.downloaded > before { state.retries = 0 }
             return state.progress
         }
         continuation.yield(progress)
@@ -147,7 +161,9 @@ extension FileService {
         do {
             let waiting = try await download(job)
             job.ended(waiting: waiting)
-            if waiting { job.update { $0.state = .waitingForSource } }
+            guard waiting else { return }
+            job.update { $0.state = .waitingForSource }
+            if !linked.isDisjoint(with: await sources(of: job.file.id)) { job.retryLater() }
         } catch {
             job.ended(waiting: false)
             if !Task.isCancelled { job.update { $0.state = .failed(error) } }
