@@ -21,6 +21,9 @@ public struct FileProgress: Hashable, Sendable {
         case running(sources: Int)
         case paused
         case waitingForSource
+        /// A `.directOnly` fetch whose only sources online are reachable just through a relay.
+        /// It goes on by itself once a path turns direct, or at once after `allowRelay()`.
+        case waitingForDirectPath
         case done
         case failed(BurrowError)
     }
@@ -43,12 +46,21 @@ public struct FileProgress: Hashable, Sendable {
     }
 }
 
+/// Which paths a fetch may take its bytes over.
+public enum FetchRoute: Hashable, Sendable {
+    case any
+    /// Only direct paths, for files too big to send through a relay without asking.
+    case directOnly
+}
+
 public protocol FileFetch: Sendable {
     var file: FileRef { get }
     var progress: AsyncStream<FileProgress> { get }
     func pause() async
     func resume() async
     func cancel() async
+    /// Lets a `.directOnly` fetch use relayed paths from now on.
+    func allowRelay() async
 }
 
 public enum MissingReason: Hashable, Sendable {

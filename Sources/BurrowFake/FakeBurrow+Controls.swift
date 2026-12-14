@@ -81,6 +81,11 @@ extension FakeBurrow {
         retiredTickets.append(ticket)
     }
 
+    /// Makes every source of later `.directOnly` fetches reachable only through a relay.
+    public nonisolated func setFilesOnlyByRelay(_ relayOnly: Bool) {
+        relayOnlyFiles.withLock { $0 = relayOnly }
+    }
+
     public func setHistory(overall: BackfillState, gaps: [HistoryGap]) {
         historyStatus.update(overall: overall, gaps: gaps)
         hub.publish(.historyChanged)

@@ -1,5 +1,6 @@
 import BurrowCore
 import Foundation
+import Synchronization
 
 @MainActor
 public final class FakeBurrow: Sendable {
@@ -13,6 +14,7 @@ public final class FakeBurrow: Sendable {
     public var deliveryStep: Duration = .milliseconds(600)
 
     nonisolated let hub = EventHub()
+    nonisolated let relayOnlyFiles = Mutex(false)
     nonisolated let incoming = AsyncStream<any Channel>.makeStream()
     var profile: Profile
     var deviceEntries: [Device]

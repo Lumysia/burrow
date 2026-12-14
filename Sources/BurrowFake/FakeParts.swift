@@ -339,13 +339,17 @@ final class FakeFetch: FileFetch {
     let progress: AsyncStream<FileProgress>
     private let task: Mutex<Task<Void, Never>?> = Mutex(nil)
     private let paused = Mutex(false)
+    private let relayOnly: Mutex<Bool>
 
-    init(file: FileRef, copy: @escaping @Sendable () async -> Bool) {
+    init(file: FileRef, relayOnly: Bool, copy: @escaping @Sendable () async -> Bool) {
         self.file = file
+        self.relayOnly = Mutex(relayOnly)
         let (progress, updates) = AsyncStream<FileProgress>.makeStream()
         self.progress = progress
         task.withLock {
             $0 = Task { [weak self] in
+                if self?.isRelayOnly == true { updates.yield(FileProgress(total: file.size, reusedLocally: 0, downloaded: 0, state: .waitingForDirectPath)) }
+                while self?.isRelayOnly == true { try? await Task.sleep(for: .milliseconds(100)) }
                 let steps: UInt64 = 4
                 for step in 1...steps {
                     while self?.isPaused == true { try? await Task.sleep(for: .milliseconds(100)) }
@@ -360,6 +364,10 @@ final class FakeFetch: FileFetch {
     }
 
     private var isPaused: Bool { paused.withLock { $0 } }
+
+    private var isRelayOnly: Bool { relayOnly.withLock { $0 } }
+
+    func allowRelay() async { relayOnly.withLock { $0 = false } }
 
     func pause() async { paused.withLock { $0 = true } }
 

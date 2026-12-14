@@ -19,13 +19,16 @@ package final class FileFetchJob: FileFetch {
         var stopped = false
         var waiting = false
         var retries = 0
+        var relayAllowed: Bool
+        var relayed: Set<PeerDevice> = []
+        var watching = false
     }
 
-    init(file: FileRef, destination: FileLocation, service: FileService) {
+    init(file: FileRef, destination: FileLocation, route: FetchRoute, service: FileService) {
         self.file = file
         self.destination = destination
         self.service = service
-        state = Mutex(State(progress: FileProgress(total: file.size, reusedLocally: 0, downloaded: 0, state: .waitingForSource)))
+        state = Mutex(State(progress: FileProgress(total: file.size, reusedLocally: 0, downloaded: 0, state: .waitingForSource), relayAllowed: route == .any))
         (progress, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
@@ -58,6 +61,39 @@ package final class FileFetchJob: FileFetch {
         stop()
         await service.abandon(self)
         continuation.finish()
+    }
+
+    package func allowRelay() async {
+        let task = state.withLock { state -> Task<Void, Never>? in
+            guard !state.relayAllowed else { return nil }
+            state.relayAllowed = true
+            defer { state.task = nil }
+            return state.task
+        }
+        task?.cancel()
+        await task?.value
+        start()
+    }
+
+    func mayUse(_ route: NetworkPath.Route?, of source: PeerDevice) -> Bool {
+        state.withLock { state in
+            guard !state.relayAllowed, case .relay = route else { return true }
+            state.relayed.insert(source)
+            return false
+        }
+    }
+
+    func takeRelayed() -> (sources: Set<PeerDevice>, watch: Bool) {
+        state.withLock { state in
+            defer { state.relayed = [] }
+            let watch = !state.watching && !state.relayed.isEmpty
+            if watch { state.watching = true }
+            return (state.relayed, watch)
+        }
+    }
+
+    func watched() {
+        state.withLock { $0.watching = false }
     }
 
     func replaced() {
@@ -151,8 +187,8 @@ final class Pending: Sendable {
 }
 
 extension FileService {
-    package nonisolated func fetch(_ file: FileRef, to destination: FileLocation) -> any FileFetch {
-        let job = FileFetchJob(file: file, destination: destination, service: self)
+    package nonisolated func fetch(_ file: FileRef, to destination: FileLocation, route: FetchRoute) -> any FileFetch {
+        let job = FileFetchJob(file: file, destination: destination, route: route, service: self)
         Task { await self.begin(job) }
         return job
     }
@@ -186,12 +222,37 @@ extension FileService {
             let waiting = try await download(job)
             job.ended(waiting: waiting)
             guard waiting else { return }
-            job.update { $0.state = .waitingForSource }
-            if !linked.isDisjoint(with: await sources(of: job.file.id)) { job.retryLater() }
+            let relayed = job.takeRelayed()
+            job.update { $0.state = relayed.sources.isEmpty ? .waitingForSource : .waitingForDirectPath }
+            if relayed.sources.isEmpty, !linked.isDisjoint(with: await sources(of: job.file.id)) { job.retryLater() }
+            if relayed.watch { Task { await self.watch(relayed.sources, for: job) } }
         } catch {
             job.ended(waiting: false)
             if !Task.isCancelled { job.update { $0.state = .failed(error) } }
         }
+    }
+
+    private nonisolated func watch(_ sources: Set<PeerDevice>, for job: FileFetchJob) async {
+        defer { job.watched() }
+        await withTaskGroup(of: Bool.self) { group in
+            for source in sources {
+                group.addTask {
+                    guard let link = try? await self.network.link(to: source), let channel = try? await link.open(FileFrame.channel) else { return false }
+                    defer { Task { await channel.close() } }
+                    for await paths in channel.paths where Self.selected(paths) == .direct { return true }
+                    return false
+                }
+            }
+            for await direct in group where direct {
+                group.cancelAll()
+                job.sourceAppeared()
+                return
+            }
+        }
+    }
+
+    static func selected(_ paths: [NetworkPath]) -> NetworkPath.Route? {
+        paths.first(where: \.isSelected)?.route
     }
 
     private func download(_ job: FileFetchJob) async throws(BurrowError) -> Bool {
@@ -237,7 +298,7 @@ extension FileService {
         }
         let pending = Pending(order)
         let (places, expected) = (offsets, sizes)
-        await pull(file, from: sources, pending: pending) { hash, data in
+        await pull(file, from: sources, pending: pending, job: job) { hash, data in
             guard let places = places[hash], data.count == expected[hash] else { return false }
             guard (try? writer.place(data, at: places)) != nil else { return false }
             job.update { $0.downloaded += UInt64(data.count) * UInt64(places.count) }
@@ -294,7 +355,7 @@ extension FileService {
             if !missing.isEmpty {
                 let pending = Pending(missing)
                 let fetched = Mutex<[Data: Data]>([:])
-                await pull(file, from: sources, pending: pending) { hash, data in
+                await pull(file, from: sources, pending: pending, job: job) { hash, data in
                     fetched.withLock { $0[hash] = data }
                     return true
                 }
@@ -313,12 +374,12 @@ extension FileService {
         }
     }
 
-    private func pull(_ file: FileID, from sources: [PeerDevice], pending: Pending, deliver: @escaping @Sendable (Data, Data) async -> Bool) async {
+    private func pull(_ file: FileID, from sources: [PeerDevice], pending: Pending, job: FileFetchJob, deliver: @escaping @Sendable (Data, Data) async -> Bool) async {
         var left = pending.remaining.count
         while left > 0 {
             await withTaskGroup(of: Void.self) { group in
                 for source in sources {
-                    group.addTask { await self.pull(file, from: source, pending: pending, deliver: deliver) }
+                    group.addTask { await self.pull(file, from: source, pending: pending, job: job, deliver: deliver) }
                 }
             }
             let now = pending.remaining.count
@@ -327,14 +388,25 @@ extension FileService {
         }
     }
 
-    private nonisolated func pull(_ file: FileID, from source: PeerDevice, pending: Pending, deliver: @escaping @Sendable (Data, Data) async -> Bool) async {
+    private nonisolated func pull(_ file: FileID, from source: PeerDevice, pending: Pending, job: FileFetchJob, deliver: @escaping @Sendable (Data, Data) async -> Bool) async {
         guard let link = try? await network.link(to: source), let channel = try? await link.open(FileFrame.channel) else { return }
         defer { Task { await channel.close() } }
+        let route = Mutex<NetworkPath.Route?>(nil)
+        let (known, learned) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let following = Task {
+            for await paths in channel.paths {
+                route.withLock { $0 = Self.selected(paths) }
+                learned.yield()
+            }
+            learned.finish()
+        }
+        defer { following.cancel() }
+        for await _ in known { break }
         var frames = channel.messages.makeAsyncIterator()
         var open = Set<Data>()
         do {
             while true {
-                while open.count <= FileFrame.batch * (FileFrame.window - 1) {
+                while open.count <= FileFrame.batch * (FileFrame.window - 1), job.mayUse(route.withLock { $0 }, of: source) {
                     let batch = pending.next(for: source)
                     guard !batch.isEmpty else { break }
                     open.formUnion(batch)

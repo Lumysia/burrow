@@ -151,8 +151,8 @@ extension FakeBurrow: Files {
         return file
     }
 
-    public nonisolated func fetch(_ file: FileRef, to destination: FileLocation) -> any FileFetch {
-        FakeFetch(file: file) { [weak self] in
+    public nonisolated func fetch(_ file: FileRef, to destination: FileLocation, route: FetchRoute) -> any FileFetch {
+        FakeFetch(file: file, relayOnly: route == .directOnly && relayOnlyFiles.withLock { $0 }) { [weak self] in
             guard let self, let source = await storedFiles[file.id], let target = try? await resolve(destination) else { return false }
             return (try? FileManager.default.copyItem(at: source, to: target)) != nil
         }
