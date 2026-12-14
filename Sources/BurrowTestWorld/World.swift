@@ -42,6 +42,7 @@ package struct NodeParts: Sendable {
     package let directory: FriendDirectory
     package let router: ChannelRouter
     package let addresses: FriendAddresses
+    package let boards: any FindingBoards
     package let network: any Network
     package let now: @Sendable () -> UInt64
 }
@@ -164,7 +165,8 @@ package final class World: Sendable {
         let directory = await MainActor.run { FriendDirectory(me: peer.person) }
         let clock = HybridClock(device: peer.device, wall: now)
         let local = LocalDevice(peer: peer, signer: person.signer)
-        let addresses = FriendAddresses(me: peer, boards: wiring?.boards ?? boards, lan: wiring == nil ? MemoryLan.Node(lan) : nil, now: now)
+        let boards = wiring?.boards ?? self.boards
+        let addresses = FriendAddresses(me: peer, boards: boards, lan: wiring == nil ? MemoryLan.Node(lan) : nil, now: now)
         let peopleDirectory = PeopleDirectory(book: book, me: peer.person)
         let base: any Network = try await wiring?.network(local, peopleDirectory, addresses) ?? network.node(for: peer)
         let router = ChannelRouter(base)
@@ -172,7 +174,7 @@ package final class World: Sendable {
         let people = People(person: person, secrets: secrets, book: book, ends: ends, opening: opening, engine: engine, membership: membership, hub: hub, devices: devices, now: now)
         let circle = Circle(people: people, engine: engine, membership: membership, hub: hub, directory: directory, now: now)
         let talk = FriendTalk(circle: circle, people: people, network: router.network(for: [FriendFrame.channel]), addresses: addresses)
-        let parts = NodeParts(local: local, store: store, engine: engine, people: people, membership: membership, circle: circle, hub: hub, directory: directory, router: router, addresses: addresses, network: base, now: now)
+        let parts = NodeParts(local: local, store: store, engine: engine, people: people, membership: membership, circle: circle, hub: hub, directory: directory, router: router, addresses: addresses, boards: boards, network: base, now: now)
         let module = try await module?(parts)
         router.start()
         await engine.start()

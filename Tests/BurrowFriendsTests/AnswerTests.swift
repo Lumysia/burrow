@@ -47,7 +47,7 @@ struct AnswerTests {
         #expect(try await eventually { await ben.relation(of: ana.peer.person) == nil })
     }
 
-    @Test func aRequestSentAgainBeforeTheRemovalArrivedIsStillTold() async throws {
+    @Test func aRequestSentAgainBeforeTheRemovalArrivedAsksForANewYes() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
         let invite = try await ana.invite()
@@ -61,8 +61,10 @@ struct AnswerTests {
         #expect(await ben.talk.needsTelling(ana.peer.person))
         await ana.setOnline(true)
         await ben.talk.catchUp()
+        #expect(try await eventually { await ana.relation(of: ben.peer.person) == .requestReceived })
+        #expect(await ben.relation(of: ana.peer.person) == .requestSent)
+        try await ana.area.accept(ben.peer.person)
         #expect(try await eventually { await ben.relation(of: ana.peer.person) == .friend })
-        #expect(try await eventually { await ana.relation(of: ben.peer.person) == .friend })
     }
 
     @Test func anOfflineRemovalStillFindsTheRemovedFriendDaysLater() async throws {

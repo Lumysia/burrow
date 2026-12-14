@@ -11,7 +11,7 @@ extension Chats {
             touched = (try? write { db in
                 var touched = Set<LogScope>()
                 for (key, through) in values {
-                    guard let key = try? Wire.decode(ReadKey.self, from: key, limit: kind.maximumBytes) else { continue }
+                    guard let key = try? Wire.decode(LogKey.self, from: key, limit: kind.maximumBytes) else { continue }
                     try db.execute(sql: "INSERT INTO chat_read (scope, author, through) VALUES (?, ?, ?) ON CONFLICT DO UPDATE SET through = max(through, excluded.through)", arguments: [key.scope.key, key.author.bytes, Int64(clamping: through)])
                     try db.execute(sql: "UPDATE chat_messages SET read = 1 WHERE scope = ? AND author = ? AND sequence <= ? AND read = 0", arguments: [key.scope.key, key.author.bytes, Int64(clamping: through)])
                     if db.changesCount > 0 { touched.insert(key.scope) }
@@ -35,12 +35,13 @@ extension Chats {
                 return touched
             }) ?? []
         case (HeldMark.kind.name, .maximum(let values)):
-            var marks: [HeldMark: UInt64] = [:]
-            for (key, through) in values {
-                if let mark = try? Wire.decode(HeldMark.self, from: key, limit: kind.maximumBytes) { marks[mark] = through }
-            }
+            let marks: [HeldMark: UInt64] = Self.decoded(values, kind)
             touched = Set(marks.filter { held[$0.key] != $0.value }.map(\.key.scope))
             held = marks
+        case (NotedMark.kind.name, .maximum(let values)):
+            let marks: [LogKey: UInt64] = Self.decoded(values, kind)
+            touched = Set(marks.filter { noted[$0.key] != $0.value }.map(\.key.scope))
+            noted = marks
         case (ChatKinds.settings.name, .latest(let values)):
             readReceipts = values[ChatKinds.readReceipts].flatMap { try? Wire.decode(Bool.self, from: $0, limit: 16) } ?? true
             touched = []
@@ -52,6 +53,14 @@ extension Chats {
             if removes { await forgetGone(in: scope) }
             await refresh(scope)
         }
+    }
+
+    private static func decoded<Key: Decodable & Hashable>(_ values: [Data: UInt64], _ kind: KindDescriptor) -> [Key: UInt64] {
+        var marks: [Key: UInt64] = [:]
+        for (key, through) in values {
+            if let mark = try? Wire.decode(Key.self, from: key, limit: kind.maximumBytes) { marks[mark] = through }
+        }
+        return marks
     }
 
     private func forgetGone(in scope: LogScope) async {

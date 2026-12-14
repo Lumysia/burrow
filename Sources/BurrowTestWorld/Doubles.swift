@@ -22,6 +22,8 @@ package final class MemoryBoards: FindingBoards {
 
     package func setReachable(_ on: Bool) { reachable.withLock { $0 = on } }
 
+    package var values: [Data] { records.withLock { $0.values.map(\.value) } }
+
     package func put(_ value: Data, sequence: Int64, at slot: BoardSlot) async throws(BoardError) {
         records.withLock { records in
             if (records[slot.secret]?.sequence ?? .min) < sequence { records[slot.secret] = BoardRecord(sequence: sequence, value: value) }

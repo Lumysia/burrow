@@ -38,8 +38,13 @@ Known gaps, most likely to matter first.
 - Two devices of a person writing a door or code card in the same millisecond leave one of them on the boards at random; a finder that reaches an offline device tries again later.
 - The address book's cache and the held pointers are in memory; after a restart the first dials read the boards.
 - A request's reply slot is published until the other side confirms how it ended; a request nobody answers keeps it for as long as the asker keeps the request.
-- A request received before the asker replaced their root stays pending on our side until we confirm their new identity; one we sent to someone who then replaced their root is told again only after we confirm the change.
-- Two of my devices sending a request to the same person while apart, at the same epoch, keep one reply secret by last write; if the other side heard the losing one, my answer to them waits until a link comes up from either side.
+- An asker who was offline when their request was accepted learns it only when the acceptor's device next catches up or links to them: once the request was seen the asker owes no frame, so its own catch-up dials nobody.
+- A request received before the asker replaced their root shows under their old identity until we confirm the new one.
+- Two of my devices sending a request to the same person while apart, with the same sequence number, keep one reply secret by last write; if the other side heard the losing one, my answer to them waits until a link comes up from either side.
+- A request whose way stops admitting between the lookup and its delivery (invite revoked or used up, code reset) is answered `notYet` and told again on every catch-up until I cancel it; the sender sees it as sent.
+- A device that settles a bond drops its routes even if another of my devices has a newer say not yet synced; that device then reaches them only through their devices' last addresses.
+- Every frame from a moved person carries the signed root change (a signed list, so up to about 20 KB with many devices), also to people who already know the move.
+- The lifecycle model checker models a root replacement by its records (join, told again while pending, no sync between moved and unmoved devices); reaching the new identity through the signed change in frames is covered by named tests only.
 - After a friendship ends and starts again, the pair scope still holds their old finding record until the new one syncs; a bond can settle on it and drop the reply route a little early, which only matters if their side has also lost my current finding secret.
 - Unread counts and summaries are recomputed per conversation on every change; a very long chat list would want them kept incrementally.
 - Files are served only once complete; serving chunks of a partial fetch would spread a big file faster in a group.
@@ -53,7 +58,6 @@ Known gaps, most likely to matter first.
 - Group state is replayed from all changes on each question; a long-lived group would want the state cached per head.
 - A room host forwards a guest's messages in order, so one guest whose channel holds 16 MiB unacknowledged stalls that sender's messages to everyone; a per-recipient queue would isolate it.
 - Network settings changed through `NetworkControl` apply only when Burrow next opens (mail on or off applies at once); applying them live means rebuilding the endpoint, boards and stranger networks under running modules.
-- `NetworkOptions.pushURL` isn't used yet.
 - `BurrowTestWorld` composes the modules its tests need on its own rather than through `Node.open`, so a wiring mistake that only `Node.open` makes is caught only by `BurrowAssemblyTests`.
 - Opening fails with `.unreachable` when the boards or the endpoint can't start (a bad proxy); a device that is merely offline opens fine.
 - The doorbell doesn't go through the proxy yet: with a proxy set it stays silent instead of leaking the device's address. It needs the proxy bridge from the network module.
@@ -61,5 +65,7 @@ Known gaps, most likely to matter first.
 - The test network's Nostr and pkarr relays return from `stop()` before their open connections close (BoardTests.withNoBoardReachableAPutFails passed a put after stop once); the fix is in the shim (`testnet.rs`), so it rides the next shim release.
 - The bridge's opened tunnels and the re-inserted relay config stand in for settable probe timeouts; drop them when iroh's streaming net report lands (https://github.com/n0-computer/iroh/pull/4400) or its timeouts become settable (https://github.com/n0-computer/iroh/issues/4759).
 - Without a proxy but with UDP blocked, iroh's first report waits its 3 s QAD timeout and then wants every relay's HTTPS answer; a network whose relays are all slower than 3 s gets no home relay (only the proxy path opens tunnels ahead).
-- Through a slow proxy the first lookUp after opening took 19 s on a real link (each new relay connection and dial opens its own tunnel); the opened tunnels could serve dials too.
 - A friend room's ticket carries the address the device had when the room opened, even if a relay arrives later; friends still find the host through its address records.
+- Board notes are read on catch-up only, for every friend device and two days on three boards; hundreds of friends would want reads spread out or limited to people with something new.
+- The sync catch-up dials friends one at a time and waits out each one that is offline (about a minute on the test network), so a catch-up with many offline friends takes minutes before entries flow; dialing them side by side would cut it.
+- A note row is forgotten after 30 days, so an ack can tick an undelivered chat message older than that whose row is gone.

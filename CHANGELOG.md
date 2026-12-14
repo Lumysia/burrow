@@ -5,6 +5,8 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 ## Unreleased
 
 - Behind a proxy (`.system`, `.http`, `.socks5`) a device now gets a relay when the proxy is slow to open tunnels or refuses some; before, it never got one if opening took more than about 3 s. `makeInvite` and link codes wait up to 15 s for that relay.
+- A message written the moment a friendship begins or you are added to a group now arrives as `messageReceived` (unread, `.live`), even when it reaches you before you learned of the friendship or the add; only what your person had before this device existed arrives as quiet history.
+- A short text to a friend who stays offline also goes as a sealed note on the boards: it shows on their side at their next catch-up and comes back `received` once they acknowledge it.
 - `Limits.kindBytes` (120 KiB) is the largest `maximumBytes` a kind may register with; `FakeBurrow` now refuses bigger kinds with `.tooLarge` as the real registry does.
 - A file fetch no longer stalls in `waitingForSource` when a holder that is still connected fails once; it tries again with backoff.
 - `Burrow.open(_:)` in the new `BurrowAssembly` product opens the real Burrow: `.ready` with every area working between devices, or `.needsSetup` whose `create`, `link` and `recover` start it (docs/api.md, Opening). Link codes now carry the new device's address, so a scanning device can reach it over the internet.

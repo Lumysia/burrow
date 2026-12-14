@@ -24,9 +24,14 @@ struct LogPosition: Hashable, Sendable {
     let forked: Bool
 }
 
-struct LogKey: Hashable, Sendable {
-    let scope: LogScope
-    let author: DeviceID
+package struct LogKey: Hashable, Sendable, Codable {
+    package let scope: LogScope
+    package let author: DeviceID
+
+    package init(scope: LogScope, author: DeviceID) {
+        self.scope = scope
+        self.author = author
+    }
 }
 
 package struct Holding: Hashable, Sendable, Codable {

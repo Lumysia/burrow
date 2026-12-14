@@ -16,14 +16,10 @@ extension Circle {
 
     func bonds(from source: RecordSource) async throws(BurrowError) -> [PersonID: Bond] {
         var bonds: [PersonID: Bond] = [:]
-        if case .maximum(let values) = try await source(FriendKinds.friendship) {
+        for (kind, path) in Self.says {
+            guard case .maximum(let values) = try await source(kind) else { continue }
             for (key, number) in values {
-                if let person = try? PersonID(bytes: key), let friendship = Friendship(number: number) { bonds[person, default: Bond()].friendship = friendship }
-            }
-        }
-        if case .maximum(let values) = try await source(FriendKinds.told) {
-            for (key, number) in values {
-                if let person = try? PersonID(bytes: key) { bonds[person, default: Bond()].told = number }
+                if let person = try? PersonID(bytes: key), let say = Say(number: number) { bonds[person, default: Bond()][keyPath: path] = say }
             }
         }
         if case .latest(let values) = try await source(FriendKinds.ask) {
@@ -56,8 +52,9 @@ extension Circle {
         for route in new.routes.subtracting(old.routes) {
             try await engine.apply(.insert(try Self.encoded(FriendRoute(person: person, route: route))), to: FriendKinds.route.name)
         }
-        if new.told > old.told { try await engine.apply(.raise(key: key, to: new.told), to: FriendKinds.told.name) }
-        if new.number > old.number { try await engine.apply(.raise(key: key, to: new.number), to: FriendKinds.friendship.name) }
+        for (kind, path) in Self.says {
+            if let say = new[keyPath: path], old[keyPath: path].map({ $0 < say }) ?? true { try await engine.apply(.raise(key: key, to: say.number), to: kind.name) }
+        }
         for route in old.routes.subtracting(new.routes) {
             try await engine.apply(.remove(try Self.encoded(FriendRoute(person: person, route: route))), to: FriendKinds.route.name)
         }
@@ -65,6 +62,8 @@ extension Circle {
             try await engine.apply(.set(key: Self.askKey(person, epoch), value: nil), to: FriendKinds.ask.name)
         }
     }
+
+    static let says: [(KindDescriptor, WritableKeyPath<Bond, Say?> & Sendable)] = [(FriendKinds.mine, \.mine), (FriendKinds.theirs, \.theirs), (FriendKinds.told, \.told)]
 
     static func askKey(_ person: PersonID, _ epoch: UInt64) -> Data {
         person.bytes + withUnsafeBytes(of: epoch.bigEndian) { Data($0) }
@@ -89,15 +88,16 @@ extension Circle {
         try await act(on: person) { (bond) throws(BurrowError) in try bond.choosing(choice) }
     }
 
-    package func hear(_ theirs: TalkStage, request: FriendRequest?, from peer: PeerDevice, about told: UInt64?, allowed: Bool) async -> Bond.Heard? {
-        let person = peer.person
+    package func hear(_ said: Say?, seen: Say?, request: FriendRequest?, from peer: PeerDevice, allowed: Bool) async -> Bond.Heard? {
+        let person = counterpart(of: peer.person)
         let incoming = request.flatMap { request in
             allowed && request.reply.count == 32 ? Incoming(reply: request.reply, profile: request.profile, device: peer.device, admitted: admits(request.way, from: person)) : nil
         }
+        guard allowed || snapshot.current.bonds[person]?.isEmpty == false else { return Bond.Heard(bond: Bond(), taken: false, took: false) }
         var heard: Bond.Heard?
         do {
             try await act(on: person) { bond in
-                let result = bond.hearing(theirs, incoming, about: told)
+                let result = bond.hearing(said, seen: seen, incoming)
                 heard = result
                 return result.bond
             }
@@ -106,6 +106,11 @@ extension Circle {
         }
         if heard?.took == true, case .invite(let ticket) = request?.way, !snapshot.current.uses(of: ticket.id).contains(person) { try? await use(ticket.id, by: person) }
         return heard
+    }
+
+    nonisolated func counterpart(of person: PersonID) -> PersonID {
+        guard snapshot.current.bonds[person]?.isEmpty ?? true, let old = try? people.book.mover(to: person), snapshot.current.bonds[old] != nil else { return person }
+        return old
     }
 
     package func settleAll() async {
@@ -127,45 +132,54 @@ extension Circle {
         return await pairProfile(of: person) != nil
     }
 
-    func follow(_ old: PersonID) async {
-        guard let move = try? people.book.moved(old), move.confirmed, !move.contested, move.new != me.person else { return }
+    package func followMoves() async {
+        for person in snapshot.current.bonds.keys { try? await follow(person) }
+    }
+
+    func follow(_ old: PersonID) async throws(BurrowError) {
+        guard let move = try people.book.moved(old), move.confirmed, !move.contested, move.new != me.person else { return }
         let state = snapshot.current
         guard let bond = state.bonds[old], bond.stage != nil, bond.stage != .ended else { return }
-        try? await write(bond.followed(), over: Bond(), for: move.new)
-        if let nickname = state.nicknames[old] { try? await engine.apply(.set(key: move.new.bytes, value: Data(nickname.utf8)), to: FriendKinds.nickname.name) }
-        if state.muted.contains(old) { try? await engine.apply(.insert(move.new.bytes), to: FriendKinds.muted.name) }
-        if state.blocked.contains(old) { try? await engine.apply(.insert(move.new.bytes), to: FriendKinds.blocked.name) }
-        try? await write(bond.quietlyEnded(), over: bond, for: old)
+        let current = state.bonds[move.new] ?? Bond()
+        try await write(current.merged(with: bond), over: current, for: move.new)
+        if let nickname = state.nicknames[old], state.nicknames[move.new] == nil { try await engine.apply(.set(key: move.new.bytes, value: Data(nickname.utf8)), to: FriendKinds.nickname.name) }
+        if state.muted.contains(old) { try await engine.apply(.insert(move.new.bytes), to: FriendKinds.muted.name) }
+        if state.blocked.contains(old) { try await engine.apply(.insert(move.new.bytes), to: FriendKinds.blocked.name) }
+        try await write(bond.retired(), over: bond, for: old)
         await refresh()
     }
 
     func takeOwnMove() async throws(BurrowError) {
         guard let old = try people.book.confirmedMove(to: me.person) else { return }
-        let marker = old.bytes
-        if case .latest(let values) = try await engine.state(of: FriendKinds.settings.name), values[FriendSetting.movedFrom.key] == marker { return }
         let engine = engine
         let source: RecordSource = { (kind) throws(BurrowError) in
             guard case .record(let rule, _) = kind.category else { throw .wrongCategory(kind.name) }
             return try await engine.records(of: kind.name, rule: rule, in: .own(old), of: old)
         }
-        for kind in FriendKinds.moved {
-            switch try await source(kind) {
-            case .latest(let values):
-                for (key, value) in values where !(kind == FriendKinds.settings && key == FriendSetting.movedFrom.key) {
-                    try await engine.apply(.set(key: key, value: value), to: kind.name)
+        let marker = old.bytes
+        if case .latest(let values) = try await engine.state(of: FriendKinds.settings.name), values[FriendSetting.movedFrom.key] != marker {
+            for kind in FriendKinds.moved {
+                switch try await source(kind) {
+                case .latest(let values):
+                    for (key, value) in values where !(kind == FriendKinds.settings && key == FriendSetting.movedFrom.key) {
+                        try await engine.apply(.set(key: key, value: value), to: kind.name)
+                    }
+                case .set(let values):
+                    for value in values { try await engine.apply(.insert(value), to: kind.name) }
+                case .maximum(let values):
+                    for (key, value) in values { try await engine.apply(.raise(key: key, to: value), to: kind.name) }
+                case .perDevice:
+                    break
                 }
-            case .set(let values):
-                for value in values { try await engine.apply(.insert(value), to: kind.name) }
-            case .maximum(let values):
-                for (key, value) in values { try await engine.apply(.raise(key: key, to: value), to: kind.name) }
-            case .perDevice:
-                break
             }
+            try await engine.apply(.set(key: FriendSetting.movedFrom.key, value: marker), to: FriendKinds.settings.name)
         }
+        await refresh()
         for (person, bond) in try await bonds(from: source) {
-            if let carried = bond.carried() { try await write(carried, over: Bond(), for: person) }
+            let current = snapshot.current.bonds[person] ?? Bond()
+            let carried = current.merged(with: bond.carried())
+            if carried != current { try await write(carried, over: current, for: person) }
         }
-        try await engine.apply(.set(key: FriendSetting.movedFrom.key, value: marker), to: FriendKinds.settings.name)
         await refresh()
     }
 }

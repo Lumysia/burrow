@@ -18,8 +18,10 @@ struct NetworkCarriersTests {
     }
 
     let world = World(live: true, schemas: [KeptParcels.schema]) { Carriers($0, delay: .seconds(1)) }
+    let notesWorld = World(live: true, schemas: NotesModule.schemas) { try await NotesModule($0, delay: .seconds(1)) }
 
-    func person(_ net: TestNetwork, _ boards: TestBoards) async throws -> Person {
+    func person(_ net: TestNetwork, _ boards: TestBoards, in world: World? = nil) async throws -> Person {
+        let world = world ?? self.world
         let created = try LocalPerson.create(at: world.now)
         let wiring = Wiring(store: try Store.inMemory(schemas: world.schemas), secrets: MemorySecrets(), boards: try await Boards.start(boards.settings())) { local, directory, addresses in
             try await net.device(local, directory: directory, addresses: addresses).network
@@ -27,8 +29,8 @@ struct NetworkCarriersTests {
         return Person(created: created.person, list: created.list, wiring: wiring)
     }
 
-    func start(_ person: Person, named name: String? = nil) async throws -> World.Node {
-        let node = try await world.node(person.created, list: person.list, wiring: person.wiring)
+    func start(_ person: Person, named name: String? = nil, in world: World? = nil) async throws -> World.Node {
+        let node = try await (world ?? self.world).node(person.created, list: person.list, wiring: person.wiring)
         try await node.engine.register([note])
         if let name { try await node.people.setProfile(Profile(name: name)) }
         return node
@@ -77,6 +79,35 @@ struct NetworkCarriersTests {
 
         await benAgain.close()
         await caiAgain.close()
+        await boards.stop()
+        await net.stop()
+    }
+
+    @Test func aShortMessageReachesAFriendWhoIsNeverOnlineWithTheSenderThroughBoardNotes() async throws {
+        let net = try await TestNetwork.start()
+        let boards = try await TestBoards.start()
+        let (anaPerson, benPerson) = (try await person(net, boards, in: notesWorld), try await person(net, boards, in: notesWorld))
+        let ana = try await start(anaPerson, named: "Ana", in: notesWorld)
+        let ben = try await start(benPerson, named: "Ben", in: notesWorld)
+        try await befriend(ana, ben)
+        try #require(try await eventually(.seconds(30)) { !ben.noteKeys(of: ana, with: ana).isEmpty && !ana.noteKeys(of: ben, with: ben).isEmpty }, "keys")
+
+        await ben.close()
+        let id = try await ana.send("the door code is 2468", to: ben)
+        try #require(try await eventually(.seconds(30)) { await ana.sheet(to: ben)?.notes.isEmpty == false }, "sheet")
+        await ana.close()
+
+        let benAgain = try await start(Person(created: benPerson.created, list: nil, wiring: benPerson.wiring), in: notesWorld)
+        await benAgain.notes.catchUp()
+        #expect(try await benAgain.received(id, from: ana)?.content == .text("the door code is 2468"))
+        await benAgain.close()
+
+        let anaAgain = try await start(Person(created: anaPerson.created, list: nil, wiring: anaPerson.wiring), in: notesWorld)
+        await anaAgain.notes.catchUp()
+        #expect(try await anaAgain.noted(id) == id.sequence)
+        #expect(try await eventually { try await anaAgain.chat.message(id)?.delivery == .received })
+
+        await anaAgain.close()
         await boards.stop()
         await net.stop()
     }

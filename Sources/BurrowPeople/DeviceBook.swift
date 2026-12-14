@@ -21,7 +21,7 @@ package final class DeviceBook: Sendable {
         "CREATE TABLE people_seen (person BLOB NOT NULL, chain INTEGER NOT NULL, version INTEGER NOT NULL, digest BLOB NOT NULL, previous BLOB, list BLOB NOT NULL, PRIMARY KEY (person, chain, version))",
         "CREATE TABLE people_devices (person BLOB NOT NULL, device BLOB NOT NULL, key BLOB NOT NULL, PRIMARY KEY (person, device))",
         "CREATE INDEX people_devices_device ON people_devices (device)",
-        "CREATE TABLE people_moves (old BLOB PRIMARY KEY, new BLOB NOT NULL, confirmed INTEGER NOT NULL DEFAULT 0, rival BLOB)",
+        "CREATE TABLE people_moves (old BLOB PRIMARY KEY, new BLOB NOT NULL, confirmed INTEGER NOT NULL DEFAULT 0, rival BLOB, change BLOB NOT NULL)",
     ])
 
     let store: Store
@@ -113,14 +113,15 @@ package final class DeviceBook: Sendable {
         }
     }
 
-    package func move(_ old: PersonID, to new: PersonID) throws(BurrowError) -> Bool {
-        try store.writing { db in
+    package func move(_ old: PersonID, to new: PersonID, by change: SignedRootChange) throws(BurrowError) -> Bool {
+        guard let bytes = try? Wire.encode(change) else { throw .invalid }
+        return try store.writing { db in
             if let known = try Data.fetchOne(db, sql: "SELECT new FROM people_moves WHERE old = ?", arguments: [old.bytes]) {
                 guard known != new.bytes else { return true }
                 try db.execute(sql: "UPDATE people_moves SET rival = ? WHERE old = ?", arguments: [new.bytes, old.bytes])
                 return false
             }
-            try db.execute(sql: "INSERT INTO people_moves (old, new) VALUES (?, ?)", arguments: [old.bytes, new.bytes])
+            try db.execute(sql: "INSERT INTO people_moves (old, new, change) VALUES (?, ?, ?)", arguments: [old.bytes, new.bytes, bytes])
             return true
         }
     }
@@ -131,6 +132,18 @@ package final class DeviceBook: Sendable {
                   let new = try? PersonID(bytes: row["new"])
             else { return nil }
             return (new, (row["confirmed"] as Int64) != 0, (row["rival"] as Data?) != nil)
+        }
+    }
+
+    package func change(to new: PersonID) throws(BurrowError) -> SignedRootChange? {
+        try store.reading { db in
+            try Data.fetchOne(db, sql: "SELECT change FROM people_moves WHERE new = ? AND rival IS NULL", arguments: [new.bytes]).flatMap { try? Wire.decode(SignedRootChange.self, from: $0, limit: PeopleKinds.rootChange.maximumBytes) }
+        }
+    }
+
+    package func mover(to new: PersonID) throws(BurrowError) -> PersonID? {
+        try store.reading { db in
+            try Data.fetchOne(db, sql: "SELECT old FROM people_moves WHERE new = ? AND rival IS NULL", arguments: [new.bytes]).flatMap { try? PersonID(bytes: $0) }
         }
     }
 
