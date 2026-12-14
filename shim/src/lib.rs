@@ -1,4 +1,5 @@
 mod board;
+mod byte_string;
 mod connection;
 mod endpoint;
 mod mail;
