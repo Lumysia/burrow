@@ -65,6 +65,29 @@ struct NetworkChatTests {
     }
 
     @Test
+    func aMomentAndItsCommentsReachTheAudienceAndNobodyElseOverRealLinks() async throws {
+        let net = try await TestNetwork.start()
+        let boards = try await TestBoards.start()
+        let ana = try await person("Ana", net, boards)
+        let ben = try await person("Ben", net, boards)
+        let cy = try await person("Cy", net, boards)
+        let dan = try await person("Dan", net, boards)
+        for friend in [ben, cy, dan] { try await befriend(friend, ana) }
+
+        let id = try await ana.moments.post("Lake at dawn", attachments: [], to: .friends([ben.peer.person, cy.peer.person]))
+        try await until(.seconds(30)) { try await ben.moment(id) != nil }
+        try await ben.moments.comment("Beautiful", on: id)
+        try await ben.moments.setLiked(true, id)
+        try await until(.seconds(30)) { try await cy.moment(id).map { $0.comments.map(\.text) == ["Beautiful"] && $0.likes == [ben.peer.person] } ?? false }
+        try await Task.sleep(for: .seconds(1))
+        #expect(try await dan.feed().isEmpty)
+
+        for node in [ana, ben, cy, dan] { await node.close() }
+        await boards.stop()
+        await net.stop()
+    }
+
+    @Test
     func friendsChatAndShareAFileOverRealLinks() async throws {
         let net = try await TestNetwork.start()
         let boards = try await TestBoards.start()

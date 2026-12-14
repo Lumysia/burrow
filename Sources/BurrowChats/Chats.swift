@@ -11,11 +11,13 @@ package actor Chats {
     let files: FileService
     let groups: GroupService
     package nonisolated let projection: ChatProjection
+    package nonisolated let momentProjection: MomentProjection
     let hub: EventHub
     package nonisolated let list: ChatList
     let history: HistoryStatus
     let now: @Sendable () -> UInt64
     var views: [Scope: ConversationView] = [:]
+    var feed: MomentFeed?
     var readReceipts = true
     private var watchers: [Task<Void, Never>] = []
 
@@ -31,10 +33,12 @@ package actor Chats {
         self.history = history
         self.now = now
         projection = ChatProjection(me: me.person, groups: groups.book)
+        momentProjection = MomentProjection(groups: groups.book)
     }
 
     package func start() async throws(BurrowError) {
-        try await engine.register(ChatKinds.all)
+        try await engine.register(ChatKinds.all + MomentKinds.all)
+        try forgetExpiredMoments()
         for kind in ChatKinds.marks {
             await reconcile(kind, try await engine.state(of: kind.name))
         }
@@ -59,6 +63,7 @@ package actor Chats {
             guard let scope = try? Wire.decode(LogScope.self, from: scope, limit: 1024) else { continue }
             await refresh(scope)
         }
+        await copyAllOwed()
     }
 
     package func close() {
@@ -107,7 +112,7 @@ package actor Chats {
         case ChatKinds.receipt.name:
             await refresh(logged.scope)
         default:
-            break
+            await takeMoment(logged)
         }
     }
 

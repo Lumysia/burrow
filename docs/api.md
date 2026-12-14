@@ -48,6 +48,11 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 - `search` matches any part of the text in any script, ignoring case.
 - Groups: you can add your friends; members need not be friends with each other. A new member reads from the moment of their add, a removed member nothing after the removal; what a removed member wrote before others heard of the removal may be lost. Changes made at the same time settle the same way everywhere: a removal wins over what the removed person did meanwhile, and two admins removing each other both leave.
 
+## Moments
+
+- `post` to `.friends` needs each person to be a friend, to `.group` a role of member or above; at most 16 KiB of text and 16 attachments; a moment is kept 30 days. Each friend in the audience learns only that they can see it; `audience` is filled for your own moments and group moments.
+- Comments and likes are seen by everyone who can see the moment, including people who aren't your friends, so screens say so where people post, comment and like. Commenting and liking a group moment needs member or above. Only the author deletes a moment.
+
 ## Message status
 
 `Message.status` is `nil` for other people's messages. Own messages go `sending` (only on this device), `held` (another of my devices, a mutual friend or a mail server took it; not a delivery and not a backup), `delivered` (one of their devices stored it), `read` (a receipt arrived, when receipts are on). Saved messages are `delivered` once stored.

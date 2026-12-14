@@ -71,6 +71,17 @@ struct WireSchemaTests {
         "seen-device": SeenDevice.self,
         "live-purpose": LivePurpose.self,
         "live-frame": LiveFrame.self,
+        "chunk-info": ChunkInfo.self,
+        "chunk-list": ChunkList.self,
+        "file-frame": FileFrame.self,
+        "group-seat": GroupSeat.self,
+        "group-operation": GroupOperation.self,
+        "group-change": GroupChange.self,
+        "group-invite": GroupInvite.self,
+        "moment-post": MomentPost.self,
+        "moment-action": MomentAction.self,
+        "moment-change": MomentChange.self,
+        "moment-copy": MomentCopy.self,
     ]
 
     @Test func everyRuleHasAFixtureThatTheCodeReadsBackExactly() throws {

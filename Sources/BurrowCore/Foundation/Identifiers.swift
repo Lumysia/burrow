@@ -6,6 +6,7 @@ public enum PersonKind: IdentifierKind {}
 public enum DeviceKind: IdentifierKind {}
 public enum GroupKind: IdentifierKind {}
 public enum MomentKind: IdentifierKind {}
+public enum CommentKind: IdentifierKind {}
 public enum RoomKind: IdentifierKind {}
 public enum FileKind: IdentifierKind {}
 
@@ -13,6 +14,7 @@ public typealias PersonID = Identifier<PersonKind>
 public typealias DeviceID = Identifier<DeviceKind>
 public typealias GroupID = Identifier<GroupKind>
 public typealias MomentID = Identifier<MomentKind>
+public typealias CommentID = Identifier<CommentKind>
 public typealias RoomID = Identifier<RoomKind>
 public typealias FileID = Identifier<FileKind>
 

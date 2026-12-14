@@ -60,6 +60,10 @@ extension SyncEngine {
         await refreshHistory()
     }
 
+    package func entry(_ dot: Dot, in scope: LogScope) throws(BurrowError) -> SignedEntry? {
+        try database { db in try db.storedEntry(scope, dot.device, dot.sequence)?.signed }
+    }
+
     package func holders(of author: DeviceID, in scope: LogScope) throws(BurrowError) -> [DeviceID: UInt64] {
         try database { db in try db.reports(scope, author).mapValues(\.contiguous) }
     }
