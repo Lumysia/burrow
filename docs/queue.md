@@ -3,7 +3,6 @@
 Known gaps, most likely to matter first.
 
 - `KeychainSecrets` has no automated test: the data-protection keychain needs a signed app with a keychain access group, which `swift test` doesn't have. Check it in the first signed app build.
-- There is no real `Burrow.open(_:)` yet; it arrives with the assembly once the network, sync and social modules exist. Until then apps open `FakeBurrow`.
 - Record entries are never pruned and a new device replays all of them; snapshots (state plus the dots they cover) would let new devices start from one entry. Their test: a record at 1, a message at 2, a removal at 3, a snapshot covering 1 and 3; 2 must still arrive, the old add stay removed, and a new concurrent add survive.
 - Tombstones of retired origins in friends' copies are kept for good (one row per removed or replaced value per friend); dropping them needs to know every device of the writer has seen the removal.
 - What a device handed to a carrier is remembered in memory only, per route; after a restart the next parcel on each route starts from the last report, so some entries travel twice.
@@ -12,21 +11,19 @@ Known gaps, most likely to matter first.
 - Every record change is its own signed entry (about 3.4 KB of signature); batching changes made together into one entry would cut that for read positions and delivery marks.
 - Apps can't read a friend's `ownAndFriends` records yet: the engine has them per pair scope, but `AppData` has no call for another person's values.
 - A forked log (one author, one number, two entries) stops that log and is recorded, but nothing tells the person yet; B4 decides how.
-- `Setup` and `Linking.ready` are wrapped by the assembly: `BurrowPeople` gives `LocalPerson.create`, `.recover`, `NewDeviceLink` and the saved person, not a `Burrow`.
 - A link code's short code is three words for display only; typing it instead of scanning needs a board lookup.
 - If the keeper stops between applying a held note and writing its raised end note, that raise waits for another held note: notes are handled as they arrive, not replayed on start.
 - `Device.lastSeen` isn't filled yet; the times are in `burrow.last-seen` (`Presences`), `DeviceList` doesn't read them.
 - Hiding and last seen don't follow a root move (`FriendKinds.moved`).
-- Presence travels only on links that exist; nothing dials friends to show them online until the assembly wires `LinkKeeper`.
 - A removed device learns it was removed but keeps its data and keeps writing locally; peers refuse what it writes.
 - A hostile peer can report a huge `highest` in its holdings and keep a gap "waiting" forever.
 - Devices other than the author keep entries past retention until the author's prune note reaches them.
 - The `fetching` state isn't covered by a test: the in-memory network delivers before it can be seen. B2's test network can slow a link down.
 - A handshake that fails on versions reports `ChannelError.unreachable`; apps need to tell "peer needs an update" from "this app needs one". Needs a `ChannelError` case from B1.
 - The listener shows its hello to anyone whose claimed device its directory admits before any proof; binding the iroh endpoint id into the address records (B5) would let it check the endpoint first.
-- `BurrowTestNetwork` is package-only; apps get it as a product once `Burrow.open` exists.
+- `BurrowTestNetwork` is package-only; an app that wants real-network tests against a local relay needs it as a product and a public way to pass server defaults to `Burrow.open`.
 - Every consumer of the package downloads the shim binary, even one that only uses `BurrowCore` and `BurrowFake` (SwiftPM needs every binary target of a used package). Moving the binary target into its own small package repo lets SwiftPM prune it for those consumers (checked with throwaway packages); worth doing if app CI time suffers.
-- The headless Linux device needs `Burrow.open`, so it comes with the assembly; the network module itself already builds and runs headless on Linux (CI).
+- The headless Linux device (a small command line over `Burrow.open`) isn't built yet; the network module already builds and runs headless on Linux (CI).
 - Public-room announcements live on Nostr only; a DHT path needs a pointer format that fits 1000 bytes.
 - Nostr reads are one-shot queries; a room list that updates live would want a subscription.
 - Mail is fetched on demand; IMAP IDLE would let a device that stays up (the Mac, the Linux device) hear mail at once.
@@ -56,5 +53,8 @@ Known gaps, most likely to matter first.
 - A device that has a group's content but not yet the removal it was written after serves it to the removed member as if they were still in (the group secret included); serving content only once its basis is known would close it.
 - Group state is replayed from all changes on each question; a long-lived group would want the state cached per head.
 - A room host forwards a guest's messages in order, so one guest whose channel holds 16 MiB unacknowledged stalls that sender's messages to everyone; a per-recipient queue would isolate it.
-- Nothing builds `LiveArea` for apps yet: the assembly must pass `Strangers.relayOnly` with the device's relay list, proxy and an `AnnouncementBoard` on its Nostr relays.
 - `FileTests.anAttachmentTravelsWithItsMessageAndIsFetchedByItsReadersOnly` failed once on a loaded macOS runner (run 49205632725: the fetch didn't finish in its wait); not reproduced on Linux and not yet explained.
+- Network settings changed through `NetworkControl` apply only when Burrow next opens; applying them live means rebuilding the endpoint, boards and stranger networks under running modules.
+- The mail carrier isn't composed in `BurrowAssembly` yet: `NetworkSettings.mailAddress` is nil and `replaceMailAccount` throws `.notFound` until it is. `NetworkOptions.pushURL` isn't used.
+- `BurrowTestWorld` composes the modules its tests need on its own rather than through `Node.open`, so a wiring mistake that only `Node.open` makes is caught only by `BurrowAssemblyTests`.
+- Opening fails with `.unreachable` when the boards or the endpoint can't start (a bad proxy); a device that is merely offline opens fine.

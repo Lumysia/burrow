@@ -33,6 +33,7 @@ let package = Package(
     products: [
         .library(name: "BurrowCore", targets: ["BurrowCore"]),
         .library(name: "BurrowFake", targets: ["BurrowFake"]),
+        .library(name: "BurrowAssembly", targets: ["BurrowAssembly"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.2.0"),
@@ -57,6 +58,7 @@ let package = Package(
         .target(name: "BurrowChats", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", .product(name: "GRDB", package: "GRDB.swift")]),
         .target(name: "BurrowLive", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowNetwork"]),
         .target(name: "BurrowCarriers", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowNetwork", .product(name: "GRDB", package: "GRDB.swift")]),
+        .target(name: "BurrowAssembly", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowChats", "BurrowLive", "BurrowCarriers", "BurrowNetwork", .product(name: "GRDB", package: "GRDB.swift")]),
         .target(name: "BurrowTestWorld", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowNetwork", "BurrowTestSupport"]),
         shim,
         .target(
@@ -91,6 +93,7 @@ let package = Package(
             dependencies: ["BurrowCarriers", "BurrowCore", "BurrowFriends", "BurrowNetwork", "BurrowPeople", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", "BurrowTestWorld", .product(name: "GRDB", package: "GRDB.swift")],
             exclude: ["Vectors"]
         ),
+        .testTarget(name: "BurrowAssemblyTests", dependencies: ["BurrowAssembly", "BurrowCore", "BurrowNetwork", "BurrowTestNetwork"]),
         .testTarget(name: "BurrowSyncTests", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(
             name: "BurrowNetworkTests",

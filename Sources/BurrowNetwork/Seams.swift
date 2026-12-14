@@ -1,4 +1,5 @@
 import BurrowCore
+import BurrowShim
 import Foundation
 
 package struct DeviceAddress: Hashable, Sendable, Codable {
@@ -25,6 +26,8 @@ package protocol AddressBook: Sendable {
 package struct RelayServer: Hashable, Sendable {
     package let url: URL
     package let token: String?
+
+    package static var defaults: [URL] { defaultRelays().compactMap(URL.init(string:)) }
 
     package init(url: URL, token: String? = nil) {
         self.url = url

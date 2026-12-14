@@ -4,9 +4,12 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 
 ## Opening
 
-- An app gets an `Opened`: `.ready(Burrow)`, or `.needsSetup(Setup)` with three ways in: `create` (the `RecoveryPhrase` comes back once, to show and have written down), `link` (this new device shows a code, both devices compare four words, the keeper device approves), `recover` (from the phrase). Until the real modules land, `FakeBurrow.open(needsSetup:)` gives one.
-- One identity is open at a time; `BurrowConfiguration.identityName` keeps several apart in one folder.
-- The folder the app passes is excluded from iCloud backup: restored data can't be opened without this device's keys.
+- `Burrow.open(_:)` (product `BurrowAssembly`) gives an `Opened`: `.ready(Burrow)` when this folder holds an identity, or `.needsSetup(Setup)` with three ways in: `create` (the `RecoveryPhrase` comes back once, to show and have written down), `link` (this new device shows a code, both devices compare four words, the keeper device approves; the last step is `.ready(Burrow)`), `recover` (from the phrase). Until one of them finishes nothing touches the network, so an app can run without an online identity and set one up later.
+- Everything lives under `folder/identityName`, and secrets go to `secrets` under the identity name; one identity is open at a time, and `identityName` keeps several apart in one folder. The folder is excluded from iCloud backup: restored data can't be opened without this device's keys. Use `.keychain` on Apple platforms.
+- `network` seeds this device's network options on its first open; after that `NetworkControl` owns them. Network changes take effect the next time Burrow opens.
+- `fileRoots` names the folders files may be added in place from and fetched into (`FileLocation`).
+- `close()` stops everything; open again to continue. `catchUp()` retries every friend and device now, for when the app comes to the foreground.
+- `FakeBurrow.open(needsSetup:)` gives the same shapes in memory, for previews and tests.
 
 ## Devices
 

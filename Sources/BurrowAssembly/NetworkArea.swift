@@ -1,0 +1,60 @@
+import BurrowCore
+import BurrowNetwork
+import Foundation
+
+final class NetworkArea: NetworkControl {
+    let book: NetworkBook
+    let network: IrohNetwork
+    let boards: Boards
+
+    init(book: NetworkBook, network: IrohNetwork, boards: Boards) {
+        self.book = book
+        self.network = network
+        self.boards = boards
+    }
+
+    func settings() async -> NetworkSettings {
+        let options = (try? book.options()) ?? book.initial
+        let tokens = (try? book.tokens()) ?? [:]
+        let servers = Dictionary(uniqueKeysWithValues: ServerList.allCases.map { list in
+            let defaults = Set(book.defaults.servers[list, default: []])
+            return (list, ((try? book.servers(list)) ?? []).map { Server(url: $0, isDefault: defaults.contains($0), hasToken: tokens[$0.absoluteString] != nil) })
+        })
+        return NetworkSettings(options: options, servers: servers, mailAddress: nil)
+    }
+
+    func update(_ options: NetworkOptions) async throws(BurrowError) {
+        try book.setOptions(options)
+    }
+
+    func probe(_ url: URL, for list: ServerList, token: String?) async -> ProbeResult {
+        await ServerProbe.probe(url, for: list, proxy: SystemProxy.url(for: ((try? book.options()) ?? book.initial).proxy))
+    }
+
+    func add(_ url: URL, to list: ServerList, token: String?) async throws(BurrowError) {
+        let urls = try book.servers(list)
+        if !urls.contains(url) { try book.setServers(urls + [url], for: list) }
+        try book.setToken(token, for: url)
+    }
+
+    func remove(_ url: URL, from list: ServerList) async throws(BurrowError) {
+        let urls = try book.servers(list)
+        let kept = urls.filter { $0 != url }
+        if list == .relays, kept.isEmpty { throw .notAllowed }
+        try book.setServers(kept, for: list)
+        try book.setToken(nil, for: url)
+    }
+
+    func restoreDefaults(_ list: ServerList) async throws(BurrowError) {
+        try book.setServers(book.defaults.servers[list, default: []], for: list)
+    }
+
+    func replaceMailAccount() async throws(BurrowError) -> String {
+        throw .notFound
+    }
+
+    func check() async -> NetworkReport {
+        let choice = try? book.choice()
+        return await NetworkCheck.report(relays: choice?.relays ?? [], proxy: choice?.proxy, network: network, boards: boards)
+    }
+}

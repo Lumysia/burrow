@@ -1,4 +1,5 @@
 import BurrowCore
+import BurrowNetwork
 import Foundation
 
 package final class PeopleArea: Identity {
@@ -7,13 +8,15 @@ package final class PeopleArea: Identity {
     package let devices: DeviceList
     let people: People
     let network: any Network
+    let introduce: @Sendable (PeerDevice, DeviceAddress) async -> Void
 
-    package init(people: People, network: any Network) {
+    package init(people: People, network: any Network, introduce: @escaping @Sendable (PeerDevice, DeviceAddress) async -> Void = { _, _ in }) {
         me = people.me.person
         thisDevice = people.me.device
         devices = people.devices
         self.people = people
         self.network = network
+        self.introduce = introduce
     }
 
     package func owner(of device: DeviceID) async -> PersonID? {
@@ -25,7 +28,7 @@ package final class PeopleArea: Identity {
     }
 
     package func addDevice(scanned code: LinkCode) -> any Linking {
-        ExistingDeviceLink(people: people, code: code, network: network)
+        ExistingDeviceLink(people: people, code: code, network: network, introduce: introduce)
     }
 
     package func approve(_ request: DeviceRequest) async throws(BurrowError) {
