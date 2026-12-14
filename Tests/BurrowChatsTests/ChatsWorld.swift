@@ -117,7 +117,7 @@ final class ChatsWorld: Sendable {
         }
     }
 
-    static let schemas = [SyncTables.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema, ToldBook.schema, ChatProjection.schema]
+    static let schemas = [SyncTables.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema, ChatProjection.schema]
 
     func person(named name: String, live: Live? = nil) async throws -> Node {
         let created = try LocalPerson.create(at: now)
@@ -154,7 +154,7 @@ final class ChatsWorld: Sendable {
         let engine = SyncEngine(me: local, store: store, membership: membership, network: router.network(for: [SyncFrame.channel]), clock: clock, hub: hub, history: history)
         let people = People(person: person, secrets: secrets, book: book, ends: ends, opening: opening, engine: engine, membership: membership, hub: hub, devices: devices) { [self] in now }
         let circle = Circle(people: people, engine: engine, membership: membership, hub: hub, directory: directory) { [self] in now }
-        let talk = FriendTalk(circle: circle, people: people, network: router.network(for: [FriendFrame.channel]), told: ToldBook(store: store), addresses: addresses)
+        let talk = FriendTalk(circle: circle, people: people, network: router.network(for: [FriendFrame.channel]), addresses: addresses)
         let chats = Chats(me: peer, engine: engine, store: store, membership: membership, hub: hub, list: chatList, history: history) { [self] in now }
         await engine.project(into: chats.projection)
         router.start()
@@ -188,7 +188,7 @@ final class ChatsWorld: Sendable {
         let (ticket, _) = try await other.circle.makeInvite(uses: nil, validFor: .seconds(3600))
         try await one.talk.sendRequest(to: try await one.talk.lookUp(InviteLink(person: other.peer.person, ticket: ticket, device: other.peer.device, address: nil)))
         #expect(try await eventually { other.circle.state.stage(of: one.peer.person) == .received })
-        try await other.circle.move(one.peer.person, to: .friend)
+        try await other.circle.answer(one.peer.person, with: .friend)
         #expect(try await eventually { await one.chats.canWrite(LogScope(.pair(other.peer.person), me: one.peer.person)) })
     }
 }
