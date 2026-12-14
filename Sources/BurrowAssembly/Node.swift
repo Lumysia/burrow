@@ -19,7 +19,7 @@ struct Place: Sendable {
     static let schemas = [
         SyncTables.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema,
         ChatProjection.schema, MomentProjection.schema, FileService.schema, GroupBook.schema,
-        KeptParcels.schema,
+        KeptParcels.schema, NoteBook.schema,
         NetworkBook.schema,
     ]
 }
@@ -40,6 +40,7 @@ final class Node: Lifecycle {
     let live: LiveArea
     let courier: Courier
     let keeping: Keeping
+    let notes: Notes
     let reach: Reach
 
     static func open(_ person: LocalPerson, at place: Place) async throws(BurrowError) -> Burrow {
@@ -84,14 +85,14 @@ final class Node: Lifecycle {
         let mailing = Mailing(me: peer, engine: engine, membership: membership, secrets: place.secrets, enabled: choice.options.mail, proxy: choice.proxy)
         let doorbell = Doorbell(me: peer, engine: engine, membership: membership, proxied: choice.proxy != nil, now: now)
         let courier = Courier(me: peer, engine: engine, membership: membership, carriers: [keeping, mailing], doorbell: doorbell)
+        let notes = Notes(me: peer, engine: engine, store: store, membership: membership, chats: chats, boards: boards, now: now)
+        await engine.project(into: notes.book)
         let keeper = LinkKeeper(network: network)
         let node = Node(
             network: network, boards: boards, lan: lan, keeper: keeper, engine: engine, people: people, circle: circle, talk: talk, addresses: addresses,
-            groups: groups, chats: chats, files: files, live: live, courier: courier, keeping: keeping,
+            groups: groups, chats: chats, files: files, live: live, courier: courier, keeping: keeping, notes: notes,
             reach: Reach(membership: membership, keeper: keeper, events: hub.subscribe()) {
-                await engine.catchUp()
-                await talk.catchUp()
-                await courier.catchUp()
+                await Node.catchUp(engine: engine, talk: talk, courier: courier, notes: notes)
             }
         )
         router.start()
@@ -107,6 +108,7 @@ final class Node: Lifecycle {
         await files.start()
         try await live.start()
         try await courier.start()
+        try await notes.start()
         try await doorbell.setTarget(choice.options.pushURL)
         node.reach.start()
         return Burrow(
@@ -127,7 +129,7 @@ final class Node: Lifecycle {
 
     private init(
         network: IrohNetwork, boards: Boards, lan: (any LocalNetwork)?, keeper: LinkKeeper, engine: SyncEngine, people: People, circle: Circle, talk: FriendTalk, addresses: FriendAddresses,
-        groups: GroupService, chats: Chats, files: FileService, live: LiveArea, courier: Courier, keeping: Keeping, reach: Reach
+        groups: GroupService, chats: Chats, files: FileService, live: LiveArea, courier: Courier, keeping: Keeping, notes: Notes, reach: Reach
     ) {
         self.network = network
         self.boards = boards
@@ -144,6 +146,7 @@ final class Node: Lifecycle {
         self.live = live
         self.courier = courier
         self.keeping = keeping
+        self.notes = notes
         self.reach = reach
     }
 
@@ -153,14 +156,21 @@ final class Node: Lifecycle {
 
     func catchUp() async {
         await keeper.tryAllNow()
-        await engine.catchUp()
-        await talk.catchUp()
-        await courier.catchUp()
+        await Self.catchUp(engine: engine, talk: talk, courier: courier, notes: notes)
+    }
+
+    private static func catchUp(engine: SyncEngine, talk: FriendTalk, courier: Courier, notes: Notes) async {
+        async let synced: Void = engine.catchUp()
+        async let told: Void = talk.catchUp()
+        async let carried: Void = courier.catchUp()
+        async let noted: Void = notes.catchUp()
+        _ = await (synced, told, carried, noted)
     }
 
     func close() async {
         await reach.stop()
         await courier.close()
+        await notes.close()
         keeping.close()
         await live.close()
         await chats.close()

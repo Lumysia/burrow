@@ -57,9 +57,11 @@ Known gaps, most likely to matter first.
 - Group state is replayed from all changes on each question; a long-lived group would want the state cached per head.
 - A room host forwards a guest's messages in order, so one guest whose channel holds 16 MiB unacknowledged stalls that sender's messages to everyone; a per-recipient queue would isolate it.
 - Network settings changed through `NetworkControl` apply only when Burrow next opens (mail on or off applies at once); applying them live means rebuilding the endpoint, boards and stranger networks under running modules.
-- `NetworkOptions.pushURL` isn't used yet.
 - `BurrowTestWorld` composes the modules its tests need on its own rather than through `Node.open`, so a wiring mistake that only `Node.open` makes is caught only by `BurrowAssemblyTests`.
 - Opening fails with `.unreachable` when the boards or the endpoint can't start (a bad proxy); a device that is merely offline opens fine.
 - The doorbell doesn't go through the proxy yet: with a proxy set it stays silent instead of leaking the device's address. It needs the proxy bridge from the network module.
 - The doorbell's address check and the request resolve the name separately, so a name that changes its answer in between (DNS rebinding) could reach a private address.
 - The test network's Nostr and pkarr relays return from `stop()` before their open connections close (BoardTests.withNoBoardReachableAPutFails passed a put after stop once); the fix is in the shim (`testnet.rs`), so it rides the next shim release.
+- Board notes are read on catch-up only, for every friend device and two days on three boards; hundreds of friends would want reads spread out or limited to people with something new.
+- The sync catch-up dials friends one at a time and waits out each one that is offline (about a minute on the test network), so a catch-up with many offline friends takes minutes before entries flow; dialing them side by side would cut it.
+- A note row is forgotten after 30 days, so an ack can tick an undelivered chat message older than that whose row is gone.

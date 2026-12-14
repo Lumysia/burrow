@@ -14,3 +14,7 @@ package struct HeldMark: Hashable, Sendable, Codable {
 
     package static let kind = KindDescriptor(name: "burrow.held", category: .record(.maximum, .own), maximumBytes: 1024, retention: .forever)
 }
+
+package enum NotedMark {
+    package static let kind = KindDescriptor(name: "burrow.noted", category: .record(.maximum, .own), maximumBytes: 1024, retention: .forever)
+}

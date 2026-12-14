@@ -55,7 +55,7 @@ Shapes: `entry-body`, `signed-entry`, `sync-frame`, `parcel` and their parts in 
 
 ## Carriers
 
-Shapes: `keep-frame`, `held-mark`, `mail-address`, `push-target` in [wire.cddl](wire.cddl).
+Shapes: `keep-frame`, `held-mark`, `mail-address`, `push-target`, `log-key`, `note`, `note-sheet` in [wire.cddl](wire.cddl).
 
 | Fact | Value |
 |---|---|
@@ -65,6 +65,9 @@ Shapes: `keep-frame`, `held-mark`, `mail-address`, `push-target` in [wire.cddl](
 | Mailing | one `sealed-parcel` per mail, sent from the sender's own address to the recipient device's address under that device's key ([Mail](#mail)). The recipient opens what it can, then deletes every mail it fetched, read or not, and every one too large to fetch |
 | Doorbell | per-device record `burrow.push-target` (own and friends): an https URL the device chose, such as an ntfy topic; empty means none. When a keeper or a mail server takes something for a device, the sender POSTs the fixed text `Something new` to it, at most once per device in ten minutes, only to https on public addresses, no redirects, 10 s limit |
 | Held marks | own record `burrow.held` (maximum): key the CBOR `held-mark` (pair or group scope, the marking person's author device, 0 own device / 1 mutual friend / 2 mail), value the highest sequence of that author a carrier took in that scope |
+| Note key | message `burrow.note-key` (v1, 30 days) in a pair scope: 32 random bytes, written by each device when it has none younger than 7 days there |
+| Notes | for day d (as in [Friends](#friends)) a device puts a `note-sheet` under the slot Derive(`"note slot"`, its newest note key, d), sealed and padded like an address record, `seq` its time in ms raised by one if needed so it only grows; again under its previous key while a device of the other person reports holding less than the newest key's entry; republished every 45 minutes while it has something. `notes` are the `burrow.chat` messages of its person in that scope that the other person's devices don't hold and that aren't noted, plain text without attachments, at most 7 days old, oldest first, as many as fit; a `note`'s time is the entry's hybrid time with device `dot.device`. `acks` are, per author device of the other person, the highest note this device took from their sheets and doesn't hold yet. Readers try the newest note key of each of the other person's devices for d and d − 1, take notes from that person's devices only, and acks for their own person's devices only |
+| Noted | own record `burrow.noted` (maximum): key a `log-key`, value the highest sequence of that author device the other person acknowledged by note, raised only through that author's undelivered chat messages that could go on a sheet; such messages count as received |
 
 ## People
 
@@ -109,11 +112,11 @@ Shapes: `listed-device`, `device-listing`, `signed-device-list`, `device-label`,
 
 ## Chats
 
-Shapes: `chat-message`, `chat-change`, `receipt`, `message-mark`, `read-key`, `attachment`, `chat-content` in [wire.cddl](wire.cddl).
+Shapes: `chat-message`, `chat-change`, `receipt`, `message-mark`, `log-key`, `attachment`, `chat-content` in [wire.cddl](wire.cddl).
 
 | Fact | Value |
 |---|---|
-| Kinds | messages in the conversation's scope: `burrow.chat` (v1, a `chat-message`, kept forever), `burrow.chat-change` (v1, a `chat-change`, forever), `burrow.receipt` (v1, a `receipt`: for each author device, the position read through, 30 days). Records of the person's own scope: `burrow.read` (maximum; key a `read-key`), `burrow.read-beyond` and `burrow.deleted-message` (grow-only sets of `message-mark`), `burrow.chat-cleared` and `burrow.chat-hidden` (latest per key; key the `log-scope`, value the time in ms as a CBOR uint), `burrow.chat-settings` (latest per key; `read-receipts` to a CBOR bool, true when absent) |
+| Kinds | messages in the conversation's scope: `burrow.chat` (v1, a `chat-message`, kept forever), `burrow.chat-change` (v1, a `chat-change`, forever), `burrow.receipt` (v1, a `receipt`: for each author device, the position read through, 30 days). Records of the person's own scope: `burrow.read` (maximum; key a `log-key`), `burrow.read-beyond` and `burrow.deleted-message` (grow-only sets of `message-mark`), `burrow.chat-cleared` and `burrow.chat-hidden` (latest per key; key the `log-scope`, value the time in ms as a CBOR uint), `burrow.chat-settings` (latest per key; `read-receipts` to a CBOR bool, true when absent) |
 | References | a reply or change names its target by author device and sequence in the same scope |
 | Changes | count only when the change's author is the same person as the target's; any unsend hides the message; otherwise the edit with the highest (time, author device, sequence) shows |
 | Text | at most 16 KiB of UTF-8; a `burrow.chat` payload at most 120 KiB |

@@ -69,7 +69,7 @@ struct WireSchemaTests {
         "chat-change": ChatChange.self,
         "receipt": [Dot].self,
         "message-mark": MessageMark.self,
-        "read-key": ReadKey.self,
+        "log-key": LogKey.self,
         "status-item": StatusItem.self,
         "presence-status": PresenceStatus.self,
         "seen-device": SeenDevice.self,

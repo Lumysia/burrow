@@ -20,6 +20,7 @@ package actor Chats {
     var feed: MomentFeed?
     var readReceipts = true
     var held: [HeldMark: UInt64] = [:]
+    var noted: [LogKey: UInt64] = [:]
     private var watchers: [Task<Void, Never>] = []
 
     package init(me: PeerDevice, engine: SyncEngine, store: Store, membership: any Membership, files: FileService, groups: GroupService, hub: EventHub, list: ChatList, history: HistoryStatus, now: @escaping @Sendable () -> UInt64) {
@@ -219,9 +220,10 @@ package actor Chats {
         return messages
     }
 
-    static func delivery(of row: StoredMessage, holders: [DeviceID: UInt64], owners: [DeviceID: PersonID], carried: HeldBy?, me: PersonID) -> Delivery {
+    static func delivery(of row: StoredMessage, holders: [DeviceID: UInt64], owners: [DeviceID: PersonID], carried: Delivery?, me: PersonID) -> Delivery {
         if case .own = row.scope { return .received }
-        var delivery = carried.map(Delivery.held) ?? .local
+        if carried == .received { return .received }
+        var delivery = carried ?? .local
         for (reporter, through) in holders where through >= row.dot.sequence && reporter != row.dot.device {
             guard let owner = owners[reporter] else { continue }
             if owner != me { return .received }
@@ -230,8 +232,9 @@ package actor Chats {
         return delivery
     }
 
-    func carried(_ row: StoredMessage) -> HeldBy? {
-        [HeldBy.mutualFriend, .mail].first { (held[HeldMark(scope: row.scope, author: row.dot.device, heldBy: $0)] ?? 0) >= row.dot.sequence }
+    func carried(_ row: StoredMessage) -> Delivery? {
+        if (noted[LogKey(scope: row.scope, author: row.dot.device)] ?? 0) >= row.dot.sequence { return .received }
+        return [HeldBy.mutualFriend, .mail].first { (held[HeldMark(scope: row.scope, author: row.dot.device, heldBy: $0)] ?? 0) >= row.dot.sequence }.map(Delivery.held)
     }
 
     package func open(_ scope: Scope) async -> ConversationView {
@@ -264,11 +267,6 @@ package actor Chats {
         }
         return MessagePage(messages: await built(Array(rows.prefix(limit))), hasOlder: rows.count > limit)
     }
-}
-
-struct LogKey: Hashable {
-    let scope: LogScope
-    let author: DeviceID
 }
 
 struct ScopeMarks {

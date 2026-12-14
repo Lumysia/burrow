@@ -46,6 +46,7 @@ extension Purpose {
     package static let recoverySecret = Purpose("recovery secret")
     package static let recoverySlot = Purpose("recovery slot")
     package static let groupSlot = Purpose("group slot")
+    package static let noteSlot = Purpose("note slot")
     package static let restoreProof = Purpose("restore proof")
     package static let chunkGear = Purpose("chunk gear")
     package static let groupID = Purpose("group id")
