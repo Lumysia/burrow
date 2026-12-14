@@ -1530,7 +1530,7 @@ public func FfiConverterTypeEndpoint_lift(_ handle: UInt64) throws -> Endpoint {
 
 public protocol LocalBoardServerProtocol: AnyObject, Sendable {
     
-    func stop() 
+    func stop() async 
     
     func url()  -> String
     
@@ -1618,12 +1618,21 @@ public static func pkarr()async throws  -> LocalBoardServer  {
     
 
     
-open func stop()  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_burrow_shim_fn_method_localboardserver_stop(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-}
+open func stop()async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_localboardserver_stop(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_void,
+            completeFunc: ffi_burrow_shim_rust_future_complete_void,
+            freeFunc: ffi_burrow_shim_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
 }
     
 open func url() -> String  {
@@ -4945,7 +4954,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_classicalpeer_dial() != 40919) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_localboardserver_stop() != 26756) {
+    if (uniffi_burrow_shim_checksum_method_localboardserver_stop() != 340) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_localboardserver_url() != 22981) {
