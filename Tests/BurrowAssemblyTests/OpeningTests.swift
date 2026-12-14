@@ -56,6 +56,63 @@ struct OpeningTests {
         await place.stop()
     }
 
+    @Test func yourOwnProfileReadsBackAndSaysWhenItChanges() async throws {
+        let place = try await Place.start()
+        let ana = try await place.create("Ana")
+        #expect(await ana.identity.myProfile().name == "Ana")
+        var events = ana.events().makeAsyncIterator()
+        try await ana.identity.updateProfile(Profile(name: "Ana B", appFields: ["app.picture": Data("hare".utf8)]))
+        while let event = await events.next() {
+            if case .profileChanged(let person) = event, person == ana.identity.me { break }
+        }
+        let profile = await ana.identity.myProfile()
+        #expect(profile.name == "Ana B")
+        #expect(profile.appFields["app.picture"] == Data("hare".utf8))
+        await ana.close()
+        await place.stop()
+    }
+
+    @Test func aClosedIdentityIsForgottenWithoutOpeningIt() async throws {
+        let place = try await Place.start()
+        let ana = try await place.create("Ana")
+        await ana.close()
+        let configuration = BurrowConfiguration(folder: place.root.appending(path: "Ana"), secrets: .files, identityName: "player")
+        try Burrow.forget(configuration)
+        #expect(!FileManager.default.fileExists(atPath: place.root.appending(path: "Ana/player").path))
+        #expect(!FileManager.default.fileExists(atPath: place.root.appending(path: "Ana/player/secrets").path))
+        guard case .needsSetup = try await place.open("Ana") else { Issue.record("a forgotten identity should need setup"); return }
+        try Burrow.forget(configuration)
+        await place.stop()
+    }
+
+    @Test func aKeeperWithOtherDevicesIsNotForgotten() async throws {
+        let place = try await Place.start()
+        let mac = try await place.create("Ana")
+        guard case .needsSetup(let setup) = try await place.open("Ana-phone") else { Issue.record("a new folder should need setup"); return }
+        let joining = setup.link(deviceName: "Ana's Phone")
+        var steps = joining.steps.makeAsyncIterator()
+        guard case .showCode(let code) = try await steps.next() else { Issue.record("no code"); return }
+        let scanning = mac.identity.addDevice(scanned: code)
+        var macSteps = scanning.steps.makeAsyncIterator()
+        guard case .compare = try await macSteps.next(), case .compare = try await steps.next() else { Issue.record("no words"); return }
+        await scanning.confirm(wordsMatch: true)
+        await joining.confirm(wordsMatch: true)
+        var phone: Burrow?
+        while let step = try await steps.next() {
+            if case .ready(let burrow) = step { phone = burrow }
+        }
+        try await until { await MainActor.run { mac.identity.devices.all.count } == 2 }
+        await try #require(phone).close()
+        await mac.close()
+
+        let keeper = BurrowConfiguration(folder: place.root.appending(path: "Ana"), secrets: .files, identityName: "player")
+        #expect(throws: BurrowError.notAllowed) { try Burrow.forget(keeper) }
+        #expect(FileManager.default.fileExists(atPath: place.root.appending(path: "Ana/player").path))
+        try Burrow.forget(BurrowConfiguration(folder: place.root.appending(path: "Ana-phone"), secrets: .files, identityName: "player"))
+        #expect(!FileManager.default.fileExists(atPath: place.root.appending(path: "Ana-phone/player").path))
+        await place.stop()
+    }
+
     @Test func anIdentityStartsWithEveryServerOutOfReach() async throws {
         let unreachable = try #require(URL(string: "http://127.0.0.1:9"))
         let folder = FileManager.default.temporaryDirectory.appending(path: "burrow-offline-\(UUID().uuidString)")

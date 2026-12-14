@@ -23,6 +23,8 @@ package protocol SecretStore: Sendable {
     func read(_ name: String) throws(SecretError) -> Data?
     func write(_ secret: Data, as name: String) throws(SecretError)
     func delete(_ name: String) throws(SecretError)
+    /// Deletes every secret in this store's namespace.
+    func deleteAll() throws(SecretError)
 }
 
 extension SecretStorage {
@@ -70,6 +72,11 @@ package struct FileSecrets: SecretStore {
         guard FileManager.default.fileExists(atPath: file.path) else { return }
         do { try FileManager.default.removeItem(at: file) } catch { throw .unavailable(String(describing: error)) }
     }
+
+    package func deleteAll() throws(SecretError) {
+        guard FileManager.default.fileExists(atPath: folder.path) else { return }
+        do { try FileManager.default.removeItem(at: folder) } catch { throw .unavailable(String(describing: error)) }
+    }
 }
 
 #if canImport(Security)
@@ -112,6 +119,13 @@ package struct KeychainSecrets: SecretStore {
 
     package func delete(_ name: String) throws(SecretError) {
         let status = SecItemDelete(query(name) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw .unavailable("OSStatus \(status)") }
+    }
+
+    package func deleteAll() throws(SecretError) {
+        var everything = query("")
+        everything[kSecAttrAccount] = nil
+        let status = SecItemDelete(everything as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw .unavailable("OSStatus \(status)") }
     }
 }

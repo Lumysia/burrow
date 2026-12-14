@@ -59,3 +59,11 @@ package enum PeopleKinds {
 
     package static let all = [rootChange, profile, deviceLabel, receivingKey, deviceList, deviceEnd, deviceHeld, deviceRequest, keeperHandover]
 }
+
+extension PeopleKinds {
+    /// The person's own profile in the profile kind's state; a blank one until it is set.
+    package static func ownProfile(in state: RecordState?) -> Profile {
+        guard case .latest(let values)? = state, let bytes = values[Data()], let profile = try? Wire.decode(Profile.self, from: bytes, limit: profile.maximumBytes) else { return Profile(name: "") }
+        return profile
+    }
+}
