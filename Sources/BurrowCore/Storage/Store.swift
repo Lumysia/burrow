@@ -5,10 +5,16 @@ import GRDB
 package struct Schema: Sendable {
     package let owner: String
     package let statements: [String]
+    package let derived: Bool
 
-    package init(owner: String, statements: [String]) {
+    package init(owner: String, statements: [String], derived: Bool = false) {
         self.owner = owner
         self.statements = statements
+        self.derived = derived
+    }
+
+    var fingerprint: String {
+        Data(SHA256.hash(data: Data(([owner, derived ? "derived" : "kept"] + statements).joined(separator: "\n").utf8))).base64EncodedString()
     }
 }
 
@@ -46,24 +52,51 @@ package final class Store: Sendable {
 
     private init(database: any DatabaseWriter, schemas: [Schema]) throws {
         self.database = database
-        let fingerprint = Self.fingerprint(schemas)
-        try database.write { db in
-            if try db.tableExists("burrow_schema") {
-                let stored = try String.fetchOne(db, sql: "SELECT fingerprint FROM burrow_schema")
-                guard stored == fingerprint else { throw StoreError.differentSchema }
-                return
-            }
-            try db.execute(sql: "CREATE TABLE burrow_schema (fingerprint TEXT NOT NULL)")
-            try db.execute(sql: "INSERT INTO burrow_schema (fingerprint) VALUES (?)", arguments: [fingerprint])
-            for statement in schemas.flatMap(\.statements) {
-                try db.execute(sql: statement)
-            }
+        try database.write { db in try Self.open(schemas, db) }
+    }
+
+    private static func open(_ schemas: [Schema], _ db: Database) throws {
+        if try db.tableExists("burrow_schema") {
+            guard try db.columns(in: "burrow_schema").contains(where: { $0.name == "owner" }) else { throw StoreError.differentSchema }
+        } else {
+            guard try objects(db).isEmpty else { throw StoreError.differentSchema }
+            try db.execute(sql: "CREATE TABLE burrow_schema (owner TEXT PRIMARY KEY NOT NULL, fingerprint TEXT NOT NULL, derived INTEGER NOT NULL, pending INTEGER NOT NULL, objects BLOB NOT NULL) WITHOUT ROWID")
+        }
+        var stored: [String: (fingerprint: String, derived: Bool, pending: Bool, objects: [String])] = [:]
+        for row in try Row.fetchAll(db, sql: "SELECT owner, fingerprint, derived, pending, objects FROM burrow_schema") {
+            stored[row["owner"]] = (row["fingerprint"], row["derived"], row["pending"], try JSONDecoder().decode([String].self, from: row["objects"] as Data))
+        }
+        let owners = Set(schemas.map(\.owner))
+        guard stored.allSatisfy({ owners.contains($0.key) || $0.value.derived }) else { throw StoreError.differentSchema }
+        for schema in schemas {
+            guard let old = stored[schema.owner] else { continue }
+            guard old.fingerprint == schema.fingerprint || old.derived && schema.derived else { throw StoreError.differentSchema }
+        }
+        for (owner, old) in stored where old.derived && !owners.contains(owner) {
+            try drop(owner, old.objects, db)
+        }
+        for schema in schemas where stored[schema.owner].map({ $0.fingerprint != schema.fingerprint || $0.pending }) ?? true {
+            if let old = stored[schema.owner] { try drop(schema.owner, old.objects, db) }
+            let before = try objects(db)
+            for statement in schema.statements { try db.execute(sql: statement) }
+            let created = try objects(db).subtracting(before).sorted()
+            try db.execute(sql: "INSERT INTO burrow_schema (owner, fingerprint, derived, pending, objects) VALUES (?, ?, ?, ?, ?)", arguments: [
+                schema.owner, schema.fingerprint, schema.derived, schema.derived, try JSONEncoder().encode(created),
+            ])
         }
     }
 
-    static func fingerprint(_ schemas: [Schema]) -> String {
-        let text = schemas.sorted { $0.owner < $1.owner }.map { ([$0.owner] + $0.statements).joined(separator: "\n") }.joined(separator: "\n\n")
-        return Data(SHA256.hash(data: Data(text.utf8))).base64EncodedString()
+    private static func objects(_ db: Database) throws -> Set<String> {
+        Set(try String.fetchAll(db, sql: "SELECT name FROM sqlite_master WHERE type IN ('table', 'index') AND name NOT LIKE 'sqlite_%' AND name != 'burrow_schema'"))
+    }
+
+    private static func drop(_ owner: String, _ objects: [String], _ db: Database) throws {
+        for name in objects {
+            let type = try String.fetchOne(db, sql: "SELECT type FROM sqlite_master WHERE name = ?", arguments: [name])
+            if type == "table" { try db.execute(sql: "DROP TABLE \(name.quotedDatabaseIdentifier)") }
+            if type == "index" { try db.execute(sql: "DROP INDEX \(name.quotedDatabaseIdentifier)") }
+        }
+        try db.execute(sql: "DELETE FROM burrow_schema WHERE owner = ?", arguments: [owner])
     }
 
     private static func excludeFromBackup(_ folder: URL) throws {
@@ -73,5 +106,15 @@ package final class Store: Sendable {
         values.isExcludedFromBackup = true
         try folder.setResourceValues(values)
         #endif
+    }
+}
+
+extension Database {
+    package func pendingRebuilds() throws -> Set<String> {
+        Set(try String.fetchAll(self, sql: "SELECT owner FROM burrow_schema WHERE pending = 1"))
+    }
+
+    package func settleRebuilds(_ owners: Set<String>) throws {
+        for owner in owners { try execute(sql: "UPDATE burrow_schema SET pending = 0 WHERE owner = ?", arguments: [owner]) }
     }
 }

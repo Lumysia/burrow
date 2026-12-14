@@ -37,7 +37,7 @@ One Swift package (`Package.swift` at the root). Each work package is one module
 - Trust never rests on one classical algorithm: what is signed is signed with both halves of a hybrid key (ML-DSA-65 and Ed25519), and what is secret is keyed through X-Wing.
 - Signatures cover the exact bytes that travel; nothing is re-encoded before verifying.
 - Untrusted bytes are decoded strictly (`Wire.decode`: size limit first, one item at most 64 deep, the deterministic encoding only, integers checked against their field). Nothing traps on input from outside.
-- No migrations before a release has users: each module declares its tables as a `Schema`, and a store with a different schema fails to open with `StoreError.differentSchema` instead of being changed or reset.
+- No migrations before a release has users: each module declares its tables as a `Schema`. A kept schema that differs fails the store with `StoreError.differentSchema` instead of being changed or reset; a derived one (a projection of the log, `derived: true`) is dropped and replayed from the log on open. Data that isn't in the log or in records is never derived.
 
 ## Working on the project
 

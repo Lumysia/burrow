@@ -8,7 +8,7 @@ package protocol ChatHolder: WorldModule {
 }
 
 package struct ChatModule: ChatHolder {
-    package static let schemas = [ChatProjection.schema, MomentProjection.schema, FileService.schema, GroupBook.schema]
+    package static let schemas = [ChatProjection.schema, ChatProjection.keptSchema, MomentProjection.schema, FileService.schema, GroupBook.schema]
 
     package let chats: Chats
     package let conversations: ConversationsArea
@@ -35,6 +35,7 @@ package struct ChatModule: ChatHolder {
         chats = Chats(me: parts.local.peer, engine: parts.engine, store: parts.store, membership: parts.membership, files: fileService, groups: groupService, hub: parts.hub, list: list, history: history, now: parts.now)
         await parts.engine.project(into: chats.projection)
         await parts.engine.project(into: chats.momentProjection)
+        try await parts.engine.rebuild()
         conversations = ConversationsArea(chats: chats)
         files = FilesArea(service: fileService)
         groups = GroupsArea(service: groupService)

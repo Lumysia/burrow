@@ -16,12 +16,7 @@ extension SyncEngine {
                 try? await seed(scope, for: readers)
             }
         }
-        let waiting = (try? database { db in
-            try Row.fetchAll(db, sql: "SELECT DISTINCT scope, author FROM sync_entries WHERE applied = 0").compactMap { row -> LogKey? in
-                guard let scope = try? Wire.decode(LogScope.self, from: row["scope"], limit: 1024), let author = try? DeviceID(bytes: row["author"]) else { return nil }
-                return LogKey(scope: scope, author: author)
-            }
-        }) ?? []
+        let waiting = (try? database { db in try db.logs(applied: false) }) ?? []
         pendingAdvances.formUnion(waiting)
         await drainAdvances()
         for state in sessions.values {

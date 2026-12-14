@@ -10,7 +10,10 @@ package final class GroupBook: LogProjection, GroupRoster {
         "CREATE TABLE group_changes (grp BLOB NOT NULL, id BLOB NOT NULL, author BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, change BLOB NOT NULL, PRIMARY KEY (grp, id)) WITHOUT ROWID",
         "CREATE TABLE group_invites (grp BLOB PRIMARY KEY NOT NULL, inviter BLOB NOT NULL) WITHOUT ROWID",
         "CREATE TABLE group_secrets (grp BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, author BLOB NOT NULL, basis BLOB, time BLOB NOT NULL, secret BLOB NOT NULL, PRIMARY KEY (grp, device, sequence)) WITHOUT ROWID",
-    ])
+    ], derived: true)
+
+    package var owner: String { Self.schema.owner }
+
     static let change = KindDescriptor(name: "burrow.group-change", category: .message(version: 1), maximumBytes: 120 * 1024, retention: .forever)
     static let invite = KindDescriptor(name: "burrow.group-invite", category: .message(version: 1), maximumBytes: 256, retention: .forever)
     static let muted = KindDescriptor(name: "burrow.group-muted", category: .record(.addRemoveSet, .own), maximumBytes: 64, retention: .forever)
