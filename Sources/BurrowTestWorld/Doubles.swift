@@ -19,12 +19,26 @@ package final class MemoryBoards: FindingBoards {
 
     private let records = Mutex<[Data: BoardRecord]>([:])
     private let reachable = Mutex(true)
+    private let holding = Mutex<(on: Bool, held: [CheckedContinuation<Void, Never>])>((false, []))
 
     package func setReachable(_ on: Bool) { reachable.withLock { $0 = on } }
+
+    package func holdPuts(_ on: Bool) { holding.withLock { $0.on = on } }
+
+    package func releaseHeldPuts() {
+        for put in holding.withLock({ state in defer { state.held = [] }; return state.held }) { put.resume() }
+    }
 
     package var values: [Data] { records.withLock { $0.values.map(\.value) } }
 
     package func put(_ value: Data, sequence: Int64, at slot: BoardSlot) async throws(BoardError) {
+        await withCheckedContinuation { put in
+            let held = holding.withLock { state in
+                if state.on { state.held.append(put) }
+                return state.on
+            }
+            if !held { put.resume() }
+        }
         records.withLock { records in
             if (records[slot.secret]?.sequence ?? .min) < sequence { records[slot.secret] = BoardRecord(sequence: sequence, value: value) }
         }

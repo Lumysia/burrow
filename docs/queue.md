@@ -63,6 +63,8 @@ Known gaps, most likely to matter first.
 - The doorbell doesn't go through the proxy yet: with a proxy set it stays silent instead of leaking the device's address. It needs the proxy bridge from the network module.
 - The doorbell's address check and the request resolve the name separately, so a name that changes its answer in between (DNS rebinding) could reach a private address.
 - The bridge's opened tunnels and the re-inserted relay config stand in for settable probe timeouts; drop them when iroh's streaming net report lands (https://github.com/n0-computer/iroh/pull/4400) or its timeouts become settable (https://github.com/n0-computer/iroh/issues/4759).
+- Behind a proxy every board read takes the full 8 s: one board never answers through it and a read waits for all of them, so a friend-code lookup there takes about 10 s; returning once the answering boards agree would cut it.
+- A brand-new identity opening behind a proxy publishes no card until it has a relay (about 7 s), so its friend code reads as not found until then.
 - Without a proxy but with UDP blocked, iroh's first report waits its 3 s QAD timeout and then wants every relay's HTTPS answer; a network whose relays are all slower than 3 s gets no home relay (only the proxy path opens tunnels ahead).
 - A friend room's ticket carries the address the device had when the room opened, even if a relay arrives later; friends still find the host through its address records.
 - Board notes are read on catch-up only, for every friend device and two days on three boards; hundreds of friends would want reads spread out or limited to people with something new.

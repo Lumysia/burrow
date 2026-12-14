@@ -12,6 +12,8 @@ package struct DeviceAddress: Hashable, Sendable, Codable {
         self.relays = relays
         self.direct = direct
     }
+
+    package var isDialable: Bool { !relays.isEmpty || !direct.isEmpty }
 }
 
 package protocol DeviceDirectory: Sendable {

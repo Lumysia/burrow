@@ -79,10 +79,15 @@ package actor FriendAddresses: AddressBook {
         publisher?.cancel()
         publisher = Task { [weak self] in
             var address = source.address
+            var putting: Task<Void, Never>?
             while !Task.isCancelled {
-                await self?.publish(address)
+                if address.isDialable {
+                    putting?.cancel()
+                    putting = Task { [address] in await self?.publish(address) }
+                }
                 address = await source.addressChanged(from: address, within: Self.republish)
             }
+            putting?.cancel()
         }
     }
 
