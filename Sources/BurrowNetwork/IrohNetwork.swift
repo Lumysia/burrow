@@ -38,7 +38,7 @@ package final class IrohNetwork: Network, AddressSource {
             alpn: LinkProtocol.alpn,
             relays: settings.relays.map { Relay(url: $0.url.absoluteString, token: $0.token) },
             proxy: bridge,
-            direct: settings.direct && bridge == nil,
+            direct: settings.direct,
             keepAliveMs: UInt64(keepAlive / .milliseconds(1)),
             idleTimeoutMs: UInt64(idleTimeout / .milliseconds(1))
         )

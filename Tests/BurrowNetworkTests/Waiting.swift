@@ -2,10 +2,10 @@ import BurrowCore
 import Foundation
 import Testing
 
-func first<Element: Sendable>(_ stream: AsyncStream<Element>, within limit: Duration = .seconds(20)) async -> Element? {
+func first<Element: Sendable>(_ stream: AsyncStream<Element>, where wanted: @escaping @Sendable (Element) -> Bool = { _ in true }, within limit: Duration = .seconds(20)) async -> Element? {
     await withTaskGroup(of: Element?.self) { group in
         group.addTask {
-            for await element in stream { return element }
+            for await element in stream where wanted(element) { return element }
             return nil
         }
         group.addTask {

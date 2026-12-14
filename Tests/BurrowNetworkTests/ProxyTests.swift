@@ -11,14 +11,27 @@ struct ProxyTests {
     func linksGoThroughASlowAndRefusingProxyOverTheRelay(kind: ProxyKind) async throws {
         let net = try await TestNetwork.start()
         let proxy = try await TestProxy.start(kind, opening: .milliseconds(3500), refusingEvery: 3)
-        let alice = try await net.device(proxy: proxy.url)
-        let bob = try await net.device(proxy: proxy.url)
+        let alice = try await net.device(direct: false, proxy: proxy.url)
+        let bob = try await net.device(direct: false, proxy: proxy.url)
         #expect(await net.address(of: bob.peer)?.direct == [])
         let channel = try await alice.network.link(to: bob.peer).open("sync")
         try await channel.send(Data("via proxy".utf8))
         let bobChannel = try #require(await firstChannel(bob.network.links))
         #expect(try await firstMessage(bobChannel) == Data("via proxy".utf8))
         #expect(proxy.tunnels >= 2)
+        await net.stop()
+    }
+
+    @Test func devicesBehindAProxyStillGoDirect() async throws {
+        let net = try await TestNetwork.start()
+        let proxy = try await TestProxy.start()
+        let alice = try await net.device(proxy: proxy.url)
+        let bob = try await net.device(proxy: proxy.url)
+        #expect(await net.address(of: bob.peer)?.direct.isEmpty == false)
+        let channel = try await alice.network.link(to: bob.peer).open("rooms")
+        let direct = await first(channel.paths, where: { paths in paths.contains { $0.route == .direct && $0.isSelected } })
+        #expect(direct != nil)
+        #expect(proxy.tunnels >= 1)
         await net.stop()
     }
 
