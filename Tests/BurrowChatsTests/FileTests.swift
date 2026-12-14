@@ -88,6 +88,21 @@ struct FileTests {
     }
 
     @Test
+    func addingAFileWhoseSizeAndDateAreUnchangedReusesItsEntry() async throws {
+        let ana = try await world.person(named: "Ana")
+        let path = ana.folder.appending(path: "image.bin")
+        try Self.noise(300_000, seed: 21).write(to: path)
+        let location = FileLocation(root: "app", path: "image.bin")
+        let first = try await ana.files.add(.inPlace(location), readers: .ownDevices)
+        let stamp = try #require(try FileManager.default.attributesOfItem(atPath: path.path)[.modificationDate] as? Date)
+        try Self.noise(300_000, seed: 22).write(to: path)
+        try FileManager.default.setAttributes([.modificationDate: stamp], ofItemAtPath: path.path)
+        #expect(try await ana.files.add(.inPlace(location), readers: .messageReaders) == first)
+        try FileManager.default.setAttributes([.modificationDate: stamp.addingTimeInterval(5)], ofItemAtPath: path.path)
+        #expect(try await ana.files.add(.inPlace(location), readers: .messageReaders) != first)
+    }
+
+    @Test
     func aFetchTriesAgainWhenAHolderStillLinkedFailsOnce() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

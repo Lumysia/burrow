@@ -101,7 +101,14 @@ package actor FileService {
         let url: URL
         switch source {
         case .copy(let copied): url = copied
-        case .inPlace(let location): url = try resolve(location)
+        case .inPlace(let location):
+            url = try resolve(location)
+            if let known = try unchanged(at: location, url: url) {
+                try write { db in
+                    try db.execute(sql: "UPDATE file_entries SET readers = max(readers, ?), offered = 1 WHERE file = ?", arguments: [readers == .messageReaders ? 1 : 0, known.id.bytes])
+                }
+                return known
+            }
         }
         let chunks = try Chunker.chunks(of: url)
         let (root, blocks) = Chunker.blocks(for: chunks)
@@ -129,6 +136,20 @@ package actor FileService {
         try register(file, size: size, chunks: chunks, blocks: blocks, at: location, readers: readers)
         try enforceStorageLimit()
         return FileRef(id: file, size: size)
+    }
+
+    /// The file already registered at `location`, when its size and modification time still
+    /// match, so a big file offered or attached again isn't read and hashed again.
+    private func unchanged(at location: FileLocation, url: URL) throws(BurrowError) -> FileRef? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = (attributes[.size] as? NSNumber)?.int64Value,
+              let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970,
+              let row = try read({ db in
+                  try Row.fetchOne(db, sql: "SELECT file, size, modified FROM file_entries WHERE root = ? AND path = ? ORDER BY added DESC", arguments: [location.root, location.path])
+              }),
+              row["size"] as Int64 == size, abs(row["modified"] as Double - modified) < 0.001,
+              let file = try? FileID(bytes: row["file"]) else { return nil }
+        return FileRef(id: file, size: UInt64(size))
     }
 
     func register(_ file: FileID, size: UInt64, chunks: [ChunkInfo], blocks: [Data: Data], at location: FileLocation, readers: FileReaders) throws(BurrowError) {
