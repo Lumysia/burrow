@@ -25,7 +25,7 @@ struct RequestTests {
 
         await ana.engine.catchUp()
         #expect(try await eventually { await tablet.relation(of: ben.peer.person) == .requestReceived })
-        try await tablet.circle.move(ben.peer.person, to: .friend)
+        try await tablet.area.accept(ben.peer.person)
         #expect(try await eventually { await ben.relation(of: ana.peer.person) == .friend })
         #expect(try await eventually { await ana.relation(of: ben.peer.person) == .friend })
         #expect(try await eventually { await ben.name(of: ana.peer.person) == "Ana" })
@@ -55,7 +55,7 @@ struct RequestTests {
         let salt = try #require(ana.circle.state.codeSalt)
         try await ben.talk.sendRequest(to: try await ben.talk.lookUp(ana.peer, way: .code(salt: salt)))
         #expect(try await eventually { await ana.relation(of: ben.peer.person) == .requestReceived })
-        try await ana.circle.move(ben.peer.person, to: .friend)
+        try await ana.area.accept(ben.peer.person)
         #expect(try await eventually { await ben.relation(of: ana.peer.person) == .friend })
 
         let code = try await ana.circle.resetCode()
@@ -71,11 +71,11 @@ struct RequestTests {
         let ben = try await world.person(named: "Ben")
         try await ben.talk.sendRequest(to: try await ben.talk.lookUp(try await ana.invite()))
         #expect(try await eventually { await ana.relation(of: ben.peer.person) == .requestReceived })
-        try await ana.circle.move(ben.peer.person, to: .friend)
+        try await ana.area.accept(ben.peer.person)
         #expect(try await eventually { await ben.relation(of: ana.peer.person) == .friend })
 
         await ben.setOnline(false)
-        try await ana.circle.move(ben.peer.person, to: .ended)
+        try await ana.area.remove(ben.peer.person)
         #expect(await ben.relation(of: ana.peer.person) == .friend)
         await ben.setOnline(true)
         await ana.talk.catchUp()

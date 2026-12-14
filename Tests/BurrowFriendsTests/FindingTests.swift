@@ -27,7 +27,7 @@ struct FindingTests {
         try await ana.area.remove(ben.peer.person)
         let after = try #require(ana.circle.state.finding)
         #expect(after != before)
-        #expect(await ben.circle.finding(of: ana.peer.person) == nil)
+        #expect(try await eventually { await ben.circle.finding(of: ana.peer.person) == nil })
         let pair = LogScope(.pair(ana.peer.person), me: ben.peer.person)
         #expect(try await ben.engine.records(of: FriendKinds.finding.name, rule: .latestPerKey, in: pair, of: ana.peer.person) != .latest([Data(): after]))
     }

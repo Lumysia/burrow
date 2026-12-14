@@ -88,15 +88,27 @@ final class FriendsWorld: Sendable {
     private let clock = Mutex<UInt64>(1_800_000_000_000)
     private let nodes = Mutex<[Node]>([])
     private let live: Bool
+    private let meets: Bool
 
-    init(live: Bool = false) {
+    init(live: Bool = false, meets: Bool = true) {
         self.live = live
+        self.meets = meets
     }
 
     var now: UInt64 { live ? UInt64(Date().timeIntervalSince1970 * 1000) : clock.withLock { $0 } }
 
     func advance(seconds: UInt64) {
         clock.withLock { $0 += seconds * 1000 }
+    }
+
+    func advance(days: UInt64) {
+        clock.withLock { $0 += days * 86_400_000 }
+    }
+
+    func resolver(for node: Node) async -> FriendAddresses {
+        let fresh = FriendAddresses(me: node.peer, boards: boards) { [self] in now }
+        await fresh.attach(node.circle)
+        return fresh
     }
 
     struct Node: Sendable {
@@ -148,7 +160,7 @@ final class FriendsWorld: Sendable {
         }
     }
 
-    static let schemas = [SyncTables.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema, ToldBook.schema]
+    static let schemas = [SyncTables.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema]
 
     func person(named name: String) async throws -> Node {
         let created = try LocalPerson.create(at: now)
@@ -186,7 +198,7 @@ final class FriendsWorld: Sendable {
         let engine = SyncEngine(me: local, store: store, membership: membership, network: router.network(for: [SyncFrame.channel]), clock: clock, hub: hub, history: history)
         let people = People(person: person, secrets: secrets, book: book, ends: ends, opening: opening, engine: engine, membership: membership, hub: hub, devices: devices) { [self] in now }
         let circle = Circle(people: people, engine: engine, membership: membership, hub: hub, directory: directory) { [self] in now }
-        let talk = FriendTalk(circle: circle, people: people, network: router.network(for: [FriendFrame.channel]), told: ToldBook(store: store), addresses: addresses)
+        let talk = FriendTalk(circle: circle, people: people, network: router.network(for: [FriendFrame.channel]), addresses: addresses)
         router.start()
         await engine.start()
         try await people.start()
@@ -199,7 +211,7 @@ final class FriendsWorld: Sendable {
         let node = Node(peer: peer, people: people, circle: circle, talk: talk, addresses: addresses, area: area, engine: engine, directory: directory, events: events, world: self, network: base, router: router)
         if live == nil {
             nodes.withLock { $0.append(node) }
-            try await meet(nodes.withLock { $0 })
+            if meets { try await meet(nodes.withLock { $0 }) }
         }
         return node
     }
@@ -216,7 +228,7 @@ final class FriendsWorld: Sendable {
     func befriend(_ one: Node, _ other: Node) async throws {
         try await one.talk.sendRequest(to: try await one.talk.lookUp(try await other.invite()))
         #expect(try await eventually { await other.relation(of: one.peer.person) == .requestReceived })
-        try await other.circle.move(one.peer.person, to: .friend)
+        try await other.area.accept(one.peer.person)
         #expect(try await eventually { await one.relation(of: other.peer.person) == .friend })
     }
 }

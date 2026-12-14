@@ -25,17 +25,17 @@ struct CircleTests {
         let ana = try await world.person(named: "Ana")
         let tablet = try await world.device(of: ana)
         let ben = PersonID.random()
-        try await ana.circle.move(ben, to: .received)
+        try await ana.circle.move(ben, to: .received, note: nil)
         await ana.engine.catchUp()
         #expect(try await eventually { await tablet.circle.state.stage(of: ben) == .received })
 
         await tablet.setOnline(false)
-        try await ana.circle.move(ben, to: .friend)
-        try await tablet.circle.move(ben, to: .ended)
+        try await ana.circle.move(ben, to: .friend, note: nil)
+        try await tablet.circle.move(ben, to: .ended, note: nil)
         await tablet.setOnline(true)
         #expect(try await eventually { await ana.circle.state.stage(of: ben) == .ended && tablet.circle.state.stage(of: ben) == .ended })
 
-        try await tablet.circle.move(ben, to: .sent)
+        try await tablet.circle.move(ben, to: .sent, note: nil)
         #expect(try await eventually { await ana.circle.state.friendships[ben] == Friendship(epoch: 2, stage: .sent) })
     }
 
