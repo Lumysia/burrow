@@ -179,4 +179,17 @@ struct ConversationTests {
         try await Task.sleep(for: .milliseconds(200))
         #expect(received.withLock { $0 } == [.text("two"), .text("one")])
     }
+
+    @Test
+    func aCarriersHeldMarkShowsUntilTheFriendHasTheMessage() async throws {
+        let (ana, ben) = try await friends()
+        await ben.setOnline(false)
+        let id = try await ana.conversations.send(Draft(.text("see you")), to: .pair(ben.peer.person))
+        #expect(try await ana.message(id)?.status == .sending)
+        let mark = HeldMark(scope: LogScope(.pair(ben.peer.person), me: ana.peer.person), author: id.author, heldBy: .mutualFriend)
+        try await ana.engine.apply(.raise(key: try Wire.encode(mark), to: id.sequence), to: HeldMark.kind.name)
+        try await until { try await ana.message(id)?.status == .held(.mutualFriend) }
+        await ben.setOnline(true)
+        try await until { try await ana.message(id)?.status == .delivered }
+    }
 }

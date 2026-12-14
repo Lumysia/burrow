@@ -65,8 +65,8 @@ package enum ChatKinds {
     package static let hidden = KindDescriptor(name: "burrow.chat-hidden", category: .record(.latestPerKey, .own), maximumBytes: 256, retention: .forever)
     package static let settings = KindDescriptor(name: "burrow.chat-settings", category: .record(.latestPerKey, .own), maximumBytes: 64, retention: .forever)
 
-    package static let all = [message, change, receipt, read, readBeyond, deleted, cleared, hidden, settings]
-    package static let marks = [read, readBeyond, deleted, cleared, hidden, settings]
+    package static let all = [message, change, receipt, read, readBeyond, deleted, cleared, hidden, settings, HeldMark.kind]
+    package static let marks = [read, readBeyond, deleted, cleared, hidden, settings, HeldMark.kind]
     static let readReceipts = Data("read-receipts".utf8)
 
     static func payload(_ kind: KindDescriptor, _ value: some Encodable) throws(BurrowError) -> AppPayload {

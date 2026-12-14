@@ -19,6 +19,7 @@ package actor Chats {
     var views: [Scope: ConversationView] = [:]
     var feed: MomentFeed?
     var readReceipts = true
+    var held: [HeldMark: UInt64] = [:]
     private var watchers: [Task<Void, Never>] = []
 
     package init(me: PeerDevice, engine: SyncEngine, store: Store, membership: any Membership, files: FileService, groups: GroupService, hub: EventHub, list: ChatList, history: HistoryStatus, now: @escaping @Sendable () -> UInt64) {
@@ -195,7 +196,7 @@ package actor Chats {
                     owners[row.scope] = Dictionary(await membership.devices(in: row.scope).map { ($0.peer.device, $0.peer.person) }, uniquingKeysWith: { first, _ in first })
                 }
                 if holders[key] == nil { holders[key] = (try? await engine.holders(of: row.dot.device, in: row.scope)) ?? [:] }
-                delivery = Self.delivery(of: row, holders: holders[key] ?? [:], owners: owners[row.scope] ?? [:], me: me.person)
+                delivery = Self.delivery(of: row, holders: holders[key] ?? [:], owners: owners[row.scope] ?? [:], carried: carried(row), me: me.person)
                 readBy = Set((try? read { db in
                     try Data.fetchAll(db, sql: "SELECT reader FROM chat_receipts WHERE scope = ? AND author = ? AND through >= ? AND reader != ?", arguments: [row.scope.key, row.dot.device.bytes, Int64(row.dot.sequence), me.person.bytes])
                 }).map { $0.compactMap { try? PersonID(bytes: $0) } } ?? [])
@@ -218,15 +219,19 @@ package actor Chats {
         return messages
     }
 
-    static func delivery(of row: StoredMessage, holders: [DeviceID: UInt64], owners: [DeviceID: PersonID], me: PersonID) -> Delivery {
+    static func delivery(of row: StoredMessage, holders: [DeviceID: UInt64], owners: [DeviceID: PersonID], carried: HeldBy?, me: PersonID) -> Delivery {
         if case .own = row.scope { return .received }
-        var delivery = Delivery.local
+        var delivery = carried.map(Delivery.held) ?? .local
         for (reporter, through) in holders where through >= row.dot.sequence && reporter != row.dot.device {
             guard let owner = owners[reporter] else { continue }
             if owner != me { return .received }
-            delivery = .held(.ownDevice)
+            if carried == nil { delivery = .held(.ownDevice) }
         }
         return delivery
+    }
+
+    func carried(_ row: StoredMessage) -> HeldBy? {
+        [HeldBy.mutualFriend, .mail].first { (held[HeldMark(scope: row.scope, author: row.dot.device, heldBy: $0)] ?? 0) >= row.dot.sequence }
     }
 
     package func open(_ scope: Scope) async -> ConversationView {

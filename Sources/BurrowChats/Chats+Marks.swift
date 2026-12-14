@@ -34,6 +34,13 @@ extension Chats {
                 }
                 return touched
             }) ?? []
+        case (HeldMark.kind.name, .maximum(let values)):
+            var marks: [HeldMark: UInt64] = [:]
+            for (key, through) in values {
+                if let mark = try? Wire.decode(HeldMark.self, from: key, limit: kind.maximumBytes) { marks[mark] = through }
+            }
+            touched = Set(marks.filter { held[$0.key] != $0.value }.map(\.key.scope))
+            held = marks
         case (ChatKinds.settings.name, .latest(let values)):
             readReceipts = values[ChatKinds.readReceipts].flatMap { try? Wire.decode(Bool.self, from: $0, limit: 16) } ?? true
             touched = []
