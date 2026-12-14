@@ -9,7 +9,7 @@ extension Chats {
         try Self.check(content)
         if let reply = draft.replyTo, reply.scope != scope { throw .invalid }
         let logScope = LogScope(scope, me: me.person)
-        guard await canWrite(logScope) else { throw .notAllowed }
+        guard try await mayPost(logScope) else { throw .notAllowed }
         let attachments = try await attach(draft.attachments)
         let chat = ChatMessage(content: content, attachments: attachments, replyTo: draft.replyTo.map { Dot(device: $0.author, sequence: $0.sequence) })
         let dot = try await engine.append(try ChatKinds.payload(ChatKinds.message, chat), to: logScope)
@@ -38,7 +38,7 @@ extension Chats {
     private func change(_ id: MessageID, _ change: ChatChange) async throws(BurrowError) {
         let scope = LogScope(id.scope, me: me.person)
         guard let stored = try read({ db in try StoredMessage.fetch(scope, Self.dot(id), db) }) else { throw .notFound }
-        guard stored.sender == me.person, stored.current.content != nil, await canWrite(scope) else { throw .notAllowed }
+        guard stored.sender == me.person, stored.current.content != nil, try await mayPost(scope) else { throw .notAllowed }
         _ = try await engine.append(try ChatKinds.payload(ChatKinds.change, change), to: scope)
     }
 

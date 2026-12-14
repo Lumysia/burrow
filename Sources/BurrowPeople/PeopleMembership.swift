@@ -39,6 +39,28 @@ package final class CircleReader: Sendable {
     package func refuses(_ person: PersonID) -> Bool { circle.withLock { $0 }?.refuses(person) ?? false }
 }
 
+package protocol GroupRoster: Sendable {
+    func groups() -> [GroupID]
+    func groups(sharedWith person: PersonID) -> [GroupID]
+    func rosters(sharedWith person: PersonID) -> [GroupID]
+    func members(of group: GroupID) -> [PersonID]
+    func former(of group: GroupID) -> [PersonID: [DeviceID: UInt64]]
+    func basis(of group: GroupID) -> Digest?
+    func windows(of person: PersonID, in group: GroupID) -> ReaderWindows?
+}
+
+package final class RosterReader: Sendable {
+    private let roster = Mutex<(any GroupRoster)?>(nil)
+
+    package init() {}
+
+    package func attach(_ roster: any GroupRoster) {
+        self.roster.withLock { $0 = roster }
+    }
+
+    var current: (any GroupRoster)? { roster.withLock { $0 } }
+}
+
 package struct PeopleMembership: Membership {
     package let me: PeerDevice
     let book: DeviceBook
@@ -47,14 +69,27 @@ package struct PeopleMembership: Membership {
     let records: RecordReader
     let now: @Sendable () -> UInt64
     package let circle = CircleReader()
+    package let roster = RosterReader()
 
     package func scopes() async -> [LogScope] {
-        [.own(me.person)] + pairs
+        [.own(me.person)] + pairs + Self.scopes(of: roster.current?.groups() ?? [])
     }
 
     package func scopes(sharedWith person: PersonID) async -> [LogScope] {
         if person == me.person { return await scopes() }
-        return circle.friends.contains(person) ? [LogScope(.pair(person), me: me.person)] : []
+        let pair = circle.friends.contains(person) ? [LogScope(.pair(person), me: me.person)] : []
+        let groups = roster.current?.groups(sharedWith: person) ?? []
+        let rosters = (roster.current?.rosters(sharedWith: person) ?? []).filter { !groups.contains($0) }
+        return pair + Self.scopes(of: groups) + rosters.sorted().map(LogScope.roster)
+    }
+
+    static func scopes(of groups: [GroupID]) -> [LogScope] {
+        groups.sorted().flatMap { [LogScope.roster($0), .group($0)] }
+    }
+
+    package func windows(of person: PersonID, in scope: LogScope) async -> ReaderWindows? {
+        guard case .group(let group) = scope else { return nil }
+        return roster.current?.windows(of: person, in: group)
     }
 
     package func scopes(for readers: Readers) async -> [LogScope] {
@@ -72,9 +107,23 @@ package struct PeopleMembership: Membership {
         let people: [PersonID] = switch scope {
         case .own(let person): [person]
         case .pair(let first, let second): [first, second]
-        case .group: []
+        case .group(let group): roster.current?.members(of: group) ?? []
+        case .roster(let group): (roster.current?.members(of: group) ?? []) + (roster.current?.former(of: group).keys.sorted() ?? [])
         }
-        return people.flatMap { person in
+        return known(people, in: scope) + formerMembers(in: scope)
+    }
+
+    private func formerMembers(in scope: LogScope) -> [ScopeDevice] {
+        guard case .group(let group) = scope else { return [] }
+        return (roster.current?.former(of: group) ?? [:]).sorted { $0.key < $1.key }.flatMap { person, cut in
+            ((try? book.devices(of: person)) ?? []).map { known in
+                ScopeDevice(peer: PeerDevice(person: person, device: known.device.id), verifyingKey: known.device.verifyingKey, standing: .removed(through: cut[known.device.id] ?? 0))
+            }
+        }
+    }
+
+    private func known(_ people: [PersonID], in scope: LogScope) -> [ScopeDevice] {
+        people.flatMap { person in
             ((try? book.devices(of: person)) ?? []).compactMap { known -> ScopeDevice? in
                 let peer = PeerDevice(person: person, device: known.device.id)
                 guard !known.isListed else { return ScopeDevice(peer: peer, verifyingKey: known.device.verifyingKey) }
@@ -85,7 +134,10 @@ package struct PeopleMembership: Membership {
     }
 
     package func basis(of scope: LogScope) async -> Digest? {
-        try? book.current(of: me.person)?.digest
+        switch scope {
+        case .group(let group), .roster(let group): roster.current?.basis(of: group)
+        case .own, .pair: try? book.current(of: me.person)?.digest
+        }
     }
 
     package func sealingKey(of device: PeerDevice) async -> SealingKey? {

@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- Groups work between devices: create, add (your friends), remove, roles, rename, avatar, mute, leave; a new member reads from their add and a removed member nothing after (docs/api.md, Conversations).
 - Files and attachments work between devices: files are split by content, fetched from several holders, reuse chunks already on the device, and continue after a pause or restart (docs/api.md, Files).
 - Conversations work between real devices: one-to-one chats with friends and saved messages, edits and unsending, read state and receipts shared across your devices, delete for me, clear, hide and search (docs/api.md, Conversations).
 - After a fresh start friends reappear as friend requests once they find the new device, and confirming a friend's new identity carries the friendship over (docs/api.md, Friends). LAN discovery needs `NSLocalNetworkUsageDescription` and `_burrow._udp` in `NSBonjourServices`.

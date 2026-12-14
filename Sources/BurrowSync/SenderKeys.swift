@@ -52,10 +52,11 @@ extension SyncEngine {
             guard devices.contains(where: { $0.peer == peer && $0.isActive }) else { continue }
             let readers = devices.filter { $0.isActive && $0.peer.device != me.peer.device }.map(\.peer.device).sorted()
             let basis = await membership.basis(of: scope)
-            let pending = try lacking(peer, in: scope)
+            let windows = await membership.windows(of: peer.person, in: scope)
+            let pending = try lacking(peer, in: scope, windows: windows)
             guard owesReceipt || !pending.isEmpty else { continue }
             let (key, statement) = try currentSenderKey(scope, readers: readers, basis: basis)
-            let lacking = try lacking(peer, in: scope)
+            let lacking = try lacking(peer, in: scope, windows: windows)
             let holdings = try database { db in try db.holdings(scope) }
             if let statement {
                 let additional = Self.additionalData(statement: statement.digest, recipientKey: sealing.digest)
@@ -77,12 +78,13 @@ extension SyncEngine {
         return Parcel(keys: keys, envelopes: envelopes)
     }
 
-    private func lacking(_ peer: PeerDevice, in scope: LogScope) throws(BurrowError) -> [SignedEntry] {
+    private func lacking(_ peer: PeerDevice, in scope: LogScope, windows: ReaderWindows?) throws(BurrowError) -> [SignedEntry] {
         let handedThrough = handed[peer.device]?[scope] ?? [:]
         return try database { db in
             try db.authors(in: scope).flatMap { author in
                 let reported = try db.reports(scope, author)[peer.device]?.contiguous ?? 0
                 return try db.entries(scope, author, after: max(reported, handedThrough[author] ?? 0), through: try db.log(scope, author).contiguous)
+                    .filter { entry in entry.decoded().map { windows?.allows($0.sequence, of: author) ?? true } ?? false }
             }
         }
     }

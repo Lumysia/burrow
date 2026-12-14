@@ -129,7 +129,7 @@ struct ConversationTests {
         let id = try await ana.conversations.send(Draft(.text("钥匙在门垫下面")), to: .own)
         #expect(try await eventually { try await laptop.messages(.own).map(\.id) == [id] })
         #expect(try await laptop.message(id)?.status == .delivered)
-        #expect(await laptop.items().first?.title == .saved)
+        #expect(try await eventually { await laptop.items().first?.title == .saved })
         #expect(try await laptop.conversations.search("门垫", in: .own).map(\.id) == [id])
         #expect(try await laptop.conversations.search("KEY", in: nil).isEmpty)
         _ = try await laptop.conversations.send(Draft(.text("Keys under the mat")), to: .own)

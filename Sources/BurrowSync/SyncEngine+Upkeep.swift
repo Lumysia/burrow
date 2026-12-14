@@ -36,6 +36,30 @@ extension SyncEngine {
         try database { db in try Records.state(of: RecordSlot(kind: kind, rule: rule, scope: scope, person: person), db) }
     }
 
+    package func contiguous(in scope: LogScope) throws(BurrowError) -> [Dot] {
+        try database { db in try db.holdings(scope).map { Dot(device: $0.author, sequence: $0.contiguous) } }
+    }
+
+    package func skip(_ ranges: [DeviceID: ClosedRange<UInt64>], in scope: LogScope) async {
+        let skipped = (try? database { db -> Bool in
+            var skipped = false
+            for (author, range) in ranges.sorted(by: { $0.key < $1.key }) {
+                let contiguous = try db.log(scope, author).contiguous
+                guard range.upperBound > contiguous else { continue }
+                try db.recordPruned(max(range.lowerBound, contiguous + 1)...range.upperBound, unseen: false, scope, author)
+                pendingAdvances.insert(LogKey(scope: scope, author: author))
+                skipped = true
+            }
+            return skipped
+        }) ?? false
+        guard skipped else { return }
+        await drainAdvances()
+        for state in sessions.values where state.session.scopes.contains(scope) {
+            if let holdings = try? database({ db in try db.holdings(scope) }) { state.session.send(.holdings(scope, holdings)) }
+        }
+        await refreshHistory()
+    }
+
     package func holders(of author: DeviceID, in scope: LogScope) throws(BurrowError) -> [DeviceID: UInt64] {
         try database { db in try db.reports(scope, author).mapValues(\.contiguous) }
     }

@@ -173,6 +173,16 @@ What others do with edits, unsending and group membership, and what we take:
 | A fetch asks every device in the conversations that carry the file and the person's own devices, all at once in batches of 8 chunks, and anyone linked when no conversation is known; done chunks are kept in a table and the partial file sits next to the destination | Several holders share the work, a missing chunk moves to another holder, and calling `fetch` again after a restart continues where it stopped. |
 | A file added in place is checked against its modification time and each chunk's digest before serving; a mismatch stops offering it | The app may change its own files at any time; a stale copy must never go out. |
 
+## Groups
+
+| Choice | Why |
+|---|---|
+| A group has two logs: the roster (`log-scope` `roster`, signed membership changes, readable by members and by former members) and the content log (`group`), where each person reads only inside their windows | A newcomer must learn the whole state to check anything, while content before its add stays out of reach; a removed member still learns that it was removed. Splitting the logs keeps every log contiguous, so no entry needs a stub. |
+| Membership is a causal graph of changes (each names the heads it saw); state is replayed in (depth, id) order, each change checked against the state of its own past, and any change by someone a concurrent removal removes is dropped, except removals, so mutual removals remove both | p2panda-auth's strong remove, as the design asks; every device computes the same state from the same changes without a referee. |
+| An add carries the adder's positions in the content log and a removal the remover's; a person's windows run from an add's positions to the next removal's. Senders skip entries outside the peer's windows on links and in parcels; a device records what lies before its own windows like a prune note | Windows come from signed changes alone, so every device draws them the same way, and the newcomer's positions still advance. The removal's positions are also the cut: the removed person's devices end there, as the old groups learned. |
+| A writer with several heads first writes a merge change; an entry's basis is the head it wrote under | The basis names one state, so a message can be judged against who was a poster when it was written. |
+| Members are added only by a friend of theirs, who carries their signed list and posts an invite into the pair scope | The adder needs the list, and the invite reaches every device of the new member without a group address. |
+
 ## What sync needs from people, friends and groups
 
 Sync learns who is in a scope only through `Membership` (`Sources/BurrowSync/Membership.swift`); B4 implements it for devices, B5 adds pair scopes, B6 groups.
@@ -180,6 +190,7 @@ Sync learns who is in a scope only through `Membership` (`Sources/BurrowSync/Mem
 | Call or duty | What it must give | Why |
 |---|---|---|
 | `scopes()`, `scopes(sharedWith:)`, `scopes(for:)` | Every scope this device is in; those a person may read (all of mine for my own devices, the pair and shared groups for anyone else); own, or own plus every pair, by readers | Decides what to dial, what to offer a peer and where records are written |
+| `windows(of:in:)` | For a group's content log, the ranges of each author's log a person may read; `nil` for the whole log | Senders never serve outside them; a device skips what lies before its own |
 | `devices(in:)` | Every device whose entries count in the scope, removed ones included with their `Standing`, each with its verifying key from a signed device list | Entries are verified against these keys; history written before a removal must keep verifying |
 | `Standing.removed(through:)` | The end of a removed device per scope: at least what this device held when it learned of the removal (`SyncEngine.positions(of:)`), raised by the keeper's end note in that scope's log; `nil` only after a fresh start, before anything is known | Entries past the end are refused and the device is no longer served or dialed. An end only rises; `membershipChanged()` then re-runs buffered entries and asks linked peers to resend from this device's real positions, so entries refused under the lower end come back |
 | `sealingKey(of:)`, `openingKey(for:)` | The device's current weekly receiving key, or `nil` once it is over 8 weeks old; this device's opening keys by id until they're deleted | Sender keys are sealed only to fresh receiving keys |

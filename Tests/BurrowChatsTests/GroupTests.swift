@@ -1,0 +1,104 @@
+import BurrowCore
+@testable import BurrowChats
+@testable import BurrowSync
+import BurrowTestWorld
+import Foundation
+import GRDB
+import Testing
+
+@Suite(.timeLimit(.minutes(2)))
+struct GroupTests {
+    let world = chatsWorld()
+
+    func texts(_ node: World.Node, _ group: GroupID) async throws -> [String] {
+        try await node.messages(.group(group)).compactMap { if case .text(let text) = $0.content { text } else { nil } }
+    }
+
+    func held(_ node: World.Node, from author: World.Node, in group: GroupID) async throws -> [UInt64] {
+        try await node.engine.database { db in
+            try Int64.fetchAll(db, sql: "SELECT sequence FROM sync_entries WHERE scope = ? AND author = ?", arguments: [LogScope.group(group).key, author.peer.device.bytes]).map(UInt64.init)
+        }
+    }
+
+    func group(_ node: World.Node, _ id: GroupID) async -> ChatGroup? {
+        await MainActor.run { node.directory.groups[id] }
+    }
+
+    @Test
+    func membersWhoAreNotFriendsTalkThroughTheGroup() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        try await world.befriend(ben, ana)
+        try await world.befriend(cy, ana)
+        let id = try await ana.groups.create(name: "Climbing", members: [GroupMember(person: ben.peer.person, role: .member), GroupMember(person: cy.peer.person, role: .reader)])
+        try await until { await group(ben, id)?.myRole == .member }
+        try await until { await group(cy, id)?.name == "Climbing" }
+        await #expect(throws: BurrowError.notAllowed) { try await cy.conversations.send(Draft(.text("can I?")), to: .group(id)) }
+        await #expect(throws: BurrowError.notAllowed) { try await ben.groups.add(cy.peer.person, as: .admin, to: id) }
+        _ = try await ben.conversations.send(Draft(.text("rope check at six")), to: .group(id))
+        try await until { try await texts(cy, id) == ["rope check at six"] }
+        #expect(await cy.item(.group(id))?.title == .group("Climbing"))
+        #expect(await cy.item(.group(id))?.lastSender == .stranger(shortCode: ben.peer.person.shortCode))
+    }
+
+    @Test
+    func aNewcomerGetsNothingFromBeforeItsAddAndARemovedMemberNothingAfter() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let dan = try await world.person(named: "Dan")
+        try await world.befriend(ben, ana)
+        try await world.befriend(dan, ana)
+        let id = try await ana.groups.create(name: "Trip", members: [GroupMember(person: ben.peer.person, role: .member)])
+        try await until { await group(ben, id)?.myRole == .member }
+        for text in ["one", "two", "three"] { _ = try await ana.conversations.send(Draft(.text(text)), to: .group(id)) }
+        try await until { try await texts(ben, id).count == 3 }
+        let before = try await held(ana, from: ana, in: id).max() ?? 0
+
+        try await ana.groups.add(dan.peer.person, as: .member, to: id)
+        _ = try await ana.conversations.send(Draft(.text("welcome")), to: .group(id))
+        try await until { try await texts(dan, id) == ["welcome"] }
+        if let parcel = try await ana.engine.parcel(for: dan.peer) { await dan.engine.receive(parcel) }
+        #expect(try await held(dan, from: ana, in: id).allSatisfy { $0 > before })
+        let history = await dan.engine.history
+        try await until { await MainActor.run { history.state(of: .group(id)) } == .complete }
+
+        await ben.setOnline(false)
+        try await ana.groups.remove(ben.peer.person, from: id)
+        _ = try await ana.conversations.send(Draft(.text("secret")), to: .group(id))
+        _ = try await ben.conversations.send(Draft(.text("late")), to: .group(id))
+        await ben.setOnline(true)
+        try await until { await group(ben, id)?.myRole == nil }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await !texts(ben, id).contains("secret"))
+        #expect(try await !texts(ana, id).contains("late"))
+        #expect(try await !texts(dan, id).contains("late"))
+    }
+
+    @Test
+    func aRemovalBeatsWhatTheRemovedDidMeanwhileAndMutualRemovalsRemoveBoth() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        try await world.befriend(ben, ana)
+        try await world.befriend(cy, ana)
+        let id = try await ana.groups.create(name: "Board", members: [GroupMember(person: ben.peer.person, role: .admin), GroupMember(person: cy.peer.person, role: .admin)])
+        try await until { await group(cy, id)?.myRole == .admin }
+        try await until { await group(ben, id)?.myRole == .admin }
+
+        await cy.setOnline(false)
+        try await ana.groups.remove(cy.peer.person, from: id)
+        try await cy.groups.rename(id, to: "Cy's board")
+        await cy.setOnline(true)
+        try await until { await group(cy, id)?.myRole == nil }
+        try await until { await group(ben, id)?.members.map(\.person).contains(cy.peer.person) == false }
+        #expect(await group(ben, id)?.name == "Board")
+
+        await ben.setOnline(false)
+        try await ana.groups.remove(ben.peer.person, from: id)
+        try await ben.groups.remove(ana.peer.person, from: id)
+        await ben.setOnline(true)
+        try await until { await group(ana, id)?.members.isEmpty == true }
+        try await until { await group(ben, id)?.members.isEmpty == true }
+    }
+}

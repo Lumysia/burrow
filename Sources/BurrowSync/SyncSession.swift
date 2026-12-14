@@ -149,12 +149,12 @@ extension SyncEngine {
             guard session.scopes.contains(scope) else { return }
             record(holdings, in: scope, from: session.peer.device)
             sessions[session.id]?.known[scope, default: [:]].merge(holdings.map { ($0.author, $0.contiguous) }, uniquingKeysWith: max)
-            send(scope, to: session.id)
+            await send(scope, to: session.id)
         case .want(let scope, let holdings):
             guard session.scopes.contains(scope) else { return }
             record(holdings, in: scope, from: session.peer.device)
             sessions[session.id]?.known[scope] = Dictionary(holdings.map { ($0.author, $0.contiguous) }, uniquingKeysWith: max)
-            send(scope, to: session.id)
+            await send(scope, to: session.id)
         case .entries(let entries):
             let touched = await receive(entries, in: session.scopes)
             for scope in touched.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
@@ -181,11 +181,13 @@ extension SyncEngine {
 
     func spread(_ scope: LogScope) async {
         for (id, state) in sessions where state.session.scopes.contains(scope) {
-            send(scope, to: id)
+            await send(scope, to: id)
         }
     }
 
-    private func send(_ scope: LogScope, to id: UUID) {
+    private func send(_ scope: LogScope, to id: UUID) async {
+        guard let peer = sessions[id]?.session.peer else { return }
+        let windows = await membership.windows(of: peer.person, in: scope)
         guard let state = sessions[id], let known = state.known[scope] else { return }
         let positions = (try? database { db in try db.authors(in: scope).map { ($0, try db.log(scope, $0).contiguous) } }) ?? []
         var budget = SyncFrame.sendBudget
@@ -200,6 +202,10 @@ extension SyncEngine {
                     break
                 }
                 for (sequence, entry) in page where budget > 0 {
+                    guard windows?.allows(sequence, of: author) ?? true else {
+                        theirs = sequence
+                        continue
+                    }
                     let cost = entry.body.count + 4 * 1024
                     if size + cost > SyncFrame.batchBytes, !batch.isEmpty {
                         state.session.send(.entries(batch))

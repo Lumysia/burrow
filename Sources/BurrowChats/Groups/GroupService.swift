@@ -1,0 +1,180 @@
+import BurrowCore
+import BurrowPeople
+import BurrowSync
+import Foundation
+
+package actor GroupService {
+    let me: PeerDevice
+    let engine: SyncEngine
+    let people: People
+    package nonisolated let book: GroupBook
+    let membership: any Membership
+    let hub: EventHub
+    let directory: FriendDirectory
+    private var watchers: [Task<Void, Never>] = []
+
+    package init(me: PeerDevice, engine: SyncEngine, people: People, book: GroupBook, membership: any Membership, hub: EventHub, directory: FriendDirectory) {
+        self.me = me
+        self.engine = engine
+        self.people = people
+        self.book = book
+        self.membership = membership
+        self.hub = hub
+        self.directory = directory
+    }
+
+    package func start() async throws(BurrowError) {
+        try await engine.register(GroupBook.kinds)
+        let messages = await engine.messages()
+        let muted = engine.changes(of: GroupBook.muted.name)
+        watchers = [
+            Task { [weak self] in
+                for await message in messages {
+                    guard message.payload.kind == GroupBook.change.name || message.payload.kind == GroupBook.invite.name else { continue }
+                    await self?.changed(message)
+                }
+            },
+            Task { [weak self] in
+                for await _ in muted { await self?.showAll() }
+            },
+        ]
+        for group in book.groups() { await settled(group) }
+        await engine.membershipChanged()
+    }
+
+    package func close() {
+        for watcher in watchers { watcher.cancel() }
+        watchers = []
+    }
+
+    private func changed(_ message: LoggedMessage) async {
+        let group: GroupID
+        switch message.scope {
+        case .roster(let id): group = id
+        default:
+            guard let invite = ChatKinds.decoded(GroupInvite.self, message.payload, GroupBook.invite) else { return }
+            group = invite.group
+        }
+        await settled(group)
+        await engine.membershipChanged()
+        hub.publish(.groupChanged(group))
+    }
+
+    private func settled(_ group: GroupID) async {
+        guard let graph = book.graph(group) else { return await show(group) }
+        for change in graph.changes.values {
+            switch change.change.operation {
+            case .create(_, _, let seats): for seat in seats { _ = try? await people.learn(seat.list) }
+            case .add(let seat, _): _ = try? await people.learn(seat.list)
+            default: break
+            }
+        }
+        var gapStart: [DeviceID: UInt64] = [:]
+        for period in graph.windows(of: me.person).periods {
+            let ranges = period.from.compactMap { author, from -> (DeviceID, ClosedRange<UInt64>)? in
+                let start = (gapStart[author] ?? 0) + 1
+                return from >= start ? (author, start...from) : nil
+            }
+            if !ranges.isEmpty { await engine.skip(Dictionary(uniqueKeysWithValues: ranges), in: .group(group)) }
+            gapStart = period.through ?? [:]
+        }
+        await show(group)
+    }
+
+    private func showAll() async {
+        for group in Set(book.groups()).union(await MainActor.run { Array(directory.groups.keys) }) { await show(group) }
+    }
+
+    private func show(_ group: GroupID) async {
+        let state = book.current(group)
+        let muted: Bool
+        if case .set(let elements) = try? await engine.state(of: GroupBook.muted.name) { muted = elements.contains(group.bytes) } else { muted = false }
+        let row = ChatGroup(
+            id: group,
+            name: state.name,
+            avatar: state.avatar,
+            members: state.members.sorted { $0.key < $1.key }.map { GroupMember(person: $0.key, role: $0.value) },
+            myRole: state.members[me.person],
+            isMuted: muted
+        )
+        let directory = directory
+        await MainActor.run { directory.update(row) }
+    }
+
+    func seat(_ member: GroupMember) async throws(BurrowError) -> GroupSeat {
+        guard let list = try people.book.current(of: member.person), await membership.scopes(sharedWith: member.person).contains(LogScope(.pair(member.person), me: me.person)) else { throw .notAllowed }
+        return GroupSeat(person: member.person, role: member.role, list: list)
+    }
+
+    package func create(name: String, members: [GroupMember]) async throws(BurrowError) -> GroupID {
+        let others = members.filter { $0.person != me.person }
+        guard others.count + 1 < Limits.groupMembers else { throw .tooLarge(limit: Limits.groupMembers) }
+        var seats: [GroupSeat] = []
+        for member in others { seats.append(try await seat(member)) }
+        let salt = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
+        guard let group = GroupGraph.groupID(creator: me.person, salt: salt) else { throw .invalid }
+        try await invite(to: group, people: [me.person])
+        try await write(.create(salt: salt, name: name, members: seats), in: group)
+        try await invite(to: group, people: seats.map(\.person))
+        return group
+    }
+
+    package func add(_ person: PersonID, as role: GroupRole, to group: GroupID) async throws(BurrowError) {
+        let seat = try await seat(GroupMember(person: person, role: role))
+        let positions = try await engine.contiguous(in: .group(group))
+        try await write(.add(seat: seat, positions: positions), in: group)
+        try await invite(to: group, people: [person])
+    }
+
+    package func remove(_ person: PersonID, from group: GroupID) async throws(BurrowError) {
+        try await write(.remove(person: person, positions: try await engine.contiguous(in: .group(group))), in: group)
+    }
+
+    package func leave(_ group: GroupID) async throws(BurrowError) {
+        try await remove(me.person, from: group)
+    }
+
+    package func setRole(_ role: GroupRole, of person: PersonID, in group: GroupID) async throws(BurrowError) {
+        try await write(.role(person: person, role: role), in: group)
+    }
+
+    package func rename(_ group: GroupID, to name: String) async throws(BurrowError) {
+        try await write(.rename(name), in: group)
+    }
+
+    package func setAvatar(_ avatar: FileRef?, of group: GroupID) async throws(BurrowError) {
+        try await write(.avatar(avatar), in: group)
+    }
+
+    package func setMuted(_ muted: Bool, _ group: GroupID) async throws(BurrowError) {
+        try await engine.apply(muted ? .insert(group.bytes) : .remove(group.bytes), to: GroupBook.muted.name)
+        await show(group)
+    }
+
+    package func settle(_ group: GroupID) async throws(BurrowError) {
+        guard let heads = book.graph(group)?.heads, heads.count > 1 else { return }
+        try await write(.merge, in: group)
+    }
+
+    func role(in group: GroupID) -> GroupRole? {
+        book.current(group).members[me.person]
+    }
+
+    private func write(_ operation: GroupOperation, in group: GroupID) async throws(BurrowError) {
+        let change = GroupChange(parents: book.graph(group)?.heads ?? [], operation: operation)
+        let author = LoggedChange(id: GroupGraph.id(of: Dot(device: me.device, sequence: 0)), author: me.person, dot: Dot(device: me.device, sequence: 0), change: change)
+        guard GroupGraph.allows(author, in: book.current(group), group: group) else { throw .notAllowed }
+        _ = try await engine.append(try ChatKinds.payload(GroupBook.change, change), to: .roster(group))
+        await settled(group)
+        await engine.membershipChanged()
+        hub.publish(.groupChanged(group))
+    }
+
+    private func invite(to group: GroupID, people: [PersonID]) async throws(BurrowError) {
+        let payload = try ChatKinds.payload(GroupBook.invite, GroupInvite(group: group))
+        for person in people {
+            _ = try await engine.append(payload, to: person == me.person ? .own(me.person) : LogScope(.pair(person), me: me.person))
+        }
+        await engine.membershipChanged()
+    }
+}
