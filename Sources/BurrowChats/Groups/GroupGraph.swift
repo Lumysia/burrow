@@ -202,12 +202,15 @@ struct GroupGraph: Sendable {
             guard case .remove = changes[id]?.operation else { return false }
             return isValid(id)
         }
+        var running = GroupState()
         for id in order where isValid(id) {
             guard let change = changes[id] else { continue }
             if case .remove = change.operation {} else if removals.contains(where: { removal in
                 guard case .remove(let person, _) = changes[removal]?.operation, person == change.author else { return false }
                 return !ancestors(of: id).contains(removal) && !ancestors(of: removal).contains(id)
             }) { continue }
+            if case .add(let seat, _) = change.operation, running.members[seat.person] == nil, running.members.count >= Limits.groupMembers { continue }
+            Self.apply(change, to: &running)
             result.append(change)
         }
         return result
