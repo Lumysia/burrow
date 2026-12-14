@@ -8,9 +8,9 @@ import Testing
 @Suite(.timeLimit(.minutes(2)))
 struct ProxyTests {
     @Test(arguments: [ProxyKind.http, .socks5])
-    func linksGoThroughASlowProxyOverTheRelay(kind: ProxyKind) async throws {
+    func linksGoThroughASlowAndRefusingProxyOverTheRelay(kind: ProxyKind) async throws {
         let net = try await TestNetwork.start()
-        let proxy = try await TestProxy.start(kind, latency: .milliseconds(700))
+        let proxy = try await TestProxy.start(kind, opening: .milliseconds(3500), refusingEvery: 3)
         let alice = try await net.device(proxy: proxy.url)
         let bob = try await net.device(proxy: proxy.url)
         #expect(await net.address(of: bob.peer)?.direct == [])

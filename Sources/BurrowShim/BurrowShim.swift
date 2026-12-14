@@ -2063,11 +2063,11 @@ open class LocalProxy: LocalProxyProtocol, @unchecked Sendable {
     }
 
     
-public static func start(kind: ProxyKind, latencyMs: UInt64)async throws  -> LocalProxy  {
+public static func start(kind: ProxyKind, openingMs: UInt64, refuseEvery: UInt32)async throws  -> LocalProxy  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
-                uniffi_burrow_shim_fn_constructor_localproxy_start(FfiConverterTypeProxyKind_lower(kind),FfiConverterUInt64.lower(latencyMs)
+                uniffi_burrow_shim_fn_constructor_localproxy_start(FfiConverterTypeProxyKind_lower(kind),FfiConverterUInt64.lower(openingMs),FfiConverterUInt32.lower(refuseEvery)
                 )
             },
             pollFunc: ffi_burrow_shim_rust_future_poll_u64,
@@ -2214,11 +2214,11 @@ open class LocalRelay: LocalRelayProtocol, @unchecked Sendable {
     }
 
     
-public static func start(latencyMs: UInt64)async throws  -> LocalRelay  {
+public static func start()async throws  -> LocalRelay  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
-                uniffi_burrow_shim_fn_constructor_localrelay_start(FfiConverterUInt64.lower(latencyMs)
+                uniffi_burrow_shim_fn_constructor_localrelay_start(
                 )
             },
             pollFunc: ffi_burrow_shim_rust_future_poll_u64,
@@ -3198,22 +3198,22 @@ public func FfiConverterTypeEndpointAddress_lift(_ buf: RustBuffer) throws -> En
 }
 
 
-public struct EndpointConfig: Equatable, Hashable {
+public struct EndpointConfig {
     public var secretKey: Data
     public var alpn: Data
     public var relays: [Relay]
-    public var proxyUrl: String?
+    public var proxy: ProxyBridge?
     public var direct: Bool
     public var keepAliveMs: UInt64
     public var idleTimeoutMs: UInt64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(secretKey: Data, alpn: Data, relays: [Relay], proxyUrl: String?, direct: Bool, keepAliveMs: UInt64, idleTimeoutMs: UInt64) {
+    public init(secretKey: Data, alpn: Data, relays: [Relay], proxy: ProxyBridge?, direct: Bool, keepAliveMs: UInt64, idleTimeoutMs: UInt64) {
         self.secretKey = secretKey
         self.alpn = alpn
         self.relays = relays
-        self.proxyUrl = proxyUrl
+        self.proxy = proxy
         self.direct = direct
         self.keepAliveMs = keepAliveMs
         self.idleTimeoutMs = idleTimeoutMs
@@ -3238,7 +3238,7 @@ public struct FfiConverterTypeEndpointConfig: FfiConverterRustBuffer {
                 secretKey: FfiConverterData.read(from: &buf), 
                 alpn: FfiConverterData.read(from: &buf), 
                 relays: FfiConverterSequenceTypeRelay.read(from: &buf), 
-                proxyUrl: FfiConverterOptionString.read(from: &buf), 
+                proxy: FfiConverterOptionTypeProxyBridge.read(from: &buf), 
                 direct: FfiConverterBool.read(from: &buf), 
                 keepAliveMs: FfiConverterUInt64.read(from: &buf), 
                 idleTimeoutMs: FfiConverterUInt64.read(from: &buf)
@@ -3249,7 +3249,7 @@ public struct FfiConverterTypeEndpointConfig: FfiConverterRustBuffer {
         FfiConverterData.write(value.secretKey, into: &buf)
         FfiConverterData.write(value.alpn, into: &buf)
         FfiConverterSequenceTypeRelay.write(value.relays, into: &buf)
-        FfiConverterOptionString.write(value.proxyUrl, into: &buf)
+        FfiConverterOptionTypeProxyBridge.write(value.proxy, into: &buf)
         FfiConverterBool.write(value.direct, into: &buf)
         FfiConverterUInt64.write(value.keepAliveMs, into: &buf)
         FfiConverterUInt64.write(value.idleTimeoutMs, into: &buf)
@@ -4326,6 +4326,30 @@ fileprivate struct FfiConverterOptionTypeMessageStream: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeProxyBridge: FfiConverterRustBuffer {
+    typealias SwiftType = ProxyBridge?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeProxyBridge.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeProxyBridge.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeNostrTagFilter: FfiConverterRustBuffer {
     typealias SwiftType = NostrTagFilter?
 
@@ -4903,15 +4927,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_localmailserver_stop() != 38050) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_localproxy_stop() != 33204) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_burrow_shim_checksum_method_localproxy_tunnels() != 44992) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_burrow_shim_checksum_method_localproxy_url() != 48589) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_burrow_shim_checksum_method_proxybridge_stop() != 24805) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4942,6 +4957,15 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_localdht_stop() != 6878) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_burrow_shim_checksum_method_localproxy_stop() != 56984) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_localproxy_tunnels() != 42351) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_localproxy_url() != 40431) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_burrow_shim_checksum_method_localrelay_stop() != 58590) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4966,9 +4990,6 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_constructor_localmailserver_start() != 47522) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_constructor_localproxy_start() != 12686) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_burrow_shim_checksum_constructor_proxybridge_start() != 64017) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4984,7 +5005,10 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_constructor_localdht_start() != 64793) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_constructor_localrelay_start() != 47026) {
+    if (uniffi_burrow_shim_checksum_constructor_localproxy_start() != 9238) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_constructor_localrelay_start() != 22566) {
         return InitializationResult.apiChecksumMismatch
     }
 

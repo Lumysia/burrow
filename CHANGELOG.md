@@ -4,7 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
-- Behind a proxy (`.system`, `.http`, `.socks5`) a device now gets a relay, so it can be reached; before, it never got one when the relay took more than 3 s to answer through the proxy. A device without a relay homes on the first relay to answer instead of waiting for the slowest. `makeInvite` and link codes wait up to 15 s for that relay.
+- Behind a proxy (`.system`, `.http`, `.socks5`) a device now gets a relay when the proxy is slow to open tunnels or refuses some; before, it never got one if opening took more than about 3 s. `makeInvite` and link codes wait up to 15 s for that relay.
 - `Limits.kindBytes` (120 KiB) is the largest `maximumBytes` a kind may register with; `FakeBurrow` now refuses bigger kinds with `.tooLarge` as the real registry does.
 - A file fetch no longer stalls in `waitingForSource` when a holder that is still connected fails once; it tries again with backoff.
 - `Burrow.open(_:)` in the new `BurrowAssembly` product opens the real Burrow: `.ready` with every area working between devices, or `.needsSetup` whose `create`, `link` and `recover` start it (docs/api.md, Opening). Link codes now carry the new device's address, so a scanning device can reach it over the internet.

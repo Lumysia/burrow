@@ -349,7 +349,7 @@ impl Nostr {
             let name = rustls::pki_types::ServerName::try_from(host.to_owned()).ok()?;
             Box::new(self.tls.connect(name, stream).await.ok()?)
         } else {
-            stream
+            Box::new(stream)
         };
         let (socket, _) = ClientBuilder::from_uri(url.as_str().parse().ok()?).connect_on(stream).await.ok()?;
         Some(socket)

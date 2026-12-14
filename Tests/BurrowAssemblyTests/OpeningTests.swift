@@ -70,7 +70,7 @@ struct OpeningTests {
 
     @Test func anInviteMadeRightAfterOpeningCarriesARelayBehindASlowProxy() async throws {
         let place = try await Place.start()
-        let proxy = try await TestProxy.start(.http, latency: .milliseconds(1500))
+        let proxy = try await TestProxy.start(.http, opening: .milliseconds(3500))
         let ana = try await place.create("Ana", proxy: .http(proxy.url))
         let invite = try await ana.friends.makeInvite(uses: 1, validFor: .seconds(3600))
         #expect(InviteLink(invite.link)?.address?.relays == [place.net.relayURL.absoluteString])

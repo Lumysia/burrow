@@ -14,19 +14,17 @@ package enum TestNetworkError: Error, Equatable {
 
 package final class TestNetwork: Sendable {
     package let relayURL: URL
-    private let relays: [LocalRelay]
+    private let relay: LocalRelay
     private let registry = Registry()
 
-    private init(relays: [LocalRelay], relayURL: URL) {
-        self.relays = relays
+    private init(relay: LocalRelay, relayURL: URL) {
+        self.relay = relay
         self.relayURL = relayURL
     }
 
-    package static func start(farRelay latency: Duration? = nil) async throws(TestNetworkError) -> TestNetwork {
-        guard let relay = try? await LocalRelay.start(latencyMs: 0), let url = URL(string: relay.url()) else { throw .relayFailed }
-        guard let latency else { return TestNetwork(relays: [relay], relayURL: url) }
-        guard let far = try? await LocalRelay.start(latencyMs: UInt64(latency / .milliseconds(1))) else { throw .relayFailed }
-        return TestNetwork(relays: [far, relay], relayURL: url)
+    package static func start() async throws(TestNetworkError) -> TestNetwork {
+        guard let relay = try? await LocalRelay.start(), let url = URL(string: relay.url()) else { throw .relayFailed }
+        return TestNetwork(relay: relay, relayURL: url)
     }
 
     package func device(of person: PersonID = .random(), direct: Bool = true, proxy: URL? = nil) async throws(TestNetworkError) -> TestDevice {
@@ -61,11 +59,11 @@ package final class TestNetwork: Sendable {
     }
 
     package func stop() async {
-        for relay in relays { await relay.stop() }
+        await relay.stop()
     }
 
     private func start(_ local: LocalDevice, direct: Bool, proxy: URL? = nil, directory: (any DeviceDirectory)? = nil, addresses: (any AddressBook)? = nil) async throws(TestNetworkError) -> TestDevice {
-        let settings = EndpointSettings(relays: relays.compactMap { URL(string: $0.url()).map { RelayServer(url: $0) } }, proxy: proxy, direct: direct)
+        let settings = EndpointSettings(relays: [RelayServer(url: relayURL)], proxy: proxy, direct: direct)
         let network: IrohNetwork
         do {
             network = try await IrohNetwork.start(device: local, directory: directory ?? TestDirectory(registry: registry), addresses: addresses ?? TestAddressBook(registry: registry), settings: settings)
@@ -80,7 +78,7 @@ package final class TestNetwork: Sendable {
     private func publish(_ device: TestDevice) async throws(TestNetworkError) {
         let registry = registry
         let network = device.network
-        let address = await network.reachable(within: .seconds(10))
+        let address = await network.reachable()
         guard !address.relays.isEmpty else {
             await network.close()
             throw .noAddress
@@ -158,8 +156,8 @@ package final class TestProxy: Sendable {
         self.url = url
     }
 
-    package static func start(_ kind: ProxyKind = .socks5, latency: Duration = .zero) async throws(TestNetworkError) -> TestProxy {
-        guard let proxy = try? await LocalProxy.start(kind: kind, latencyMs: UInt64(latency / .milliseconds(1))), let url = URL(string: proxy.url()) else { throw .proxyFailed }
+    package static func start(_ kind: ProxyKind = .socks5, opening: Duration = .zero, refusingEvery: UInt32 = 0) async throws(TestNetworkError) -> TestProxy {
+        guard let proxy = try? await LocalProxy.start(kind: kind, openingMs: UInt64(opening / .milliseconds(1)), refuseEvery: refusingEvery), let url = URL(string: proxy.url()) else { throw .proxyFailed }
         return TestProxy(proxy: proxy, url: url)
     }
 

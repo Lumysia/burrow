@@ -257,7 +257,7 @@ async fn upgrade(link: Link, host: &str) -> Result<Link, ShimError> {
 
 impl Mailbox {
     async fn reach(&self, server: &MailServer) -> Result<Link, ShimError> {
-        let link = Link(timed(proxy::connect(self.proxy.as_ref(), &server.host, server.port)).await?);
+        let link = Link(Box::new(timed(proxy::connect(self.proxy.as_ref(), &server.host, server.port)).await?));
         match server.security {
             MailSecurity::Tls => upgrade(link, &server.host).await,
             MailSecurity::StartTls | MailSecurity::Plain => Ok(link),

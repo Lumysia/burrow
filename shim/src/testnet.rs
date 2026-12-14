@@ -1,40 +1,47 @@
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    io,
+    net::Ipv4Addr,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Duration,
+};
+
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
 
 use iroh::{RelayConfig, RelayMap, RelayMode, RelayUrl, endpoint::presets};
 use iroh_relay::server::{RelayConfig as ServerRelay, RelayUrls, Server, ServerConfig};
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use tokio::sync::Mutex;
 
-use crate::{EndpointAddress, ShimError};
+use crate::{
+    EndpointAddress, ShimError,
+    proxy::{connect, http_tunnel},
+};
 
 #[derive(uniffi::Object)]
 pub struct LocalRelay {
     url: String,
     server: Mutex<Option<Server>>,
-    path: Option<tokio::task::JoinHandle<()>>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
 impl LocalRelay {
     #[uniffi::constructor]
-    pub async fn start(latency_ms: u64) -> Result<Arc<Self>, ShimError> {
+    pub async fn start() -> Result<Arc<Self>, ShimError> {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(ShimError::failed)?;
-        let served = listener.local_addr().map_err(ShimError::failed)?;
-        let (public, path) = match latency_ms {
-            0 => (served, None),
-            latency => {
-                let front = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(ShimError::failed)?;
-                let public = front.local_addr().map_err(ShimError::failed)?;
-                (public, Some(tokio::spawn(crate::proxy::serve_with_latency(front, served, Duration::from_millis(latency)))))
-            }
-        };
-        let url = format!("http://{public}/");
+        let url = format!("http://{}/", listener.local_addr().map_err(ShimError::failed)?);
         let mut relay = ServerRelay::from_http_listener(listener).map_err(ShimError::failed)?;
         relay.relay_urls = Some(RelayUrls::new([url.parse().map_err(ShimError::failed)?]).map_err(ShimError::failed)?);
         let mut config = ServerConfig::default();
         config.relay = Some(relay);
         let server = Server::spawn(config).await.map_err(ShimError::failed)?;
-        Ok(Arc::new(Self { url, server: Mutex::new(Some(server)), path }))
+        Ok(Arc::new(Self { url, server: Mutex::new(Some(server)) }))
     }
 
     pub fn url(&self) -> String {
@@ -42,9 +49,6 @@ impl LocalRelay {
     }
 
     pub async fn stop(&self) {
-        if let Some(path) = &self.path {
-            path.abort();
-        }
         if let Some(server) = self.server.lock().await.take() {
             let _ = server.shutdown().await;
         }
@@ -244,4 +248,106 @@ async fn serve_pkarr(mut stream: tokio::net::TcpStream, records: Arc<std::sync::
     };
     let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", reply.len());
     let _ = stream.write_all(&[head.as_bytes(), &reply].concat()).await;
+}
+
+#[derive(uniffi::Enum, Clone, Copy)]
+pub enum ProxyKind {
+    Http,
+    Socks5,
+}
+
+#[derive(uniffi::Object)]
+pub struct LocalProxy {
+    url: String,
+    tunnels: Arc<AtomicU32>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl LocalProxy {
+    #[uniffi::constructor]
+    pub async fn start(kind: ProxyKind, opening_ms: u64, refuse_every: u32) -> Result<Arc<Self>, ShimError> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.map_err(ShimError::failed)?;
+        let scheme = match kind {
+            ProxyKind::Http => "http",
+            ProxyKind::Socks5 => "socks5",
+        };
+        let url = format!("{scheme}://{}", listener.local_addr().map_err(ShimError::failed)?);
+        let opening = Duration::from_millis(opening_ms);
+        let tunnels = Arc::new(AtomicU32::new(0));
+        let asked = Arc::new(AtomicU32::new(0));
+        let counted = tunnels.clone();
+        let task = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let (counted, asked) = (counted.clone(), asked.clone());
+                tokio::spawn(async move {
+                    let open = async |host: String, port: u16| {
+                        tokio::time::sleep(opening).await;
+                        let turn = asked.fetch_add(1, Ordering::Relaxed) + 1;
+                        if refuse_every > 0 && turn % refuse_every == 0 {
+                            return Err(io::Error::from(io::ErrorKind::ConnectionRefused));
+                        }
+                        connect(None, &host, port).await
+                    };
+                    let opened = match kind {
+                        ProxyKind::Http => http_tunnel(stream, None, open).await,
+                        ProxyKind::Socks5 => socks_tunnel(stream, open).await,
+                    };
+                    if let Ok(Some((mut client, mut server))) = opened {
+                        counted.fetch_add(1, Ordering::Relaxed);
+                        let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                    }
+                });
+            }
+        });
+        Ok(Arc::new(Self { url, tunnels, task }))
+    }
+
+    pub fn url(&self) -> String {
+        self.url.clone()
+    }
+
+    pub fn tunnels(&self) -> u32 {
+        self.tunnels.load(Ordering::Relaxed)
+    }
+
+    pub fn stop(&self) {
+        self.task.abort();
+    }
+}
+
+async fn socks_tunnel(mut client: TcpStream, open: impl AsyncFnOnce(String, u16) -> io::Result<TcpStream>) -> io::Result<Option<(TcpStream, TcpStream)>> {
+    let mut greeting = [0u8; 2];
+    client.read_exact(&mut greeting).await?;
+    let mut methods = vec![0u8; greeting[1] as usize];
+    client.read_exact(&mut methods).await?;
+    client.write_all(&[5, 0]).await?;
+    let mut request = [0u8; 4];
+    client.read_exact(&mut request).await?;
+    let host = match request[3] {
+        1 => {
+            let mut ip = [0u8; 4];
+            client.read_exact(&mut ip).await?;
+            std::net::Ipv4Addr::from(ip).to_string()
+        }
+        3 => {
+            let length = client.read_u8().await? as usize;
+            let mut name = vec![0u8; length];
+            client.read_exact(&mut name).await?;
+            String::from_utf8_lossy(&name).into_owned()
+        }
+        4 => {
+            let mut ip = [0u8; 16];
+            client.read_exact(&mut ip).await?;
+            std::net::Ipv6Addr::from(ip).to_string()
+        }
+        _ => return Ok(None),
+    };
+    let port = client.read_u16().await?;
+    let Ok(server) = open(host, port).await else {
+        client.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+        return Ok(None);
+    };
+    client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
+    Ok(Some((client, server)))
 }

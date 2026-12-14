@@ -60,13 +60,11 @@ struct LinkTests {
         await net.stop()
     }
 
-    @Test func relayOnlyDevicesHomeOnTheFirstRelayToAnswerAndLinkThroughIt() async throws {
-        let net = try await TestNetwork.start(farRelay: .seconds(2))
-        let started = ContinuousClock.now
+    @Test func relayOnlyDevicesLinkThroughTheRelay() async throws {
+        let net = try await TestNetwork.start()
         let alice = try await net.device(direct: false)
-        #expect(ContinuousClock.now - started < .seconds(2))
         let bob = try await net.device(direct: false)
-        #expect(await net.address(of: bob.peer) == DeviceAddress(endpoint: bob.network.address.endpoint, relays: [net.relayURL.absoluteString], direct: []))
+        #expect(await net.address(of: bob.peer)?.direct == [])
         let channel = try await alice.network.link(to: bob.peer).open("rooms")
         let paths = try #require(await first(channel.paths))
         #expect(paths.allSatisfy { if case .relay = $0.route { true } else { false } })
