@@ -54,7 +54,7 @@ Known gaps, most likely to matter first.
 - Group state is replayed from all changes on each question; a long-lived group would want the state cached per head.
 - A room host forwards a guest's messages in order, so one guest whose channel holds 16 MiB unacknowledged stalls that sender's messages to everyone; a per-recipient queue would isolate it.
 - `FileTests.anAttachmentTravelsWithItsMessageAndIsFetchedByItsReadersOnly` failed once on a loaded macOS runner (run 49205632725: the fetch didn't finish in its wait); not reproduced on Linux and not yet explained.
-- Network settings changed through `NetworkControl` apply only when Burrow next opens; applying them live means rebuilding the endpoint, boards and stranger networks under running modules.
-- The mail carrier isn't composed in `BurrowAssembly` yet: `NetworkSettings.mailAddress` is nil and `replaceMailAccount` throws `.notFound` until it is. `NetworkOptions.pushURL` isn't used.
+- Network settings changed through `NetworkControl` apply only when Burrow next opens (mail on or off applies at once); applying them live means rebuilding the endpoint, boards and stranger networks under running modules.
+- `NetworkOptions.pushURL` isn't used yet.
 - `BurrowTestWorld` composes the modules its tests need on its own rather than through `Node.open`, so a wiring mistake that only `Node.open` makes is caught only by `BurrowAssemblyTests`.
 - Opening fails with `.unreachable` when the boards or the endpoint can't start (a bad proxy); a device that is merely offline opens fine.

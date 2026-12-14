@@ -81,7 +81,8 @@ final class Node: Lifecycle {
         let strangers = Strangers.relayOnly(choice.relays, proxy: choice.proxy, board: try await announcements(choice))
         let live = LiveArea(me: peer, router: router, engine: engine, circle: circle, hub: hub, directory: directory, addresses: addresses, strangers: strangers, now: now)
         let keeping = Keeping(me: peer, network: router.network(for: [KeepFrame.channel]), circle: membership.circle, keys: opening, kept: KeptParcels(store: store, now: now), delay: .seconds(3))
-        let courier = Courier(me: peer, engine: engine, membership: membership, carriers: [keeping])
+        let mailing = Mailing(me: peer, engine: engine, secrets: place.secrets, enabled: choice.options.mail, proxy: choice.proxy)
+        let courier = Courier(me: peer, engine: engine, membership: membership, carriers: [keeping, mailing])
         let keeper = LinkKeeper(network: network)
         let node = Node(
             network: network, boards: boards, lan: lan, keeper: keeper, engine: engine, people: people, circle: circle, talk: talk, addresses: addresses,
@@ -115,7 +116,7 @@ final class Node: Lifecycle {
             live: live,
             files: FilesArea(service: files),
             data: AppData(records: engine, statuses: live),
-            network: NetworkArea(book: place.book, network: network, boards: boards),
+            network: NetworkArea(book: place.book, network: network, boards: boards, mailing: mailing),
             history: history,
             lifecycle: node,
             hub: hub

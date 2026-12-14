@@ -4,7 +4,7 @@ A friends circle with no servers, as a Swift package. Each person is a key made 
 
 Burrow started inside [NX2Apple Online](https://github.com/Lumysia/nx2apple-online) and lives on its own so any app can use it.
 
-**Status:** rebuilt in Swift and working between devices: identities and devices, friends, chats, groups, moments, files, presence, rooms and offline delivery through mutual friends, plus an in-memory implementation of the whole API for app screens and tests. Mail delivery is still to come. The earlier Rust implementation is on the [`rust`](https://github.com/Lumysia/burrow/tree/rust) branch (last release `v0.51.4`), and the two don't talk to each other.
+**Status:** rebuilt in Swift and working between devices: identities and devices, friends, chats, groups, moments, files, presence, rooms and offline delivery through mutual friends and mail, plus an in-memory implementation of the whole API for app screens and tests. The earlier Rust implementation is on the [`rust`](https://github.com/Lumysia/burrow/tree/rust) branch (last release `v0.51.4`), and the two don't talk to each other.
 
 ## Use
 

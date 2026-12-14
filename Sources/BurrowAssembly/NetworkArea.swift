@@ -1,3 +1,4 @@
+import BurrowCarriers
 import BurrowCore
 import BurrowNetwork
 import Foundation
@@ -6,11 +7,13 @@ final class NetworkArea: NetworkControl {
     let book: NetworkBook
     let network: IrohNetwork
     let boards: Boards
+    let mailing: Mailing
 
-    init(book: NetworkBook, network: IrohNetwork, boards: Boards) {
+    init(book: NetworkBook, network: IrohNetwork, boards: Boards, mailing: Mailing) {
         self.book = book
         self.network = network
         self.boards = boards
+        self.mailing = mailing
     }
 
     func settings() async -> NetworkSettings {
@@ -20,11 +23,12 @@ final class NetworkArea: NetworkControl {
             let defaults = Set(book.defaults.servers[list, default: []])
             return (list, ((try? book.servers(list)) ?? []).map { Server(url: $0, isDefault: defaults.contains($0), hasToken: tokens[$0.absoluteString] != nil) })
         })
-        return NetworkSettings(options: options, servers: servers, mailAddress: nil)
+        return NetworkSettings(options: options, servers: servers, mailAddress: mailing.address)
     }
 
     func update(_ options: NetworkOptions) async throws(BurrowError) {
         try book.setOptions(options)
+        try await mailing.setEnabled(options.mail)
     }
 
     func probe(_ url: URL, for list: ServerList, token: String?) async -> ProbeResult {
@@ -50,7 +54,7 @@ final class NetworkArea: NetworkControl {
     }
 
     func replaceMailAccount() async throws(BurrowError) -> String {
-        throw .notFound
+        try await mailing.replaceAccount()
     }
 
     func check() async -> NetworkReport {
