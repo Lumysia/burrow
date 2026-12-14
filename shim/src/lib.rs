@@ -11,7 +11,7 @@ pub use endpoint::{Endpoint, EndpointAddress, EndpointConfig, Relay, default_rel
 pub use board::{Dht, Found, Nostr, NostrEvent, NostrFilter, NostrTagFilter, Pkarr, Probe, ed25519_public_key, nostr_public_key};
 pub use mail::{FetchedMail, MailAccount, MailPage, MailSecurity, MailServer, Mailbox, create_chatmail_account, mail_limit, open_mail, seal_mail};
 pub use mail_server::LocalMailServer;
-pub use proxy::{LocalSocksProxy, ProxyBridge};
+pub use proxy::{LocalProxy, ProxyBridge, ProxyKind};
 pub use testnet::{ClassicalPeer, LocalBoardServer, LocalDht, LocalRelay};
 
 uniffi::setup_scaffolding!();

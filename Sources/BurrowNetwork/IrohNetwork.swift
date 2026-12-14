@@ -3,7 +3,7 @@ import BurrowShim
 import Foundation
 import Synchronization
 
-package final class IrohNetwork: Network {
+package final class IrohNetwork: Network, AddressSource {
     package let links: AsyncStream<any Link>
     package let device: LocalDevice
     private let announce: AsyncStream<any Link>.Continuation

@@ -21,6 +21,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 
 ## Friends
 
+- `makeInvite`, and a new device's link code, wait up to 15 s for the device to reach a relay, so the link carries an address others can dial; a link made with no relay in reach carries none, and finders read the door records each device republishes when its address changes.
 - `lookUp(invite:)` and `lookUp(code:)` reach one of the person's devices and show the profile it sends; they throw `notFound` for a ticket that is unknown, revoked, expired or used up, a code that was reset or switched off, and `unreachable` when no device of theirs answers (try again later). `sendRequest(to:)` needs an introduction from one of them in this run.
 - Accepting, declining and removing are kept and told to the other person whenever any of your devices next reaches one of theirs, so they work offline; a decline tells the asker no, like a removal. If two of your devices answer differently while apart, an end wins and is told. Sending a request again through a new invite or code while one is pending asks again. Blocking ends a friendship and refuses the person's devices; unblocking leaves them a stranger.
 - After a fresh start, friends come back as requests (`friendRequestReceived`) once they find the new device; accepting one brings back what that friend still holds of your conversations.

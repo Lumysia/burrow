@@ -11,20 +11,30 @@ use crate::{EndpointAddress, ShimError};
 pub struct LocalRelay {
     url: String,
     server: Mutex<Option<Server>>,
+    path: Option<tokio::task::JoinHandle<()>>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
 impl LocalRelay {
     #[uniffi::constructor]
-    pub async fn start() -> Result<Arc<Self>, ShimError> {
+    pub async fn start(latency_ms: u64) -> Result<Arc<Self>, ShimError> {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(ShimError::failed)?;
-        let url = format!("http://{}/", listener.local_addr().map_err(ShimError::failed)?);
+        let served = listener.local_addr().map_err(ShimError::failed)?;
+        let (public, path) = match latency_ms {
+            0 => (served, None),
+            latency => {
+                let front = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(ShimError::failed)?;
+                let public = front.local_addr().map_err(ShimError::failed)?;
+                (public, Some(tokio::spawn(crate::proxy::serve_with_latency(front, served, Duration::from_millis(latency)))))
+            }
+        };
+        let url = format!("http://{public}/");
         let mut relay = ServerRelay::from_http_listener(listener).map_err(ShimError::failed)?;
         relay.relay_urls = Some(RelayUrls::new([url.parse().map_err(ShimError::failed)?]).map_err(ShimError::failed)?);
         let mut config = ServerConfig::default();
         config.relay = Some(relay);
         let server = Server::spawn(config).await.map_err(ShimError::failed)?;
-        Ok(Arc::new(Self { url, server: Mutex::new(Some(server)) }))
+        Ok(Arc::new(Self { url, server: Mutex::new(Some(server)), path }))
     }
 
     pub fn url(&self) -> String {
@@ -32,6 +42,9 @@ impl LocalRelay {
     }
 
     pub async fn stop(&self) {
+        if let Some(path) = &self.path {
+            path.abort();
+        }
         if let Some(server) = self.server.lock().await.take() {
             let _ = server.shutdown().await;
         }

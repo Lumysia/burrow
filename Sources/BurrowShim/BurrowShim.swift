@@ -2003,6 +2003,159 @@ public func FfiConverterTypeLocalMailServer_lift(_ handle: UInt64) throws -> Loc
 
 
 
+public protocol LocalProxyProtocol: AnyObject, Sendable {
+    
+    func stop() 
+    
+    func tunnels()  -> UInt32
+    
+    func url()  -> String
+    
+}
+open class LocalProxy: LocalProxyProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_burrow_shim_fn_clone_localproxy(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_burrow_shim_fn_free_localproxy(handle, $0) }
+    }
+
+    
+public static func start(kind: ProxyKind, latencyMs: UInt64)async throws  -> LocalProxy  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_constructor_localproxy_start(FfiConverterTypeProxyKind_lower(kind),FfiConverterUInt64.lower(latencyMs)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_u64,
+            completeFunc: ffi_burrow_shim_rust_future_complete_u64,
+            freeFunc: ffi_burrow_shim_rust_future_free_u64,
+            liftFunc: FfiConverterTypeLocalProxy_lift,
+            errorHandler: FfiConverterTypeShimError_lift
+        )
+}
+    
+
+    
+open func stop()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_localproxy_stop(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+open func tunnels() -> UInt32  {
+    return try!  FfiConverterUInt32.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_localproxy_tunnels(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func url() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_localproxy_url(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLocalProxy: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = LocalProxy
+
+    public static func lift(_ handle: UInt64) throws -> LocalProxy {
+        return LocalProxy(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: LocalProxy) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LocalProxy {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: LocalProxy, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLocalProxy_lift(_ handle: UInt64) throws -> LocalProxy {
+    return try FfiConverterTypeLocalProxy.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeLocalProxy_lower(_ value: LocalProxy) -> UInt64 {
+    return FfiConverterTypeLocalProxy.lower(value)
+}
+
+
+
+
+
+
 public protocol LocalRelayProtocol: AnyObject, Sendable {
     
     func stop() async 
@@ -2061,11 +2214,11 @@ open class LocalRelay: LocalRelayProtocol, @unchecked Sendable {
     }
 
     
-public static func start()async throws  -> LocalRelay  {
+public static func start(latencyMs: UInt64)async throws  -> LocalRelay  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
-                uniffi_burrow_shim_fn_constructor_localrelay_start(
+                uniffi_burrow_shim_fn_constructor_localrelay_start(FfiConverterUInt64.lower(latencyMs)
                 )
             },
             pollFunc: ffi_burrow_shim_rust_future_poll_u64,
@@ -2147,159 +2300,6 @@ public func FfiConverterTypeLocalRelay_lift(_ handle: UInt64) throws -> LocalRel
 #endif
 @Sendable public func FfiConverterTypeLocalRelay_lower(_ value: LocalRelay) -> UInt64 {
     return FfiConverterTypeLocalRelay.lower(value)
-}
-
-
-
-
-
-
-public protocol LocalSocksProxyProtocol: AnyObject, Sendable {
-    
-    func stop() 
-    
-    func tunnels()  -> UInt32
-    
-    func url()  -> String
-    
-}
-open class LocalSocksProxy: LocalSocksProxyProtocol, @unchecked Sendable {
-    fileprivate let handle: UInt64
-
-    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public struct NoHandle {
-        public init() {}
-    }
-
-    // TODO: We'd like this to be `private` but for Swifty reasons,
-    // we can't implement `FfiConverter` without making this `required` and we can't
-    // make it `required` without making it `public`.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    required public init(unsafeFromHandle handle: UInt64) {
-        self.handle = handle
-    }
-
-    // This constructor can be used to instantiate a fake object.
-    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
-    //
-    // - Warning:
-    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public init(noHandle: NoHandle) {
-        self.handle = 0
-    }
-
-#if swift(>=5.8)
-    @_documentation(visibility: private)
-#endif
-    public func uniffiCloneHandle() -> UInt64 {
-        return try! rustCall { uniffi_burrow_shim_fn_clone_localsocksproxy(self.handle, $0) }
-    }
-    // No primary constructor declared for this class.
-
-    deinit {
-        if handle == 0 {
-            // Mock objects have handle=0 don't try to free them
-            return
-        }
-
-        try! rustCall { uniffi_burrow_shim_fn_free_localsocksproxy(handle, $0) }
-    }
-
-    
-public static func start()async throws  -> LocalSocksProxy  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_burrow_shim_fn_constructor_localsocksproxy_start(
-                )
-            },
-            pollFunc: ffi_burrow_shim_rust_future_poll_u64,
-            completeFunc: ffi_burrow_shim_rust_future_complete_u64,
-            freeFunc: ffi_burrow_shim_rust_future_free_u64,
-            liftFunc: FfiConverterTypeLocalSocksProxy_lift,
-            errorHandler: FfiConverterTypeShimError_lift
-        )
-}
-    
-
-    
-open func stop()  {try! rustCall() {
-        uniffiCallStatus in
-    uniffi_burrow_shim_fn_method_localsocksproxy_stop(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-}
-}
-    
-open func tunnels() -> UInt32  {
-    return try!  FfiConverterUInt32.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_burrow_shim_fn_method_localsocksproxy_tunnels(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-})
-}
-    
-open func url() -> String  {
-    return try!  FfiConverterString.lift(try! rustCall() {
-        uniffiCallStatus in
-    uniffi_burrow_shim_fn_method_localsocksproxy_url(
-            self.uniffiCloneHandle(),uniffiCallStatus
-    )
-})
-}
-    
-
-    
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeLocalSocksProxy: FfiConverter {
-    typealias FfiType = UInt64
-    typealias SwiftType = LocalSocksProxy
-
-    public static func lift(_ handle: UInt64) throws -> LocalSocksProxy {
-        return LocalSocksProxy(unsafeFromHandle: handle)
-    }
-
-    public static func lower(_ value: LocalSocksProxy) -> UInt64 {
-        return value.uniffiCloneHandle()
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LocalSocksProxy {
-        let handle: UInt64 = try readInt(&buf)
-        return try lift(handle)
-    }
-
-    public static func write(_ value: LocalSocksProxy, into buf: inout [UInt8]) {
-        writeInt(&buf, lower(value))
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeLocalSocksProxy_lift(_ handle: UInt64) throws -> LocalSocksProxy {
-    return try FfiConverterTypeLocalSocksProxy.lift(handle)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable public func FfiConverterTypeLocalSocksProxy_lower(_ value: LocalSocksProxy) -> UInt64 {
-    return FfiConverterTypeLocalSocksProxy.lower(value)
 }
 
 
@@ -3999,6 +3999,72 @@ public func FfiConverterTypeMailSecurity_lift(_ buf: RustBuffer) throws -> MailS
 
 
 
+
+public enum ProxyKind: Equatable, Hashable {
+    
+    case http
+    case socks5
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ProxyKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeProxyKind: FfiConverterRustBuffer {
+    typealias SwiftType = ProxyKind
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ProxyKind {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .http
+        
+        case 2: return .socks5
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ProxyKind, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .http:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .socks5:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeProxyKind_lift(_ buf: RustBuffer) throws -> ProxyKind {
+    return try FfiConverterTypeProxyKind.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeProxyKind_lower(_ value: ProxyKind) -> RustBuffer {
+    return FfiConverterTypeProxyKind.lower(value)
+}
+
+
+
 public 
 enum ShimError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -4837,13 +4903,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_localmailserver_stop() != 38050) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_localsocksproxy_stop() != 53705) {
+    if (uniffi_burrow_shim_checksum_method_localproxy_stop() != 33204) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_localsocksproxy_tunnels() != 37757) {
+    if (uniffi_burrow_shim_checksum_method_localproxy_tunnels() != 44992) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_localsocksproxy_url() != 51530) {
+    if (uniffi_burrow_shim_checksum_method_localproxy_url() != 48589) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_proxybridge_stop() != 24805) {
@@ -4900,7 +4966,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_constructor_localmailserver_start() != 47522) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_constructor_localsocksproxy_start() != 12554) {
+    if (uniffi_burrow_shim_checksum_constructor_localproxy_start() != 12686) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_constructor_proxybridge_start() != 64017) {
@@ -4918,7 +4984,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_constructor_localdht_start() != 64793) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_constructor_localrelay_start() != 22566) {
+    if (uniffi_burrow_shim_checksum_constructor_localrelay_start() != 47026) {
         return InitializationResult.apiChecksumMismatch
     }
 

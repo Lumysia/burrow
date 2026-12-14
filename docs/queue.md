@@ -59,3 +59,6 @@ Known gaps, most likely to matter first.
 - The doorbell doesn't go through the proxy yet: with a proxy set it stays silent instead of leaking the device's address. It needs the proxy bridge from the network module.
 - The doorbell's address check and the request resolve the name separately, so a name that changes its answer in between (DNS rebinding) could reach a private address.
 - The test network's Nostr and pkarr relays return from `stop()` before their open connections close (BoardTests.withNoBoardReachableAPutFails passed a put after stop once); the fix is in the shim (`testnet.rs`), so it rides the next shim release.
+- Drop `shim/vendor/iroh` once iroh's streaming net report lands (https://github.com/n0-computer/iroh/pull/4400) or its probe timeouts become settable (https://github.com/n0-computer/iroh/issues/4759).
+- With UDP open but the relays' QAD port silent (a relay behind a CDN, or UDP blocked), iroh's first report still waits the 3 s QAD timeout before taking a relay's HTTPS answer.
+- A friend room's ticket carries the address the device had when the room opened, even if a relay arrives later; friends still find the host through its address records.

@@ -1,5 +1,6 @@
 use std::{
     io,
+    time::Duration,
     net::Ipv4Addr,
     sync::{
         Arc,
@@ -139,7 +140,9 @@ impl ProxyBridge {
             while let Ok((stream, _)) = listener.accept().await {
                 let (upstream, expected) = (upstream.clone(), expected.clone());
                 tokio::spawn(async move {
-                    let _ = tunnel(stream, &upstream, &expected).await;
+                    if let Ok(Some((mut client, mut server))) = http_tunnel(stream, Some(&upstream), Some(&expected)).await {
+                        let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                    }
                 });
             }
         });
@@ -161,17 +164,19 @@ impl Drop for ProxyBridge {
     }
 }
 
-async fn tunnel(mut client: TcpStream, upstream: &Proxy, expected: &str) -> io::Result<()> {
+async fn http_tunnel(mut client: TcpStream, upstream: Option<&Proxy>, expected: Option<&str>) -> io::Result<Option<(TcpStream, Box<dyn Stream>)>> {
     let head = read_head(&mut client).await?;
     let text = String::from_utf8_lossy(&head).into_owned();
     let mut lines = text.split("\r\n");
     let mut request = lines.next().unwrap_or_default().splitn(3, ' ');
     let (method, target, version) = (request.next().unwrap_or_default(), request.next().unwrap_or_default(), request.next().unwrap_or_default());
     let headers: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
-    let authorized = headers
-        .iter()
-        .filter_map(|line| line.split_once(':'))
-        .any(|(name, value)| name.eq_ignore_ascii_case("proxy-authorization") && value.trim() == expected);
+    let authorized = expected.is_none_or(|expected| {
+        headers
+            .iter()
+            .filter_map(|line| line.split_once(':'))
+            .any(|(name, value)| name.eq_ignore_ascii_case("proxy-authorization") && value.trim() == expected)
+    });
     let forwarded = (method != "CONNECT").then(|| Url::parse(target).ok()).flatten().filter(|url| url.scheme() == "http");
     let (host, port) = match &forwarded {
         Some(url) => (url.host_str().unwrap_or_default().trim_start_matches('[').trim_end_matches(']').to_owned(), url.port_or_known_default().unwrap_or(80)),
@@ -182,11 +187,11 @@ async fn tunnel(mut client: TcpStream, upstream: &Proxy, expected: &str) -> io::
     };
     if !authorized || host.is_empty() || (method != "CONNECT" && forwarded.is_none()) {
         client.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n").await?;
-        return Ok(());
+        return Ok(None);
     }
-    let Ok(mut server) = upstream.connect(&host, port).await else {
+    let Ok(mut server) = connect(upstream, &host, port).await else {
         client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n").await?;
-        return Ok(());
+        return Ok(None);
     };
     match forwarded {
         None => client.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").await?,
@@ -197,30 +202,48 @@ async fn tunnel(mut client: TcpStream, upstream: &Proxy, expected: &str) -> io::
             server.write_all(format!("{head}\r\n\r\n").as_bytes()).await?;
         }
     }
-    tokio::io::copy_bidirectional(&mut client, &mut server).await?;
-    Ok(())
+    Ok(Some((client, server)))
+}
+
+#[derive(uniffi::Enum, Clone, Copy)]
+pub enum ProxyKind {
+    Http,
+    Socks5,
 }
 
 #[derive(uniffi::Object)]
-pub struct LocalSocksProxy {
+pub struct LocalProxy {
     url: String,
     tunnels: Arc<AtomicU32>,
     task: tokio::task::JoinHandle<()>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
-impl LocalSocksProxy {
+impl LocalProxy {
     #[uniffi::constructor]
-    pub async fn start() -> Result<Arc<Self>, ShimError> {
+    pub async fn start(kind: ProxyKind, latency_ms: u64) -> Result<Arc<Self>, ShimError> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.map_err(ShimError::failed)?;
-        let url = format!("socks5://{}", listener.local_addr().map_err(ShimError::failed)?);
+        let scheme = match kind {
+            ProxyKind::Http => "http",
+            ProxyKind::Socks5 => "socks5",
+        };
+        let url = format!("{scheme}://{}", listener.local_addr().map_err(ShimError::failed)?);
+        let latency = Duration::from_millis(latency_ms);
         let tunnels = Arc::new(AtomicU32::new(0));
         let counted = tunnels.clone();
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let counted = counted.clone();
                 tokio::spawn(async move {
-                    let _ = socks(stream, &counted).await;
+                    tokio::time::sleep(latency * 2).await;
+                    let opened = match kind {
+                        ProxyKind::Http => http_tunnel(stream, None, None).await,
+                        ProxyKind::Socks5 => socks_tunnel(stream).await,
+                    };
+                    if let Ok(Some((client, server))) = opened {
+                        counted.fetch_add(1, Ordering::Relaxed);
+                        let _ = slow_pipe(client, server, latency).await;
+                    }
                 });
             }
         });
@@ -240,7 +263,7 @@ impl LocalSocksProxy {
     }
 }
 
-async fn socks(mut client: TcpStream, tunnels: &AtomicU32) -> io::Result<()> {
+async fn socks_tunnel(mut client: TcpStream) -> io::Result<Option<(TcpStream, Box<dyn Stream>)>> {
     let mut greeting = [0u8; 2];
     client.read_exact(&mut greeting).await?;
     let mut methods = vec![0u8; greeting[1] as usize];
@@ -265,15 +288,52 @@ async fn socks(mut client: TcpStream, tunnels: &AtomicU32) -> io::Result<()> {
             client.read_exact(&mut ip).await?;
             std::net::Ipv6Addr::from(ip).to_string()
         }
-        _ => return Ok(()),
+        _ => return Ok(None),
     };
     let port = client.read_u16().await?;
-    let Ok(mut server) = TcpStream::connect((host.as_str(), port)).await else {
+    let Ok(server) = connect(None, &host, port).await else {
         client.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
-        return Ok(());
+        return Ok(None);
     };
-    tunnels.fetch_add(1, Ordering::Relaxed);
     client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await?;
-    tokio::io::copy_bidirectional(&mut client, &mut server).await?;
+    Ok(Some((client, server)))
+}
+
+pub(crate) async fn serve_with_latency(listener: TcpListener, to: std::net::SocketAddr, latency: Duration) {
+    while let Ok((client, _)) = listener.accept().await {
+        tokio::spawn(async move {
+            if let Ok(server) = TcpStream::connect(to).await {
+                let _ = slow_pipe(client, server, latency).await;
+            }
+        });
+    }
+}
+
+async fn slow_pipe(client: impl Stream, server: impl Stream, latency: Duration) -> io::Result<()> {
+    let (client_read, client_write) = tokio::io::split(client);
+    let (server_read, server_write) = tokio::io::split(server);
+    tokio::try_join!(delayed_copy(client_read, server_write, latency), delayed_copy(server_read, client_write, latency))?;
+    Ok(())
+}
+
+async fn delayed_copy(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin, latency: Duration) -> io::Result<()> {
+    let (sent, mut arriving) = tokio::sync::mpsc::unbounded_channel::<(tokio::time::Instant, Vec<u8>)>();
+    let read = async move {
+        let mut buffer = vec![0u8; 16 * 1024];
+        loop {
+            let count = from.read(&mut buffer).await?;
+            if count == 0 || sent.send((tokio::time::Instant::now() + latency, buffer[..count].to_vec())).is_err() {
+                return Ok::<_, io::Error>(());
+            }
+        }
+    };
+    let write = async {
+        while let Some((due, bytes)) = arriving.recv().await {
+            tokio::time::sleep_until(due).await;
+            to.write_all(&bytes).await?;
+        }
+        to.shutdown().await
+    };
+    tokio::try_join!(read, write)?;
     Ok(())
 }
