@@ -12,7 +12,9 @@ import GRDB
 struct Carriers: WorldModule {
     let keeping: Keeping
     let mailing: Mailing?
+    let doorbell: Doorbell
     let courier: Courier
+    let membership: PeopleMembership
     let kept: KeptParcels
     let keys: OpeningKeys
 
@@ -23,7 +25,13 @@ struct Carriers: WorldModule {
         mailing = mail.map { server in
             Mailing(me: parts.local.peer, engine: parts.engine, membership: parts.membership, secrets: MemorySecrets(), enabled: true, delay: delay) { _ in server.login(for: "\(UUID().uuidString.lowercased())@test.example") }
         }
-        courier = Courier(me: parts.local.peer, engine: parts.engine, membership: parts.membership, carriers: (keeps ? [keeping] : []) + (mailing.map { [$0] } ?? []))
+        doorbell = Doorbell(me: parts.local.peer, engine: parts.engine, membership: parts.membership, proxied: false, fence: .anyLocal, now: parts.now)
+        membership = parts.membership
+        courier = Courier(me: parts.local.peer, engine: parts.engine, membership: parts.membership, carriers: (keeps ? [keeping] : []) + (mailing.map { [$0] } ?? []), doorbell: doorbell)
+    }
+
+    func knowsDoorbell(of other: World.Node) async -> Bool {
+        await !(membership.record(PushTarget.kind, of: other.peer) ?? Data()).isEmpty
     }
 
     func start() async throws {

@@ -82,7 +82,8 @@ final class Node: Lifecycle {
         let live = LiveArea(me: peer, router: router, engine: engine, circle: circle, hub: hub, directory: directory, addresses: addresses, strangers: strangers, now: now)
         let keeping = Keeping(me: peer, network: router.network(for: [KeepFrame.channel]), circle: membership.circle, keys: opening, kept: KeptParcels(store: store, now: now), delay: .seconds(3))
         let mailing = Mailing(me: peer, engine: engine, membership: membership, secrets: place.secrets, enabled: choice.options.mail, proxy: choice.proxy)
-        let courier = Courier(me: peer, engine: engine, membership: membership, carriers: [keeping, mailing])
+        let doorbell = Doorbell(me: peer, engine: engine, membership: membership, proxied: choice.proxy != nil, now: now)
+        let courier = Courier(me: peer, engine: engine, membership: membership, carriers: [keeping, mailing], doorbell: doorbell)
         let keeper = LinkKeeper(network: network)
         let node = Node(
             network: network, boards: boards, lan: lan, keeper: keeper, engine: engine, people: people, circle: circle, talk: talk, addresses: addresses,
@@ -106,6 +107,7 @@ final class Node: Lifecycle {
         await files.start()
         try await live.start()
         try await courier.start()
+        try await doorbell.setTarget(choice.options.pushURL)
         node.reach.start()
         return Burrow(
             identity: PeopleArea(people: people, network: network) { peer, address in await addresses.learn(address, for: peer, sequence: 0) },
@@ -116,7 +118,7 @@ final class Node: Lifecycle {
             live: live,
             files: FilesArea(service: files),
             data: AppData(records: engine, statuses: live),
-            network: NetworkArea(book: place.book, network: network, boards: boards, mailing: mailing),
+            network: NetworkArea(book: place.book, network: network, boards: boards, mailing: mailing, doorbell: doorbell),
             history: history,
             lifecycle: node,
             hub: hub

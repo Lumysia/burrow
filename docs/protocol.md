@@ -55,7 +55,7 @@ Shapes: `entry-body`, `signed-entry`, `sync-frame`, `parcel` and their parts in 
 
 ## Carriers
 
-Shapes: `keep-frame`, `held-mark`, `mail-address` in [wire.cddl](wire.cddl).
+Shapes: `keep-frame`, `held-mark`, `mail-address`, `push-target` in [wire.cddl](wire.cddl).
 
 | Fact | Value |
 |---|---|
@@ -63,6 +63,7 @@ Shapes: `keep-frame`, `held-mark`, `mail-address` in [wire.cddl](wire.cddl).
 | Asking | on every link to a friend, a device sends `ask` with its receiving key ids (at most 64); the keeper answers one `kept` per parcel sealed to one of them, then `end`; the asker answers `took` with the ids it took, the keeper deletes them and answers `end`. The side that opened a `keep` channel closes it |
 | Mail address | per-device record `burrow.mail-address` (own, friends and groups): the device's own mail address and a random 32-byte key; an empty value means the device takes no mail |
 | Mailing | one `sealed-parcel` per mail, sent from the sender's own address to the recipient device's address under that device's key ([Mail](#mail)). The recipient opens what it can, then deletes every mail it fetched, read or not, and every one too large to fetch |
+| Doorbell | per-device record `burrow.push-target` (own and friends): an https URL the device chose, such as an ntfy topic; empty means none. When a keeper or a mail server takes something for a device, the sender POSTs the fixed text `Something new` to it, at most once per device in ten minutes, only to https on public addresses, no redirects, 10 s limit |
 | Held marks | own record `burrow.held` (maximum): key the CBOR `held-mark` (pair or group scope, the marking person's author device, 0 own device / 1 mutual friend / 2 mail), value the highest sequence of that author a carrier took in that scope |
 
 ## People

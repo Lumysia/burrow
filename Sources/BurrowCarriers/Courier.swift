@@ -15,11 +15,13 @@ package actor Courier {
     private let membership: any Membership
     private let carriers: [CarrierRoute: any Carrier]
     private let marks: HeldMarks
+    private let doorbell: Doorbell?
     private var waiting: [Errand: Task<Void, Never>] = [:]
     private var watchers: [Task<Void, Never>] = []
 
-    package init(me: PeerDevice, engine: SyncEngine, membership: any Membership, carriers: [any Carrier]) {
+    package init(me: PeerDevice, engine: SyncEngine, membership: any Membership, carriers: [any Carrier], doorbell: Doorbell? = nil) {
         self.me = me
+        self.doorbell = doorbell
         self.engine = engine
         self.membership = membership
         self.carriers = Dictionary(carriers.map { ($0.route, $0) }, uniquingKeysWith: { first, _ in first })
@@ -86,7 +88,10 @@ package actor Courier {
             let handover = await carrier.carry(draft.sealed, to: errand.device)
             guard handover != .notTaken else { return }
             await engine.taken(draft)
-            if case .held(let holder) = handover { await marks.mark(draft, heldBy: holder) }
+            if case .held(let holder) = handover {
+                await marks.mark(draft, heldBy: holder)
+                await doorbell?.ring(errand.device)
+            }
         }
     }
 }
