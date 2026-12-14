@@ -56,3 +56,5 @@ invite-terms = { "secret": bstr .size 16, ? "uses": uint .le 4294967295, "expire
 invite-use = { "invite": bstr .size 16, "person": identifier }
 address-card = { "device": peer-device, "address": device-address, ? "salt": bstr .size 16 }
 board-pointer = { "locator": bstr .size 32, "sequence": int, "value": bstr }
+keep-frame = { "hold": { "_0": sealed-parcel } } / { "held": { "until": uint } } / { "refused": {} } / { "ask": { "_0": [* digest] } } / { "kept": { "id": int, "parcel": sealed-parcel } } / { "end": {} } / { "took": { "_0": [* int] } }
+held-mark = { "scope": log-scope, "author": identifier, "heldBy": 0 / 1 / 2 }

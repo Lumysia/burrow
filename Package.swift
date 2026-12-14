@@ -50,10 +50,11 @@ let package = Package(
         ),
         .target(name: "BurrowFake", dependencies: ["BurrowCore"]),
         .target(name: "BurrowTestSupport", dependencies: ["BurrowCore"]),
-        .executableTarget(name: "BurrowFuzz", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowNetwork"]),
+        .executableTarget(name: "BurrowFuzz", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowNetwork", "BurrowCarriers"]),
         .target(name: "BurrowSync", dependencies: ["BurrowCore", .product(name: "GRDB", package: "GRDB.swift")]),
         .target(name: "BurrowPeople", dependencies: ["BurrowCore", "BurrowSync", "BurrowNetwork", .product(name: "GRDB", package: "GRDB.swift")]),
         .target(name: "BurrowFriends", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowNetwork", .product(name: "GRDB", package: "GRDB.swift")]),
+        .target(name: "BurrowCarriers", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowNetwork", .product(name: "GRDB", package: "GRDB.swift")]),
         shim,
         .target(
             name: "BurrowShim",
@@ -80,6 +81,11 @@ let package = Package(
         .testTarget(name: "BurrowFakeTests", dependencies: ["BurrowCore", "BurrowFake"]),
         .testTarget(name: "BurrowPeopleTests", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowPeople", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport"]),
         .testTarget(name: "BurrowFriendsTests", dependencies: ["BurrowCore", "BurrowFriends", "BurrowNetwork", "BurrowPeople", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport"]),
+        .testTarget(
+            name: "BurrowCarriersTests",
+            dependencies: ["BurrowCarriers", "BurrowCore", "BurrowFriends", "BurrowNetwork", "BurrowPeople", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", .product(name: "GRDB", package: "GRDB.swift")],
+            exclude: ["Vectors"]
+        ),
         .testTarget(name: "BurrowSyncTests", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(
             name: "BurrowNetworkTests",

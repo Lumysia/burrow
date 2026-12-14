@@ -59,10 +59,22 @@ Each line is a choice made in code and the reason for it. A newer choice replace
 | An entry counts as backfill when its time is before this device joined the scope (its first catch-up there) | Missed messages after a week offline still notify; history restored to a new device doesn't, and a late #40 after #41 stays unread. |
 | A gap is missing only on a signed prune note (past retention) or when every active device in the scope but this one has reported not holding it | An expired carrier or an unanswered device is never a reason; anything else is "waiting for a device". |
 | Whoever hands a parcel to a carrier envelopes it under its own current sender key | Every device in the scope may read and relay the inner entries anyway, and the inner signature still proves the author. |
-| Every parcel carries its sender's holdings, so a parcel back is a receipt; the sender remembers what it handed each device and the next parcel continues from there until a report says otherwise; a device that received entries owes a receipt in its next parcel | A backlog bigger than one parcel arrives over several, the receiver sees what is still waiting, and a lost parcel is resent once a report shows it never arrived. |
+| Every parcel carries its sender's holdings, so a parcel back is a receipt; the sender remembers per route what a carrier took for each device and the next parcel on that route continues from there until a report says otherwise; a device that received entries owes a receipt in its next parcel | A backlog bigger than one parcel arrives over several, the receiver sees what is still waiting, and a lost parcel is resent once a report shows it never arrived. |
 | The engine runs on its own serial queue, closes a gap 64 entries per transaction with a yield between, and sends history in pages paced by the peer's acknowledgements | Blocking SQLite and signing never hold Swift's shared pool, a long backlog doesn't stall the engine's other callers, and memory stays bounded. |
 | A sender key changes when the readers change or after a day, and seeds are forgotten after 30 days | The design's forward secrecy bound. |
 | The author prunes its own expired message entries with a signed note naming exact ranges; other devices delete their copies on that note | Records and other entries in the same log stay, and a reader that never had the range sees it as past retention. |
+
+## Carriers
+
+| Choice | Why |
+|---|---|
+| A parcel is drafted per route and recipient device and counts as handed only when that route's carrier took it (`draft(for:route:)`, `taken(_:)`) | Keeping and mail each get everything, and a refused hand-off is offered again instead of being lost until the recipient reports. |
+| The whole parcel is sealed (HPKE, purpose `parcel`) to the recipient device's receiving key; carriers see the key id and the size | The parcel's sender-key statements name the scope's people and every reader device, which a keeper or a mail provider must not see. |
+| One `Courier` per device reacts to the engine's growth signal and to a carrier saying it can take more (a friend linked), and runs each route after its delay (keeping 3 s, mail 10 s) | No polling timer; a device delivered directly in the meantime has reported, so the draft is empty. |
+| Parcels never include entries the recipient wrote itself | A device's holdings report lags its own writes, which would send its own entries back through a keeper. |
+| Keeping hands to up to three linked friends of different people, like the Rust code; the keeper files a parcel by its recipient key id, takes only from friends, and gives parcels to whoever asks with that key id | A sender can't know who is a mutual friend without asking friends about each other; a keeper that isn't the recipient's friend can't tell whose key it is and its copy simply expires. A mutual friend can tell, which the design allows. |
+| Kept parcels are a table with a per-friend byte share (256 MiB) and a life (7 days, at most 14), oldest of that friend dropped first, expired rows deleted on each hold or ask | One friend can't crowd out another, and nothing needs a timer. |
+| Held marks are a `maximum` own record per (scope, author device, holder); only the person's own devices' entries in pair and group scopes are marked, and only when the mark rises | B6 shows `held` from it; own-scope entries need no delivery mark, and marking them would mark the mark. |
 
 ## People and devices
 

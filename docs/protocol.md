@@ -52,6 +52,16 @@ Shapes: `entry-body`, `signed-entry`, `sync-frame`, `parcel` and their parts in 
 | Envelope | ChaCha20-Poly1305 of a `parcel-item` under the sender key; additional data Digest(`"entry envelope"`, CBOR of the key id) bytes. A `holdings` item is the key author's report for the key's scope; an `entry` must belong to that scope |
 | Sealed parcel | what a carrier moves: the CBOR `parcel` sealed with purpose `"parcel"` to the recipient device's sealing key, no additional data, with that key's id beside it. A parcel holds at most 2 MiB of items |
 
+## Carriers
+
+Shapes: `keep-frame`, `held-mark` in [wire.cddl](wire.cddl).
+
+| Fact | Value |
+|---|---|
+| Keeping | a device hands a `sealed-parcel` for a device of another person (or its own person) to at most three linked friends of different people, never the recipient's person, on channel `keep`: `hold`, answered `held` with the expiry in Unix milliseconds or `refused`. A keeper takes only from friends and keeps at most 256 MiB per friend for 7 days (at most 14), dropping that friend's oldest first |
+| Asking | on every link to a friend, a device sends `ask` with its receiving key ids (at most 64); the keeper answers one `kept` per parcel sealed to one of them, then `end`; the asker answers `took` with the ids it took, and the keeper deletes them |
+| Held marks | own record `burrow.held` (maximum): key the CBOR `held-mark` (pair or group scope, the marking person's author device, 0 own device / 1 mutual friend / 2 mail), value the highest sequence of that author a carrier took in that scope |
+
 ## People
 
 Shapes: `listed-device`, `device-listing`, `signed-device-list`, `device-label`, `receiving-key`, `device-end`, `link-offer`, `link-frame`, `device-request-note`, `handover-note`, `root-change`, `signed-root-change` in [wire.cddl](wire.cddl).

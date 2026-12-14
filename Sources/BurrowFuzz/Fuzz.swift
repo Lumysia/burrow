@@ -1,3 +1,4 @@
+import BurrowCarriers
 import BurrowCore
 import BurrowFriends
 import BurrowNetwork
@@ -21,6 +22,8 @@ enum FuzzTarget {
         roundTrip(Parcel.self, data)
         roundTrip(ParcelItem.self, data)
         roundTrip(SealedParcel.self, data)
+        roundTrip(KeepFrame.self, data)
+        roundTrip(HeldMark.self, data)
         if let entry = roundTrip(SignedEntry.self, data) { _ = entry.decoded() }
         roundTrip(DeviceListing.self, data)
         if let list = roundTrip(SignedDeviceList.self, data) { _ = list.verified() }
