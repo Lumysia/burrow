@@ -49,6 +49,7 @@ package actor Notes {
     }
 
     package func catchUp() async {
+        let start = ContinuousClock.now
         let scopes = await pairs()
         var wanted: [(LogScope, FindingSlot)] = []
         for scope in scopes {
@@ -60,6 +61,7 @@ package actor Notes {
             await take(found[scope] ?? [], in: scope)
             await publish(scope)
         }
+        Trace(.delivery).note("notes catch-up: \(scopes.count) pairs, \(wanted.count) slots read, \(found.values.reduce(0) { $0 + $1.count }) sheets found in \(start.millisecondsSince) ms")
     }
 
     package func close() {

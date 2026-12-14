@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- A friend request, answer or removal that no device of the other person took is dialed again until it is (15 s, doubling to 2 min), not only on the next link or `catchUp()`; `FriendDirectory.lastTried` says when this device last tried. `BurrowLog.send(to:)` takes Burrow's step lines (requests, relays, delivery, sync) into the app's log.
 - **Breaking** Stores made before this version fail to open with `StoreError.differentSchema` once more (start over as before). From now on a change to the tables of chats, moments or groups no longer does: Burrow rebuilds them from the log on open and keeps identities, history, read state and receipts.
 - After reopening, a group chat is listed with its last message and unread count again, and the chat list no longer keeps an older summary when messages arrive close together.
 - `Files.fetch(_:to:route:)`: a `.directOnly` fetch waits in `waitingForDirectPath` while its sources are reachable only through a relay, and `FileFetch.allowRelay()` lets it go on.
