@@ -108,6 +108,7 @@ public protocol Moments: Sendable {
     func post(_ text: String, attachments: [AttachmentDraft], to audience: MomentAudience) async throws(BurrowError) -> MomentID
     func delete(_ moment: MomentID) async throws(BurrowError)
     func comment(_ text: String, attachments: [AttachmentDraft], replyTo: CommentID?, on moment: MomentID) async throws(BurrowError)
+    func deleteComment(_ comment: CommentID, on moment: MomentID) async throws(BurrowError)
     func setLiked(_ liked: Bool, _ moment: MomentID) async throws(BurrowError)
 }
 

@@ -132,6 +132,12 @@ extension FakeBurrow: Moments {
         }
     }
 
+    public func deleteComment(_ comment: CommentID, on id: MomentID) async throws(BurrowError) {
+        guard let moment = moments[id], let target = moment.comments.first(where: { $0.id == comment }) else { throw .notFound }
+        guard target.author == me || moment.author == me else { throw .notAllowed }
+        try changeMoment(id) { $0.comments.removeAll { $0.id == comment } }
+    }
+
     public func setLiked(_ liked: Bool, _ moment: MomentID) async throws(BurrowError) {
         try changeMoment(moment) { moment in
             if liked { moment.likes.insert(me) } else { moment.likes.remove(me) }

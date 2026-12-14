@@ -50,6 +50,13 @@ extension Chats {
         try await change(id, .comment(salt: MomentKinds.salt(), text: text, attachments: stored.isEmpty ? nil : stored, replyTo: replyTo))
     }
 
+    package func deleteComment(_ comment: CommentID, on id: MomentID) async throws(BurrowError) {
+        guard let moment = try moments(where: "m.id = ?", [id.bytes]).first else { throw .notFound }
+        guard let target = moment.comments.first(where: { $0.id == comment }) else { throw .notFound }
+        guard target.author == me.person || moment.author == me.person else { throw .notAllowed }
+        try await change(id, .deleteComment(comment))
+    }
+
     package func setLiked(_ liked: Bool, _ id: MomentID) async throws(BurrowError) {
         try await change(id, .like(liked))
     }
@@ -185,10 +192,12 @@ extension Chats {
                         comments.append(MomentComment(id: comment, author: person, postedAt: Date(milliseconds: UInt64(change["time"] as Int64)), text: text, attachments: attachments ?? [], replyTo: replyTo))
                     case .like(let liked):
                         likes[person] = liked
-                    case .delete:
+                    case .delete, .deleteComment:
                         continue
                     }
                 }
+                let withdrawn = try Self.withdrawnComments(of: id, by: author, comments: comments, db)
+                comments.removeAll { withdrawn.contains($0.id) }
                 let scopes = try Data.fetchAll(db, sql: "SELECT scope FROM moment_scopes WHERE moment = ?", arguments: [id.bytes]).compactMap { try? Wire.decode(LogScope.self, from: $0, limit: 1024) }
                 return Moment(
                     id: id,
@@ -202,6 +211,20 @@ extension Chats {
                 )
             }
         }
+    }
+
+    static func withdrawnComments(of moment: MomentID, by author: PersonID, comments: [MomentComment], _ db: Database) throws -> Set<CommentID> {
+        let rows = try Row.fetchAll(db, sql: "SELECT c.person, c.change FROM moment_changes c JOIN moment_posts m ON m.id = c.moment WHERE c.moment = ? AND c.action = 'delete-comment' AND \(MomentProjection.admitted)", arguments: [moment.bytes])
+        var withdrawn: Set<CommentID> = []
+        for row in rows {
+            guard let person = try? PersonID(bytes: row["person"]),
+                  let change = try? Wire.decode(MomentChange.self, from: row["change"], limit: MomentKinds.change.maximumBytes),
+                  case .deleteComment(let target) = change.action,
+                  let comment = comments.first(where: { $0.id == target }), person == comment.author || person == author
+            else { continue }
+            withdrawn.insert(target)
+        }
+        return withdrawn
     }
 
     static func audience(_ scopes: [LogScope], author: PersonID, me: PersonID) -> MomentAudience? {
