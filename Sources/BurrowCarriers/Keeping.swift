@@ -133,7 +133,8 @@ package final class Keeping: Carrier {
             _ = await receive(parcel)
             took.append(id)
         }
-        if !took.isEmpty { await talk.send(.took(took)) }
+        await talk.send(.took(took))
+        _ = await talk.next()
     }
 
     private func serve(_ channel: any Channel) async {
@@ -145,14 +146,15 @@ package final class Keeping: Carrier {
             await talk.send(kept.keep(parcel, from: channel.peer.person).map { .held(until: $0) } ?? .refused)
         case .ask(let keys):
             let waiting = kept.waiting(for: Array(keys.prefix(KeepFrame.askedKeys)))
-            guard !waiting.isEmpty else { return await talk.send(.end) }
             for parcel in waiting { await talk.send(.kept(id: parcel.id, parcel: parcel.parcel)) }
             await talk.send(.end)
             guard case .took(let ids) = await talk.next() else { return }
             kept.taken(Set(ids).intersection(waiting.map(\.id)))
+            await talk.send(.end)
         default:
             return
         }
+        _ = await talk.next()
     }
 }
 
