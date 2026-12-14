@@ -40,15 +40,38 @@ package enum Way: Hashable, Sendable, Codable {
     case restore(proof: Data)
 }
 
+package enum Route: Hashable, Sendable, Codable {
+    case reply(Data)
+    case finding(Data)
+}
+
 package struct FriendNote: Hashable, Sendable, Codable {
     package let profile: Profile
-    package let reply: Data
+    package let route: Route?
     package let way: Way?
+    package let device: PeerDevice?
+    package let heard: Bool
+    package let friendship: UInt64
 
-    package init(profile: Profile, reply: Data, way: Way?) {
+    package init(profile: Profile, route: Route?, way: Way? = nil, device: PeerDevice? = nil, heard: Bool = false, friendship: UInt64 = 0) {
         self.profile = profile
-        self.reply = reply
+        self.route = route
         self.way = way
+        self.device = device
+        self.heard = heard
+        self.friendship = friendship
+    }
+
+    package func heard(_ heard: Bool) -> FriendNote {
+        FriendNote(profile: profile, route: route, way: way, device: device, heard: heard, friendship: friendship)
+    }
+
+    func owed(at friendship: Friendship) -> FriendNote {
+        FriendNote(profile: profile, route: route, way: way, device: device, heard: heard, friendship: friendship.number)
+    }
+
+    package var reply: Data? {
+        if case .reply(let secret) = route { secret } else { nil }
     }
 }
 
@@ -107,7 +130,7 @@ package enum FriendKinds {
     package static let recovery = KindDescriptor(name: "burrow.recovery", category: .record(.latestPerKey, .ownAndFriends), maximumBytes: 64, retention: .forever)
 
     package static let all = [friendship, note, blocked, muted, nickname, settings, invite, inviteUse, inviteRevoked, finding, recovery]
-    package static let moved = [PeopleKinds.profile, friendship, blocked, muted, nickname, settings, invite, inviteUse, inviteRevoked]
+    package static let moved = [PeopleKinds.profile, finding, friendship, blocked, muted, nickname, settings, invite, inviteUse, inviteRevoked]
 }
 
 package enum FriendSetting: String, Sendable {

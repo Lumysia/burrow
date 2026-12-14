@@ -129,7 +129,7 @@ package actor FriendAddresses: AddressBook {
         var slots: [(FindingSlot, Data?)] = []
         if let finding = state.finding { slots.append((.finding(finding, device: me.device, day: day), nil)) }
         for (person, note) in state.notes where state.stage(of: person) == .sent {
-            slots.append((.reply(note.reply, device: me.device, day: day), nil))
+            if let reply = note.reply { slots.append((.reply(reply, device: me.device, day: day), nil)) }
         }
         for invite in circle.openInvites() {
             slots.append((.door(Ticket(id: invite.id, secret: invite.terms.secret), day: day), nil))
@@ -151,10 +151,11 @@ package actor FriendAddresses: AddressBook {
         if let finding = await circle.finding(of: peer.person) {
             return days.map { .finding(finding, device: peer.device, day: $0) }
         }
-        if state.stage(of: peer.person) == .received, let reply = state.notes[peer.person]?.reply {
-            return days.map { .reply(reply, device: peer.device, day: $0) }
+        switch state.notes[peer.person]?.route {
+        case .reply(let reply): return days.map { .reply(reply, device: peer.device, day: $0) }
+        case .finding(let finding): return days.map { .finding(finding, device: peer.device, day: $0) }
+        case nil: return []
         }
-        return []
     }
 
     package func pointers() -> [BoardPointer] {

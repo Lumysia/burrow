@@ -44,7 +44,7 @@ package final class FriendsArea: Friends {
         } catch .unreachable {
             let day = FindingSlot.day(at: circle.now())
             guard let door = await addresses.card(at: [.door(invite.ticket, day: day), .door(invite.ticket, day: day - 1)]),
-                  door.device.person == invite.person, door.device != device
+                  door.device.person == invite.person
             else { throw .unreachable }
             return try await talk.lookUp(door.device, way: .invite(invite.ticket))
         }
@@ -64,17 +64,16 @@ package final class FriendsArea: Friends {
 
     package func accept(_ person: PersonID) async throws(BurrowError) {
         guard circle.state.stage(of: person) == .received else { throw .notFound }
-        try await circle.move(person, to: .friend)
+        try await circle.answer(person, with: .friend)
     }
 
     package func decline(_ person: PersonID) async throws(BurrowError) {
         guard circle.state.stage(of: person) == .received else { throw .notFound }
-        try await circle.move(person, to: .ended)
+        try await circle.answer(person, with: .ended)
     }
 
     package func remove(_ person: PersonID) async throws(BurrowError) {
-        guard let stage = circle.state.stage(of: person), stage == .friend || stage == .sent else { throw .notFound }
-        try await circle.move(person, to: .ended)
+        try await circle.answer(person, with: .ended)
     }
 
     package func setBlocked(_ blocked: Bool, _ person: PersonID) async throws(BurrowError) {

@@ -30,11 +30,16 @@ struct MoveTests {
         #expect(try await eventually { await ben.relation(of: ana.peer.person) == nil })
 
         await ana.close()
+        await ben.setOnline(false)
         let reopened = try #require(try LocalPerson.load(from: store, secrets: secrets))
         #expect(reopened.peer.person == moved.new)
         let newAna = try await world.node(reopened, list: nil, live: memory)
         #expect(await newAna.relation(of: ben.peer.person) == .friend)
         #expect(await MainActor.run { newAna.directory.person(ben.peer.person)?.nickname } == "Benny")
+        await newAna.addresses.publishAgain()
+        #expect(await world.resolver(for: ben).address(of: newAna.peer) != nil)
+        #expect(await world.resolver(for: newAna).address(of: ben.peer) != nil)
+        await ben.setOnline(true)
         await newAna.engine.catchUp()
         #expect(try await eventually { await ben.name(of: moved.new) == "Ana" })
     }
