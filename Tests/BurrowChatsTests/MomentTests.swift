@@ -50,7 +50,7 @@ struct MomentTests {
         try await until { try await ben.moment(id)?.likes == [] }
         try await until { try await ana.moment(id)?.comments.count == 1 }
 
-        if let parcel = try await ana.engine.parcel(for: dan.peer) { await dan.engine.receive(parcel) }
+        if let draft = try await ana.engine.draft(for: dan.peer, route: CarrierRoute("test")) { _ = await dan.engine.receive(draft.sealed) }
         try await Task.sleep(for: .milliseconds(200))
         #expect(try await dan.feed().isEmpty)
         #expect(try await payloads(dan, of: MomentKinds.post).isEmpty)

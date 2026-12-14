@@ -50,12 +50,13 @@ let package = Package(
         ),
         .target(name: "BurrowFake", dependencies: ["BurrowCore"]),
         .target(name: "BurrowTestSupport", dependencies: ["BurrowCore"]),
-        .executableTarget(name: "BurrowFuzz", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowChats", "BurrowLive", "BurrowNetwork"]),
+        .executableTarget(name: "BurrowFuzz", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowChats", "BurrowLive", "BurrowCarriers", "BurrowNetwork"]),
         .target(name: "BurrowSync", dependencies: ["BurrowCore", .product(name: "GRDB", package: "GRDB.swift")]),
         .target(name: "BurrowPeople", dependencies: ["BurrowCore", "BurrowSync", "BurrowNetwork", .product(name: "GRDB", package: "GRDB.swift")]),
         .target(name: "BurrowFriends", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowNetwork", .product(name: "GRDB", package: "GRDB.swift")]),
         .target(name: "BurrowChats", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", .product(name: "GRDB", package: "GRDB.swift")]),
         .target(name: "BurrowLive", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowNetwork"]),
+        .target(name: "BurrowCarriers", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowNetwork", .product(name: "GRDB", package: "GRDB.swift")]),
         .target(name: "BurrowTestWorld", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowNetwork", "BurrowTestSupport"]),
         shim,
         .target(
@@ -85,6 +86,11 @@ let package = Package(
         .testTarget(name: "BurrowFriendsTests", dependencies: ["BurrowCore", "BurrowFriends", "BurrowNetwork", "BurrowPeople", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", "BurrowTestWorld"]),
         .testTarget(name: "BurrowChatsTests", dependencies: ["BurrowChats", "BurrowCore", "BurrowFriends", "BurrowNetwork", "BurrowPeople", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", "BurrowTestWorld"]),
         .testTarget(name: "BurrowLiveTests", dependencies: ["BurrowCore", "BurrowFriends", "BurrowLive", "BurrowNetwork", "BurrowPeople", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", "BurrowTestWorld"]),
+        .testTarget(
+            name: "BurrowCarriersTests",
+            dependencies: ["BurrowCarriers", "BurrowCore", "BurrowFriends", "BurrowNetwork", "BurrowPeople", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", "BurrowTestWorld", .product(name: "GRDB", package: "GRDB.swift")],
+            exclude: ["Vectors"]
+        ),
         .testTarget(name: "BurrowSyncTests", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(
             name: "BurrowNetworkTests",

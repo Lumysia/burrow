@@ -174,12 +174,13 @@ extension SyncEngine {
                 try db.report(reported[author] ?? Holding(author: author, contiguous: 0, highest: 0), from: reporter, in: scope)
             }
         }
-        handed[reporter]?[scope] = nil
+        for route in handed.keys { handed[route]?[reporter]?[scope] = nil }
         let projections = projections
         Task { for projection in projections { await projection.holdingsChanged(in: scope) } }
     }
 
     func spread(_ scope: LogScope) async {
+        for watcher in growthWatchers.values { watcher.yield(scope) }
         for (id, state) in sessions where state.session.scopes.contains(scope) {
             await send(scope, to: id)
         }
