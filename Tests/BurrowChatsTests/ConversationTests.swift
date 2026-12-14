@@ -149,6 +149,33 @@ struct ConversationTests {
     }
 
     @Test
+    func aMessageSentTheMomentAFriendshipBeginsArrivesAsNews() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let invite = AppPayload(kind: "game.room-invite", version: 1, bytes: Data([1, 2, 3]))
+        let received = Mutex<[MessageContent]>([])
+        let events = ana.events
+        let listener = Task {
+            for await event in events {
+                if case .messageReceived(let message, _, _) = event { received.withLock { $0.append(message.content) } }
+            }
+        }
+        defer { listener.cancel() }
+        try await ana.talk.sendRequest(to: try await ana.talk.lookUp(try await ben.invite()))
+        try await until { await ben.relation(of: ana.peer.person) == .requestReceived }
+        await ana.setOnline(false)
+        try await ben.area.accept(ana.peer.person)
+        _ = try await ben.conversations.send(Draft(.app(invite)), to: .pair(ana.peer.person))
+        world.advance(seconds: 60)
+        await ana.setOnline(true)
+        await ben.talk.catchUp()
+        try await until { await ana.relation(of: ben.peer.person) == .friend }
+        #expect(try await eventually { received.withLock { $0 } == [.app(invite)] })
+        #expect(try await ana.messages(.pair(ben.peer.person)).first?.arrival == .live)
+        #expect(await ana.item(.pair(ben.peer.person))?.unread == 1)
+    }
+
+    @Test
     func aNoteShowsAsTheMessageUntilTheSignedEntryReplacesIt() async throws {
         let (ana, ben) = try await friends()
         let scope = LogScope(.pair(ben.peer.person), me: ana.peer.person)
