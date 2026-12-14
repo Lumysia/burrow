@@ -1,5 +1,6 @@
 import BurrowCore
 @testable import BurrowChats
+@testable import BurrowFriends
 @testable import BurrowPeople
 @testable import BurrowSync
 import BurrowTestWorld
@@ -19,6 +20,41 @@ struct GroupTests {
         try await node.engine.database { db in
             try Int64.fetchAll(db, sql: "SELECT sequence FROM sync_entries WHERE scope = ? AND author = ?", arguments: [LogScope.group(group).key, author.peer.device.bytes]).map(UInt64.init)
         }
+    }
+
+    func secrets(_ node: World.Node, _ group: GroupID) async throws -> [Data] {
+        try await node.engine.database { db in try Data.fetchAll(db, sql: "SELECT secret FROM group_secrets WHERE grp = ?", arguments: [group.bytes]) }
+    }
+
+    func cards(_ secrets: [Data], of node: World.Node) async -> [AddressCard] {
+        let today = FindingSlot.day(at: world.now)
+        var cards: [AddressCard] = []
+        for secret in secrets {
+            for day in [today, today - 1] {
+                let slot = FindingSlot.group(secret, device: node.peer.device, day: day)
+                cards += await world.boards.get(slot.board).compactMap { slot.open($0.value) }
+            }
+        }
+        return cards
+    }
+
+    func finder(for node: World.Node) async -> FriendAddresses {
+        let finder = await world.resolver(for: node)
+        await finder.attach(groups: node.chat.groupService)
+        return finder
+    }
+
+    func threeInAGroup() async throws -> (World.Node, World.Node, World.Node, GroupID) {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        try await world.befriend(ben, ana)
+        try await world.befriend(cy, ana)
+        let id = try await ana.groups.create(name: "Hike", members: [GroupMember(person: ben.peer.person, role: .member), GroupMember(person: cy.peer.person, role: .member)])
+        try await until { await group(ben, id)?.myRole == .member }
+        try await until { await group(cy, id)?.myRole == .member }
+        try await until { await finder(for: ben).address(of: cy.peer) != nil }
+        return (ana, ben, cy, id)
     }
 
     func group(_ node: World.Node, _ id: GroupID) async -> ChatGroup? {
@@ -136,5 +172,24 @@ struct GroupTests {
 
         let cyPhone = try await world.device(of: cy)
         try await until { try await texts(cyPhone, id) == ["before", "after"] }
+    }
+
+    @Test
+    func membersWhoAreNotFriendsFindEachOtherAndARemovedMemberCannot() async throws {
+        let (ana, ben, cy, id) = try await threeInAGroup()
+        try await ana.groups.remove(ben.peer.person, from: id)
+        try await until { await cards(try await secrets(ben, id), of: cy).isEmpty }
+        try await until { await !cards(await cy.chat.groupService.publishing(), of: cy).isEmpty }
+        #expect(Set(await cy.chat.groupService.publishing()).isDisjoint(with: try await secrets(ben, id)))
+        #expect(await finder(for: ben).address(of: cy.peer) == nil)
+    }
+
+    @Test
+    func aMemberWhoLeavesNeverLearnsTheNextSecret() async throws {
+        let (_, ben, cy, id) = try await threeInAGroup()
+        try await ben.groups.leave(id)
+        try await until(.seconds(30)) { await cards(try await secrets(ben, id), of: cy).isEmpty }
+        try await until { await !cards(await cy.chat.groupService.publishing(), of: cy).isEmpty }
+        #expect(Set(await cy.chat.groupService.publishing()).isDisjoint(with: try await secrets(ben, id)))
     }
 }

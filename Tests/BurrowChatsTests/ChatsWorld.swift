@@ -39,6 +39,7 @@ func chatsWorld(live: Bool = false) -> World {
         parts.membership.roster.attach(book)
         await parts.engine.project(into: book)
         let groupService = GroupService(me: parts.local.peer, engine: parts.engine, people: parts.people, book: book, membership: parts.membership, hub: parts.hub, directory: parts.directory)
+        await parts.addresses.attach(groups: groupService)
         let chats = Chats(me: parts.local.peer, engine: parts.engine, store: parts.store, membership: parts.membership, files: fileService, groups: groupService, hub: parts.hub, list: list, history: history, now: parts.now)
         await parts.engine.project(into: chats.projection)
         await parts.engine.project(into: chats.momentProjection)

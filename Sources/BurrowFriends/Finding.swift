@@ -66,6 +66,10 @@ package struct FindingSlot: Hashable, Sendable {
         FindingSlot(secret: Suite.one.derive(.codeSlot, from: Data(code.text.utf8), Self.bytes(day)))
     }
 
+    package static func group(_ secret: Data, device: DeviceID, day: UInt64) -> FindingSlot {
+        FindingSlot(secret: Suite.one.derive(.groupSlot, from: secret, device.bytes, Self.bytes(day)))
+    }
+
     package static func recovery(_ secret: Data, day: UInt64) -> FindingSlot {
         FindingSlot(secret: Suite.one.derive(.recoverySlot, from: secret, Self.bytes(day)))
     }

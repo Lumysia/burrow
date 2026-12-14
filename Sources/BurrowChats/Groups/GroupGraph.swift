@@ -179,6 +179,18 @@ struct GroupGraph: Sendable {
         }
     }
 
+    func membershipChanges(outside basis: Digest?) -> [LoggedChange] {
+        mutatingCopy { graph in
+            let past = basis.flatMap { graph.depth($0) == nil ? nil : graph.ancestors(of: $0).union([$0]) } ?? []
+            return graph.applied(Set(graph.complete)).filter { change in
+                switch change.operation {
+                case .create, .add, .remove: !past.contains(change.id)
+                default: false
+                }
+            }
+        }
+    }
+
     static func positions(_ dots: [Dot]) -> [DeviceID: UInt64] {
         Dictionary(dots.map { ($0.device, $0.sequence) }, uniquingKeysWith: max)
     }
