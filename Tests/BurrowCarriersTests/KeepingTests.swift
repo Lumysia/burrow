@@ -67,7 +67,7 @@ extension World.Node {
     }
 
     func heldMarks() async -> [HeldMark: UInt64] {
-        guard case .maximum(let values) = try? await engine.state(of: CarrierKinds.held.name) else { return [:] }
+        guard case .maximum(let values) = try? await engine.state(of: HeldMark.kind.name) else { return [:] }
         return Dictionary(uniqueKeysWithValues: values.compactMap { key, value in (try? Wire.decode(HeldMark.self, from: key, limit: 1024)).map { ($0, value) } })
     }
 }

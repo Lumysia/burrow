@@ -6,7 +6,6 @@ import Testing
 struct CarriersWireSchemaTests {
     static var types: [String: any Codable.Type] { [
         "keep-frame": KeepFrame.self,
-        "held-mark": HeldMark.self,
     ] }
 
     @Test func everyCarrierRuleHasAFixtureThatTheCodeReadsBackExactly() throws {
