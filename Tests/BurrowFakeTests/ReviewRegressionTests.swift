@@ -30,6 +30,12 @@ struct ReviewRegressionTests {
         #expect(try await data.elements(in: zeros).isEmpty)
     }
 
+    @Test func aKindBiggerThanOneEntryIsRefusedAsTheRealRegistryDoes() async throws {
+        let big = RecordSet<String>("test.big", readers: .own, maximumBytes: Limits.kindBytes + 1)
+        await #expect(throws: BurrowError.tooLarge(limit: Limits.kindBytes)) { try await fake.burrow.data.register([big]) }
+        try await fake.burrow.data.register([RecordSet<String>("test.big", readers: .own, maximumBytes: Limits.kindBytes)])
+    }
+
     @Test func backfillBeforeTheLoadedPageDoesNotSkipTheRest() async throws {
         let me = PeerDevice(person: fake.me, device: .random())
         await fake.backfill(.own, from: me, messages: 120, step: .zero)

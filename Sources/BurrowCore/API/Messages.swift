@@ -4,6 +4,7 @@ public enum Limits {
     public static let textBytes = 16 * 1024
     public static let attachments = 16
     public static let activityBytes = 1024
+    public static let kindBytes = 120 * 1024
     public static let roomDetailsBytes = 1024
     public static let devices = 12
     public static let groupMembers = 64

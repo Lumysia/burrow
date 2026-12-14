@@ -147,8 +147,10 @@ extension FakeBurrow: RecordEngine {
     package func register(_ kinds: [KindDescriptor]) async throws(BurrowError) {
         for kind in kinds {
             if let existing = self.kinds[kind.name], existing != kind { throw .invalid }
-            self.kinds[kind.name] = kind
+            guard kind.maximumBytes > 0 else { throw .invalid }
+            guard kind.maximumBytes <= Limits.kindBytes else { throw .tooLarge(limit: Limits.kindBytes) }
         }
+        for kind in kinds { self.kinds[kind.name] = kind }
     }
 
     package func apply(_ operation: RecordOperation, to kind: KindName) async throws(BurrowError) {

@@ -5,14 +5,13 @@ import GRDB
 struct Registry: Sendable {
     private(set) var kinds: [KindName: KindDescriptor] = [:]
 
-    static let largestValue = SignedEntry.bodyBytes / 2 - 4 * 1024
 
     mutating func register(_ descriptors: [KindDescriptor], _ db: Database) throws -> Result<Void, BurrowError> {
         for descriptor in descriptors {
             if let existing = kinds[descriptor.name], existing != descriptor { return .failure(.invalid) }
             guard descriptor.maximumBytes > 0 else { return .failure(.invalid) }
             if case .status(.ownFriendsAndGroups, _) = descriptor.category { return .failure(.invalid) }
-            guard descriptor.maximumBytes <= Self.largestValue else { return .failure(.tooLarge(limit: Self.largestValue)) }
+            guard descriptor.maximumBytes <= Limits.kindBytes else { return .failure(.tooLarge(limit: Limits.kindBytes)) }
             let identity = Self.identity(of: descriptor)
             if let stored = try String.fetchOne(db, sql: "SELECT identity FROM sync_kinds WHERE name = ?", arguments: [descriptor.name.rawValue]), stored != identity {
                 return .failure(.invalid)
