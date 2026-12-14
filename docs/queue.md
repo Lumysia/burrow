@@ -27,7 +27,6 @@ Known gaps, most likely to matter first.
 - Public-room announcements live on Nostr only; a DHT path needs a pointer format that fits 1000 bytes.
 - Nostr reads are one-shot queries; a room list that updates live would want a subscription.
 - Mail is fetched on demand; IMAP IDLE would let a device that stays up (the Mac, the Linux device) hear mail at once.
-- Mail addresses reach the person's own devices and friends only; group members who aren't friends need the address written into the group scope (B6's groups).
 - A chatmail address unused for 90 days is deleted by the relay; mail then fails to log in, and nothing makes a new account by itself yet (`replaceAccount()` does).
 - Mail has no daily send or receive limits (the Rust code kept 64 MiB a day received, 8 MiB per sender).
 - `NetworkReport` has no copyable text form yet; the report's text belongs next to the public type.
