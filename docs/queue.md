@@ -8,7 +8,6 @@ Known gaps, most likely to matter first.
 - Tombstones of retired origins in friends' copies are kept for good (one row per removed or replaced value per friend); dropping them needs to know every device of the writer has seen the removal.
 - What a device handed to a carrier is remembered in memory only; after a restart the next parcel starts from the last report, so some entries travel twice.
 - Every record change is its own signed entry (about 3.4 KB of signature); batching changes made together into one entry would cut that for read positions and delivery marks.
-- Logs aren't split into reader segments yet: every member device of a scope gets every entry of it. Groups need it (someone who joined later or left for a while); it arrives with B6's membership history through `Membership`.
 - Apps can't read a friend's `ownAndFriends` records yet: the engine has them per pair scope, but `AppData` has no call for another person's values.
 - A forked log (one author, one number, two entries) stops that log and is recorded, but nothing tells the person yet; B4 decides how.
 - `Setup` and `Linking.ready` are wrapped by the assembly: `BurrowPeople` gives `LocalPerson.create`, `.recover`, `NewDeviceLink` and the saved person, not a `Burrow`.
@@ -31,7 +30,7 @@ Known gaps, most likely to matter first.
 - Nostr reads are one-shot queries; a room list that updates live would want a subscription.
 - Mail is fetched on demand; IMAP IDLE would let a device that stays up (the Mac, the Linux device) hear mail at once.
 - `NetworkReport` has no copyable text form yet; the report's text belongs next to the public type.
-- After a root replacement or a confirmed change, groups still name the old person: moving them is B6's; the assembly reopens Burrow as the new person.
+- After a root replacement or a confirmed change, groups still name the old person (a seat move like the old `Moved` is B6's next group piece).
 - `forgetThisDevice` on an ordinary device doesn't ask the keeper to remove it; it stays listed until removed.
 - Fork reports are kept in memory, so a restart reports a forked device again.
 
@@ -47,3 +46,6 @@ Known gaps, most likely to matter first.
 - `setStorageLimit` covers only Burrow's own copies (`.copy` adds); fetched files live where the app put them.
 - iroh's own relay-to-direct switch inside one connection isn't exercised by a test: on the loopback test network iroh holepunches before the Burrow handshake ends, and nothing can take a direct path away mid-connection. A test switch in the shim that drops a device's direct UDP would let us measure failover time for game traffic (iroh's path idle timeout is 15 s); per-path keepalive and idle can be set on noq paths but iroh 1.7 doesn't expose them.
 - A live channel buffers up to 16 MiB of unacknowledged messages per direction while its connection is being replaced; `send` waits beyond that.
+- Group members who aren't friends find each other only over links that already exist; group address records (under a key from the group) would let them dial each other.
+- Parcels can't be sealed to a group member who isn't a friend: their receiving keys are records in pair scopes only.
+- Group state is replayed from all changes on each question; a long-lived group would want the state cached per head.

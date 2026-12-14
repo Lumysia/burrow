@@ -76,7 +76,7 @@ final class World: Sendable {
         let people: Set<PersonID> = switch scope {
         case .own(let person): [person]
         case .pair(let first, let second): [first, second]
-        case .group: []
+        case .group, .roster: []
         }
         return state.withLock { state in
             state.members.values.filter { people.contains($0.peer.person) }.map { member in

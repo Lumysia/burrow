@@ -9,6 +9,7 @@ package actor Chats {
     let store: Store
     let membership: any Membership
     let files: FileService
+    let groups: GroupService
     package nonisolated let projection: ChatProjection
     let hub: EventHub
     package nonisolated let list: ChatList
@@ -18,17 +19,18 @@ package actor Chats {
     var readReceipts = true
     private var watchers: [Task<Void, Never>] = []
 
-    package init(me: PeerDevice, engine: SyncEngine, store: Store, membership: any Membership, files: FileService, hub: EventHub, list: ChatList, history: HistoryStatus, now: @escaping @Sendable () -> UInt64) {
+    package init(me: PeerDevice, engine: SyncEngine, store: Store, membership: any Membership, files: FileService, groups: GroupService, hub: EventHub, list: ChatList, history: HistoryStatus, now: @escaping @Sendable () -> UInt64) {
         self.me = me
         self.engine = engine
         self.store = store
         self.membership = membership
         self.files = files
+        self.groups = groups
         self.hub = hub
         self.list = list
         self.history = history
         self.now = now
-        projection = ChatProjection(me: me.person)
+        projection = ChatProjection(me: me.person, groups: groups.book)
     }
 
     package func start() async throws(BurrowError) {
@@ -78,6 +80,13 @@ package actor Chats {
 
     func canWrite(_ scope: LogScope) async -> Bool {
         await membership.scopes().contains(scope)
+    }
+
+    func mayPost(_ scope: LogScope) async throws(BurrowError) -> Bool {
+        guard case .group(let group) = scope else { return await canWrite(scope) }
+        guard (await groups.role(in: group) ?? .reader) >= .member else { return false }
+        try await groups.settle(group)
+        return true
     }
 
     private func take(_ logged: LoggedMessage) async {

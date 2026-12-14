@@ -22,11 +22,13 @@ package final class ChatProjection: LogProjection {
     ])
 
     let me: PersonID
+    let groups: GroupBook
     let holdings: AsyncStream<LogScope>
     private let holdingsContinuation: AsyncStream<LogScope>.Continuation
 
-    package init(me: PersonID) {
+    package init(me: PersonID, groups: GroupBook) {
         self.me = me
+        self.groups = groups
         (holdings, holdingsContinuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(64))
     }
 
@@ -34,6 +36,7 @@ package final class ChatProjection: LogProjection {
         switch message.payload.kind {
         case ChatKinds.message.name:
             guard let chat = ChatKinds.decoded(ChatMessage.self, message.payload, ChatKinds.message) else { return }
+            if case .group(let group) = message.scope, !groups.allowsPost(by: message.author, in: group, at: message.basis) { return }
             try insert(chat, message, db)
         case ChatKinds.change.name:
             guard let change = ChatKinds.decoded(ChatChange.self, message.payload, ChatKinds.change) else { return }

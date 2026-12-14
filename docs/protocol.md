@@ -111,6 +111,21 @@ Shapes: `chat-message`, `chat-change`, `receipt`, `message-mark`, `read-key`, `a
 | Presence | kind `burrow.presence` (status, own and friends, 90 s, sent again every 45 s), key empty, value `presence-status`: the app's activity bytes and the ticket of an all-friends room |
 | Kinds | `burrow.presence-settings` (record, latest per key, own; `hidden` to a CBOR bool), `burrow.last-seen` (record, per device, own; an array of `seen-device`: when this device last saw each own or friend device, ms) |
 
+## Groups
+
+Shapes: `group-seat`, `group-operation`, `group-change`, `group-invite`; `log-scope` `roster` in [wire.cddl](wire.cddl).
+
+| Fact | Value |
+|---|---|
+| Group id | Digest(`"group id"`, creator person id, the create's 16-byte salt) |
+| Change id | Digest(`"group change"`, CBOR `dot` of its entry) |
+| Kinds | `burrow.group-change` (v1, in the `roster` scope), `burrow.group-invite` (v1, in the own or pair scope), `burrow.group-muted` (add-remove set of group ids, own) |
+| Roles | 0 reader, 1 member (posts), 2 inviter (adds readers and members), 3 admin (everything); anyone may remove themselves; at most 64 members |
+| Order | a change's depth is one more than its deepest parent; replay sorts by depth, then id bytes; each change is checked against the replay of its ancestors; a change whose author is removed by a concurrent removal is dropped unless it is a removal |
+| Windows | a person reads author A's content entries s with from[A] < s ≤ through[A] for each membership period: from an add's (or the create's, all zero) positions to the next removal's; a missing author counts as 0 |
+| Basis | content and roster entries carry the id of the writer's head; a writer with several heads first appends `merge` |
+| Posting | a `burrow.chat` in a group counts when its author is a member or above in the state at its basis |
+
 ## Files
 
 Shapes: `chunk-info`, `chunk-list`, `file-frame` in [wire.cddl](wire.cddl).

@@ -25,7 +25,34 @@ package struct ScopeDevice: Hashable, Sendable {
     }
 }
 
+package struct ReaderWindows: Hashable, Sendable {
+    package struct Period: Hashable, Sendable {
+        package let from: [DeviceID: UInt64]
+        package let through: [DeviceID: UInt64]?
+
+        package init(from: [DeviceID: UInt64], through: [DeviceID: UInt64]?) {
+            self.from = from
+            self.through = through
+        }
+
+        func contains(_ sequence: UInt64, of author: DeviceID) -> Bool {
+            sequence > from[author] ?? 0 && through.map { sequence <= $0[author] ?? 0 } ?? true
+        }
+    }
+
+    package let periods: [Period]
+
+    package init(periods: [Period]) {
+        self.periods = periods
+    }
+
+    package func allows(_ sequence: UInt64, of author: DeviceID) -> Bool {
+        periods.contains { $0.contains(sequence, of: author) }
+    }
+}
+
 package protocol Membership: Sendable {
+    func windows(of person: PersonID, in scope: LogScope) async -> ReaderWindows?
     func scopes() async -> [LogScope]
     func devices(in scope: LogScope) async -> [ScopeDevice]
     func scopes(sharedWith person: PersonID) async -> [LogScope]
@@ -33,4 +60,8 @@ package protocol Membership: Sendable {
     func basis(of scope: LogScope) async -> Digest?
     func sealingKey(of device: PeerDevice) async -> SealingKey?
     func openingKey(for id: Digest) async -> OpeningKey?
+}
+
+extension Membership {
+    package func windows(of person: PersonID, in scope: LogScope) async -> ReaderWindows? { nil }
 }

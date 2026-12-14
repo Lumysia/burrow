@@ -5,6 +5,7 @@ package enum LogScope: Hashable, Sendable, Codable {
     case own(PersonID)
     case pair(PersonID, PersonID)
     case group(GroupID)
+    case roster(GroupID)
 
     package init(_ scope: Scope, me: PersonID) {
         switch scope {
@@ -19,6 +20,7 @@ package enum LogScope: Hashable, Sendable, Codable {
         case .own(let person): person == me ? .own : nil
         case .pair(let first, let second): first == me ? .pair(second) : second == me ? .pair(first) : nil
         case .group(let group): .group(group)
+        case .roster: nil
         }
     }
 
