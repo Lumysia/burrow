@@ -27,6 +27,12 @@ import Testing
         try await author.engine.database { db in try db.entries(scope, author.peer.device, after: 0, through: .max) }
     }
 
+    func hand(from sender: Device, to recipient: Device, by route: CarrierRoute = CarrierRoute("mail")) async throws -> SealedParcel? {
+        guard let draft = try await sender.engine.draft(for: recipient.peer, route: route) else { return nil }
+        await sender.engine.taken(draft)
+        return draft.sealed
+    }
+
     func states(_ device: Device) async -> [BackfillState] {
         await MainActor.run { device.history.gaps.map(\.state) }
     }
@@ -168,13 +174,39 @@ import Testing
         let scope = LogScope.own(phone.peer.person)
         try await write("by mail", on: phone)
         try await write("also by mail", on: phone)
-        let parcel = try #require(try await phone.engine.parcel(for: laptop.peer))
-        await tablet.engine.receive(parcel)
+        let parcel = try #require(try await hand(from: phone, to: laptop))
+        #expect(await tablet.engine.receive(parcel) == false)
         #expect(try await tablet.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 0)
-        await laptop.engine.receive(parcel)
+        #expect(await laptop.engine.receive(parcel))
         #expect(try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 3)
         world.state.withLock { $0.members[tablet.peer.device]?.receivingKeyIsStale = true }
-        #expect(try await phone.engine.parcel(for: tablet.peer) == nil)
+        #expect(try await hand(from: phone, to: tablet) == nil)
+    }
+
+    @Test func eachRouteIsHandedEverythingAndADraftNobodyTookIsOfferedAgain() async throws {
+        let (_, devices) = try await person(devices: 2)
+        let (phone, laptop) = (devices[0], devices[1])
+        try await write("waiting", on: phone)
+        let refused = try #require(try await phone.engine.draft(for: laptop.peer, route: CarrierRoute("keeping")))
+        let again = try #require(try await phone.engine.draft(for: laptop.peer, route: CarrierRoute("keeping")))
+        #expect(again.through == refused.through)
+        await phone.engine.taken(again)
+        #expect(try await phone.engine.draft(for: laptop.peer, route: CarrierRoute("keeping")) == nil)
+        let mailed = try #require(try await hand(from: phone, to: laptop))
+        #expect(await laptop.engine.receive(mailed))
+        #expect(try await laptop.engine.database { db in try db.log(.own(phone.peer.person), phone.peer.device).contiguous } == 2)
+    }
+
+    @Test func aCarrierSeesNeitherTheScopeNorItsReaders() async throws {
+        let (_, devices) = try await person(devices: 3)
+        let (phone, laptop) = (devices[0], devices[1])
+        try await write("private", on: phone)
+        let parcel = try #require(try await hand(from: phone, to: laptop))
+        let bytes = try Wire.encode(parcel)
+        for device in devices {
+            #expect(bytes.range(of: device.peer.device.bytes) == nil)
+        }
+        #expect(bytes.range(of: phone.peer.person.bytes) == nil)
     }
 
     @Test func onlyThePartOfAPrunedRangeThisDeviceNeverHadIsMissing() async throws {
@@ -205,20 +237,20 @@ import Testing
         }
         var positions: [UInt64] = []
         for _ in 0..<3 {
-            if let parcel = try await phone.engine.parcel(for: laptop.peer) { await laptop.engine.receive(parcel) }
+            if let parcel = try await hand(from: phone, to: laptop) { #expect(await laptop.engine.receive(parcel)) }
             positions.append(try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous })
             if positions.count == 1 { #expect(await states(laptop) == [.waitingForSource]) }
         }
         #expect(positions.first.map { $0 < 25 } == true)
         #expect(positions.last == 25)
         #expect(await states(laptop).isEmpty)
-        let receipt = try #require(try await laptop.engine.parcel(for: phone.peer))
-        await phone.engine.receive(receipt)
+        let receipt = try #require(try await hand(from: laptop, to: phone))
+        #expect(await phone.engine.receive(receipt))
         #expect(try await phone.engine.database { db in try db.reports(scope, phone.peer.device)[laptop.peer.device]?.contiguous } == 25)
-        let answer = try #require(try await phone.engine.parcel(for: laptop.peer))
-        await laptop.engine.receive(answer)
-        #expect(try await laptop.engine.parcel(for: phone.peer) == nil)
-        #expect(try await phone.engine.parcel(for: laptop.peer) == nil)
+        let answer = try #require(try await hand(from: phone, to: laptop))
+        #expect(await laptop.engine.receive(answer))
+        #expect(try await hand(from: laptop, to: phone) == nil)
+        #expect(try await hand(from: phone, to: laptop) == nil)
     }
 
     @Test func aRestartedDeviceLinksAgainAndCatchesUp() async throws {

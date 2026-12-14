@@ -31,6 +31,7 @@ struct WireSchemaTests {
         "envelope": Envelope.self,
         "parcel": Parcel.self,
         "parcel-item": ParcelItem.self,
+        "sealed-parcel": SealedParcel.self,
         "origin": Origin.self,
         "listed-device": ListedDevice.self,
         "device-listing": DeviceListing.self,

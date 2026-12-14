@@ -26,6 +26,33 @@ package struct Parcel: Hashable, Sendable, Codable {
     package static let maximumBytes = 16 * SignedEntry.maximumBytes
 }
 
+package struct SealedParcel: Hashable, Sendable, Codable {
+    package let recipientKey: Digest
+    package let sealed: Sealed
+
+    package init(recipientKey: Digest, sealed: Sealed) {
+        self.recipientKey = recipientKey
+        self.sealed = sealed
+    }
+
+    package static let maximumBytes = Parcel.maximumBytes + 64 * 1024
+}
+
+package struct CarrierRoute: Hashable, Sendable {
+    package let name: String
+
+    package init(_ name: String) {
+        self.name = name
+    }
+}
+
+package struct ParcelDraft: Sendable {
+    package let recipient: PeerDevice
+    package let route: CarrierRoute
+    package let sealed: SealedParcel
+    package let through: [LogScope: [DeviceID: UInt64]]
+}
+
 package enum Handover: Hashable, Sendable {
     case delivered
     case held(HeldBy)
@@ -33,52 +60,77 @@ package enum Handover: Hashable, Sendable {
 }
 
 package protocol Carrier: Sendable {
-    func carry(_ parcel: Parcel, to device: PeerDevice) async -> Handover
-    var arrivals: AsyncStream<Parcel> { get }
+    var route: CarrierRoute { get }
+    var delay: Duration { get }
+    var openings: AsyncStream<Void> { get }
+    func start(receiving: @escaping @Sendable (SealedParcel) async -> Bool) async
+    func carry(_ parcel: SealedParcel, to device: PeerDevice) async -> Handover
+    func collect() async
 }
 
 extension SyncEngine {
     static let senderKeyLifetime: UInt64 = 24 * 60 * 60 * 1000
     static let senderKeyKept: UInt64 = 30 * 24 * 60 * 60 * 1000
 
-    package func parcel(for peer: PeerDevice) async throws(BurrowError) -> Parcel? {
+    package func draft(for peer: PeerDevice, route: CarrierRoute) async throws(BurrowError) -> ParcelDraft? {
         guard let sealing = await membership.sealingKey(of: peer) else { return nil }
         var keys: [SealedSenderKey] = []
         var envelopes: [Envelope] = []
+        var through: [LogScope: [DeviceID: UInt64]] = [:]
+        var stated: [LogScope] = []
         var size = 0
         let owesReceipt = owedReceipts.contains(peer.device)
         for scope in await membership.scopes(sharedWith: peer.person) {
             let devices = await membership.devices(in: scope)
             guard devices.contains(where: { $0.peer == peer && $0.isActive }) else { continue }
+            if !owesReceipt, try lacking(peer, in: scope, route: route).isEmpty { continue }
             let readers = devices.filter { $0.isActive && $0.peer.device != me.peer.device }.map(\.peer.device).sorted()
             let basis = await membership.basis(of: scope)
-            let pending = try lacking(peer, in: scope)
-            guard owesReceipt || !pending.isEmpty else { continue }
-            let (key, statement) = try currentSenderKey(scope, readers: readers, basis: basis)
-            let lacking = try lacking(peer, in: scope)
+            let (key, statement, isNew) = try currentSenderKey(scope, readers: readers, basis: basis)
+            if isNew { stated.append(scope) }
+            let lacking = try lacking(peer, in: scope, route: route)
             let holdings = try database { db in try db.holdings(scope) }
-            if let statement {
-                let additional = Self.additionalData(statement: statement.digest, recipientKey: sealing.digest)
-                guard let sealed = try? sealing.seal(key.seed, for: .senderKey, authenticating: additional) else { continue }
-                keys.append(SealedSenderKey(statement: statement, recipient: peer.device, recipientKey: sealing.digest, sealed: sealed))
-            }
+            let additional = Self.additionalData(statement: statement.digest, recipientKey: sealing.digest)
+            guard let sealed = try? sealing.seal(key.seed, for: .senderKey, authenticating: additional) else { continue }
+            keys.append(SealedSenderKey(statement: statement, recipient: peer.device, recipientKey: sealing.digest, sealed: sealed))
             for item in [ParcelItem.holdings(scope, holdings)] + lacking.map(ParcelItem.entry) {
                 guard let bytes = try? Wire.encode(item), size + bytes.count + 1024 <= Parcel.maximumBytes / 2 else { break }
                 size += bytes.count + 1024
                 envelopes.append(Envelope(key: key.digest, ciphertext: key.seal(bytes, authenticating: Self.envelopeData(key.digest))))
                 if case .entry(let entry) = item, let body = entry.decoded() {
-                    handed[peer.device, default: [:]][scope, default: [:]][body.author] = body.sequence
+                    through[scope, default: [:]][body.author] = body.sequence
                 }
             }
         }
-        guard !envelopes.isEmpty else { return nil }
-        owedReceipts.remove(peer.device)
-        await spreadAll()
-        return Parcel(keys: keys, envelopes: envelopes)
+        for scope in stated { await spread(scope) }
+        guard !envelopes.isEmpty,
+              let bytes = try? Wire.encode(Parcel(keys: keys, envelopes: envelopes)),
+              let sealed = try? sealing.seal(bytes, for: .parcel, authenticating: Data())
+        else { return nil }
+        return ParcelDraft(recipient: peer, route: route, sealed: SealedParcel(recipientKey: sealing.digest, sealed: sealed), through: through)
     }
 
-    private func lacking(_ peer: PeerDevice, in scope: LogScope) throws(BurrowError) -> [SignedEntry] {
-        let handedThrough = handed[peer.device]?[scope] ?? [:]
+    package func grown() -> AsyncStream<LogScope> {
+        let (stream, continuation) = AsyncStream<LogScope>.makeStream()
+        let id = UUID()
+        growthWatchers[id] = continuation
+        continuation.onTermination = { _ in Task { await self.unwatchGrowth(id) } }
+        return stream
+    }
+
+    private func unwatchGrowth(_ id: UUID) {
+        growthWatchers[id] = nil
+    }
+
+    package func taken(_ draft: ParcelDraft) {
+        owedReceipts.remove(draft.recipient.device)
+        for (scope, authors) in draft.through {
+            handed[draft.route, default: [:]][draft.recipient.device, default: [:]][scope, default: [:]].merge(authors, uniquingKeysWith: max)
+        }
+    }
+
+    private func lacking(_ peer: PeerDevice, in scope: LogScope, route: CarrierRoute) throws(BurrowError) -> [SignedEntry] {
+        let handedThrough = handed[route]?[peer.device]?[scope] ?? [:]
         return try database { db in
             try db.authors(in: scope).flatMap { author in
                 let reported = try db.reports(scope, author)[peer.device]?.contiguous ?? 0
@@ -87,7 +139,16 @@ extension SyncEngine {
         }
     }
 
-    package func receive(_ parcel: Parcel) async {
+    package func receive(_ sealed: SealedParcel) async -> Bool {
+        guard let opening = await membership.openingKey(for: sealed.recipientKey),
+              let bytes = try? opening.open(sealed.sealed, for: .parcel, authenticating: Data()),
+              let parcel = try? Wire.decode(Parcel.self, from: bytes, limit: Parcel.maximumBytes)
+        else { return false }
+        await receive(parcel)
+        return true
+    }
+
+    func receive(_ parcel: Parcel) async {
         for sealed in parcel.keys where sealed.recipient == me.peer.device {
             await accept(sealed)
         }
@@ -130,7 +191,7 @@ extension SyncEngine {
         try? database { db in try storeSenderKey(id: id, seed: seed, scope: body.scope, author: body.author, readers: readers, created: body.time.milliseconds, db) }
     }
 
-    private func currentSenderKey(_ scope: LogScope, readers: [DeviceID], basis: Digest?) throws(BurrowError) -> (EnvelopeKey, SignedEntry?) {
+    private func currentSenderKey(_ scope: LogScope, readers: [DeviceID], basis: Digest?) throws(BurrowError) -> (EnvelopeKey, SignedEntry, Bool) {
         let now = clock.now()
         return try database { db in
             let encodedReaders = try Wire.encode(readers)
@@ -138,12 +199,13 @@ extension SyncEngine {
                (row["readers"] as Data) == encodedReaders, UInt64(row["created"] as Int64) + Self.senderKeyLifetime > now.milliseconds,
                let key = try? EnvelopeKey(seed: row["seed"]),
                let statement = try statement(of: row["id"], scope, db) {
-                return (key, statement)
+                return (key, statement, false)
             }
             let key = EnvelopeKey.generate()
             let statement = try write(.senderKey(id: key.digest, readers: readers), to: scope, basis: basis, db)
             try storeSenderKey(id: key.digest, seed: key.seed, scope: scope, author: me.peer.device, readers: readers, created: now.milliseconds, db)
-            return (key, try db.storedEntry(scope, me.peer.device, statement.sequence)?.signed)
+            guard let signed = try db.storedEntry(scope, me.peer.device, statement.sequence)?.signed else { throw BurrowError.store(.unreadable("sender key statement")) }
+            return (key, signed, true)
         }
     }
 
@@ -165,10 +227,6 @@ extension SyncEngine {
         try database { db in
             try db.execute(sql: "DELETE FROM sync_sender_keys WHERE created < ?", arguments: [Int64(clamping: now) - Int64(clamping: Self.senderKeyKept)])
         }
-    }
-
-    private func spreadAll() async {
-        for scope in Set(sessions.values.flatMap(\.session.scopes)) { await spread(scope) }
     }
 
     static func additionalData(statement: Digest, recipientKey: Digest) -> Data {
