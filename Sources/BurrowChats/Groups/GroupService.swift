@@ -68,7 +68,7 @@ package actor GroupService: GroupFinding {
         let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let id = UUID()
         watching[id] = continuation
-        continuation.onTermination = { _ in Task { [weak self] in await self?.unwatch(id) } }
+        continuation.onTermination = { [weak self] _ in Task { await self?.unwatch(id) } }
         return stream
     }
 
