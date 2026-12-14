@@ -11,6 +11,7 @@ struct ChatModule: WorldModule {
     let files: FilesArea
     let groupService: GroupService
     let groups: GroupsArea
+    let moments: MomentsArea
     let engine: SyncEngine
     let folder: URL
 
@@ -29,7 +30,7 @@ struct ChatModule: WorldModule {
 }
 
 func chatsWorld(live: Bool = false) -> World {
-    World(live: live, schemas: [ChatProjection.schema, FileService.schema, GroupBook.schema]) { parts in
+    World(live: live, schemas: [ChatProjection.schema, MomentProjection.schema, FileService.schema, GroupBook.schema]) { parts in
         let folder = FileManager.default.temporaryDirectory.appending(path: "burrow-chats-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder.appending(path: "app"), withIntermediateDirectories: true)
         let fileService = FileService(me: parts.local.peer, store: parts.store, membership: parts.membership, network: parts.router.network(for: [FileFrame.channel]), roots: ["app": folder.appending(path: "app")], storage: folder.appending(path: "burrow"), now: parts.now)
@@ -40,7 +41,8 @@ func chatsWorld(live: Bool = false) -> World {
         let groupService = GroupService(me: parts.local.peer, engine: parts.engine, people: parts.people, book: book, membership: parts.membership, hub: parts.hub, directory: parts.directory)
         let chats = Chats(me: parts.local.peer, engine: parts.engine, store: parts.store, membership: parts.membership, files: fileService, groups: groupService, hub: parts.hub, list: list, history: history, now: parts.now)
         await parts.engine.project(into: chats.projection)
-        return ChatModule(chats: chats, conversations: ConversationsArea(chats: chats), fileService: fileService, files: FilesArea(service: fileService), groupService: groupService, groups: GroupsArea(service: groupService), engine: parts.engine, folder: folder.appending(path: "app"))
+        await parts.engine.project(into: chats.momentProjection)
+        return ChatModule(chats: chats, conversations: ConversationsArea(chats: chats), fileService: fileService, files: FilesArea(service: fileService), groupService: groupService, groups: GroupsArea(service: groupService), moments: MomentsArea(chats: chats, feed: await chats.momentFeed()), engine: parts.engine, folder: folder.appending(path: "app"))
     }
 }
 
@@ -51,6 +53,7 @@ extension World.Node {
     var files: FilesArea { chat.files }
     var fileService: FileService { chat.fileService }
     var groups: GroupsArea { chat.groups }
+    var moments: MomentsArea { chat.moments }
     var folder: URL { chat.folder }
 
     func items() async -> [ChatListItem] {
@@ -65,6 +68,16 @@ extension World.Node {
         let view = await conversations.open(scope)
         try await view.loadOlder()
         return await MainActor.run { view.messages }
+    }
+
+    func feed() async throws -> [Moment] {
+        let feed = moments.feed
+        try await feed.loadOlder()
+        return await MainActor.run { feed.moments }
+    }
+
+    func moment(_ id: MomentID) async throws -> Moment? {
+        try await feed().first { $0.id == id }
     }
 
     func message(_ id: MessageID) async throws -> Message? {

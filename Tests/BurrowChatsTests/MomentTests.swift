@@ -1,0 +1,106 @@
+import BurrowCore
+@testable import BurrowChats
+@testable import BurrowSync
+import BurrowTestWorld
+import Foundation
+import GRDB
+import Testing
+
+@Suite(.timeLimit(.minutes(2)))
+struct MomentTests {
+    let world = chatsWorld()
+
+    func payloads(_ node: World.Node, of kind: KindDescriptor) async throws -> [AppPayload] {
+        try await node.engine.database { db in
+            try Data.fetchAll(db, sql: "SELECT signed FROM sync_entries").compactMap { bytes -> AppPayload? in
+                guard let signed = try? Wire.decode(SignedEntry.self, from: bytes, limit: SignedEntry.maximumBytes), case .message(let payload) = signed.decoded()?.content else { return nil }
+                return payload
+            }
+        }.filter { $0.kind == kind.name }
+    }
+
+    @Test
+    func aMomentReachesOnlyItsAudienceAndEveryReaderSeesEveryCommentAndLike() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        let dan = try await world.person(named: "Dan")
+        for friend in [ben, cy, dan] { try await world.befriend(friend, ana) }
+
+        let photo = Data((0..<90_000).map { UInt8(truncatingIfNeeded: $0 &* 13) })
+        try photo.write(to: ana.folder.appending(path: "ridge.jpg"))
+        let draft = AttachmentDraft(source: .inPlace(FileLocation(root: "app", path: "ridge.jpg")), name: "ridge.jpg", mediaType: "image/jpeg", thumbnail: Data([1, 2, 3]))
+        let id = try await ana.moments.post("Sunset from the ridge", attachments: [draft], to: .friends([ben.peer.person, cy.peer.person]))
+        try await until { try await ben.moment(id)?.text == "Sunset from the ridge" }
+        let attachment = try #require(try await ben.moment(id)?.attachments.first)
+        #expect(attachment.thumbnail == Data([1, 2, 3]))
+        let fetch = ben.files.fetch(attachment.file, to: FileLocation(root: "app", path: "ridge.jpg"))
+        #expect(try await finished(fetch, within: .seconds(10))?.state == .done)
+        #expect(try Data(contentsOf: ben.folder.appending(path: "ridge.jpg")) == photo)
+        try await until { try await cy.moment(id) != nil }
+        #expect(try await ana.moment(id)?.audience == .friends([ben.peer.person, cy.peer.person]))
+        #expect(try await ben.moment(id)?.audience == nil)
+
+        try await ben.moments.comment("Wow", on: id)
+        try await cy.moments.setLiked(true, id)
+        try await until { try await cy.moment(id)?.comments.map(\.text) == ["Wow"] }
+        #expect(try await cy.moment(id)?.comments.first?.author == ben.peer.person)
+        try await until { try await ben.moment(id)?.likes == [cy.peer.person] }
+        try await cy.moments.setLiked(false, id)
+        try await until { try await ben.moment(id)?.likes == [] }
+        try await until { try await ana.moment(id)?.comments.count == 1 }
+
+        if let parcel = try await ana.engine.parcel(for: dan.peer) { await dan.engine.receive(parcel) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try await dan.feed().isEmpty)
+        #expect(try await payloads(dan, of: MomentKinds.post).isEmpty)
+        #expect(try await payloads(dan, of: MomentKinds.copy).isEmpty)
+
+        await #expect(throws: BurrowError.notAllowed) { try await ben.moments.delete(id) }
+        try await ana.moments.delete(id)
+        try await until { try await ben.moment(id) == nil }
+        try await until { try await cy.moment(id) == nil }
+    }
+
+    @Test
+    func aCopiedCommentCountsOnlyFromTheMomentsAuthorWithTheCommentersSignature() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        try await world.befriend(ben, ana)
+        try await world.befriend(cy, ana)
+        let id = try await ana.moments.post("New bike", attachments: [], to: .friends([ben.peer.person, cy.peer.person]))
+        try await until { try await ben.moment(id) != nil }
+        try await ben.moments.comment("Nice", on: id)
+        try await until { try await cy.moment(id)?.comments.count == 1 }
+
+        let copy = try #require(try await payloads(cy, of: MomentKinds.copy).compactMap { ChatKinds.decoded(MomentCopy.self, $0, MomentKinds.copy) }.first)
+        #expect(MomentProjection.verified(copy, copiedBy: ana.peer.person) != nil)
+        #expect(MomentProjection.verified(copy, copiedBy: cy.peer.person) == nil)
+        let cyList = try #require(try await cy.people.book.current(of: cy.peer.person))
+        #expect(MomentProjection.verified(MomentCopy(entry: copy.entry, list: cyList), copiedBy: ana.peer.person) == nil)
+    }
+
+    @Test
+    func aGroupMomentStaysInTheGroupAndFollowsItsRoles() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        let dan = try await world.person(named: "Dan")
+        for friend in [ben, cy, dan] { try await world.befriend(friend, ana) }
+        let group = try await ana.groups.create(name: "Crag", members: [GroupMember(person: ben.peer.person, role: .member), GroupMember(person: cy.peer.person, role: .reader)])
+        try await until { await MainActor.run { cy.directory.groups[group]?.name } == "Crag" }
+
+        let first = try await ana.moments.post("Opening day", attachments: [], to: .group(group))
+        try await until { try await cy.moment(first)?.audience == .group(group) }
+        await #expect(throws: BurrowError.notAllowed) { try await cy.moments.comment("me too", on: first) }
+        await #expect(throws: BurrowError.notAllowed) { _ = try await cy.moments.post("hi", attachments: [], to: .group(group)) }
+        try await ben.moments.comment("See you there", on: first)
+        try await until { try await cy.moment(first)?.comments.map(\.text) == ["See you there"] }
+
+        try await ana.groups.add(dan.peer.person, as: .member, to: group)
+        let second = try await ana.moments.post("Welcome Dan", attachments: [], to: .group(group))
+        try await until { try await dan.moment(second) != nil }
+        #expect(try await dan.moment(first) == nil)
+    }
+}

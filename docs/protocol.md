@@ -126,6 +126,18 @@ Shapes: `group-seat`, `group-operation`, `group-change`, `group-invite`; `log-sc
 | Basis | content and roster entries carry the id of the writer's head; a writer with several heads first appends `merge` |
 | Posting | a `burrow.chat` in a group counts when its author is a member or above in the state at its basis |
 
+## Moments
+
+Shapes: `moment-post`, `moment-action`, `moment-change`, `moment-copy` in [wire.cddl](wire.cddl).
+
+| Fact | Value |
+|---|---|
+| Kinds | messages, 30 days: `burrow.moment` (v1, a `moment-post`), `burrow.moment-change` (v1, a `moment-change`), `burrow.moment-copy` (v1, a `moment-copy`) |
+| Ids | a moment is Digest(`"moment id"`, author person id, salt); a comment Digest(`"moment comment"`, moment id, commenter person id, salt) |
+| Audience | to friends: the post in the pair scope with each one; to a group: the post in its content log |
+| Changes | written into every scope of the moment the writer is in; a delete counts only from the author, a like is the latest per person by (time, author device, sequence); in a group, posts and changes count from members and above at their basis |
+| Copies | the author's device copies every comment or like it gets in one audience pair scope into each other one, as the commenter's `signed-entry` with their `signed-device-list`. A copy counts when its writer is the moment's author, the list verifies, the entry is in the pair scope of the writer and the list's person and is signed by a device on the list |
+
 ## Files
 
 Shapes: `chunk-info`, `chunk-list`, `file-frame` in [wire.cddl](wire.cddl).

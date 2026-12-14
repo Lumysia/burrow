@@ -1,0 +1,209 @@
+import BurrowCore
+import BurrowSync
+import Foundation
+import GRDB
+
+extension Chats {
+    package func momentFeed() async -> MomentFeed {
+        if let feed { return feed }
+        let feed = await MainActor.run {
+            MomentFeed { [weak self] before, limit throws(BurrowError) in
+                guard let self else { throw .closed }
+                return try await self.momentPage(before: before, limit: limit)
+            }
+        }
+        self.feed = feed
+        return feed
+    }
+
+    package func post(_ text: String, attachments: [AttachmentDraft], to audience: MomentAudience) async throws(BurrowError) -> MomentID {
+        try Self.check(.text(text))
+        let scopes: [LogScope]
+        switch audience {
+        case .friends(let people):
+            scopes = people.subtracting([me.person]).map { LogScope(.pair($0), me: me.person) }
+            guard !scopes.isEmpty else { throw .invalid }
+            for scope in scopes where !(await canWrite(scope)) { throw .notAllowed }
+        case .group(let group):
+            scopes = [.group(group)]
+            guard try await mayPost(.group(group)) else { throw .notAllowed }
+        }
+        let salt = MomentKinds.salt()
+        guard let id = MomentKinds.id(author: me.person, salt: salt) else { throw .invalid }
+        let payload = try ChatKinds.payload(MomentKinds.post, MomentPost(salt: salt, text: text, attachments: try await attach(attachments)))
+        for scope in scopes.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
+            _ = try await engine.append(payload, to: scope)
+        }
+        return id
+    }
+
+    package func deleteMoment(_ id: MomentID) async throws(BurrowError) {
+        try await change(id, .delete)
+    }
+
+    package func comment(_ text: String, on id: MomentID) async throws(BurrowError) {
+        try Self.check(.text(text))
+        try await change(id, .comment(salt: MomentKinds.salt(), text: text))
+    }
+
+    package func setLiked(_ liked: Bool, _ id: MomentID) async throws(BurrowError) {
+        try await change(id, .like(liked))
+    }
+
+    private func change(_ id: MomentID, _ action: MomentAction) async throws(BurrowError) {
+        guard let moment = try moments(where: "m.id = ?", [id.bytes]).first else { throw .notFound }
+        if action == .delete, moment.author != me.person { throw .notAllowed }
+        let payload = try ChatKinds.payload(MomentKinds.change, MomentChange(moment: id, action: action))
+        for scope in try audience(of: id) {
+            guard try await mayPost(scope) else { throw .notAllowed }
+            _ = try await engine.append(payload, to: scope)
+        }
+    }
+
+    func audience(of moment: MomentID) throws(BurrowError) -> [LogScope] {
+        try read { db in
+            try Data.fetchAll(db, sql: "SELECT scope FROM moment_scopes WHERE moment = ? ORDER BY scope", arguments: [moment.bytes])
+                .compactMap { try? Wire.decode(LogScope.self, from: $0, limit: 1024) }
+        }
+    }
+
+    func takeMoment(_ logged: LoggedMessage) async {
+        guard let id = Self.moment(of: logged) else { return }
+        if logged.payload.kind != MomentKinds.post.name {
+            hub.publish(.momentChanged(id))
+        } else if logged.arrival == .live, (try? isFirstPost(logged, of: id)) == true, let moment = try? moments(where: "m.id = ?", [id.bytes]).first {
+            hub.publish(.momentPosted(moment))
+        }
+        await showMoment(id)
+        await copyOwed(id)
+    }
+
+    private func isFirstPost(_ logged: LoggedMessage, of id: MomentID) throws(BurrowError) -> Bool {
+        let origin = try read { db in try Data.fetchOne(db, sql: "SELECT origin FROM moment_posts WHERE id = ?", arguments: [id.bytes]) }
+        return origin == (try? Wire.encode(MessageMark(scope: logged.scope, dot: logged.dot)))
+    }
+
+    static func moment(of logged: LoggedMessage) -> MomentID? {
+        switch logged.payload.kind {
+        case MomentKinds.post.name:
+            ChatKinds.decoded(MomentPost.self, logged.payload, MomentKinds.post).flatMap { MomentKinds.id(author: logged.author, salt: $0.salt) }
+        case MomentKinds.change.name:
+            ChatKinds.decoded(MomentChange.self, logged.payload, MomentKinds.change)?.moment
+        case MomentKinds.copy.name:
+            ChatKinds.decoded(MomentCopy.self, logged.payload, MomentKinds.copy).flatMap { MomentProjection.verified($0, copiedBy: logged.author)?.change.moment }
+        default:
+            nil
+        }
+    }
+
+    func showMoment(_ id: MomentID) async {
+        guard let feed else { return }
+        let moment = try? moments(where: "m.id = ?", [id.bytes]).first
+        await MainActor.run {
+            if let moment { feed.apply(moment) } else { feed.forget(id) }
+        }
+    }
+
+    func copyOwed(_ id: MomentID) async {
+        guard let author = try? read({ db in try Data.fetchOne(db, sql: "SELECT author FROM moment_posts WHERE id = ?", arguments: [id.bytes]) }), author == me.person.bytes,
+              let audience = try? audience(of: id).filter({ if case .pair = $0 { true } else { false } }), audience.count > 1
+        else { return }
+        let owed = (try? read { db -> [(target: LogScope, scope: LogScope, dot: Dot, person: PersonID)] in
+            let rows = try Row.fetchAll(db, sql: "SELECT scope, device, sequence, person FROM moment_changes WHERE moment = ? AND copier IS NULL AND via = scope AND person != ? AND action != 'delete'", arguments: [id.bytes, me.person.bytes])
+            return try rows.flatMap { row -> [(target: LogScope, scope: LogScope, dot: Dot, person: PersonID)] in
+                guard let scope = try? Wire.decode(LogScope.self, from: row["scope"], limit: 1024), audience.contains(scope),
+                      let device = try? DeviceID(bytes: row["device"]), let person = try? PersonID(bytes: row["person"])
+                else { return [] }
+                let dot = Dot(device: device, sequence: UInt64(row["sequence"] as Int64))
+                return try audience.filter { target in
+                    try target != scope && Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM moment_changes WHERE moment = ? AND via = ? AND scope = ? AND device = ? AND sequence = ?)", arguments: [id.bytes, target.key, scope.key, device.bytes, Int64(dot.sequence)]) == false
+                }.map { (target: $0, scope: scope, dot: dot, person: person) }
+            }
+        }) ?? []
+        for item in owed {
+            guard await canWrite(item.target),
+                  let entry = try? await engine.entry(item.dot, in: item.scope),
+                  let list = try? groups.people.book.current(of: item.person),
+                  let payload = try? ChatKinds.payload(MomentKinds.copy, MomentCopy(entry: entry, list: list))
+            else { continue }
+            _ = try? await engine.append(payload, to: item.target)
+        }
+    }
+
+    func copyAllOwed() async {
+        let mine = (try? read { db in try Data.fetchAll(db, sql: "SELECT id FROM moment_posts WHERE author = ?", arguments: [me.person.bytes]) }) ?? []
+        for id in mine.compactMap({ try? MomentID(bytes: $0) }) { await copyOwed(id) }
+    }
+
+    func forgetExpiredMoments() throws(BurrowError) {
+        let cutoff = momentCutoff
+        try write { db in
+            try db.execute(sql: "DELETE FROM moment_scopes WHERE moment IN (SELECT id FROM moment_posts WHERE time < ?)", arguments: [cutoff])
+            try db.execute(sql: "DELETE FROM moment_posts WHERE time < ?", arguments: [cutoff])
+            try db.execute(sql: "DELETE FROM moment_changes WHERE time < ?", arguments: [cutoff])
+        }
+    }
+
+    var momentCutoff: Int64 {
+        Int64(clamping: now()) - Int64(MomentKinds.retentionDays) * 86_400_000
+    }
+
+    func momentPage(before: Moment?, limit: Int) async throws(BurrowError) -> MomentPage {
+        var condition = "1"
+        var arguments: StatementArguments = []
+        if let before {
+            condition = "(m.time, m.id) < (?, ?)"
+            arguments = [Int64(clamping: UInt64(max(0, (before.postedAt.timeIntervalSince1970 * 1000).rounded()))), before.id.bytes]
+        }
+        let rows = try moments(where: condition, arguments, limit: limit + 1)
+        return MomentPage(moments: Array(rows.prefix(limit)), hasOlder: rows.count > limit)
+    }
+
+    func moments(where condition: String, _ arguments: StatementArguments, limit: Int = 1) throws(BurrowError) -> [Moment] {
+        let cutoff = momentCutoff
+        let me = me.person
+        return try read { db in
+            let posts = try Row.fetchAll(db, sql: "SELECT m.id, m.author, m.time, m.body FROM moment_posts m WHERE \(condition) AND m.time >= ? AND NOT \(MomentProjection.deleted) ORDER BY m.time DESC, m.id DESC LIMIT ?", arguments: arguments + [cutoff, limit])
+            return try posts.compactMap { row -> Moment? in
+                guard let id = try? MomentID(bytes: row["id"]), let author = try? PersonID(bytes: row["author"]),
+                      let post = try? Wire.decode(MomentPost.self, from: row["body"], limit: MomentKinds.post.maximumBytes)
+                else { return nil }
+                var comments: [CommentID: MomentComment] = [:]
+                var likes: [PersonID: (order: EditOrder, liked: Bool)] = [:]
+                let changes = try Row.fetchAll(db, sql: "SELECT c.person, c.time, c.device, c.sequence, c.change FROM moment_changes c JOIN moment_posts m ON m.id = c.moment WHERE c.moment = ? AND c.action != 'delete' AND \(MomentProjection.admitted)", arguments: [id.bytes])
+                for change in changes {
+                    guard let person = try? PersonID(bytes: change["person"]),
+                          let decoded = try? Wire.decode(MomentChange.self, from: change["change"], limit: MomentKinds.change.maximumBytes)
+                    else { continue }
+                    let order = EditOrder(time: change["time"], author: change["device"], sequence: change["sequence"])
+                    switch decoded.action {
+                    case .comment(let salt, let text):
+                        guard let comment = MomentKinds.commentID(moment: id, author: person, salt: salt), comments[comment] == nil else { continue }
+                        comments[comment] = MomentComment(id: comment, author: person, postedAt: Date(milliseconds: UInt64(max(0, order.time))), text: text)
+                    case .like(let liked):
+                        if likes[person].map({ $0.order < order }) ?? true { likes[person] = (order, liked) }
+                    case .delete:
+                        continue
+                    }
+                }
+                let scopes = try Data.fetchAll(db, sql: "SELECT scope FROM moment_scopes WHERE moment = ?", arguments: [id.bytes]).compactMap { try? Wire.decode(LogScope.self, from: $0, limit: 1024) }
+                return Moment(
+                    id: id,
+                    author: author,
+                    postedAt: Date(milliseconds: UInt64(row["time"] as Int64)),
+                    text: post.text,
+                    attachments: post.attachments,
+                    audience: Self.audience(scopes, author: author, me: me),
+                    comments: comments.values.sorted { ($0.postedAt, $0.id) < ($1.postedAt, $1.id) },
+                    likes: Set(likes.filter(\.value.liked).keys)
+                )
+            }
+        }
+    }
+
+    static func audience(_ scopes: [LogScope], author: PersonID, me: PersonID) -> MomentAudience? {
+        for scope in scopes { if case .group(let group) = scope { return .group(group) } }
+        guard author == me else { return nil }
+        return .friends(Set(scopes.compactMap { if case .pair(let person) = $0.scope(for: me) { person } else { nil } }))
+    }
+}

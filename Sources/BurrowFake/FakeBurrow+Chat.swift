@@ -110,7 +110,7 @@ extension FakeBurrow: Moments {
 
     public func comment(_ text: String, on moment: MomentID) async throws(BurrowError) {
         try changeMoment(moment) { moment in
-            moment.comments.append(MomentComment(id: makeMessageID(in: .pair(moment.author)), author: me, postedAt: Date(), text: text))
+            moment.comments.append(MomentComment(id: .random(), author: me, postedAt: Date(), text: text))
         }
     }
 

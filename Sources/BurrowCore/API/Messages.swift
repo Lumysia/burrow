@@ -203,12 +203,12 @@ public enum MomentAudience: Hashable, Sendable {
 }
 
 public struct MomentComment: Identifiable, Hashable, Sendable {
-    public let id: MessageID
+    public let id: CommentID
     public let author: PersonID
     public let postedAt: Date
     public var text: String
 
-    public init(id: MessageID, author: PersonID, postedAt: Date, text: String) {
+    public init(id: CommentID, author: PersonID, postedAt: Date, text: String) {
         self.id = id
         self.author = author
         self.postedAt = postedAt

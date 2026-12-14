@@ -162,6 +162,15 @@ What others do with edits, unsending and group membership, and what we take:
 | Backfilled messages count as read | History restored to a new device isn't news. |
 | Search is FTS5 with the trigram tokenizer, queried with `LIKE` | It finds substrings in any script (Chinese has no spaces), is case-insensitive, and needs no language-specific tokenizer. |
 
+## Moments
+
+| Choice | Why |
+|---|---|
+| A moment to friends is one post per pair scope; comments and likes go to the author, whose devices copy them as signed into the other readers' pair scopes | No new scope or key, each reader learns only that they can see it, and the author can go offline once the post is written. Any of the author's devices copies, so a lost phone doesn't stop comments. |
+| A copy carries the commenter's signed device list | A reader who isn't their friend checks the comment against the root that named the device; without the list the author could sign anything in anyone's name. |
+| Copies owed are worked out from the tables (each change a reader wrote against each audience scope without a copy), on start and on every moment message | A crash between projecting and copying loses nothing, and two of the author's devices copying at once only duplicate bytes, which readers merge by the original's position. |
+| Moment and comment ids are digests of the author and a salt | One post written into several scopes is one moment, and nobody can claim an id in another person's name. |
+
 ## Files
 
 | Choice | Why |
