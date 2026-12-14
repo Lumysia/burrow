@@ -21,12 +21,17 @@ struct OpeningTests {
             ServerDefaults(servers: [.relays: [net.relayURL], .nostrRelays: [boards.nostrRelay], .pkarrRelays: [boards.pkarrRelay]], dhtBootstrap: boards.dhtBootstrap)
         }
 
+        func files(of name: String) -> URL {
+            root.appending(path: "\(name)-files")
+        }
+
         func open(_ name: String, proxy: Proxy = .none) async throws -> Opened {
             let configuration = BurrowConfiguration(
                 folder: root.appending(path: name),
                 secrets: .files,
                 identityName: "player",
-                network: NetworkOptions(proxy: proxy, localDiscovery: false, mail: false)
+                network: NetworkOptions(proxy: proxy, localDiscovery: false, mail: false),
+                fileRoots: ["app": files(of: name)]
             )
             return try await Burrow.open(configuration, defaults: defaults)
         }
@@ -164,6 +169,35 @@ struct OpeningTests {
         #expect(await arriving.next()?.bytes == Data("ready".utf8))
         await joined.leave()
         await room.close()
+        await ana.close()
+        await ben.close()
+        await place.stop()
+    }
+
+    @Test func aProfilePictureIsFetchedByAFriendWithNoMessageAtAll() async throws {
+        let place = try await Place.start()
+        let ana = try await place.create("Ana")
+        let ben = try await place.create("Ben")
+        let invite = try await ana.friends.makeInvite(uses: 1, validFor: .seconds(3600))
+        try await ben.friends.sendRequest(to: try await ben.friends.lookUp(invite: invite.link))
+        try await until { await MainActor.run { ana.friends.directory.person(ben.identity.me)?.relation } == .requestReceived }
+        try await ana.friends.accept(ben.identity.me)
+        try await until { await MainActor.run { ben.friends.directory.person(ana.identity.me)?.relation } == .friend }
+
+        let picture = Data((0..<40_000).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ $0 >> 8) })
+        try FileManager.default.createDirectory(at: place.files(of: "Ana"), withIntermediateDirectories: true)
+        try picture.write(to: place.files(of: "Ana").appending(path: "picture.jpg"))
+        let location = FileLocation(root: "app", path: "picture.jpg")
+        let reference = try await ana.files.add(.inPlace(location), readers: .messageReaders)
+        #expect(reference == FileRef(of: picture))
+        try await ana.identity.updateProfile(Profile(name: "Ana", avatar: reference))
+
+        try await until { await MainActor.run { ben.friends.directory.person(ana.identity.me)?.profile.avatar } == reference }
+        let fetch = ben.files.fetch(reference, to: FileLocation(root: "app", path: "ana.jpg"))
+        var progress = fetch.progress.makeAsyncIterator()
+        while let step = await progress.next(), step.state != .done {}
+        #expect(try Data(contentsOf: place.files(of: "Ben").appending(path: "ana.jpg")) == picture)
+
         await ana.close()
         await ben.close()
         await place.stop()

@@ -1,14 +1,23 @@
-import BurrowCore
 import Foundation
 
 package struct ChunkInfo: Hashable, Sendable, Codable {
     package let hash: Data
     package let size: UInt32
+
+    package init(hash: Data, size: UInt32) {
+        self.hash = hash
+        self.size = size
+    }
 }
 
 package struct ChunkList: Hashable, Sendable, Codable {
     package let level: UInt8
     package let chunks: [ChunkInfo]
+
+    package init(level: UInt8, chunks: [ChunkInfo]) {
+        self.level = level
+        self.chunks = chunks
+    }
 
     package var bytes: UInt64 { chunks.reduce(0) { $0 + UInt64($1.size) } }
 }

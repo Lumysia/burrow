@@ -155,8 +155,8 @@ extension FakeBurrow: Files {
         case .copy(let copied): url = copied
         case .inPlace(let location): url = try resolve(location)
         }
-        guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber else { throw .notFound }
-        let file = FileRef(id: .random(), size: size.uint64Value)
+        guard let contents = try? Data(contentsOf: url) else { throw .notFound }
+        let file = FileRef(of: contents)
         storedFiles[file.id] = url
         return file
     }
