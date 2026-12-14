@@ -82,14 +82,14 @@ struct AnswerTests {
 
     @Test func aLinkedDeviceKeepsTheFriendCodeAndFindingSecret() async throws {
         let ana = try await world.person(named: "Ana")
-        let code = await ana.area.friendCode()
+        let code = try await ana.area.friendCode()
         let finding = try #require(ana.circle.state.finding)
         world.advance(seconds: 120)
         let tablet = try await world.device(of: ana)
         await ana.engine.catchUp()
         await tablet.engine.catchUp()
         #expect(try await eventually { ana.circle.state.codeSalt == tablet.circle.state.codeSalt && ana.circle.state.finding == tablet.circle.state.finding })
-        #expect(await ana.area.friendCode() == code)
+        #expect(try await ana.area.friendCode() == code)
         #expect(ana.circle.state.finding == finding)
     }
 }

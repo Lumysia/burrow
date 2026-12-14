@@ -158,13 +158,13 @@ extension FakeBurrow: Friends {
         FriendCode(person: person, salt: Data(person.bytes.prefix(FriendCode.saltBytes)))
     }
 
-    public func friendCode() async -> FriendCode {
+    public func friendCode() async throws(BurrowError) -> FriendCode {
         FriendCode(person: me, salt: friendCodeSalt)
     }
 
     public func resetFriendCode() async throws(BurrowError) -> FriendCode {
         friendCodeSalt = Randomness.bytes(FriendCode.saltBytes)
-        return await friendCode()
+        return try await friendCode()
     }
 }
 

@@ -19,10 +19,11 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 ## Friends
 
 - `lookUp(invite:)` and `lookUp(code:)` reach one of the person's devices and show the profile it sends; they throw `notFound` for a ticket that is unknown, revoked, expired or used up, a code that was reset or switched off, and `unreachable` when no device of theirs answers (try again later). `sendRequest(to:)` needs an introduction from one of them in this run.
-- Accepting, declining and removing are kept and told to the other person whenever any of your devices next reaches one of theirs, so they work offline; a decline tells the asker no, like a removal. Blocking ends a friendship and refuses the person's devices; unblocking leaves them a stranger.
+- Accepting, declining and removing are kept and told to the other person whenever any of your devices next reaches one of theirs, so they work offline; a decline tells the asker no, like a removal. If two of your devices answer differently while apart, an end wins and is told. Sending a request again through a new invite or code while one is pending asks again. Blocking ends a friendship and refuses the person's devices; unblocking leaves them a stranger.
 - After a fresh start, friends come back as requests (`friendRequestReceived`) once they find the new device; accepting one brings back what that friend still holds of your conversations.
 - A friend's `changed(to:)` identity becomes a friendship with the new person when you confirm it (`confirmIdentity(of:)`); the old one disappears from the directory.
 - LAN discovery on Apple platforms needs `NSLocalNetworkUsageDescription` and `_burrow._udp` in `NSBonjourServices` in the app's Info.plist; without them the system blocks it and friends are found through relays and boards only.
+- `friendCode()` waits until this device has the person's code: a device linked moments ago gets it with its first sync from another of the person's devices. It throws `closed` if Burrow closes first.
 - `resetFriendCode()` stops new requests through the old code only; friends stay. Invite uses count people, so two of your devices that are apart may each let one more in; every request still needs a yes.
 
 ## Calls and errors

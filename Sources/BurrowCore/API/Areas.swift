@@ -71,7 +71,7 @@ public protocol Friends: Sendable {
     func setMuted(_ muted: Bool, _ person: PersonID) async throws(BurrowError)
     func setNickname(_ nickname: String?, for person: PersonID) async throws(BurrowError)
     func setFindableByFriendCode(_ findable: Bool) async throws(BurrowError)
-    func friendCode() async -> FriendCode
+    func friendCode() async throws(BurrowError) -> FriendCode
     func resetFriendCode() async throws(BurrowError) -> FriendCode
 }
 
