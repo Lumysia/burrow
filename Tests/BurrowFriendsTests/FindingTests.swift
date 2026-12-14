@@ -1,9 +1,11 @@
 import BurrowCore
+import BurrowNetwork
 @testable import BurrowFriends
 @testable import BurrowPeople
 @testable import BurrowSync
 import BurrowTestWorld
 import Foundation
+import Synchronization
 import Testing
 
 @Suite(.timeLimit(.minutes(1)))
@@ -84,5 +86,57 @@ struct FindingTests {
         let fresh = FriendAddresses(me: ben.peer, boards: world.boards, lan: MemoryLan.Node(world.lan)) { [world] in world.now }
         await fresh.attach(ben.circle)
         #expect(try await eventually { await fresh.address(of: ana.peer)?.endpoint == ana.peer.device.bytes })
+    }
+
+    @Test func theBoardsGetTheNewestAddressThatCanBeDialedWithoutWaitingForOlderPuts() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let code = try await ana.area.friendCode()
+        let slots = [FindingSlot.code(code, day: FindingSlot.day(at: world.now))]
+        let bare = DeviceAddress(endpoint: ana.peer.device.bytes, relays: [], direct: ["192.0.2.7:4433"])
+        let relayed = DeviceAddress(endpoint: ana.peer.device.bytes, relays: ["https://relay.example.org/"], direct: ["192.0.2.7:4433"])
+        let source = MovingAddress(bare)
+        world.boards.holdPuts(true)
+        await ana.addresses.publish(from: source)
+        try await until { await ana.addresses.thisAddress == bare }
+        world.boards.holdPuts(false)
+        world.advance(seconds: 1)
+        source.move(to: relayed)
+        #expect(try await eventually { await ben.addresses.card(at: slots)?.address == relayed })
+        world.boards.releaseHeldPuts()
+        world.advance(seconds: 1)
+        source.move(to: DeviceAddress(endpoint: ana.peer.device.bytes, relays: [], direct: []))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await ben.addresses.card(at: slots)?.address == relayed)
+    }
+}
+
+final class MovingAddress: AddressSource {
+    private let state: Mutex<(address: DeviceAddress, waiting: [CheckedContinuation<DeviceAddress, Never>])>
+
+    init(_ address: DeviceAddress) {
+        state = Mutex((address, []))
+    }
+
+    var address: DeviceAddress { state.withLock { $0.address } }
+
+    func move(to address: DeviceAddress) {
+        let waiting = state.withLock { state in
+            state.address = address
+            defer { state.waiting = [] }
+            return state.waiting
+        }
+        for waiter in waiting { waiter.resume(returning: address) }
+    }
+
+    func addressChanged(from known: DeviceAddress, within limit: Duration) async -> DeviceAddress {
+        await withCheckedContinuation { waiter in
+            let moved = state.withLock { state -> DeviceAddress? in
+                guard state.address == known else { return state.address }
+                state.waiting.append(waiter)
+                return nil
+            }
+            if let moved { waiter.resume(returning: moved) }
+        }
     }
 }
