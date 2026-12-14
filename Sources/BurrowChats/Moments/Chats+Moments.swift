@@ -168,20 +168,19 @@ extension Chats {
                 guard let id = try? MomentID(bytes: row["id"]), let author = try? PersonID(bytes: row["author"]),
                       let post = try? Wire.decode(MomentPost.self, from: row["body"], limit: MomentKinds.post.maximumBytes)
                 else { return nil }
-                var comments: [CommentID: MomentComment] = [:]
-                var likes: [PersonID: (order: EditOrder, liked: Bool)] = [:]
-                let changes = try Row.fetchAll(db, sql: "SELECT c.person, c.time, c.device, c.sequence, c.change FROM moment_changes c JOIN moment_posts m ON m.id = c.moment WHERE c.moment = ? AND c.action != 'delete' AND \(MomentProjection.admitted)", arguments: [id.bytes])
+                var comments: [MomentComment] = []
+                var likes: [PersonID: Bool] = [:]
+                let changes = try Row.fetchAll(db, sql: "SELECT c.person, c.time, c.change FROM moment_changes c JOIN moment_posts m ON m.id = c.moment WHERE c.moment = ? AND c.action != 'delete' AND \(MomentProjection.admitted) ORDER BY c.time, c.counter, c.device, c.sequence", arguments: [id.bytes])
                 for change in changes {
                     guard let person = try? PersonID(bytes: change["person"]),
                           let decoded = try? Wire.decode(MomentChange.self, from: change["change"], limit: MomentKinds.change.maximumBytes)
                     else { continue }
-                    let order = EditOrder(time: change["time"], author: change["device"], sequence: change["sequence"])
                     switch decoded.action {
                     case .comment(let salt, let text):
-                        guard let comment = MomentKinds.commentID(moment: id, author: person, salt: salt), comments[comment] == nil else { continue }
-                        comments[comment] = MomentComment(id: comment, author: person, postedAt: Date(milliseconds: UInt64(max(0, order.time))), text: text)
+                        guard let comment = MomentKinds.commentID(moment: id, author: person, salt: salt), !comments.contains(where: { $0.id == comment }) else { continue }
+                        comments.append(MomentComment(id: comment, author: person, postedAt: Date(milliseconds: UInt64(change["time"] as Int64)), text: text))
                     case .like(let liked):
-                        if likes[person].map({ $0.order < order }) ?? true { likes[person] = (order, liked) }
+                        likes[person] = liked
                     case .delete:
                         continue
                     }
@@ -194,8 +193,8 @@ extension Chats {
                     text: post.text,
                     attachments: post.attachments,
                     audience: Self.audience(scopes, author: author, me: me),
-                    comments: comments.values.sorted { ($0.postedAt, $0.id) < ($1.postedAt, $1.id) },
-                    likes: Set(likes.filter(\.value.liked).keys)
+                    comments: comments,
+                    likes: Set(likes.filter(\.value).keys)
                 )
             }
         }

@@ -3,6 +3,7 @@ import BurrowCore
 @testable import BurrowSync
 import BurrowTestWorld
 import Foundation
+import Synchronization
 import Testing
 
 @Suite(.timeLimit(.minutes(2)))
@@ -145,5 +146,37 @@ struct ConversationTests {
         let tablet = try await world.device(of: ben)
         #expect(try await eventually { try await tablet.messages(.pair(ana.peer.person)).first?.arrival == .backfill })
         #expect(await tablet.item(.pair(ana.peer.person))?.unread == 0)
+    }
+
+    @Test
+    func aNoteShowsAsTheMessageUntilTheSignedEntryReplacesIt() async throws {
+        let (ana, ben) = try await friends()
+        let scope = LogScope(.pair(ben.peer.person), me: ana.peer.person)
+        let theirs = Scope.pair(ana.peer.person)
+        let received = Mutex<[MessageContent]>([])
+        let events = ben.events
+        let listener = Task {
+            for await event in events {
+                if case .messageReceived(let message, _, _) = event { received.withLock { $0.append(message.content) } }
+            }
+        }
+        defer { listener.cancel() }
+        await ben.setOnline(false)
+        _ = try await ana.conversations.send(Draft(.text("one")), to: .pair(ben.peer.person))
+        let two = try await ana.conversations.send(Draft(.text("two")), to: .pair(ben.peer.person))
+        let entry = try #require(try await ana.engine.entry(Dot(device: two.author, sequence: two.sequence), in: scope)?.decoded())
+        guard case .message(let payload) = entry.content else { Issue.record("not a message"); return }
+
+        await ben.chats.receiveNote(in: scope, dot: Dot(device: ben.peer.device, sequence: two.sequence), time: entry.time, payload: payload)
+        await ben.chats.receiveNote(in: scope, dot: Dot(device: two.author, sequence: two.sequence), time: entry.time, payload: payload)
+        try await until { try await ben.messages(theirs).map(\.content) == [.text("two")] }
+        #expect(await ben.item(theirs)?.unread == 1)
+        try await ben.conversations.markRead([MessageID(scope: theirs, author: two.author, sequence: two.sequence)])
+
+        await ben.setOnline(true)
+        try await until { try await ben.messages(theirs).map(\.content) == [.text("one"), .text("two")] }
+        #expect(await ben.item(theirs)?.unread == 1)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(received.withLock { $0 } == [.text("two"), .text("one")])
     }
 }

@@ -75,9 +75,9 @@ extension Chats {
             for key in keys {
                 let arguments: StatementArguments = [key.scope.key, key.author.bytes]
                 let firstUnread = try Int64.fetchOne(db, sql: "SELECT MIN(sequence) FROM chat_messages WHERE scope = ? AND author = ? AND read = 0 AND deleted = 0", arguments: arguments)
-                let last = try Int64.fetchOne(db, sql: "SELECT MAX(sequence) FROM chat_messages WHERE scope = ? AND author = ?", arguments: arguments) ?? 0
+                let last = try Int64.fetchOne(db, sql: "SELECT MAX(sequence) FROM chat_messages WHERE scope = ? AND author = ? AND note != \(NoteState.note.rawValue)", arguments: arguments) ?? 0
                 let known = try Int64.fetchOne(db, sql: "SELECT through FROM chat_read WHERE scope = ? AND author = ?", arguments: arguments) ?? 0
-                let through = UInt64(max(known, firstUnread.map { $0 - 1 } ?? last))
+                let through = UInt64(max(known, min(firstUnread.map { $0 - 1 } ?? last, last)))
                 let beyond = marks.filter { $0.scope == key.scope && $0.dot.device == key.author && $0.dot.sequence > through }.map(\.dot)
                 positions[key] = (through, Int64(through) > known, beyond)
             }
@@ -110,7 +110,7 @@ extension Chats {
         guard !query.isEmpty else { return [] }
         let pattern = "%" + query.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_") + "%"
         let rows = try read { db -> [StoredMessage] in
-            var sql = "SELECT m.scope, m.author, m.sequence, m.sender, m.time, m.live, m.body, m.mine, m.read, m.deleted FROM chat_search s JOIN chat_messages m ON m.scope = s.scope AND m.author = s.author AND m.sequence = s.sequence LEFT JOIN chat_scopes c ON c.scope = m.scope WHERE s.text LIKE ? ESCAPE '\\' AND m.deleted = 0 AND m.time > COALESCE(c.cleared, -1)"
+            var sql = "SELECT m.scope, m.author, m.sequence, m.sender, m.time, m.live, m.body, m.mine, m.read, m.deleted, m.note FROM chat_search s JOIN chat_messages m ON m.scope = s.scope AND m.author = s.author AND m.sequence = s.sequence LEFT JOIN chat_scopes c ON c.scope = m.scope WHERE s.text LIKE ? ESCAPE '\\' AND m.deleted = 0 AND m.time > COALESCE(c.cleared, -1)"
             var arguments: StatementArguments = [pattern]
             if let scope {
                 sql += " AND m.scope = ?"
