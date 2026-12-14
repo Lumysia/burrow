@@ -13,6 +13,7 @@ struct MailingTests {
         let ben = try await world.person(named: "Ben")
         for node in [ana, ben] { try await node.engine.register([note]) }
         try await world.befriend(ana, ben)
+        try await until { ana.carriers.mailing?.address != nil && ben.carriers.mailing?.address != nil }
         return (ana, ben)
     }
 

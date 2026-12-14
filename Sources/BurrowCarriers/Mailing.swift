@@ -30,6 +30,7 @@ package final class Mailing: Carrier {
         var account: MailAccount?
         var transport: MailTransport?
         var receive: (@Sendable (SealedParcel) async -> Bool)?
+        var settling: Task<BurrowError?, Never>?
     }
 
     package var route: CarrierRoute { Self.route }
@@ -68,12 +69,12 @@ package final class Mailing: Carrier {
             state.receive = receiving
             state.account = saved
         }
-        try? await settle()
+        _ = queueSettling()
     }
 
     package func setEnabled(_ enabled: Bool) async throws(BurrowError) {
         state.withLock { $0.enabled = enabled }
-        try await settle()
+        try await settled()
     }
 
     package func replaceAccount() async throws(BurrowError) -> String {
@@ -82,9 +83,30 @@ package final class Mailing: Carrier {
             state.transport = nil
         }
         try secret { () throws(SecretError) in try secrets.delete(Self.secretName) }
-        try await settle()
+        try await settled()
         guard let address else { throw .unreachable }
         return address
+    }
+
+    private func settled() async throws(BurrowError) {
+        if let error = await queueSettling().value { throw error }
+    }
+
+    private func queueSettling() -> Task<BurrowError?, Never> {
+        state.withLock { state in
+            let previous = state.settling
+            let next = Task { () async -> BurrowError? in
+                _ = await previous?.value
+                do throws(BurrowError) {
+                    try await self.settle()
+                    return nil
+                } catch {
+                    return error
+                }
+            }
+            state.settling = next
+            return next
+        }
     }
 
     private func settle() async throws(BurrowError) {
