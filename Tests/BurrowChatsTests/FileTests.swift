@@ -68,6 +68,18 @@ struct FileTests {
     }
 
     @Test
+    func aFileRefOfTheBytesIsWhatAddingThoseBytesGives() async throws {
+        let ana = try await world.person(named: "Ana")
+        for (name, count) in [("small.jpg", 20_000), ("big.bin", 1_500_000)] {
+            let bytes = Self.noise(count, seed: UInt64(count))
+            try bytes.write(to: ana.folder.appending(path: name))
+            let added = try await ana.files.add(.inPlace(FileLocation(root: "app", path: name)), readers: .messageReaders)
+            #expect(FileRef(of: bytes) == added)
+        }
+        #expect(FileRef(of: Data()).size == 0)
+    }
+
+    @Test
     func aDirectOnlyFetchWaitsForADirectPathAndGoesOnWhenOneAppears() async throws {
         let (ana, ben, file, bytes) = try await sharedFile(seed: 11)
         world.network.setRoute(.relay("https://relay.example"), between: ana.peer, and: ben.peer)

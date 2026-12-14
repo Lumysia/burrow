@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- `FileRef(of:)` gives the reference `Files.add` returns for the same bytes, without a store, so an app can name a file before an identity exists; `BurrowFake` returns it too instead of a random id. A profile's `avatar` is such a reference: add the file with `readers: .messageReaders` and friends fetch it (they see the reference in the directory); nothing about profiles or tables changes.
 - A comment on a moment can carry up to 4 attachments and say which comment it answers: `Moments.comment(_:attachments:replyTo:on:)` (`comment(_:on:)` stays as a shortcut), `MomentComment.attachments` and `.replyTo`, and `Limits.commentAttachments`. A comment may have no text when it has an attachment. Comments made before still read as they were; an older app skips a comment with attachments. Fetch the files like a moment's.
 - Devices behind a proxy (the system proxy included) link directly again on the same network and through hole punching; only relays, boards and mail go through the proxy. Before, a proxy made every link relay only.
 - Opening Burrow, accepting a friend and other membership changes no longer wait for the dials to offline devices (an open with one offline friend took about a minute); catch-up dials every device at once.
