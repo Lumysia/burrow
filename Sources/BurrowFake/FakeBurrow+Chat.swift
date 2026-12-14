@@ -89,7 +89,14 @@ extension FakeBurrow: Conversations {
 
 extension FakeBurrow: Moments {
     public func post(_ text: String, attachments: [AttachmentDraft], to audience: MomentAudience) async throws(BurrowError) -> MomentID {
-        guard attachments.count <= Limits.attachments else { throw .tooLarge(limit: Limits.attachments) }
+        try check(Draft(.text(text), attachments: attachments))
+        switch audience {
+        case .friends(let people):
+            guard !people.isEmpty else { throw .invalid }
+            for person in people where !isFriend(person) { throw .notAllowed }
+        case .group(let id):
+            guard (try group(id).myRole ?? .reader) >= .member else { throw .notAllowed }
+        }
         var stored: [Attachment] = []
         for draft in attachments {
             stored.append(Attachment(file: try await add(draft.source, readers: .messageReaders), name: draft.name, mediaType: draft.mediaType, thumbnail: draft.thumbnail))
@@ -109,6 +116,7 @@ extension FakeBurrow: Moments {
     }
 
     public func comment(_ text: String, on moment: MomentID) async throws(BurrowError) {
+        try check(Draft(.text(text)))
         try changeMoment(moment) { moment in
             moment.comments.append(MomentComment(id: .random(), author: me, postedAt: Date(), text: text))
         }
@@ -122,6 +130,7 @@ extension FakeBurrow: Moments {
 
     private func changeMoment(_ id: MomentID, _ update: (inout Moment) -> Void) throws(BurrowError) {
         guard var moment = moments[id] else { throw .notFound }
+        if case .group(let group) = moment.audience, (try self.group(group).myRole ?? .reader) < .member { throw .notAllowed }
         update(&moment)
         moments[id] = moment
         feed.apply(moment)

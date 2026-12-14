@@ -108,7 +108,7 @@ package actor GroupService {
 
     package func create(name: String, members: [GroupMember]) async throws(BurrowError) -> GroupID {
         let others = members.filter { $0.person != me.person }
-        guard others.count + 1 < Limits.groupMembers else { throw .tooLarge(limit: Limits.groupMembers) }
+        guard others.count < Limits.groupMembers else { throw .tooLarge(limit: Limits.groupMembers) }
         var seats: [GroupSeat] = []
         for member in others { seats.append(try await seat(member)) }
         let salt = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
