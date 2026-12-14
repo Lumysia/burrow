@@ -63,7 +63,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 
 ## Files
 
-A `FileRef` is the root digest of the file's chunk list plus its size, so the same bytes always give the same id. Files added `inPlace` stay where the app keeps them, named as a `FileLocation` (a root the app names in `BurrowConfiguration.fileRoots` plus a relative path), so they survive the app's container moving; Burrow stops offering one that changes or disappears. Fetch destinations are `FileLocation`s too.
+A `FileRef` is the root digest of the file's chunk list plus its size, so the same bytes always give the same id. Readers: `.ownDevices`, or `.messageReaders`: people in a conversation whose message carries it, or your friends for a file no message carries. A fetch reuses chunks of any file already on the device (`FileProgress.reusedLocally`), takes the rest from several holders, and waits (`waitingForSource`) while none has it; fetching the same file to the same destination again continues where it stopped, also after a restart. The partial file is the destination with `.partial` added. Files added `inPlace` stay where the app keeps them, named as a `FileLocation` (a root the app names in `BurrowConfiguration.fileRoots` plus a relative path), so they survive the app's container moving; Burrow stops offering one that changes or disappears. Fetch destinations are `FileLocation`s too.
 
 ## Presence and statuses
 

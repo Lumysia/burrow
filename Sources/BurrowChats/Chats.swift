@@ -8,6 +8,7 @@ package actor Chats {
     let engine: SyncEngine
     let store: Store
     let membership: any Membership
+    let files: FileService
     package nonisolated let projection: ChatProjection
     let hub: EventHub
     package nonisolated let list: ChatList
@@ -17,11 +18,12 @@ package actor Chats {
     var readReceipts = true
     private var watchers: [Task<Void, Never>] = []
 
-    package init(me: PeerDevice, engine: SyncEngine, store: Store, membership: any Membership, hub: EventHub, list: ChatList, history: HistoryStatus, now: @escaping @Sendable () -> UInt64) {
+    package init(me: PeerDevice, engine: SyncEngine, store: Store, membership: any Membership, files: FileService, hub: EventHub, list: ChatList, history: HistoryStatus, now: @escaping @Sendable () -> UInt64) {
         self.me = me
         self.engine = engine
         self.store = store
         self.membership = membership
+        self.files = files
         self.hub = hub
         self.list = list
         self.history = history

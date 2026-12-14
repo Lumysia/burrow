@@ -1,0 +1,328 @@
+import BurrowCore
+import BurrowSync
+import Foundation
+import GRDB
+import Synchronization
+
+package final class FileFetchJob: FileFetch {
+    package let file: FileRef
+    package let progress: AsyncStream<FileProgress>
+    let destination: FileLocation
+    private let continuation: AsyncStream<FileProgress>.Continuation
+    private let service: FileService
+    private let state: Mutex<State>
+
+    private struct State {
+        var task: Task<Void, Never>?
+        var progress: FileProgress
+        var paused = false
+        var stopped = false
+        var waiting = false
+    }
+
+    init(file: FileRef, destination: FileLocation, service: FileService) {
+        self.file = file
+        self.destination = destination
+        self.service = service
+        state = Mutex(State(progress: FileProgress(total: file.size, reusedLocally: 0, downloaded: 0, state: .waitingForSource)))
+        (progress, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+    }
+
+    var key: FetchKey { FetchKey(file: file.id, destination: destination) }
+
+    func start() {
+        state.withLock { state in
+            guard state.task == nil, !state.paused, !state.stopped else { return }
+            state.waiting = false
+            state.task = Task { [service] in await service.run(self) }
+        }
+    }
+
+    package func pause() async {
+        let task = state.withLock { state -> Task<Void, Never>? in
+            state.paused = true
+            defer { state.task = nil }
+            return state.task
+        }
+        task?.cancel()
+        update { $0.state = .paused }
+    }
+
+    package func resume() async {
+        state.withLock { $0.paused = false }
+        start()
+    }
+
+    package func cancel() async {
+        stop()
+        await service.abandon(self)
+        continuation.finish()
+    }
+
+    func stop() {
+        state.withLock { state in
+            state.stopped = true
+            state.task?.cancel()
+            state.task = nil
+        }
+    }
+
+    func sourceAppeared() {
+        guard state.withLock({ $0.waiting }) else { return }
+        start()
+    }
+
+    func ended(waiting: Bool) {
+        state.withLock { state in
+            state.task = nil
+            state.waiting = waiting
+        }
+    }
+
+    func update(_ change: (inout FileProgress) -> Void) {
+        let progress = state.withLock { state -> FileProgress in
+            change(&state.progress)
+            return state.progress
+        }
+        continuation.yield(progress)
+        if progress.state == .done { continuation.finish() }
+    }
+}
+
+final class Pending: Sendable {
+    private let state: Mutex<(queue: [Data], misses: [PeerDevice: Set<Data>])>
+
+    init(_ hashes: [Data]) {
+        state = Mutex((hashes, [:]))
+    }
+
+    func next(for peer: PeerDevice) -> [Data] {
+        state.withLock { state in
+            let lacking = state.misses[peer] ?? []
+            var batch: [Data] = []
+            var rest: [Data] = []
+            for hash in state.queue {
+                if batch.count < FileFrame.batch, !lacking.contains(hash) { batch.append(hash) } else { rest.append(hash) }
+            }
+            state.queue = rest
+            return batch
+        }
+    }
+
+    func giveBack(_ hashes: some Sequence<Data>, missingAt peer: PeerDevice?) {
+        state.withLock { state in
+            state.queue.append(contentsOf: hashes)
+            if let peer { state.misses[peer, default: []].formUnion(hashes) }
+        }
+    }
+
+    var remaining: [Data] { state.withLock { $0.queue } }
+}
+
+extension FileService {
+    package nonisolated func fetch(_ file: FileRef, to destination: FileLocation) -> any FileFetch {
+        let job = FileFetchJob(file: file, destination: destination, service: self)
+        Task { await self.begin(job) }
+        return job
+    }
+
+    private func begin(_ job: FileFetchJob) {
+        if let running = fetches[job.key], running !== job { running.stop() }
+        fetches[job.key] = job
+        job.start()
+    }
+
+    func abandon(_ job: FileFetchJob) {
+        guard fetches[job.key] === job else { return }
+        fetches[job.key] = nil
+        if let url = try? resolve(job.destination) { try? FileManager.default.removeItem(at: Self.partial(url)) }
+        try? write { db in try db.execute(sql: "DELETE FROM file_fetched WHERE file = ? AND destination = ?", arguments: [job.file.id.bytes, Self.key(job.destination)]) }
+    }
+
+    static func partial(_ url: URL) -> URL { url.appendingPathExtension("partial") }
+
+    static func key(_ location: FileLocation) -> String { location.root + "/" + location.path }
+
+    func run(_ job: FileFetchJob) async {
+        do {
+            let waiting = try await download(job)
+            job.ended(waiting: waiting)
+            if waiting { job.update { $0.state = .waitingForSource } }
+        } catch {
+            job.ended(waiting: false)
+            if !Task.isCancelled { job.update { $0.state = .failed(error) } }
+        }
+    }
+
+    private func download(_ job: FileFetchJob) async throws(BurrowError) -> Bool {
+        let file = job.file.id
+        let url = try resolve(job.destination)
+        let sources = await sources(of: file)
+        guard let list = try await chunkList(of: file, from: sources, job: job) else { return true }
+        guard list.bytes == job.file.size else { throw .invalid }
+        let partial = Self.partial(url)
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if !FileManager.default.fileExists(atPath: partial.path) { _ = FileManager.default.createFile(atPath: partial.path, contents: nil) }
+            let handle = try FileHandle(forWritingTo: partial)
+            try handle.truncate(atOffset: job.file.size)
+            try handle.close()
+        } catch {
+            throw .storageFull
+        }
+        let destination = Self.key(job.destination)
+        let done = Set(try read { db in try Int64.fetchAll(db, sql: "SELECT offset FROM file_fetched WHERE file = ? AND destination = ?", arguments: [file.bytes, destination]) })
+        var offsets: [Data: [UInt64]] = [:]
+        var sizes: [Data: Int] = [:]
+        var offset: UInt64 = 0
+        var downloaded: UInt64 = 0
+        var reused: UInt64 = 0
+        for chunk in list.chunks {
+            if done.contains(Int64(offset)) {
+                downloaded += UInt64(chunk.size)
+            } else if let data = local(chunk.hash) {
+                try place(data, at: [offset], in: partial, file: file, destination: destination)
+                reused += UInt64(chunk.size)
+            } else {
+                offsets[chunk.hash, default: []].append(offset)
+                sizes[chunk.hash] = Int(chunk.size)
+            }
+            offset += UInt64(chunk.size)
+        }
+        job.update { progress in
+            progress.reusedLocally = reused
+            progress.downloaded = downloaded
+            progress.state = .running(sources: sources.count)
+        }
+        let pending = Pending(Array(offsets.keys))
+        let (places, expected) = (offsets, sizes)
+        await pull(file, from: sources, pending: pending) { hash, data in
+            guard let places = places[hash], data.count == expected[hash] else { return false }
+            guard (try? await self.place(data, at: places, in: partial, file: file, destination: destination)) != nil else { return false }
+            job.update { $0.downloaded += UInt64(data.count) * UInt64(places.count) }
+            return true
+        }
+        guard pending.remaining.isEmpty else { return true }
+        do {
+            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+            try FileManager.default.moveItem(at: partial, to: url)
+        } catch {
+            throw .storageFull
+        }
+        let blocks = try read { db in
+            Dictionary(try Row.fetchAll(db, sql: "SELECT hash, bytes FROM file_blocks WHERE file = ?", arguments: [file.bytes]).map { ($0["hash"] as Data, $0["bytes"] as Data) }, uniquingKeysWith: { first, _ in first })
+        }
+        try register(file, size: job.file.size, chunks: list.chunks, blocks: blocks, at: job.destination, readers: .messageReaders)
+        try write { db in try db.execute(sql: "DELETE FROM file_fetched WHERE file = ? AND destination = ?", arguments: [file.bytes, destination]) }
+        if fetches[job.key] === job { fetches[job.key] = nil }
+        job.update { $0.state = .done }
+        return false
+    }
+
+    private func place(_ data: Data, at offsets: [UInt64], in partial: URL, file: FileID, destination: String) throws(BurrowError) {
+        do {
+            let handle = try FileHandle(forWritingTo: partial)
+            defer { try? handle.close() }
+            for offset in offsets {
+                try handle.seek(toOffset: offset)
+                try handle.write(contentsOf: data)
+            }
+        } catch {
+            throw .storageFull
+        }
+        try write { db in
+            for offset in offsets {
+                try db.execute(sql: "INSERT OR IGNORE INTO file_fetched (file, destination, offset) VALUES (?, ?, ?)", arguments: [file.bytes, destination, Int64(offset)])
+            }
+        }
+    }
+
+    private func chunkList(of file: FileID, from sources: [PeerDevice], job: FileFetchJob) async throws(BurrowError) -> ChunkList? {
+        var blocks = try read { db in
+            Dictionary(try Row.fetchAll(db, sql: "SELECT hash, bytes FROM file_blocks WHERE file = ?", arguments: [file.bytes]).map { ($0["hash"] as Data, $0["bytes"] as Data) }, uniquingKeysWith: { first, _ in first })
+        }
+        var wanted = [file.bytes]
+        var level: [Data] = []
+        while true {
+            let missing = wanted.filter { blocks[$0] == nil }
+            if !missing.isEmpty {
+                let pending = Pending(missing)
+                let fetched = Mutex<[Data: Data]>([:])
+                await pull(file, from: sources, pending: pending) { hash, data in
+                    fetched.withLock { $0[hash] = data }
+                    return true
+                }
+                guard pending.remaining.isEmpty else { return nil }
+                let got = fetched.withLock { $0 }
+                try write { db in
+                    for (hash, bytes) in got { try db.execute(sql: "INSERT OR IGNORE INTO file_blocks (hash, file, bytes) VALUES (?, ?, ?)", arguments: [hash, file.bytes, bytes]) }
+                }
+                blocks.merge(got) { first, _ in first }
+            }
+            let joined = level.isEmpty ? blocks[file.bytes] ?? Data() : wanted.reduce(into: Data()) { $0.append(blocks[$1] ?? Data()) }
+            guard let list = Chunker.list(joined) else { throw .invalid }
+            if list.level == 0 { return list }
+            level = list.chunks.map(\.hash)
+            wanted = level
+        }
+    }
+
+    private func pull(_ file: FileID, from sources: [PeerDevice], pending: Pending, deliver: @escaping @Sendable (Data, Data) async -> Bool) async {
+        var left = pending.remaining.count
+        while left > 0 {
+            await withTaskGroup(of: Void.self) { group in
+                for source in sources {
+                    group.addTask { await self.pull(file, from: source, pending: pending, deliver: deliver) }
+                }
+            }
+            let now = pending.remaining.count
+            guard now < left else { return }
+            left = now
+        }
+    }
+
+    private nonisolated func pull(_ file: FileID, from source: PeerDevice, pending: Pending, deliver: @escaping @Sendable (Data, Data) async -> Bool) async {
+        guard let link = try? await network.link(to: source), let channel = try? await link.open(FileFrame.channel) else { return }
+        defer { Task { await channel.close() } }
+        var frames = channel.messages.makeAsyncIterator()
+        while true {
+            let batch = pending.next(for: source)
+            guard !batch.isEmpty else { return }
+            var open = Set(batch)
+            do {
+                try await channel.send(try Wire.encode(FileFrame.want(file: file, hashes: batch)))
+                while !open.isEmpty {
+                    guard let bytes = try await frames.next(), let frame = try? Wire.decode(FileFrame.self, from: bytes, limit: FileFrame.maximumBytes) else { break }
+                    switch frame {
+                    case .chunk(let hash, let data):
+                        guard open.remove(hash) != nil else { continue }
+                        let delivered = Suite.one.contentDigest(data) == hash ? await deliver(hash, data) : false
+                        if !delivered { pending.giveBack([hash], missingAt: source) }
+                    case .missing(let hashes):
+                        let lacking = open.intersection(hashes)
+                        open.subtract(lacking)
+                        pending.giveBack(lacking, missingAt: source)
+                    case .want:
+                        break
+                    }
+                }
+            } catch {}
+            if !open.isEmpty {
+                pending.giveBack(open, missingAt: source)
+                return
+            }
+        }
+    }
+
+    private func sources(of file: FileID) async -> [PeerDevice] {
+        let scopes = (try? read { db in try Data.fetchAll(db, sql: "SELECT scope FROM file_scopes WHERE file = ?", arguments: [file.bytes]) })?.compactMap { try? Wire.decode(LogScope.self, from: $0, limit: 1024) } ?? []
+        var peers: [PeerDevice] = []
+        for scope in [LogScope.own(me.person)] + scopes {
+            for device in await membership.devices(in: scope) where device.isActive && device.peer != me && !peers.contains(device.peer) {
+                peers.append(device.peer)
+            }
+        }
+        if scopes.isEmpty { peers += linked.sorted { $0.device < $1.device }.filter { !peers.contains($0) } }
+        return peers
+    }
+}

@@ -65,3 +65,6 @@ read-key = { "scope": log-scope, "author": identifier }
 status-item = { "kind": tstr, "key": tstr, ? "value": bstr, "ttl": uint }
 presence-status = { ? "payload": bstr, ? "room": bstr }
 seen-device = { "device": peer-device, "at": uint }
+chunk-info = { "hash": bstr .size 32, "size": uint .le 4294967295 }
+chunk-list = { "level": uint .le 255, "chunks": [* chunk-info] }
+file-frame = { "want": { "file": identifier, "hashes": [* bstr .size 32] } } / { "chunk": { "hash": bstr .size 32, "bytes": bstr } } / { "missing": { "hashes": [* bstr .size 32] } }

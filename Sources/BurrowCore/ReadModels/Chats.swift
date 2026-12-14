@@ -120,6 +120,7 @@ public final class ConversationView {
     public private(set) var hasOlder = true
     public private(set) var isLoadingOlder = false
     @ObservationIgnored private var oldestPaged: Message?
+    @ObservationIgnored private var forgotten: Set<MessageID> = []
     private let list: ChatList
     private let history: HistoryStatus
     @ObservationIgnored private let loadPage: PageLoader
@@ -157,12 +158,13 @@ public final class ConversationView {
     }
 
     package func forget(_ message: MessageID) {
+        forgotten.insert(message)
         messages.removeAll { $0.id == message }
     }
 
     private func merge(_ incoming: [Message]) {
         var byID = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
-        for message in incoming { byID[message.id] = message }
+        for message in incoming where !forgotten.contains(message.id) { byID[message.id] = message }
         messages = byID.values.sorted(by: Message.chronological)
     }
 }
