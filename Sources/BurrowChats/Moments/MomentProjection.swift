@@ -82,6 +82,7 @@ extension MomentAction {
         case .comment: "comment"
         case .like: "like"
         case .delete: "delete"
+        case .deleteComment: "delete-comment"
         }
     }
 }

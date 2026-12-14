@@ -82,6 +82,30 @@ struct MomentTests {
     }
 
     @Test
+    func aCommentCanBeDeletedByItsAuthorOrTheMomentsAuthorAndByNoOneElse() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        try await world.befriend(ben, ana)
+        try await world.befriend(cy, ana)
+        let id = try await ana.moments.post("Picnic", attachments: [], to: .friends([ben.peer.person, cy.peer.person]))
+        try await until { try await [ben, cy].asyncAllSatisfy { try await $0.moment(id) != nil } }
+        try await ben.moments.comment("Count me in", on: id)
+        try await cy.moments.comment("Maybe", on: id)
+        try await until { try await [ben, cy, ana].asyncAllSatisfy { try await $0.moment(id)?.comments.count == 2 } }
+
+        let bens = try #require(try await ana.moment(id)?.comments.first { $0.text == "Count me in" }).id
+        let cys = try #require(try await ana.moment(id)?.comments.first { $0.text == "Maybe" }).id
+        await #expect(throws: BurrowError.notAllowed) { try await cy.moments.deleteComment(bens, on: id) }
+
+        try await ana.moments.deleteComment(bens, on: id)
+        try await until { try await [ben, cy].asyncAllSatisfy { try await $0.moment(id)?.comments.map(\.text) == ["Maybe"] } }
+        try await cy.moments.deleteComment(cys, on: id)
+        try await until { try await [ana, ben].asyncAllSatisfy { try await $0.moment(id)?.comments.isEmpty == true } }
+        await #expect(throws: BurrowError.notFound) { try await cy.moments.deleteComment(cys, on: id) }
+    }
+
+    @Test
     func aCommentNeedsTextOrAFileAndAtMostFourFiles() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
@@ -181,5 +205,12 @@ struct MomentTests {
         }
         await #expect(throws: BurrowError.self) { try await ana.moments.post("Ridge at dawn", attachments: [], to: .friends([ben.peer.person, cy.peer.person])) }
         #expect(try await ana.payloads(of: MomentKinds.post).isEmpty)
+    }
+}
+
+private extension Sequence {
+    func asyncAllSatisfy(_ test: (Element) async throws -> Bool) async rethrows -> Bool {
+        for element in self where !(try await test(element)) { return false }
+        return true
     }
 }

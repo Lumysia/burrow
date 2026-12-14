@@ -13,6 +13,7 @@ package enum MomentAction: Hashable, Sendable, Codable {
     case comment(salt: Data, text: String, attachments: [Attachment]?, replyTo: CommentID?)
     case like(Bool)
     case delete
+    case deleteComment(CommentID)
 }
 
 package struct MomentChange: Hashable, Sendable, Codable {
