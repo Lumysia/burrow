@@ -139,7 +139,7 @@ extension Circle {
     func follow(_ old: PersonID) async throws(BurrowError) {
         guard let move = try people.book.moved(old), move.confirmed, !move.contested, move.new != me.person else { return }
         let state = snapshot.current
-        guard let bond = state.bonds[old], bond.stage != nil, bond.stage != .ended else { return }
+        guard let bond = state.bonds[old], bond.stage != nil, bond.stage != .ended || bond.owes else { return }
         let current = state.bonds[move.new] ?? Bond()
         try await write(current.merged(with: bond), over: current, for: move.new)
         if let nickname = state.nicknames[old], state.nicknames[move.new] == nil { try await engine.apply(.set(key: move.new.bytes, value: Data(nickname.utf8)), to: FriendKinds.nickname.name) }
