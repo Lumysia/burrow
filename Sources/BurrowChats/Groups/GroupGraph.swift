@@ -49,6 +49,10 @@ struct GroupGraph: Sendable {
     private var depths: [Digest: Int] = [:]
     private var validity: [Digest: Bool] = [:]
 
+    init(group: GroupID) {
+        self.group = group
+    }
+
     static func id(of dot: Dot) -> Digest {
         Suite.one.digest(.groupChange, (try? Wire.encode(dot)) ?? Data())
     }
