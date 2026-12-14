@@ -54,7 +54,7 @@ struct ReviewRegressionTests {
         let room = try await fake.burrow.live.openPublicRoom(topics: [topic], details: Data(), guestLimit: 3)
         var requests = room.requests.makeAsyncIterator()
         let stranger = guest()
-        try fake.knock(on: room.id, from: stranger)
+        try await fake.knock(on: room.id, from: stranger)
         try await room.approve(try #require(await requests.next()))
         try await room.setGuestLimit(2)
         var before = fake.burrow.live.publicRooms(in: [topic]).makeAsyncIterator()
