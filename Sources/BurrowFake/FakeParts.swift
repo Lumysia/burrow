@@ -120,17 +120,17 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
         return stream
     }
 
-    func knock(_ guest: PeerDevice) throws(BurrowError) -> RoomOutlet? {
+    func knock(_ guest: PeerDevice) async throws(BurrowError) -> RoomOutlet? {
         if isPublic {
             guard !state.withLock({ $0.removed.contains(guest) }) else { throw .notAllowed }
             requestInbox.yield(JoinRequest(guest: guest))
             return nil
         }
-        return try enter(guest)
+        return try await enter(guest)
     }
 
     @discardableResult
-    func enter(_ guest: PeerDevice) throws(BurrowError) -> RoomOutlet {
+    func enter(_ guest: PeerDevice) async throws(BurrowError) -> RoomOutlet {
         let (outlet, current) = try state.withLock { state throws(BurrowError) -> (RoomOutlet, [PeerDevice]) in
             guard !state.removed.contains(guest) else { throw .notAllowed }
             if let outlet = state.outlets[guest] { return (outlet, state.guests) }
@@ -140,17 +140,17 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
             state.outlets[guest] = outlet
             return (outlet, state.guests)
         }
-        announce(current)
+        await announce(current)
         return outlet
     }
 
-    func depart(_ guest: PeerDevice, as reason: RoomEnd = .left) {
+    func depart(_ guest: PeerDevice, as reason: RoomEnd = .left) async {
         let (outlet, current) = state.withLock { state in
             state.guests.removeAll { $0 == guest }
             return (state.outlets.removeValue(forKey: guest), state.guests)
         }
         outlet?.end(reason)
-        announce(current)
+        await announce(current)
     }
 
     func deliver(_ bytes: Data, from sender: PeerDevice, to recipient: RoomRecipient, datagram: Bool) throws(ChannelError) {
@@ -201,7 +201,7 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
 
     func approve(_ request: JoinRequest) async throws(BurrowError) {
         guard isPublic else { throw .notAllowed }
-        try enter(request.guest)
+        try await enter(request.guest)
     }
 
     func deny(_ request: JoinRequest) async {}
@@ -215,7 +215,7 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
 
     func remove(_ guest: PeerDevice) async {
         state.withLock { _ = $0.removed.insert(guest) }
-        depart(guest, as: .removed)
+        await depart(guest, as: .removed)
     }
 
     func block(_ member: PeerDevice) async {
@@ -237,11 +237,11 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
         requestInbox.finish()
     }
 
-    private func announce(_ current: [PeerDevice]) {
+    private func announce(_ current: [PeerDevice]) async {
         let (members, watchers) = state.withLock { (roster($0), Array($0.watchers.values)) }
         for watcher in watchers { watcher.yield(members) }
         Task { @MainActor [owner, id] in owner?.hub.publish(.roomGuestsChanged(id, current)) }
-        Task { await republish() }
+        await republish()
     }
 
     private func republish() async {
@@ -286,7 +286,7 @@ struct FakeJoinedRoom: JoinedRoom {
     }
 
     func leave() async {
-        if let room { room.depart(guest) } else { outlet.end(.left) }
+        if let room { await room.depart(guest) } else { outlet.end(.left) }
     }
 
     func ended() async -> RoomEnd {

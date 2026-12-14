@@ -57,9 +57,9 @@ extension FakeBurrow {
         return request
     }
 
-    public func knock(on room: RoomID, from guest: PeerDevice) throws(BurrowError) {
+    public func knock(on room: RoomID, from guest: PeerDevice) async throws(BurrowError) {
         guard let room = rooms[room] else { throw .notFound }
-        _ = try room.knock(guest)
+        _ = try await room.knock(guest)
     }
 
     @discardableResult

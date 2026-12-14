@@ -54,3 +54,4 @@ Known gaps, most likely to matter first.
 - Group state is replayed from all changes on each question; a long-lived group would want the state cached per head.
 - A room host forwards a guest's messages in order, so one guest whose channel holds 16 MiB unacknowledged stalls that sender's messages to everyone; a per-recipient queue would isolate it.
 - Nothing builds `LiveArea` for apps yet: the assembly must pass `Strangers.relayOnly` with the device's relay list, proxy and an `AnnouncementBoard` on its Nostr relays.
+- `FileTests.anAttachmentTravelsWithItsMessageAndIsFetchedByItsReadersOnly` failed once on a loaded macOS runner (run 49205632725: the fetch didn't finish in its wait); not reproduced on Linux and not yet explained.

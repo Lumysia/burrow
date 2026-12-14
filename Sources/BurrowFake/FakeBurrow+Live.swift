@@ -30,7 +30,7 @@ extension FakeBurrow: Live {
             return FakeJoinedRoom(id: .random(), host: PeerDevice(person: .random(), device: .random()), guest: PeerDevice(person: me, device: thisDevice))
         }
         let guest = PeerDevice(person: me, device: .random())
-        let outlet = try room.enter(guest)
+        let outlet = try await room.enter(guest)
         return FakeJoinedRoom(id: room.id, host: room.host, guest: guest, room: room, outlet: outlet)
     }
 

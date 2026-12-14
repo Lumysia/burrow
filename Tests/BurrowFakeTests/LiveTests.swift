@@ -15,7 +15,7 @@ struct LiveTests {
         var members = room.members.makeAsyncIterator()
         #expect(await members.next()?.map(\.isHost) == [true])
         let first = guest()
-        try fake.knock(on: room.id, from: first)
+        try await fake.knock(on: room.id, from: first)
         #expect(await members.next()?.last?.peer == first)
         try await room.setAccess(.inviteOnly)
         #expect(room.access == .inviteOnly)
@@ -30,9 +30,9 @@ struct LiveTests {
         #expect(await atHost.next()?.bytes == Data("hi".utf8))
         try await room.send(Data("all".utf8), to: .everyone)
         #expect(await atGuest.next()?.bytes == Data("all".utf8))
-        #expect(throws: BurrowError.full) { try fake.knock(on: room.id, from: guest()) }
+        await #expect(throws: BurrowError.full) { try await fake.knock(on: room.id, from: guest()) }
         await room.remove(first)
-        #expect(throws: BurrowError.notAllowed) { try fake.knock(on: room.id, from: first) }
+        await #expect(throws: BurrowError.notAllowed) { try await fake.knock(on: room.id, from: first) }
     }
 
     @Test func aPublicRoomIsListedByTopicAndAsksTheHost() async throws {
@@ -45,7 +45,7 @@ struct LiveTests {
         var members = room.members.makeAsyncIterator()
         _ = await members.next()
         let stranger = guest()
-        try fake.knock(on: room.id, from: stranger)
+        try await fake.knock(on: room.id, from: stranger)
         let request = try #require(await requests.next())
         #expect(request.guest == stranger)
         try await room.approve(request)
