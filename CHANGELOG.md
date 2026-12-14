@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- **Breaking** Rooms are one `Room` for host and guest: `members` (host first, with `isAway` and the selected `path`), `messages` and `datagrams` as `RoomPacket`s, and `send(_:to:)` / `sendDatagram(_:to:)` to a `.member` or `.everyone`; the host forwards between guests. `HostedRoom.arrivals`, `guests`, `RoomMember.channel` and `JoinedRoom.channel` are gone (read `members`, send through the room); `JoinedRoom.ended()` says why a room ended.
 - Groups work between devices: create, add (your friends), remove, roles, rename, avatar, mute, leave; a new member reads from their add and a removed member nothing after (docs/api.md, Conversations).
 - Files and attachments work between devices: files are split by content, fetched from several holders, reuse chunks already on the device, and continue after a pause or restart (docs/api.md, Files).
 - Conversations work between real devices: one-to-one chats with friends and saved messages, edits and unsending, read state and receipts shared across your devices, delete for me, clear, hide and search (docs/api.md, Conversations).

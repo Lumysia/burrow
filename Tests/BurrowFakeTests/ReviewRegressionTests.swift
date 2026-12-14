@@ -81,11 +81,12 @@ struct ReviewRegressionTests {
         #expect(settings.servers[.pkarrRelays]?.first { $0.url == url }?.hasToken == false)
     }
 
-    @Test func publicRoomChannelsGoThroughARelayOnly() async throws {
-        let listing = fake.listPublicRoom(topics: [topic], details: Data())
-        let joined = try await fake.burrow.live.join(listing)
-        var updates = joined.channel.paths.makeAsyncIterator()
-        let paths = try #require(await updates.next())
-        #expect(paths.allSatisfy { if case .relay = $0.route { true } else { false } })
+    @Test func leavingEndsTheGuestsRoomAndRemovingSaysSo() async throws {
+        let room = try await fake.burrow.live.openRoom(access: .allFriends, guestLimit: nil)
+        let joined = try await fake.burrow.live.join(room.ticket)
+        var members = room.members.makeAsyncIterator()
+        let guest = try #require(await members.next()?.last)
+        await room.remove(guest.peer)
+        #expect(await joined.ended() == .removed)
     }
 }
