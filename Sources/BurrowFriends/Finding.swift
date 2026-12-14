@@ -9,13 +9,6 @@ package protocol FindingBoards: Sendable {
 
 extension Boards: FindingBoards {}
 
-package protocol AddressSource: Sendable {
-    var address: DeviceAddress { get }
-    func addressChanged(from known: DeviceAddress, within limit: Duration) async -> DeviceAddress
-}
-
-extension IrohNetwork: AddressSource {}
-
 package struct AddressCard: Hashable, Sendable, Codable {
     package let device: PeerDevice
     package let address: DeviceAddress

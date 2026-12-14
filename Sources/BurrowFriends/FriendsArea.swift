@@ -24,7 +24,7 @@ package final class FriendsArea: Friends {
 
     package func makeInvite(uses: Int?, validFor: Duration) async throws(BurrowError) -> Invite {
         let (ticket, terms) = try await circle.makeInvite(uses: uses, validFor: validFor)
-        return Invite(id: ticket.id, link: link(ticket, await addresses.thisAddress), usesLeft: uses, expires: Date(milliseconds: terms.expires))
+        return Invite(id: ticket.id, link: link(ticket, await addresses.reachableAddress()), usesLeft: uses, expires: Date(milliseconds: terms.expires))
     }
 
     private func link(_ ticket: Ticket, _ address: DeviceAddress?) -> URL {

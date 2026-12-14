@@ -2,11 +2,12 @@ use std::{sync::Arc, time::Duration};
 
 use iroh::{
     EndpointAddr, PublicKey, RelayConfig, RelayMap, RelayUrl, SecretKey, TransportAddr, Watcher,
+    endpoint::RelayStatus,
     endpoint::{IdleTimeout, QuicTransportConfig, presets},
 };
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
 
-use crate::{Connection, ShimError};
+use crate::{Connection, ProxyBridge, ShimError};
 
 #[derive(uniffi::Record)]
 pub struct Relay {
@@ -19,7 +20,7 @@ pub struct EndpointConfig {
     pub secret_key: Vec<u8>,
     pub alpn: Vec<u8>,
     pub relays: Vec<Relay>,
-    pub proxy_url: Option<String>,
+    pub proxy: Option<Arc<ProxyBridge>>,
     pub direct: bool,
     pub keep_alive_ms: u64,
     pub idle_timeout_ms: u64,
@@ -36,6 +37,7 @@ pub struct EndpointAddress {
 pub struct Endpoint {
     inner: iroh::Endpoint,
     alpn: Vec<u8>,
+    finding: Option<tokio::task::JoinHandle<()>>,
 }
 
 #[uniffi::export]
@@ -64,7 +66,7 @@ impl Endpoint {
                 })
             })
             .collect::<Result<Vec<_>, ShimError>>()?;
-        let relay_mode = if relays.is_empty() { iroh::RelayMode::Disabled } else { iroh::RelayMode::Custom(RelayMap::from_iter(relays)) };
+        let relay_mode = if relays.is_empty() { iroh::RelayMode::Disabled } else { iroh::RelayMode::Custom(RelayMap::from_iter(relays.clone())) };
         let idle = IdleTimeout::try_from(Duration::from_millis(config.idle_timeout_ms)).map_err(ShimError::invalid)?;
         let transport = QuicTransportConfig::builder()
             .keep_alive_interval(Duration::from_millis(config.keep_alive_ms))
@@ -77,14 +79,15 @@ impl Endpoint {
             .relay_mode(relay_mode)
             .transport_config(transport)
             .clear_address_lookup();
-        if let Some(proxy) = &config.proxy_url {
-            builder = builder.proxy_url(proxy.parse().map_err(ShimError::invalid)?);
+        if let Some(bridge) = &config.proxy {
+            builder = builder.proxy_url(bridge.url().parse().map_err(ShimError::invalid)?);
         }
         if !config.direct {
             builder = builder.clear_ip_transports().portmapper_config(iroh::endpoint::PortmapperConfig::Disabled);
         }
         let inner = builder.bind().await.map_err(ShimError::failed)?;
-        Ok(Arc::new(Self { inner, alpn: config.alpn }))
+        let finding = config.proxy.map(|bridge| tokio::spawn(find_home_through(bridge, inner.clone(), relays)));
+        Ok(Arc::new(Self { inner, alpn: config.alpn, finding }))
     }
 
     pub fn id(&self) -> Vec<u8> {
@@ -127,8 +130,54 @@ impl Endpoint {
     }
 
     pub async fn close(&self) {
+        self.stop_finding();
         self.inner.close().await;
     }
+}
+
+impl Endpoint {
+    fn stop_finding(&self) {
+        if let Some(finding) = &self.finding {
+            finding.abort();
+        }
+    }
+}
+
+impl Drop for Endpoint {
+    fn drop(&mut self) {
+        self.stop_finding();
+    }
+}
+
+async fn find_home_through(bridge: Arc<ProxyBridge>, endpoint: iroh::Endpoint, relays: Vec<RelayConfig>) {
+    let targets: Vec<(String, u16)> = relays.iter().filter_map(|relay| Some((relay.url.host_str()?.to_owned(), relay.url.port_or_known_default()?))).collect();
+    let mut status = endpoint.home_relay_status();
+    loop {
+        if !status.get().iter().any(RelayStatus::is_connected) {
+            let (_warming, mut warmed) = bridge.warm(&targets);
+            loop {
+                tokio::select! {
+                    changed = status.updated() => match changed {
+                        Err(_) => return,
+                        Ok(now) if now.iter().any(RelayStatus::is_connected) => break,
+                        Ok(_) => {}
+                    },
+                    Some(index) = warmed.recv() => {
+                        if status.get().is_empty() {
+                            report_again(&endpoint, &relays[index]).await;
+                        }
+                    }
+                }
+            }
+        }
+        if status.updated().await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn report_again(endpoint: &iroh::Endpoint, relay: &RelayConfig) {
+    endpoint.insert_relay(relay.url.clone(), Arc::new(relay.clone())).await;
 }
 
 pub(crate) fn address(addr: EndpointAddr) -> EndpointAddress {

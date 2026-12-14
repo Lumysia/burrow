@@ -29,6 +29,7 @@ package actor FriendAddresses: AddressBook {
     private var publisher: Task<Void, Never>?
     private var watcher: Task<Void, Never>?
     private var current: DeviceAddress?
+    private var source: (any AddressSource)?
 
     struct Known {
         let address: DeviceAddress
@@ -74,6 +75,7 @@ package actor FriendAddresses: AddressBook {
     }
 
     package func publish(from source: any AddressSource) {
+        self.source = source
         publisher?.cancel()
         publisher = Task { [weak self] in
             var address = source.address
@@ -96,6 +98,10 @@ package actor FriendAddresses: AddressBook {
     }
 
     package var thisAddress: DeviceAddress? { current }
+
+    package func reachableAddress() async -> DeviceAddress? {
+        await source?.reachable()
+    }
 
     package func address(of peer: PeerDevice) async -> DeviceAddress? {
         if let entry = known[peer], ContinuousClock.now - entry.learned < Self.trusted { return entry.address }

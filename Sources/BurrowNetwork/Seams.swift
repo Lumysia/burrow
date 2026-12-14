@@ -19,6 +19,22 @@ package protocol DeviceDirectory: Sendable {
     func admits(_ peer: PeerDevice, signer: VerifyingKey, credential: Data) async -> Bool
 }
 
+package protocol AddressSource: Sendable {
+    var address: DeviceAddress { get }
+    func addressChanged(from known: DeviceAddress, within limit: Duration) async -> DeviceAddress
+}
+
+extension AddressSource {
+    package func reachable(within limit: Duration = .seconds(15)) async -> DeviceAddress {
+        let deadline = ContinuousClock.now + limit
+        var address = address
+        while address.relays.isEmpty, ContinuousClock.now < deadline {
+            address = await addressChanged(from: address, within: deadline - .now)
+        }
+        return address
+    }
+}
+
 package protocol AddressBook: Sendable {
     func address(of peer: PeerDevice) async -> DeviceAddress?
 }

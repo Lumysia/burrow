@@ -1,5 +1,7 @@
 @testable import BurrowAssembly
 import BurrowCore
+import BurrowFriends
+import BurrowShim
 import BurrowTestNetwork
 import Foundation
 import Testing
@@ -19,18 +21,18 @@ struct OpeningTests {
             ServerDefaults(servers: [.relays: [net.relayURL], .nostrRelays: [boards.nostrRelay], .pkarrRelays: [boards.pkarrRelay]], dhtBootstrap: boards.dhtBootstrap)
         }
 
-        func open(_ name: String) async throws -> Opened {
+        func open(_ name: String, proxy: Proxy = .none) async throws -> Opened {
             let configuration = BurrowConfiguration(
                 folder: root.appending(path: name),
                 secrets: .files,
                 identityName: "player",
-                network: NetworkOptions(proxy: .none, localDiscovery: false, mail: false)
+                network: NetworkOptions(proxy: proxy, localDiscovery: false, mail: false)
             )
             return try await Burrow.open(configuration, defaults: defaults)
         }
 
-        func create(_ name: String) async throws -> Burrow {
-            guard case .needsSetup(let setup) = try await open(name) else { throw BurrowError.invalid }
+        func create(_ name: String, proxy: Proxy = .none) async throws -> Burrow {
+            guard case .needsSetup(let setup) = try await open(name, proxy: proxy) else { throw BurrowError.invalid }
             return try await setup.create(Profile(name: name), deviceName: "\(name)'s Mac").burrow
         }
 
@@ -64,6 +66,16 @@ struct OpeningTests {
         let burrow = try await setup.create(Profile(name: "Ana"), deviceName: "Ana's Mac").burrow
         #expect(try await burrow.friends.makeInvite(uses: 1, validFor: .seconds(60)).link.absoluteString.isEmpty == false)
         await burrow.close()
+    }
+
+    @Test func anInviteMadeRightAfterOpeningCarriesARelayBehindASlowProxy() async throws {
+        let place = try await Place.start()
+        let proxy = try await TestProxy.start(.http, opening: .milliseconds(3500))
+        let ana = try await place.create("Ana", proxy: .http(proxy.url))
+        let invite = try await ana.friends.makeInvite(uses: 1, validFor: .seconds(3600))
+        #expect(InviteLink(invite.link)?.address?.relays == [place.net.relayURL.absoluteString])
+        await ana.close()
+        await place.stop()
     }
 
     @Test func twoPeopleBecomeFriendsAndTalk() async throws {

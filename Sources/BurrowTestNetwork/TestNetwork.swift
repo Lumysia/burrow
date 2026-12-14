@@ -78,11 +78,7 @@ package final class TestNetwork: Sendable {
     private func publish(_ device: TestDevice) async throws(TestNetworkError) {
         let registry = registry
         let network = device.network
-        var address = network.address
-        let deadline = ContinuousClock.now + .seconds(10)
-        while address.relays.isEmpty, ContinuousClock.now < deadline {
-            address = await network.addressChanged(from: address, within: deadline - .now)
-        }
+        let address = await network.reachable()
         guard !address.relays.isEmpty else {
             await network.close()
             throw .noAddress
@@ -153,15 +149,15 @@ struct TestAddressBook: AddressBook {
 
 package final class TestProxy: Sendable {
     package let url: URL
-    private let proxy: LocalSocksProxy
+    private let proxy: LocalProxy
 
-    private init(proxy: LocalSocksProxy, url: URL) {
+    private init(proxy: LocalProxy, url: URL) {
         self.proxy = proxy
         self.url = url
     }
 
-    package static func start() async throws(TestNetworkError) -> TestProxy {
-        guard let proxy = try? await LocalSocksProxy.start(), let url = URL(string: proxy.url()) else { throw .proxyFailed }
+    package static func start(_ kind: ProxyKind = .socks5, opening: Duration = .zero, refusingEvery: UInt32 = 0) async throws(TestNetworkError) -> TestProxy {
+        guard let proxy = try? await LocalProxy.start(kind: kind, openingMs: UInt64(opening / .milliseconds(1)), refuseEvery: refusingEvery), let url = URL(string: proxy.url()) else { throw .proxyFailed }
         return TestProxy(proxy: proxy, url: url)
     }
 

@@ -3,7 +3,7 @@ import BurrowShim
 import Foundation
 import Synchronization
 
-package final class IrohNetwork: Network {
+package final class IrohNetwork: Network, AddressSource {
     package let links: AsyncStream<any Link>
     package let device: LocalDevice
     private let announce: AsyncStream<any Link>.Continuation
@@ -37,7 +37,7 @@ package final class IrohNetwork: Network {
             secretKey: device.signer.suite.derive(.endpointKey, from: device.signer.seed),
             alpn: LinkProtocol.alpn,
             relays: settings.relays.map { Relay(url: $0.url.absoluteString, token: $0.token) },
-            proxyUrl: bridge?.url(),
+            proxy: bridge,
             direct: settings.direct && bridge == nil,
             keepAliveMs: UInt64(keepAlive / .milliseconds(1)),
             idleTimeoutMs: UInt64(idleTimeout / .milliseconds(1))

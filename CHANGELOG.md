@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- Behind a proxy (`.system`, `.http`, `.socks5`) a device now gets a relay when the proxy is slow to open tunnels or refuses some; before, it never got one if opening took more than about 3 s. `makeInvite` and link codes wait up to 15 s for that relay.
 - A message written the moment a friendship begins or you are added to a group now arrives as `messageReceived` (unread, `.live`), even when it reaches you before you learned of the friendship or the add; only what your person had before this device existed arrives as quiet history.
 - A short text to a friend who stays offline also goes as a sealed note on the boards: it shows on their side at their next catch-up and comes back `received` once they acknowledge it.
 - `Limits.kindBytes` (120 KiB) is the largest `maximumBytes` a kind may register with; `FakeBurrow` now refuses bigger kinds with `.tooLarge` as the real registry does.

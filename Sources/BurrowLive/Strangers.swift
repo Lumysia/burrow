@@ -38,9 +38,7 @@ package struct Strangers: Sendable {
         Strangers(board: board) { local, directory, addresses throws(BurrowError) in
             let settings = EndpointSettings(relays: relays, proxy: proxy, direct: false)
             guard let network = try? await IrohNetwork.start(device: local, directory: directory, addresses: addresses, settings: settings) else { throw .unreachable }
-            var address = network.address
-            if address.relays.isEmpty { address = await network.addressChanged(from: address, within: .seconds(10)) }
-            return OneTimeNetwork(network: network, address: address) { await network.close() }
+            return OneTimeNetwork(network: network, address: await network.reachable()) { await network.close() }
         }
     }
 }

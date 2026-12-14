@@ -60,9 +60,7 @@ final class JoiningLink: Linking {
         let waiting = LocalDevice(peer: PeerDevice(person: .random(), device: .random()), signer: signer)
         let network: IrohNetwork
         do { network = try await IrohNetwork.start(device: waiting, directory: LinkDirectory(), addresses: NoAddresses(), settings: choice.endpoint) } catch { throw .unreachable }
-        var address = network.address
-        if address.relays.isEmpty { address = await network.addressChanged(from: address, within: .seconds(10)) }
-        let link = NewDeviceLink(named: deviceName, signer: signer, network: network, at: waiting.peer, address: address)
+        let link = NewDeviceLink(named: deviceName, signer: signer, network: network, at: waiting.peer, address: await network.reachable())
         current.withLock { $0 = (link, network) }
         let finished: Bool
         do {

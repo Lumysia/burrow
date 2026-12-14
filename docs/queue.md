@@ -63,6 +63,9 @@ Known gaps, most likely to matter first.
 - The doorbell doesn't go through the proxy yet: with a proxy set it stays silent instead of leaking the device's address. It needs the proxy bridge from the network module.
 - The doorbell's address check and the request resolve the name separately, so a name that changes its answer in between (DNS rebinding) could reach a private address.
 - The test network's Nostr and pkarr relays return from `stop()` before their open connections close (BoardTests.withNoBoardReachableAPutFails passed a put after stop once); the fix is in the shim (`testnet.rs`), so it rides the next shim release.
+- The bridge's opened tunnels and the re-inserted relay config stand in for settable probe timeouts; drop them when iroh's streaming net report lands (https://github.com/n0-computer/iroh/pull/4400) or its timeouts become settable (https://github.com/n0-computer/iroh/issues/4759).
+- Without a proxy but with UDP blocked, iroh's first report waits its 3 s QAD timeout and then wants every relay's HTTPS answer; a network whose relays are all slower than 3 s gets no home relay (only the proxy path opens tunnels ahead).
+- A friend room's ticket carries the address the device had when the room opened, even if a relay arrives later; friends still find the host through its address records.
 - Board notes are read on catch-up only, for every friend device and two days on three boards; hundreds of friends would want reads spread out or limited to people with something new.
 - The sync catch-up dials friends one at a time and waits out each one that is offline (about a minute on the test network), so a catch-up with many offline friends takes minutes before entries flow; dialing them side by side would cut it.
 - A note row is forgotten after 30 days, so an ack can tick an undelivered chat message older than that whose row is gone.
