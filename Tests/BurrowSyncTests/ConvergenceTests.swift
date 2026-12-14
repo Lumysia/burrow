@@ -1,5 +1,6 @@
 import BurrowCore
 import Foundation
+import Synchronization
 import Testing
 @testable import BurrowSync
 
@@ -23,28 +24,28 @@ struct SplitMix: RandomNumberGenerator {
 
     @Test func busyEnginesLeaveTheSharedPoolFree() async throws {
         let world = World()
+        let count = ProcessInfo.processInfo.activeProcessorCount + 1
         var devices: [Device] = []
-        for _ in 0..<8 { devices.append(try await world.device(of: world.person())) }
-        let ticker = Task { () -> Duration in
-            let clock = ContinuousClock()
-            let end = clock.now + .milliseconds(800)
-            var last = clock.now
-            var worst = Duration.zero
-            while clock.now < end {
-                try? await Task.sleep(for: .milliseconds(5))
-                let now = clock.now
-                worst = max(worst, now - last)
-                last = now
-            }
-            return worst
-        }
-        try await Task.sleep(for: .milliseconds(50))
+        for _ in 0..<count { devices.append(try await world.device(of: world.person())) }
+        let inside = Mutex(0)
+        let together = Mutex(false)
+        let release = DispatchSemaphore(value: 0)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 30) { for _ in 0..<count { release.signal() } }
         await withTaskGroup(of: Void.self) { group in
             for device in devices {
-                group.addTask { _ = try? await device.engine.database { _ in usleep(400_000) } }
+                group.addTask {
+                    _ = try? await device.engine.database { _ in
+                        if inside.withLock({ $0 += 1; return $0 == count }) {
+                            together.withLock { $0 = true }
+                            for _ in 0..<count { release.signal() }
+                        }
+                        release.wait()
+                        inside.withLock { $0 -= 1 }
+                    }
+                }
             }
         }
-        #expect(await ticker.value < .milliseconds(500))
+        #expect(together.withLock { $0 })
     }
 
     @Test func aBacklogLargerThanOneSendArrivesPagedByAcknowledgements() async throws {

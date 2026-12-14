@@ -198,19 +198,28 @@ struct FileTests {
 let progressSeen = ProgressLog()
 
 final class ProgressLog: Sendable {
-    private let latest = Mutex<[ObjectIdentifier: FileProgress]>([:])
-    private let watched = Mutex<Set<ObjectIdentifier>>([])
+    private struct Watched {
+        let fetch: any FileFetch
+        var progress: FileProgress?
+    }
+
+    private let watched = Mutex<[ObjectIdentifier: Watched]>([:])
 
     func watch(_ fetch: any FileFetch) {
         let id = ObjectIdentifier(fetch as AnyObject)
-        guard watched.withLock({ $0.insert(id).inserted }) else { return }
+        let isNew = watched.withLock { watched in
+            guard watched[id] == nil else { return false }
+            watched[id] = Watched(fetch: fetch)
+            return true
+        }
+        guard isNew else { return }
         Task {
-            for await progress in fetch.progress { self.latest.withLock { $0[id] = progress } }
+            for await progress in fetch.progress { self.watched.withLock { $0[id]?.progress = progress } }
         }
     }
 
     func value(_ fetch: any FileFetch) -> FileProgress? {
-        latest.withLock { $0[ObjectIdentifier(fetch as AnyObject)] }
+        watched.withLock { $0[ObjectIdentifier(fetch as AnyObject)]?.progress }
     }
 }
 
