@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- `Burrow.forget(_:)` removes a closed identity from the device without opening it, for apps with several identities; `Identity.myProfile()` reads your own profile, and `profileChanged(me)` now arrives when it changes here or on another of your devices.
 - Removing a friend who just replaced their root, then confirming their new identity before the removal reached them, now ends the friendship on their side too: the removal goes to the new identity until it confirms.
 - Creating a group with many members no longer fails with `.tooLarge` well below 64; two admins adding the 64th member at once no longer leave 65: one add loses and that person isn't in `members`.
 - Two large messages in a row on a live channel (each under 16 MiB but together over it) no longer stall the channel: the receiver acknowledges by bytes as well as by count.

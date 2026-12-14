@@ -7,6 +7,10 @@ extension People {
         try await engine.apply(.set(key: Data(), value: try encoded(profile)), to: PeopleKinds.profile.name)
     }
 
+    package func myProfile() async -> Profile {
+        PeopleKinds.ownProfile(in: try? await engine.state(of: PeopleKinds.profile.name))
+    }
+
     package func recoverySecret() -> Data? {
         root.map { Suite.one.derive(.recoverySecret, from: $0.seed) }
     }

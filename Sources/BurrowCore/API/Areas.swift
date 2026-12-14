@@ -42,6 +42,9 @@ public protocol Identity: Sendable {
     var thisDevice: DeviceID { get }
     var devices: DeviceList { get }
     func owner(of device: DeviceID) async -> PersonID?
+    /// The person's own profile as their devices last agreed on it; `profileChanged(me)` says
+    /// when it changed here or on another of their devices.
+    func myProfile() async -> Profile
     func updateProfile(_ profile: Profile) async throws(BurrowError)
     func addDevice(scanned code: LinkCode) -> any Linking
     func approve(_ request: DeviceRequest) async throws(BurrowError)

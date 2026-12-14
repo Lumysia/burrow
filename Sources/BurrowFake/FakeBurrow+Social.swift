@@ -6,6 +6,10 @@ extension FakeBurrow: Identity {
         deviceEntries.contains { $0.id == device } ? me : nil
     }
 
+    public func myProfile() -> Profile {
+        profile
+    }
+
     public func updateProfile(_ profile: Profile) async throws(BurrowError) {
         self.profile = profile
         hub.publish(.profileChanged(me))

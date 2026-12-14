@@ -23,6 +23,10 @@ package final class PeopleArea: Identity {
         try? people.book.owner(of: device)
     }
 
+    package func myProfile() async -> Profile {
+        await people.myProfile()
+    }
+
     package func updateProfile(_ profile: Profile) async throws(BurrowError) {
         try await people.setProfile(profile)
     }

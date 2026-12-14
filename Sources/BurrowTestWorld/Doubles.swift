@@ -12,6 +12,7 @@ package final class MemorySecrets: SecretStore {
     package func read(_ name: String) throws(SecretError) -> Data? { values.withLock { $0[name] } }
     package func write(_ secret: Data, as name: String) throws(SecretError) { values.withLock { $0[name] = secret } }
     package func delete(_ name: String) throws(SecretError) { _ = values.withLock { $0.removeValue(forKey: name) } }
+    package func deleteAll() throws(SecretError) { values.withLock { $0 = [:] } }
 }
 
 package final class MemoryBoards: FindingBoards {

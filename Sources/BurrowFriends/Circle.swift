@@ -312,11 +312,7 @@ package actor Circle {
     }
 
     func myProfile() async -> Profile {
-        if case .latest(let values) = try? await engine.state(of: PeopleKinds.profile.name),
-           let profile = values[Data()].flatMap({ Self.decoded(Profile.self, $0, PeopleKinds.profile) }) {
-            return profile
-        }
-        return Profile(name: "")
+        PeopleKinds.ownProfile(in: try? await engine.state(of: PeopleKinds.profile.name))
     }
 
     package func setBlocked(_ blocked: Bool, _ person: PersonID) async throws(BurrowError) {

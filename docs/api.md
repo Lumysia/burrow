@@ -8,6 +8,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 - Everything lives under `folder/identityName`, and secrets go to `secrets` under the identity name; one identity is open at a time, and `identityName` keeps several apart in one folder. The folder is excluded from iCloud backup: restored data can't be opened without this device's keys. Use `.keychain` on Apple platforms.
 - `network` seeds this device's network options on its first open; after that `NetworkControl` owns them. Network changes take effect the next time Burrow opens, except switching mail, which applies at once.
 - `fileRoots` names the folders files may be added in place from and fetched into (`FileLocation`).
+- `Burrow.forget(_:)` removes a closed identity from this device without opening it or going online: its folder and every secret under its name. It refuses (`notAllowed`) on a keeper that still has other devices, like `forgetThisDevice`; an app with several identities uses it to drop one that isn't open.
 - `close()` stops everything; open again to continue. `catchUp()` retries every friend and device now, for when the app comes to the foreground.
 - `FakeBurrow.open(needsSetup:)` gives the same shapes in memory, for previews and tests.
 
@@ -16,6 +17,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 - Removing a device can't take back what it wrote before the person's other devices and friends heard of the removal: whatever it wrote until then stays, on every device. After a fresh start that is until each friend's device hears of it. A friend's device that holds more of a removed device than the keeper can stretch its end in the conversations they share; a dishonest one working with a thief could use that to keep the thief's writes there.
 
 - `takeOverKeeper(with:)` on any listed device makes it the keeper when the keeper is lost; with every device lost, `Setup.recover` starts again on a new device, keeping the same person. `forgetThisDevice` throws `.notAllowed` on a keeper that still has other devices: hand over first.
+- `myProfile()` reads your own profile, which the directory doesn't hold (it lists other people); `profileChanged(me)` arrives when it changes here or on another of your devices.
 - `identityChanged` for yourself (after `replaceRootKey` on the keeper, or when another of your devices sees it) means this device now belongs to the new person: close and open Burrow again. For a friend it means they replaced their root (`IdentityStatus.changed(to:)`) or a conflict was settled; nothing follows them until `confirmIdentity`, done after comparing safety codes in person.
 - `deviceForked` names a device that signed two entries under one number; nothing more from it is accepted in that conversation.
 

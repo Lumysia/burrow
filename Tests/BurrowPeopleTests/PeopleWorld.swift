@@ -12,6 +12,7 @@ final class MemorySecrets: SecretStore {
     func read(_ name: String) throws(SecretError) -> Data? { values.withLock { $0[name] } }
     func write(_ secret: Data, as name: String) throws(SecretError) { values.withLock { $0[name] = secret } }
     func delete(_ name: String) throws(SecretError) { _ = values.withLock { $0.removeValue(forKey: name) } }
+    func deleteAll() throws(SecretError) { values.withLock { $0 = [:] } }
 }
 
 final class PeopleWorld: Sendable {

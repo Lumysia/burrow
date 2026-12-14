@@ -43,12 +43,16 @@ package actor People {
         try await engine.register(PeopleKinds.all)
         let messages = await engine.messages()
         let labels = engine.changes(of: PeopleKinds.deviceLabel.name)
+        let profiles = engine.changes(of: PeopleKinds.profile.name)
         watchers = [
             Task { [weak self] in
                 for await message in messages { await self?.take(message) }
             },
             Task { [weak self] in
                 for await _ in labels { await self?.showDevices() }
+            },
+            Task { [hub, me] in
+                for await _ in profiles { hub.publish(.profileChanged(me.person)) }
             },
         ]
         try await upkeep()
