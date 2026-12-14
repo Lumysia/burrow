@@ -32,7 +32,8 @@ package actor SyncEngine {
     var links: [PeerDevice: any Link] = [:]
     var fetching: [LogScope: [DeviceID: UInt64]] = [:]
     var publishedGaps: [HistoryGap] = []
-    var handed: [DeviceID: [LogScope: [DeviceID: UInt64]]] = [:]
+    var handed: [CarrierRoute: [DeviceID: [LogScope: [DeviceID: UInt64]]]] = [:]
+    var growthWatchers: [UUID: AsyncStream<LogScope>.Continuation] = [:]
     var owedReceipts: Set<DeviceID> = []
     var pendingAdvances: Set<LogKey> = []
     static let advanceChunk = 64
@@ -68,6 +69,8 @@ package actor SyncEngine {
         links = [:]
         for watchers in recordWatchers.values { for watcher in watchers.values { watcher.finish() } }
         for watcher in messageWatchers.values { watcher.finish() }
+        for watcher in growthWatchers.values { watcher.finish() }
+        growthWatchers = [:]
         for watchers in peopleWatchers.values { for watcher in watchers.values { watcher.finish() } }
         peopleWatchers = [:]
         recordWatchers = [:]

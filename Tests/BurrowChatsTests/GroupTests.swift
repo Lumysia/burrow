@@ -58,7 +58,7 @@ struct GroupTests {
         try await ana.groups.add(dan.peer.person, as: .member, to: id)
         _ = try await ana.conversations.send(Draft(.text("welcome")), to: .group(id))
         try await until { try await texts(dan, id) == ["welcome"] }
-        if let parcel = try await ana.engine.parcel(for: dan.peer) { await dan.engine.receive(parcel) }
+        if let draft = try await ana.engine.draft(for: dan.peer, route: CarrierRoute("test")) { _ = await dan.engine.receive(draft.sealed) }
         #expect(try await held(dan, from: ana, in: id).allSatisfy { $0 > before })
         let history = await dan.engine.history
         try await until { await MainActor.run { history.state(of: .group(id)) } == .complete }

@@ -50,6 +50,7 @@ Shapes: `entry-body`, `signed-entry`, `sync-frame`, `parcel` and their parts in 
 | Prune note | `pruned` lists sequence ranges below its own; holders delete those entries and count the ranges as held |
 | Sender key statement | `senderKey` with the envelope key id (`"envelope key id"` digest of the seed) and the reader devices; the seed is sealed with purpose `"sender key"` to the recipient's sealing key, additional data the CBOR array `[statement entry id, recipient sealing key id]` |
 | Envelope | ChaCha20-Poly1305 of a `parcel-item` under the sender key; additional data Digest(`"entry envelope"`, CBOR of the key id) bytes. A `holdings` item is the key author's report for the key's scope; an `entry` must belong to that scope |
+| Sealed parcel | what a carrier moves: the CBOR `parcel` sealed with purpose `"parcel"` to the recipient device's sealing key, no additional data, with that key's id beside it. A parcel holds at most 2 MiB of items |
 
 ## People
 

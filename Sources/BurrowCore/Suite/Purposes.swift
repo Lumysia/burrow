@@ -51,4 +51,5 @@ extension Purpose {
     package static let groupChange = Purpose("group change")
     package static let momentID = Purpose("moment id")
     package static let momentComment = Purpose("moment comment")
+    package static let parcel = Purpose("parcel")
 }
