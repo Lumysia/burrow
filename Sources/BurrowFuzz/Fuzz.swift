@@ -25,6 +25,7 @@ enum FuzzTarget {
         roundTrip(ParcelItem.self, data)
         roundTrip(SealedParcel.self, data)
         roundTrip(KeepFrame.self, data)
+        roundTrip(MailAddress.self, data)
         roundTrip(HeldMark.self, data)
         if let entry = roundTrip(SignedEntry.self, data) { _ = entry.decoded() }
         roundTrip(DeviceListing.self, data)
