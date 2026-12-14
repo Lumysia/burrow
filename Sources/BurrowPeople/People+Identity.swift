@@ -59,13 +59,23 @@ extension People {
         close()
     }
 
+    package func learn(_ signed: SignedRootChange) async {
+        guard let change = signed.verified(), change.old != me.person else { return }
+        await take(signed, change)
+    }
+
     func takeRootChange(_ signed: SignedRootChange, _ message: LoggedMessage) async {
-        guard let change = signed.verified(), (try? book.current(of: change.old))?.root == change.from else { return }
-        let own = change.old == me.person
-        if own {
+        guard let change = signed.verified() else { return }
+        if change.old == me.person {
             guard message.scope == .own(me.person), (try? book.listing(of: me.person))?.keeper == message.dot.device else { return }
         }
-        guard let first = try? book.move(change.old, to: change.new) else { return }
+        await take(signed, change)
+    }
+
+    private func take(_ signed: SignedRootChange, _ change: RootChange) async {
+        guard (try? book.current(of: change.old))?.root == change.from else { return }
+        let own = change.old == me.person
+        guard let first = try? book.move(change.old, to: change.new, by: signed) else { return }
         guard first else {
             hub.publish(.identityConflict(change.old))
             return

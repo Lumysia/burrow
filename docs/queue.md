@@ -38,8 +38,12 @@ Known gaps, most likely to matter first.
 - Two devices of a person writing a door or code card in the same millisecond leave one of them on the boards at random; a finder that reaches an offline device tries again later.
 - The address book's cache and the held pointers are in memory; after a restart the first dials read the boards.
 - A request's reply slot is published until the other side confirms how it ended; a request nobody answers keeps it for as long as the asker keeps the request.
-- A request received before the asker replaced their root stays pending on our side until we confirm their new identity; one we sent to someone who then replaced their root is told again only after we confirm the change.
-- Two of my devices sending a request to the same person while apart, at the same epoch, keep one reply secret by last write; if the other side heard the losing one, my answer to them waits until a link comes up from either side.
+- A request received before the asker replaced their root shows under their old identity until we confirm the new one.
+- Two of my devices sending a request to the same person while apart, with the same sequence number, keep one reply secret by last write; if the other side heard the losing one, my answer to them waits until a link comes up from either side.
+- A request whose way stops admitting between the lookup and its delivery (invite revoked or used up, code reset) is answered `notYet` and told again on every catch-up until I cancel it; the sender sees it as sent.
+- A device that settles a bond drops its routes even if another of my devices has a newer say not yet synced; that device then reaches them only through their devices' last addresses.
+- Every frame from a moved person carries the signed root change (a signed list, so up to about 20 KB with many devices), also to people who already know the move.
+- The lifecycle model checker models a root replacement by its records (join, told again while pending, no sync between moved and unmoved devices); reaching the new identity through the signed change in frames is covered by named tests only.
 - After a friendship ends and starts again, the pair scope still holds their old finding record until the new one syncs; a bond can settle on it and drop the reply route a little early, which only matters if their side has also lost my current finding secret.
 - Unread counts and summaries are recomputed per conversation on every change; a very long chat list would want them kept incrementally.
 - Files are served only once complete; serving chunks of a partial fetch would spread a big file faster in a group.

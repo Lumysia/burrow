@@ -57,6 +57,7 @@ struct WireSchemaTests {
         "invite-use": InviteUse.self,
         "way": Way.self,
         "friend-request": FriendRequest.self,
+        "say": Say.self,
         "friend-frame": FriendFrame.self,
         "device-address": DeviceAddress.self,
         "invite-link": InviteLink.self,
