@@ -38,6 +38,7 @@ Known gaps, most likely to matter first.
 - Two devices of a person writing a door or code card in the same millisecond leave one of them on the boards at random; a finder that reaches an offline device tries again later.
 - The address book's cache and the held pointers are in memory; after a restart the first dials read the boards.
 - A request's reply slot is published until the other side confirms how it ended; a request nobody answers keeps it for as long as the asker keeps the request.
+- An asker who was offline when their request was accepted learns it only when the acceptor's device next catches up or links to them: once the request was seen the asker owes no frame, so its own catch-up dials nobody.
 - A request received before the asker replaced their root shows under their old identity until we confirm the new one.
 - Two of my devices sending a request to the same person while apart, with the same sequence number, keep one reply secret by last write; if the other side heard the losing one, my answer to them waits until a link comes up from either side.
 - A request whose way stops admitting between the lookup and its delivery (invite revoked or used up, code reset) is answered `notYet` and told again on every catch-up until I cancel it; the sender sees it as sent.

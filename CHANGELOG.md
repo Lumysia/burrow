@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- A message written the moment a friendship begins or you are added to a group now arrives as `messageReceived` (unread, `.live`), even when it reaches you before you learned of the friendship or the add; only what your person had before this device existed arrives as quiet history.
 - A short text to a friend who stays offline also goes as a sealed note on the boards: it shows on their side at their next catch-up and comes back `received` once they acknowledge it.
 - `Limits.kindBytes` (120 KiB) is the largest `maximumBytes` a kind may register with; `FakeBurrow` now refuses bigger kinds with `.tooLarge` as the real registry does.
 - A file fetch no longer stalls in `waitingForSource` when a holder that is still connected fails once; it tries again with backoff.

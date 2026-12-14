@@ -235,8 +235,8 @@ package actor SyncEngine {
             if author == me.peer.person, body.scope == .own(me.peer.person) { changedKinds.insert(kind) }
             if author != me.peer.person { changedPeople[kind, default: []].insert(author) }
         case .message(let payload):
-            let joined = try db.joined(body.scope, at: clock.now())
-            let message = LoggedMessage(scope: body.scope, dot: body.dot, author: author, time: body.time, basis: body.basis, payload: payload, arrival: body.time.milliseconds < joined ? .backfill : .live)
+            let started = try db.joined(.own(me.peer.person), at: clock.now())
+            let message = LoggedMessage(scope: body.scope, dot: body.dot, author: author, time: body.time, basis: body.basis, payload: payload, arrival: body.time.milliseconds < started ? .backfill : .live)
             for projection in projections { try projection.apply(message, db) }
             pendingMessages.append(message)
         case .pruned(let ranges):

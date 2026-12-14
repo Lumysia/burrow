@@ -92,9 +92,13 @@ struct GroupTests {
         try await until { try await texts(ben, id).count == 3 }
         let before = try await held(ana, from: ana, in: id).max() ?? 0
 
+        await dan.setOnline(false)
         try await ana.groups.add(dan.peer.person, as: .member, to: id)
         _ = try await ana.conversations.send(Draft(.text("welcome")), to: .group(id))
+        world.advance(seconds: 60)
+        await dan.setOnline(true)
         try await until { try await texts(dan, id) == ["welcome"] }
+        #expect(try await dan.messages(.group(id)).map(\.arrival) == [.live])
         if let draft = try await ana.engine.draft(for: dan.peer, route: CarrierRoute("test")) { _ = await dan.engine.receive(draft.sealed) }
         #expect(try await held(dan, from: ana, in: id).allSatisfy { $0 > before })
         let history = await dan.engine.history
