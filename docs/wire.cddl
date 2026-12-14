@@ -87,3 +87,4 @@ moment-change = { "moment": identifier, "action": moment-action }
 moment-copy = { "entry": signed-entry, "list": signed-device-list }
 keep-frame = { "hold": { "_0": sealed-parcel } } / { "held": { "until": uint } } / { "refused": {} } / { "ask": { "_0": [* digest] } } / { "kept": { "id": int, "parcel": sealed-parcel } } / { "end": {} } / { "took": { "_0": [* int] } }
 held-mark = { "scope": log-scope, "author": identifier, "heldBy": 0 / 1 / 2 }
+mail-address = { "key": bstr .size 32, "address": tstr }

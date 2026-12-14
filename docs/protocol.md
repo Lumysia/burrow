@@ -54,12 +54,14 @@ Shapes: `entry-body`, `signed-entry`, `sync-frame`, `parcel` and their parts in 
 
 ## Carriers
 
-Shapes: `keep-frame`, `held-mark` in [wire.cddl](wire.cddl).
+Shapes: `keep-frame`, `held-mark`, `mail-address` in [wire.cddl](wire.cddl).
 
 | Fact | Value |
 |---|---|
 | Keeping | a device hands a `sealed-parcel` for a device of another person (or its own person) to at most three linked friends of different people, never the recipient's person, on channel `keep`: `hold`, answered `held` with the expiry in Unix milliseconds or `refused`. A keeper takes only from friends and keeps at most 256 MiB per friend for 7 days (at most 14), dropping that friend's oldest first |
 | Asking | on every link to a friend, a device sends `ask` with its receiving key ids (at most 64); the keeper answers one `kept` per parcel sealed to one of them, then `end`; the asker answers `took` with the ids it took, and the keeper deletes them |
+| Mail address | per-device record `burrow.mail-address` (own and friends): the device's own mail address and a random 32-byte key; an empty value means the device takes no mail |
+| Mailing | one `sealed-parcel` per mail, sent from the sender's own address to the recipient device's address under that device's key ([Mail](#mail)). The recipient opens what it can, then deletes every mail it fetched, read or not, and every one too large to fetch |
 | Held marks | own record `burrow.held` (maximum): key the CBOR `held-mark` (pair or group scope, the marking person's author device, 0 own device / 1 mutual friend / 2 mail), value the highest sequence of that author a carrier took in that scope |
 
 ## People

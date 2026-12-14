@@ -1,0 +1,76 @@
+@testable import BurrowCarriers
+import BurrowCore
+@testable import BurrowSync
+import BurrowTestNetwork
+import BurrowTestWorld
+import Foundation
+import Testing
+
+@Suite(.serialized, .timeLimit(.minutes(2)))
+struct MailingTests {
+    func pair(_ world: World) async throws -> (World.Node, World.Node) {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        for node in [ana, ben] { try await node.engine.register([note]) }
+        try await world.befriend(ana, ben)
+        return (ana, ben)
+    }
+
+    @Test func aFriendWithNobodyInCommonGetsWhatTheyMissedByMail() async throws {
+        let server = try await TestMail.start()
+        let world = World(schemas: [KeptParcels.schema]) { Carriers($0, keeping: false, mail: server) }
+        let (ana, ben) = try await pair(world)
+        let benAddress = try #require(ben.carriers.mailing?.address)
+        await ben.setOnline(false)
+        let before = await ben.heard(from: ana)
+        try await ana.say("by mail", to: ben)
+        let pair = LogScope(.pair(ben.peer.person), me: ana.peer.person)
+        #expect(try await eventually { server.held(for: benAddress) > 0 })
+        #expect(try await eventually { await ana.heldMarks()[HeldMark(scope: pair, author: ana.peer.device, heldBy: .mail)] != nil })
+
+        await ana.setOnline(false)
+        await ben.setOnline(true)
+        await ben.carriers.courier.catchUp()
+        #expect(await ben.heard(from: ana) > before)
+        #expect(server.held(for: benAddress) == 0)
+        server.stop()
+    }
+
+    @Test func mailThatDoesNotOpenIsDeletedUnread() async throws {
+        let server = try await TestMail.start()
+        let world = World(schemas: [KeptParcels.schema]) { Carriers($0, keeping: false, mail: server) }
+        let (_, ben) = try await pair(world)
+        let address = try #require(ben.carriers.mailing?.address)
+        server.deliver(Data("not for us".utf8), to: address)
+        #expect(server.held(for: address) == 1)
+        await ben.carriers.courier.catchUp()
+        #expect(server.held(for: address) == 0)
+        server.stop()
+    }
+
+    @Test func turningMailOffWithdrawsTheAddressAndAReplacedAccountIsToldAgain() async throws {
+        let server = try await TestMail.start()
+        let world = World(schemas: [KeptParcels.schema]) { Carriers($0, keeping: false, mail: server) }
+        let (ana, ben) = try await pair(world)
+        await ana.engine.catchUp()
+        let mailing = try #require(ben.carriers.mailing)
+        #expect(try await eventually { await ana.knownMail(of: ben) == mailing.address })
+        try await mailing.setEnabled(false)
+        #expect(mailing.address == nil)
+        #expect(try await eventually { await ana.knownMail(of: ben) == nil })
+        try await mailing.setEnabled(true)
+        let replaced = try await mailing.replaceAccount()
+        #expect(try await eventually { await ana.knownMail(of: ben) == replaced })
+        server.stop()
+    }
+}
+
+extension World.Node {
+    func knownMail(of other: World.Node) async -> String? {
+        let scope = LogScope(.pair(other.peer.person), me: peer.person)
+        guard case .perDevice(let values) = try? await engine.records(of: MailAddress.kind.name, rule: .perDevice, in: scope, of: other.peer.person),
+              let bytes = values[other.peer.device], !bytes.isEmpty
+        else { return nil }
+        return (try? Wire.decode(MailAddress.self, from: bytes, limit: 1024))?.address
+    }
+}

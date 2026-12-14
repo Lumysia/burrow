@@ -2,8 +2,8 @@ import BurrowCore
 import BurrowShim
 import Foundation
 
-package struct MailHost: Hashable, Sendable {
-    package enum Security: Hashable, Sendable {
+package struct MailHost: Hashable, Sendable, Codable {
+    package enum Security: Hashable, Sendable, Codable {
         case tls
         case startTLS
         case plain
@@ -20,7 +20,7 @@ package struct MailHost: Hashable, Sendable {
     }
 }
 
-package struct MailLogin: Hashable, Sendable {
+package struct MailLogin: Hashable, Sendable, Codable {
     package let address: String
     package let login: String
     package let password: String
