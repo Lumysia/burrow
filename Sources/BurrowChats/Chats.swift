@@ -17,6 +17,7 @@ package actor Chats {
     let history: HistoryStatus
     let now: @Sendable () -> UInt64
     var views: [Scope: ConversationView] = [:]
+    private var summaryTurns: [LogScope: UInt64] = [:]
     var feed: MomentFeed?
     var readReceipts = true
     var held: [HeldMark: UInt64] = [:]
@@ -61,7 +62,7 @@ package actor Chats {
             })
         }
         watchers = tasks
-        for scope in (try? read { db in try Data.fetchAll(db, sql: "SELECT DISTINCT scope FROM chat_messages UNION SELECT scope FROM chat_scopes") }) ?? [] {
+        for scope in (try? read { db in try Data.fetchAll(db, sql: "SELECT DISTINCT scope FROM chat_messages UNION SELECT scope FROM chat_cutoffs") }) ?? [] {
             guard let scope = try? Wire.decode(LogScope.self, from: scope, limit: 1024) else { continue }
             await refresh(scope)
         }
@@ -195,6 +196,8 @@ package actor Chats {
 
     func summarize(_ scope: LogScope) async {
         guard let visible = visible(scope) else { return }
+        let turn = summaryTurns[scope, default: 0] + 1
+        summaryTurns[scope] = turn
         guard let (last, unread, hidden) = try? read({ db -> (StoredMessage?, Int, Bool) in
             let last = try Row.fetchOne(db, sql: "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND deleted = 0 AND cleared = 0 ORDER BY time DESC, author DESC, sequence DESC LIMIT 1", arguments: [scope.key])
                 .flatMap { try StoredMessage(row: $0, db) }
@@ -203,6 +206,7 @@ package actor Chats {
             return (last, unread, try Cut.fetch(.hidden, in: scope, db) != nil && !shown)
         }) else { return }
         let message = if let last { await built([last]).first } else { Message?.none }
+        guard summaryTurns[scope] == turn else { return }
         let summary = ConversationSummary(scope: visible, last: message, unread: unread, isHidden: hidden)
         let list = list
         await MainActor.run { list.update(summary) }
