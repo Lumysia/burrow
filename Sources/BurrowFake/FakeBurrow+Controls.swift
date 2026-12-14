@@ -105,6 +105,15 @@ extension FakeBurrow {
     }
 
     @discardableResult
+    public func changeMyRole(to role: GroupRole?, in id: GroupID) throws(BurrowError) {
+        var group = try self.group(id)
+        group.members.removeAll { $0.person == me }
+        if let role { group.members.append(GroupMember(person: me, role: role)) }
+        group.myRole = role
+        directory.update(group)
+        hub.publish(.groupChanged(id))
+    }
+
     public func postMoment(_ text: String, from person: PersonID) -> Moment {
         let moment = Moment(id: .random(), author: person, postedAt: Date(), text: text)
         moments[moment.id] = moment

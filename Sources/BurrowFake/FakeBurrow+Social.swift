@@ -171,6 +171,7 @@ extension FakeBurrow: Friends {
 extension FakeBurrow: Groups {
     public func create(name: String, members: [GroupMember]) async throws(BurrowError) -> GroupID {
         guard members.count < Limits.groupMembers else { throw .tooLarge(limit: Limits.groupMembers) }
+        for member in members where !isFriend(member.person) { throw .notAllowed }
         let group = ChatGroup(id: .random(), name: name, members: [GroupMember(person: me, role: .admin)] + members, myRole: .admin)
         directory.update(group)
         refresh(.group(group.id))
@@ -179,9 +180,10 @@ extension FakeBurrow: Groups {
     }
 
     public func add(_ person: PersonID, as role: GroupRole, to group: GroupID) async throws(BurrowError) {
-        try changeGroup(group, needs: role == .admin ? .admin : .inviter) { group throws(BurrowError) in
+        guard isFriend(person) else { throw .notAllowed }
+        try changeGroup(group, needs: role <= .member ? .inviter : .admin) { group throws(BurrowError) in
+            guard !group.members.contains(where: { $0.person == person }) else { throw .notAllowed }
             guard group.members.count < Limits.groupMembers else { throw .tooLarge(limit: Limits.groupMembers) }
-            group.members.removeAll { $0.person == person }
             group.members.append(GroupMember(person: person, role: role))
         }
     }
@@ -192,7 +194,7 @@ extension FakeBurrow: Groups {
 
     public func setRole(_ role: GroupRole, of person: PersonID, in group: GroupID) async throws(BurrowError) {
         try changeGroup(group, needs: .admin) { group throws(BurrowError) in
-            guard let index = group.members.firstIndex(where: { $0.person == person }) else { throw .notFound }
+            guard let index = group.members.firstIndex(where: { $0.person == person }) else { throw .notAllowed }
             group.members[index].role = role
         }
     }
@@ -217,6 +219,10 @@ extension FakeBurrow: Groups {
         entry.myRole = nil
         directory.update(entry)
         hub.publish(.groupChanged(group))
+    }
+
+    func isFriend(_ person: PersonID) -> Bool {
+        directory.person(person)?.relation == .friend
     }
 
     private func changeGroup(_ id: GroupID, needs role: GroupRole, _ update: (inout ChatGroup) throws(BurrowError) -> Void) throws(BurrowError) {
