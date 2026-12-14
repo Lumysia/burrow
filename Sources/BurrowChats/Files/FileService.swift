@@ -11,6 +11,9 @@ package enum FileFrame: Hashable, Sendable, Codable {
     package static let channel: ChannelName = "files"
     static let maximumBytes = Chunker.maximum + 1024
     static let batch = 8
+    /// Wants a fetch keeps in flight to one source, so the next batch is on its way while the
+    /// last one is written.
+    static let window = 8
 }
 
 struct FileSpot: Sendable {
