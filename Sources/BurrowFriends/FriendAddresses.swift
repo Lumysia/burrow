@@ -3,6 +3,12 @@ import BurrowNetwork
 import Foundation
 import Synchronization
 
+package protocol GroupFinding: Sendable {
+    func publishing() async -> [Data]
+    func lookups(for person: PersonID) async -> [Data]
+    func watch() async -> AsyncStream<Void>
+}
+
 package actor FriendAddresses: AddressBook {
     static let trusted: Duration = .seconds(300)
     static let republish: Duration = .seconds(45 * 60)
@@ -14,6 +20,9 @@ package actor FriendAddresses: AddressBook {
     let now: @Sendable () -> UInt64
     let lan: (any LocalNetwork)?
     private var circle: Circle?
+    private var groups: (any GroupFinding)?
+    private var groupWatcher: Task<Void, Never>?
+    private var groupSecrets: Set<Data> = []
     private var listener: Task<Void, Never>?
     private var known: [PeerDevice: Known] = [:]
     private var held: [Data: BoardPointer] = [:]
@@ -47,6 +56,18 @@ package actor FriendAddresses: AddressBook {
         }
     }
 
+    package func attach(groups: any GroupFinding) async {
+        self.groups = groups
+        let changes = await groups.watch()
+        groupWatcher = Task { [weak self] in
+            for await _ in changes { await self?.groupsChanged() }
+        }
+    }
+
+    private func groupsChanged() async {
+        if Set(await groups?.publishing() ?? []) != groupSecrets { await publishAgain() }
+    }
+
     private func heard(_ entry: LocalEntry) async {
         guard let locator = Base32.decode(entry.name), locator.count == 32 else { return }
         await take([BoardPointer(locator: locator, sequence: Int64(now()), value: entry.value)])
@@ -67,9 +88,11 @@ package actor FriendAddresses: AddressBook {
         publisher?.cancel()
         watcher?.cancel()
         listener?.cancel()
+        groupWatcher?.cancel()
         publisher = nil
         watcher = nil
         listener = nil
+        groupWatcher = nil
     }
 
     package var thisAddress: DeviceAddress? { current }
@@ -79,7 +102,9 @@ package actor FriendAddresses: AddressBook {
         guard let circle else { return known[peer]?.address }
         let reach = await circle.reach(peer.person)
         if known[peer] == nil, let address = reach.addresses[peer.device] { learn(address, for: peer, sequence: 0) }
-        for slot in slots(for: peer, reach) {
+        let today = FindingSlot.day(at: now())
+        let groupSlots = (await groups?.lookups(for: peer.person) ?? []).flatMap { secret in [today, today - 1].map { FindingSlot.group(secret, device: peer.device, day: $0) } }
+        for slot in slots(for: peer, reach) + groupSlots {
             for record in await boards.get(slot.board) {
                 guard let card = slot.open(record.value), card.device.person == peer.person else { continue }
                 learn(card.address, for: card.device, sequence: record.sequence)
@@ -127,6 +152,19 @@ package actor FriendAddresses: AddressBook {
             }
         }
         await lan?.announce(local)
+        await retire(groupSecrets.subtracting(await groups?.publishing() ?? []), sequence: sequence + 1)
+    }
+
+    private func retire(_ secrets: Set<Data>, sequence: Int64) async {
+        groupSecrets.subtract(secrets)
+        let today = FindingSlot.day(at: now())
+        let card = AddressCard(device: me, address: DeviceAddress(endpoint: Data(), relays: [], direct: []), salt: nil)
+        for secret in secrets {
+            for day in [today, today - 1] {
+                guard let noise = FindingSlot(secret: Randomness.bytes(32)).seal(card) else { continue }
+                try? await boards.put(noise, sequence: sequence, at: FindingSlot.group(secret, device: me.device, day: day).board)
+            }
+        }
     }
 
     private func ownSlots() async -> [(FindingSlot, Data?)] {
@@ -144,6 +182,9 @@ package actor FriendAddresses: AddressBook {
         if let recovery = await circle.people.recoverySecret() {
             slots.append((.recovery(recovery, day: day), nil))
         }
+        let published = await groups?.publishing() ?? []
+        groupSecrets.formUnion(published)
+        slots += published.map { (.group($0, device: me.device, day: day), nil) }
         if state.findableByCode, let salt = state.codeSalt, let code = circle.code() {
             slots.append((.code(code, day: day), salt))
         }

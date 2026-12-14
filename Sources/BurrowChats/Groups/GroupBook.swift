@@ -9,22 +9,25 @@ package final class GroupBook: LogProjection, GroupRoster {
     package static let schema = Schema(owner: "groups", statements: [
         "CREATE TABLE group_changes (grp BLOB NOT NULL, id BLOB NOT NULL, author BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, change BLOB NOT NULL, PRIMARY KEY (grp, id)) WITHOUT ROWID",
         "CREATE TABLE group_invites (grp BLOB PRIMARY KEY NOT NULL, inviter BLOB NOT NULL) WITHOUT ROWID",
+        "CREATE TABLE group_secrets (grp BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, author BLOB NOT NULL, basis BLOB, time BLOB NOT NULL, secret BLOB NOT NULL, PRIMARY KEY (grp, device, sequence)) WITHOUT ROWID",
     ])
     static let change = KindDescriptor(name: "burrow.group-change", category: .message(version: 1), maximumBytes: 120 * 1024, retention: .forever)
     static let invite = KindDescriptor(name: "burrow.group-invite", category: .message(version: 1), maximumBytes: 256, retention: .forever)
     static let muted = KindDescriptor(name: "burrow.group-muted", category: .record(.addRemoveSet, .own), maximumBytes: 64, retention: .forever)
-    static let kinds = [change, invite, muted]
+    static let secret = KindDescriptor(name: "burrow.group-secret", category: .message(version: 1), maximumBytes: 32, retention: .forever)
+    static let kinds = [change, invite, muted, secret]
     static let nodeBytes = max(change.maximumBytes, PeopleKinds.rootChange.maximumBytes) + 1024
 
     let me: PersonID
-    private let state = Mutex<(graphs: [GroupID: GroupGraph], invited: [GroupID: PersonID])>(([:], [:]))
+    private let state = Mutex<(graphs: [GroupID: GroupGraph], invited: [GroupID: PersonID], secrets: [GroupID: [GroupSecret]])>(([:], [:], [:]))
 
     package init(me: PersonID, store: Store) throws(BurrowError) {
         self.me = me
-        let rows: ([Row], [Row])
+        let rows: ([Row], [Row], [Row])
         do {
             rows = try store.database.read { db in
-                (try Row.fetchAll(db, sql: "SELECT grp, id, author, device, sequence, change FROM group_changes"), try Row.fetchAll(db, sql: "SELECT grp, inviter FROM group_invites"))
+                (try Row.fetchAll(db, sql: "SELECT grp, id, author, device, sequence, change FROM group_changes"), try Row.fetchAll(db, sql: "SELECT grp, inviter FROM group_invites"),
+                 try Row.fetchAll(db, sql: "SELECT grp, device, sequence, author, basis, time, secret FROM group_secrets"))
             }
         } catch {
             throw .store(.unreadable(String(describing: error)))
@@ -36,6 +39,10 @@ package final class GroupBook: LogProjection, GroupRoster {
         for row in rows.1 {
             guard let group = try? GroupID(bytes: row["grp"]), let inviter = try? PersonID(bytes: row["inviter"]) else { continue }
             state.withLock { $0.invited[group] = inviter }
+        }
+        for row in rows.2 {
+            guard let group = try? GroupID(bytes: row["grp"]), let secret = GroupSecret(row) else { continue }
+            state.withLock { $0.secrets[group, default: []].append(secret) }
         }
     }
 
@@ -65,6 +72,13 @@ package final class GroupBook: LogProjection, GroupRoster {
                   let change = signed.verified(), change.old == message.author
             else { return }
             try record(GroupNode(parents: [basis], step: .move(to: change.new, list: signed.list)), from: message, in: group, db)
+        case (Self.secret.name, .group(let group)):
+            guard message.payload.version == 1, message.payload.bytes.count == 32 else { return }
+            let secret = GroupSecret(author: message.author, dot: message.dot, time: message.time, basis: message.basis, secret: message.payload.bytes)
+            try db.execute(sql: "INSERT OR IGNORE INTO group_secrets (grp, device, sequence, author, basis, time, secret) VALUES (?, ?, ?, ?, ?, ?, ?)", arguments: [
+                group.bytes, secret.dot.device.bytes, Int64(secret.dot.sequence), secret.author.bytes, try secret.basis.map { try Wire.encode($0) }, try Wire.encode(secret.time), secret.secret,
+            ])
+            state.withLock { $0.secrets[group, default: []].append(secret) }
         case (Self.invite.name, .own), (Self.invite.name, .pair):
             guard let invite = ChatKinds.decoded(GroupInvite.self, message.payload, Self.invite) else { return }
             try invited(invite.group, by: message.author, db)
@@ -136,9 +150,57 @@ package final class GroupBook: LogProjection, GroupRoster {
         graph(group)?.windows(of: person) ?? ReaderWindows(periods: [])
     }
 
+    func secrets(of group: GroupID) -> GroupSecrets {
+        guard let graph = graph(group) else { return GroupSecrets(safe: [], uncovered: nil) }
+        let known = state.withLock { $0.secrets[group] ?? [] }.sorted { $1.precedes($0) }
+        var safe: [(secret: GroupSecret, outside: [LoggedChange])] = []
+        for secret in known {
+            guard let basis = secret.basis, graph.state(at: basis)?.members[secret.author] != nil else { continue }
+            let outside = graph.membershipChanges(outside: basis)
+            if !outside.contains(where: { if case .remove = $0.operation { true } else { false } }) { safe.append((secret, outside)) }
+        }
+        let uncovered = safe.first.map(\.outside) ?? graph.membershipChanges(outside: nil)
+        return GroupSecrets(safe: safe.map(\.secret.secret), uncovered: uncovered.last)
+    }
+
     func allowsPost(by person: PersonID, in group: GroupID, at basis: Digest?) -> Bool {
         guard let graph = graph(group) else { return true }
         guard let basis, let state = graph.state(at: basis) else { return true }
         return (state.members[person] ?? .reader) >= .member
     }
+}
+
+struct GroupSecret: Sendable {
+    let author: PersonID
+    let dot: Dot
+    let time: HybridTime
+    let basis: Digest?
+    let secret: Data
+
+    init(author: PersonID, dot: Dot, time: HybridTime, basis: Digest?, secret: Data) {
+        self.author = author
+        self.dot = dot
+        self.time = time
+        self.basis = basis
+        self.secret = secret
+    }
+
+    func precedes(_ other: GroupSecret) -> Bool {
+        if time != other.time { return time < other.time }
+        if dot.device != other.dot.device { return dot.device.bytes.lexicographicallyPrecedes(other.dot.device.bytes) }
+        return dot.sequence < other.dot.sequence
+    }
+
+    init?(_ row: Row) {
+        guard let author = try? PersonID(bytes: row["author"]), let device = try? DeviceID(bytes: row["device"]),
+              let time = try? Wire.decode(HybridTime.self, from: row["time"], limit: 256)
+        else { return nil }
+        let basis: Data? = row["basis"]
+        self.init(author: author, dot: Dot(device: device, sequence: UInt64(row["sequence"] as Int64)), time: time, basis: basis.flatMap { try? Wire.decode(Digest.self, from: $0, limit: 256) }, secret: row["secret"])
+    }
+}
+
+struct GroupSecrets: Sendable {
+    let safe: [Data]
+    let uncovered: LoggedChange?
 }

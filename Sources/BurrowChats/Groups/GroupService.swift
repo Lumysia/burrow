@@ -1,9 +1,12 @@
 import BurrowCore
+import BurrowFriends
 import BurrowPeople
 import BurrowSync
 import Foundation
 
-package actor GroupService {
+package actor GroupService: GroupFinding {
+    static let rotationStep: Duration = .seconds(5)
+
     let me: PeerDevice
     let engine: SyncEngine
     let people: People
@@ -12,6 +15,8 @@ package actor GroupService {
     let hub: EventHub
     let directory: FriendDirectory
     private var watchers: [Task<Void, Never>] = []
+    private var rotations: [GroupID: Task<Void, Never>] = [:]
+    private var watching: [UUID: AsyncStream<Void>.Continuation] = [:]
 
     package init(me: PeerDevice, engine: SyncEngine, people: People, book: GroupBook, membership: any Membership, hub: EventHub, directory: FriendDirectory) {
         self.me = me
@@ -30,6 +35,7 @@ package actor GroupService {
         watchers = [
             Task { [weak self] in
                 for await message in messages {
+                    if message.payload.kind == GroupBook.secret.name { await self?.notify() }
                     guard [GroupBook.change.name, GroupBook.invite.name, PeopleKinds.rootChange.name].contains(message.payload.kind) else { continue }
                     await self?.changed(message)
                 }
@@ -43,8 +49,56 @@ package actor GroupService {
     }
 
     package func close() {
-        for watcher in watchers { watcher.cancel() }
+        for task in watchers + rotations.values { task.cancel() }
         watchers = []
+        rotations = [:]
+        for continuation in watching.values { continuation.finish() }
+        watching = [:]
+    }
+
+    package func publishing() -> [Data] {
+        book.groups().filter { book.current($0).members[me.person] != nil }.compactMap { book.secrets(of: $0).safe.first }
+    }
+
+    package func lookups(for person: PersonID) -> [Data] {
+        book.groups(sharedWith: person).flatMap { book.secrets(of: $0).safe.prefix(2) }
+    }
+
+    package func watch() -> AsyncStream<Void> {
+        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let id = UUID()
+        watching[id] = continuation
+        continuation.onTermination = { _ in Task { [weak self] in await self?.unwatch(id) } }
+        return stream
+    }
+
+    private func unwatch(_ id: UUID) {
+        watching[id] = nil
+    }
+
+    private func notify() {
+        for continuation in watching.values { continuation.yield() }
+    }
+
+    private func rotate(_ group: GroupID) async {
+        notify()
+        guard rotations[group] == nil, book.current(group).members[me.person] != nil, let uncovered = book.secrets(of: group).uncovered else { return }
+        let devices = await membership.devices(in: .group(group)).filter(\.isActive).map(\.peer.device).sorted { $0.bytes.lexicographicallyPrecedes($1.bytes) }
+        let rank = uncovered.dot.device == me.device ? 0 : (devices.firstIndex(of: me.device) ?? devices.count) + 1
+        rotations[group] = Task { [weak self] in
+            try? await Task.sleep(for: Self.rotationStep * rank)
+            guard !Task.isCancelled else { return }
+            await self?.rotationDue(group)
+        }
+    }
+
+    private func rotationDue(_ group: GroupID) async {
+        if book.current(group).members[me.person] != nil, book.secrets(of: group).uncovered != nil {
+            try? await settle(group)
+            _ = try? await engine.append(AppPayload(kind: GroupBook.secret.name, version: 1, bytes: Randomness.bytes(32)), to: .group(group))
+        }
+        rotations[group] = nil
+        notify()
     }
 
     private func changed(_ message: LoggedMessage) async {
@@ -81,6 +135,7 @@ package actor GroupService {
             gapStart = period.through ?? [:]
         }
         await show(group)
+        await rotate(group)
     }
 
     private func showAll() async {
