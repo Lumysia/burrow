@@ -1,0 +1,87 @@
+import BurrowCore
+@testable import BurrowLive
+import BurrowTestWorld
+import Foundation
+import Synchronization
+import Testing
+
+final class Listings: Sendable {
+    let latest = Mutex<[PublicRoom]>([])
+
+    init(_ stream: AsyncStream<[PublicRoom]>) {
+        Task { for await rooms in stream { self.latest.withLock { $0 = rooms } } }
+    }
+
+    var rooms: [PublicRoom] { latest.withLock { $0 } }
+}
+
+extension PublicRooms {
+    static func current(_ topics: [RoomTopic], on area: LiveArea) async -> [PublicRoom] {
+        await rooms(in: topics, on: area.publicRooms.board)
+    }
+}
+
+@Suite(.timeLimit(.minutes(1)))
+struct PublicRoomTests {
+    let kart = RoomTopic(bytes: Data(text: "kart"))
+
+    @Test func strangersFindTheRoomAndGetInOnlyWhenTheHostSaysYes() async throws {
+        let world = World.live()
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cleo = try await world.person(named: "Cleo")
+        let live: any Live = ana.live
+        let room = try await live.openPublicRoom(topics: [kart], details: Data(text: "v1.2"), guestLimit: 2)
+        let listed = try #require(await PublicRooms.current([kart, RoomTopic(bytes: Data(text: "chess"))], on: ben.live).first)
+        #expect(listed.id == room.id && listed.details == Data(text: "v1.2") && listed.guests == 0 && listed.guestLimit == 2 && listed.topics == [kart])
+
+        var requests = room.requests.makeAsyncIterator()
+        let joining = Task { try await ben.live.join(listed) }
+        let request = try #require(await requests.next())
+        #expect(request.guest.person != ben.peer.person)
+        try await room.approve(request)
+        let atBen = try await joining.value
+        #expect(atBen.host.person != ana.peer.person)
+        let (host, benView) = (RoomView(room), RoomView(atBen))
+        #expect(try await eventually { benView.seated == [atBen.host, request.guest] })
+        try await atBen.send(Data(text: "hi"), to: .everyone)
+        try room.sendDatagram(Data(text: "go"), to: .member(request.guest))
+        #expect(try await eventually { host.said(by: request.guest) == ["hi"] && benView.heard(by: atBen.host) == ["go"] })
+        #expect(try await eventually { await PublicRooms.current([kart], on: cleo.live).first?.guests == 1 })
+
+        let asking = Task { try await cleo.live.join(listed) }
+        await room.deny(try #require(await requests.next()))
+        await #expect(throws: BurrowError.notAllowed) { try await asking.value }
+
+        try await room.update(details: Data(text: "v1.3"))
+        #expect(await PublicRooms.current([kart], on: cleo.live).first?.details == Data(text: "v1.3"))
+        await room.remove(request.guest)
+        #expect(await atBen.ended() == .removed)
+        await room.close()
+        #expect(await PublicRooms.current([kart], on: cleo.live).isEmpty)
+    }
+
+    @Test func theListFollowsTheRoomAndApprovalStopsAtTheLimit() async throws {
+        let world = World.live(timing: LiveTiming(listing: .milliseconds(50)))
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cleo = try await world.person(named: "Cleo")
+        let listings = Listings(ben.live.publicRooms(in: [kart]))
+        let room = try await ana.live.openPublicRoom(topics: [kart], details: Data(), guestLimit: 1)
+        await #expect(throws: BurrowError.tooLarge(limit: Limits.roomDetailsBytes)) { try await room.update(details: Data(count: Limits.roomDetailsBytes + 1)) }
+        let listed = try #require(await PublicRooms.current([kart], on: ben.live).first)
+        var requests = room.requests.makeAsyncIterator()
+        let benJoins = Task { try await ben.live.join(listed) }
+        let cleoJoins = Task { try await cleo.live.join(listed) }
+        let first = try #require(await requests.next())
+        let second = try #require(await requests.next())
+        try await room.approve(first)
+        await #expect(throws: BurrowError.full) { try await room.approve(second) }
+        await room.deny(second)
+        let joined = await [benJoins.result, cleoJoins.result].filter { (try? $0.get()) != nil }
+        #expect(joined.count == 1)
+        #expect(try await eventually { listings.rooms.map(\.guests) == [1] })
+        await room.close()
+        #expect(try await eventually { listings.rooms.isEmpty })
+    }
+}

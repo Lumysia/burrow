@@ -8,10 +8,18 @@ package struct Announcement: Hashable, Sendable {
     package let content: Data
     package let published: Date
     package let expires: Date
+
+    package init(author: Data, room: String, content: Data, published: Date, expires: Date) {
+        self.author = author
+        self.room = room
+        self.content = content
+        self.published = published
+        self.expires = expires
+    }
 }
 
 package struct AnnouncementBoard: Sendable {
-    package static let contentLimit = 1024
+    package static let contentLimit = 2048
     package static let defaultWork: UInt8 = 20
     static let kind: UInt16 = 30078
     static let lookBack: TimeInterval = 3600

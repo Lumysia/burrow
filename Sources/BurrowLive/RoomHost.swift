@@ -7,6 +7,7 @@ package final class RoomHost: FriendRoom {
     struct Seat {
         let device: PeerDevice
         let session: LiveSession
+        var admitted: Bool
         var away = false
         var path: RoomPath?
     }
@@ -17,12 +18,15 @@ package final class RoomHost: FriendRoom {
         var guestLimit: Int?
         var seats: [UInt16: Seat] = [:]
         var removed: Set<PersonID> = []
+        var requests: [UUID: UInt16] = [:]
         var closed = false
         var pathsPending = false
     }
 
     package let id: RoomID
     let me: PeerDevice
+    let requests: AsyncStream<JoinRequest>
+    private let asking: AsyncStream<JoinRequest>.Continuation?
     private let inbox = RoomInbox()
     private let state: Mutex<State>
     private let hub: EventHub
@@ -31,13 +35,17 @@ package final class RoomHost: FriendRoom {
 
     static let pathsEvery: Duration = .seconds(2)
 
-    init(content: RoomTicketContent, access: RoomAccess, guestLimit: Int?, hub: EventHub, address: @escaping @Sendable () async -> DeviceAddress?, changed: @escaping @Sendable (RoomHost) async -> Void) {
+    init(content: RoomTicketContent, access: RoomAccess, guestLimit: Int?, approving: Bool = false, hub: EventHub, address: @escaping @Sendable () async -> DeviceAddress?, changed: @escaping @Sendable (RoomHost) async -> Void) {
         id = content.room
         me = content.host
         self.hub = hub
         self.address = address
         self.changed = changed
         state = Mutex(State(content: content, access: access, guestLimit: guestLimit))
+        let (requests, asking) = AsyncStream<JoinRequest>.makeStream()
+        self.requests = requests
+        self.asking = approving ? asking : nil
+        if !approving { asking.finish() }
         inbox.show([RoomMember(peer: me, isHost: true)])
     }
 
@@ -50,22 +58,55 @@ package final class RoomHost: FriendRoom {
 
     func admit(_ presented: RoomTicket, session: LiveSession) async -> LiveSession.Outcome {
         let peer = session.peer
+        let approving = asking != nil
         let admission = state.withLock { state -> (LiveSession.Outcome, UInt16?, LiveSession?) in
             guard !state.closed, presented == state.content.ticket, !state.removed.contains(peer.person) else { return (.refused, nil, nil) }
             if let (slot, seat) = state.seats.first(where: { $0.value.device == peer }) {
-                state.seats[slot] = Seat(device: peer, session: session)
+                state.seats[slot] = Seat(device: peer, session: session, admitted: seat.admitted)
                 return (.accepted, slot, seat.session)
             }
-            if let limit = state.guestLimit, state.seats.count >= limit { return (.full, nil, nil) }
-            let slot = (1..<RoomFrame.everyone).first { state.seats[$0] == nil } ?? RoomFrame.everyone
-            guard slot != RoomFrame.everyone else { return (.full, nil, nil) }
-            state.seats[slot] = Seat(device: peer, session: session)
+            if !approving, Self.isFull(state) { return (.full, nil, nil) }
+            guard let slot = (1..<RoomFrame.everyone).first(where: { state.seats[$0] == nil }) else { return (.full, nil, nil) }
+            state.seats[slot] = Seat(device: peer, session: session, admitted: !approving)
             return (.accepted, slot, nil)
         }
         if let replaced = admission.2 { await replaced.close() }
-        if let slot = admission.1 { serve(session, at: slot) }
+        guard let slot = admission.1 else { return admission.0 }
+        serve(session, at: slot)
+        if approving, admission.2 == nil {
+            let request = JoinRequest(guest: peer)
+            state.withLock { $0.requests[request.id] = slot }
+            asking?.yield(request)
+        }
         return admission.0
     }
+
+    func approve(_ request: JoinRequest) async throws(BurrowError) {
+        try state.withLock { state throws(BurrowError) in
+            guard let slot = state.requests[request.id], var seat = state.seats[slot] else { throw .notFound }
+            guard !Self.isFull(state) else { throw .full }
+            state.requests[request.id] = nil
+            seat.admitted = true
+            state.seats[slot] = seat
+        }
+        await seatsChanged()
+    }
+
+    func deny(_ request: JoinRequest) async {
+        let seat = state.withLock { state -> Seat? in
+            guard let slot = state.requests.removeValue(forKey: request.id) else { return nil }
+            return state.seats.removeValue(forKey: slot)
+        }
+        if let seat { await end(seat.session, with: .removed) }
+    }
+
+    private static func isFull(_ state: State) -> Bool {
+        guard let limit = state.guestLimit else { return false }
+        return state.seats.values.count(where: \.admitted) >= limit
+    }
+
+    var guestCount: Int { state.withLock { $0.seats.values.count(where: \.admitted) } }
+    var guestLimit: Int? { state.withLock { $0.guestLimit } }
 
     package func send(_ message: Data, to recipient: RoomRecipient) async throws(ChannelError) {
         guard message.count <= RoomFrame.messageLimit else { throw .tooLarge(limit: RoomFrame.messageLimit) }
@@ -109,6 +150,7 @@ package final class RoomHost: FriendRoom {
             state.removed.insert(guest.person)
             let leaving = state.seats.filter { $0.value.device.person == guest.person }
             for slot in leaving.keys { state.seats[slot] = nil }
+            state.requests = state.requests.filter { !leaving.keys.contains($0.value) }
             return Array(leaving)
         }
         for (_, seat) in seats { await end(seat.session, with: .removed) }
@@ -123,6 +165,7 @@ package final class RoomHost: FriendRoom {
             return Array(state.seats.values)
         }
         for seat in seats { await end(seat.session, with: .closed) }
+        asking?.finish()
         inbox.finish()
         hub.publish(.roomGuestsChanged(id, []))
         await changed(self)
@@ -138,9 +181,9 @@ package final class RoomHost: FriendRoom {
             guard !state.closed else { throw .closed }
             switch recipient {
             case .everyone:
-                return state.seats.filter { $0.key != sender }.sorted { $0.key < $1.key }
+                return state.seats.filter { $0.key != sender && $0.value.admitted }.sorted { $0.key < $1.key }
             case .member(let peer):
-                guard let seat = state.seats.first(where: { $0.value.device == peer }) else {
+                guard let seat = state.seats.first(where: { $0.value.device == peer && $0.value.admitted }) else {
                     if peer == me { return [] }
                     throw .unreachable
                 }
@@ -152,11 +195,11 @@ package final class RoomHost: FriendRoom {
     private func recipient(of slot: UInt16) -> RoomRecipient? {
         if slot == RoomFrame.everyone { return .everyone }
         if slot == RoomFrame.host { return .member(me) }
-        return state.withLock { $0.seats[slot]?.device }.map { .member($0) }
+        return state.withLock { $0.seats[slot].flatMap { $0.admitted ? $0.device : nil } }.map { .member($0) }
     }
 
     private func forward(_ bytes: Data, from slot: UInt16, of sender: PeerDevice, to target: UInt16, datagram: Bool) async {
-        guard let recipient = recipient(of: target), let targets = try? targets(of: recipient, except: slot) else { return }
+        guard state.withLock({ $0.seats[slot]?.admitted == true }), let recipient = recipient(of: target), let targets = try? targets(of: recipient, except: slot) else { return }
         if recipient == .everyone || recipient == .member(me) {
             inbox.deliver(RoomPacket(from: sender, bytes: bytes), datagram: datagram)
         }
@@ -195,6 +238,7 @@ package final class RoomHost: FriendRoom {
         let vacated = state.withLock { state in
             guard state.seats[slot]?.session === session else { return false }
             state.seats[slot] = nil
+            state.requests = state.requests.filter { $0.value != slot }
             return true
         }
         if vacated { await seatsChanged() }
@@ -233,14 +277,15 @@ package final class RoomHost: FriendRoom {
     }
 
     private func seatsChanged() async {
-        let guests = state.withLock { $0.seats.sorted { $0.key < $1.key }.map(\.value.device) }
+        let guests = state.withLock { seatList($0).dropFirst().map(\.device) }
         hub.publish(.roomGuestsChanged(id, guests))
         await rosterChanged()
+        await changed(self)
     }
 
     private func rosterChanged() async {
         let (seats, sessions) = state.withLock { state in
-            (seatList(state), state.seats.map { ($0.key, $0.value.session) })
+            (seatList(state), state.seats.filter(\.value.admitted).map { ($0.key, $0.value.session) })
         }
         inbox.show(seats.map(\.member))
         for (slot, session) in sessions {
@@ -254,7 +299,7 @@ package final class RoomHost: FriendRoom {
     }
 
     private func seatList(_ state: State) -> [RoomSeat] {
-        [RoomSeat(slot: RoomFrame.host, device: me, away: false, path: nil)] + state.seats.sorted { $0.key < $1.key }.map {
+        [RoomSeat(slot: RoomFrame.host, device: me, away: false, path: nil)] + state.seats.filter(\.value.admitted).sorted { $0.key < $1.key }.map {
             RoomSeat(slot: $0.key, device: $0.value.device, away: $0.value.away, path: $0.value.path)
         }
     }

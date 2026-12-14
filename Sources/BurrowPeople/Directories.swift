@@ -28,9 +28,13 @@ package final class PeopleDirectory: DeviceDirectory {
 }
 
 package struct LinkDirectory: DeviceDirectory {
-    package init() {}
+    let offered: Data
 
-    package func credential() async -> Data { Data() }
+    package init(credential: Data = Data()) {
+        offered = credential
+    }
+
+    package func credential() async -> Data { offered }
 
     package func admits(_ peer: PeerDevice, signer: VerifyingKey, credential: Data) async -> Bool {
         guard let listing = SignedDeviceList.decode(credential)?.verified(), listing.person == peer.person else { return false }

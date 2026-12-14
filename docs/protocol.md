@@ -169,6 +169,8 @@ Shapes: `chunk-info`, `chunk-list`, `file-frame` in [wire.cddl](wire.cddl).
 | Messages | each live message is a `room-frame`. Guest to host `say` names the recipient's slot; host to guest `say` names the sender's. `roster` gives the guest its slot and every seat (away, the selected path to the host), sent on each change and at most every 2 s for path changes alone. `removed` or `closed` comes before the host ends the channel |
 | Datagrams | a 2-byte big-endian slot (recipient from a guest, sender from the host), then the payload |
 | Away | a guest whose live channel is resuming is away; past the 60 s grace its seat is free |
+| Public rooms | host and each guest run a fresh person and device kept in memory, on their own endpoint with direct paths off (relays only); their handshake credential is that person's self-signed device list, and they admit any identity whose list verifies. The host seats a guest only after approval, so a guest waits for its first `roster`; a denied guest gets `removed` |
+| Announcements | content is a `room-notice` (the ticket, the app's details, guests seated, the limit); `d` is the room id in hex. The host sends it again every 2 min with a 5 min expiry, after each change, and once more with an expiry of now when the room closes |
 
 ## Links
 
@@ -197,7 +199,7 @@ A slot is a 32-byte secret; each board derives its own key from it with the purp
 | pkarr | the pkarr relay format (64-byte signature, big-endian i64 `seq`, DNS packet with one NULL record, type 10, holding the value), Ed25519 seed Derive(`"board pkarr key"`, slot) |
 | Nostr | kind 30078, author secret Derive(`"board nostr key"`, slot), tag `d` = hex Derive(`"board nostr tag"`, slot), content base64 of big-endian i64 `seq` ‖ value |
 
-Public-room announcements are Nostr events of kind 30078 by a one-time key: tags `d` (room), `expiration` (unix seconds, NIP-40), one `t` per topic (hex Digest(`"announcement topic"`, topic)) and a NIP-13 `nonce`; content is base64 of at most 1 KiB of app bytes. Readers ignore events whose id has fewer leading zero bits than they require (20 by default) or whose expiry has passed.
+Public-room announcements are Nostr events of kind 30078 by a one-time key: tags `d` (room), `expiration` (unix seconds, NIP-40), one `t` per topic (hex Digest(`"announcement topic"`, topic)) and a NIP-13 `nonce`; content is base64 of at most 2 KiB of app bytes. Readers ignore events whose id has fewer leading zero bits than they require (20 by default) or whose expiry has passed.
 
 ## Mail
 
