@@ -6,7 +6,7 @@ package enum SyncFrame: Hashable, Sendable, Codable {
     case want(LogScope, [Holding])
     case entries([SignedEntry])
 
-    static let channel: ChannelName = "sync"
+    package static let channel: ChannelName = "sync"
     static let batchBytes = SignedEntry.maximumBytes
     static let sendBudget = 4 * batchBytes
     static let pageSize = 64

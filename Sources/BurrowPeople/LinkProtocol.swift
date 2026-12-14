@@ -1,18 +1,21 @@
 import BurrowCore
+import BurrowNetwork
 import Foundation
 
 package struct LinkOffer: Hashable, Sendable, Codable {
     package let peer: PeerDevice
     package let key: Digest
     package let secret: Data
+    package let address: DeviceAddress?
 
     static let secretBytes = 16
     package static let channel: ChannelName = "burrow.link"
 
-    package init(peer: PeerDevice, key: Digest, secret: Data) {
+    package init(peer: PeerDevice, key: Digest, secret: Data, address: DeviceAddress? = nil) {
         self.peer = peer
         self.key = key
         self.secret = secret
+        self.address = address
     }
 
     package var code: LinkCode {

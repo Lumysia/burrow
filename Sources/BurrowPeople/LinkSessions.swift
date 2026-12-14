@@ -1,4 +1,5 @@
 import BurrowCore
+import BurrowNetwork
 import Foundation
 import Synchronization
 
@@ -77,9 +78,9 @@ package final class NewDeviceLink: Linking {
     private let conversation = LinkConversation()
     private let outcome = Mutex<(LocalPerson, SignedDeviceList)?>(nil)
 
-    package init(named name: String, signer: SigningKey, network: any Network, at peer: PeerDevice) {
+    package init(named name: String, signer: SigningKey, network: any Network, at peer: PeerDevice, address: DeviceAddress? = nil) {
         self.signer = signer
-        offer = LinkOffer(peer: peer, key: signer.verifyingKey.digest, secret: Randomness.bytes(LinkOffer.secretBytes))
+        offer = LinkOffer(peer: peer, key: signer.verifyingKey.digest, secret: Randomness.bytes(LinkOffer.secretBytes), address: address)
         conversation.run { [offer, weak self] conversation throws(BurrowError) in
             conversation.output.yield(.showCode(offer.code))
             for await link in network.links {
@@ -154,10 +155,11 @@ package final class ExistingDeviceLink: Linking {
     private let joining = Mutex<ListedDevice?>(nil)
     let people: People
 
-    package init(people: People, code: LinkCode, network: any Network) {
+    package init(people: People, code: LinkCode, network: any Network, introduce: @escaping @Sendable (PeerDevice, DeviceAddress) async -> Void = { _, _ in }) {
         self.people = people
         conversation.run { [weak self] conversation throws(BurrowError) in
             guard let offer = LinkOffer.read(code), let list = try people.book.current(of: people.me.person) else { throw .invalid }
+            if let address = offer.address { await introduce(offer.peer, address) }
             await people.expectLink(from: offer.peer, key: offer.key)
             let channel: any Channel
             do { channel = try await network.link(to: offer.peer).open(LinkOffer.channel) } catch {

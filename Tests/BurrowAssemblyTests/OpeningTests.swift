@@ -1,0 +1,138 @@
+@testable import BurrowAssembly
+import BurrowCore
+import BurrowTestNetwork
+import Foundation
+import Testing
+
+@Suite(.serialized, .timeLimit(.minutes(3)))
+struct OpeningTests {
+    struct Place {
+        let net: TestNetwork
+        let boards: TestBoards
+        let root = FileManager.default.temporaryDirectory.appending(path: "burrow-open-\(UUID().uuidString)")
+
+        static func start() async throws -> Place {
+            Place(net: try await TestNetwork.start(), boards: try await TestBoards.start())
+        }
+
+        var defaults: ServerDefaults {
+            ServerDefaults(servers: [.relays: [net.relayURL], .nostrRelays: [boards.nostrRelay], .pkarrRelays: [boards.pkarrRelay]], dhtBootstrap: boards.dhtBootstrap)
+        }
+
+        func open(_ name: String) async throws -> Opened {
+            let configuration = BurrowConfiguration(
+                folder: root.appending(path: name),
+                secrets: .files,
+                identityName: "player",
+                network: NetworkOptions(proxy: .none, localDiscovery: false, mail: false)
+            )
+            return try await Burrow.open(configuration, defaults: defaults)
+        }
+
+        func create(_ name: String) async throws -> Burrow {
+            guard case .needsSetup(let setup) = try await open(name) else { throw BurrowError.invalid }
+            return try await setup.create(Profile(name: name), deviceName: "\(name)'s Mac").burrow
+        }
+
+        func stop() async {
+            await net.stop()
+            await boards.stop()
+            try? FileManager.default.removeItem(at: root)
+        }
+    }
+
+    @Test func anOpenedIdentityComesBackReadyWithItsNameAndDevice() async throws {
+        let place = try await Place.start()
+        let ana = try await place.create("Ana")
+        let person = ana.identity.me
+        await ana.close()
+
+        guard case .ready(let again) = try await place.open("Ana") else { Issue.record("not ready after create"); return }
+        #expect(again.identity.me == person)
+        #expect(await MainActor.run { again.identity.devices.all.map(\.name) } == ["Ana's Mac"])
+        await again.close()
+        await place.stop()
+    }
+
+    @Test func anIdentityStartsWithEveryServerOutOfReach() async throws {
+        let unreachable = try #require(URL(string: "http://127.0.0.1:9"))
+        let folder = FileManager.default.temporaryDirectory.appending(path: "burrow-offline-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let configuration = BurrowConfiguration(folder: folder, secrets: .files, network: NetworkOptions(mainlineDHT: false, proxy: .none, localDiscovery: false, mail: false))
+        let defaults = ServerDefaults(servers: [.relays: [unreachable], .nostrRelays: [try #require(URL(string: "ws://127.0.0.1:9"))], .pkarrRelays: [unreachable]])
+        guard case .needsSetup(let setup) = try await Burrow.open(configuration, defaults: defaults) else { Issue.record("a new folder should need setup"); return }
+        let burrow = try await setup.create(Profile(name: "Ana"), deviceName: "Ana's Mac").burrow
+        #expect(try await burrow.friends.makeInvite(uses: 1, validFor: .seconds(60)).link.absoluteString.isEmpty == false)
+        await burrow.close()
+    }
+
+    @Test func twoPeopleBecomeFriendsAndTalk() async throws {
+        let place = try await Place.start()
+        let ana = try await place.create("Ana")
+        let ben = try await place.create("Ben")
+        let heard = ana.events()
+
+        let invite = try await ana.friends.makeInvite(uses: 1, validFor: .seconds(3600))
+        try await ben.friends.sendRequest(to: try await ben.friends.lookUp(invite: invite.link))
+        try await until { await MainActor.run { ana.friends.directory.person(ben.identity.me)?.relation } == .requestReceived }
+        try await ana.friends.accept(ben.identity.me)
+        try await until { await MainActor.run { ben.friends.directory.person(ana.identity.me)?.relation } == .friend }
+
+        _ = try await ben.conversations.send(Draft(.text("hello from the real assembly")), to: .pair(ana.identity.me))
+        var received: String?
+        for await event in heard {
+            if case .messageReceived(let message, _, _) = event, case .text(let text) = message.content {
+                received = text
+                break
+            }
+        }
+        #expect(received == "hello from the real assembly")
+
+        let room = try await ana.live.openRoom(access: .allFriends, guestLimit: nil)
+        let joined = try await ben.live.join(room.ticket)
+        var arriving = room.messages.makeAsyncIterator()
+        try await joined.send(Data("ready".utf8), to: .everyone)
+        #expect(await arriving.next()?.bytes == Data("ready".utf8))
+        await joined.leave()
+        await room.close()
+        await ana.close()
+        await ben.close()
+        await place.stop()
+    }
+
+    @Test func aSecondDeviceLinksByScanningItsCode() async throws {
+        let place = try await Place.start()
+        let mac = try await place.create("Ana")
+        guard case .needsSetup(let setup) = try await place.open("Ana-phone") else { Issue.record("a new folder should need setup"); return }
+
+        let joining = setup.link(deviceName: "Ana's Phone")
+        var steps = joining.steps.makeAsyncIterator()
+        guard case .showCode(let code) = try await steps.next() else { Issue.record("no code"); return }
+        let scanning = mac.identity.addDevice(scanned: code)
+        var macSteps = scanning.steps.makeAsyncIterator()
+        guard case .compare(let seenByMac) = try await macSteps.next(), case .compare(let seenByPhone) = try await steps.next() else { Issue.record("no words"); return }
+        #expect(seenByMac == seenByPhone)
+        await scanning.confirm(wordsMatch: true)
+        await joining.confirm(wordsMatch: true)
+
+        var phone: Burrow?
+        while let step = try await steps.next() {
+            if case .ready(let burrow) = step { phone = burrow }
+        }
+        let joined = try #require(phone)
+        #expect(joined.identity.me == mac.identity.me)
+        try await until { await MainActor.run { mac.identity.devices.all.count } == 2 }
+        await joined.close()
+        await mac.close()
+        await place.stop()
+    }
+}
+
+func until(_ timeout: Duration = .seconds(30), _ condition: @Sendable () async throws -> Bool) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while ContinuousClock.now < deadline {
+        if try await condition() { return }
+        try await Task.sleep(for: .milliseconds(50))
+    }
+    throw BurrowError.unreachable
+}

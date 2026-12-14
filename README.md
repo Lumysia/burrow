@@ -4,7 +4,7 @@ A friends circle with no servers, as a Swift package. Each person is a key made 
 
 Burrow started inside [NX2Apple Online](https://github.com/Lumysia/nx2apple-online) and lives on its own so any app can use it.
 
-**Status:** being rebuilt in Swift. This version has the foundation (identifiers, the cipher suite, storage, the wire codec), the whole public API with its read models, and an in-memory implementation of that API for building app screens now. Networking, sync and the social parts land module by module. The earlier Rust implementation is on the [`rust`](https://github.com/Lumysia/burrow/tree/rust) branch (last release `v0.51.4`), and the two don't talk to each other.
+**Status:** rebuilt in Swift and working between devices: identities and devices, friends, chats, groups, moments, files, presence, rooms and offline delivery through mutual friends and mail, plus an in-memory implementation of the whole API for app screens and tests. The earlier Rust implementation is on the [`rust`](https://github.com/Lumysia/burrow/tree/rust) branch (last release `v0.51.4`), and the two don't talk to each other.
 
 ## Use
 
@@ -13,9 +13,33 @@ Burrow started inside [NX2Apple Online](https://github.com/Lumysia/nx2apple-onli
 ```
 
 - `BurrowCore`: the public API. A `Burrow` has one area per job (`identity`, `friends`, `groups`, `conversations`, `moments`, `live`, `files`, `data`, `network`), an ordered `events()` stream, and observable read models (`ChatList`, `ConversationView`, `FriendDirectory`, `DeviceList`, `MomentFeed`, `HistoryStatus`) that screens bind to directly.
+- `BurrowAssembly`: `Burrow.open(_:)`, which opens the real Burrow from a folder (see Opening a Burrow below).
 - `BurrowFake`: `FakeBurrow(.sample).burrow` is a working `Burrow` held in memory, with sample friends, groups and history, and controls to simulate what other people do (`receive`, `requestFriendship`, `setPresence`, `backfill`, ...).
 
 Requires iOS 26 or macOS 26 (CryptoKit's ML-DSA and X-Wing) with Xcode 26, or Linux with Swift 6.4 for an always-on device.
+
+## Opening a Burrow
+
+```swift
+import BurrowAssembly
+import BurrowCore
+
+let configuration = BurrowConfiguration(
+    folder: applicationSupport.appending(path: "Burrow"),
+    secrets: .keychain(accessGroup: nil),
+    identityName: "default",
+    fileRoots: ["downloads": downloads]
+)
+switch try await Burrow.open(configuration) {
+case .ready(let burrow):
+    try await burrow.data.register(myKinds)
+case .needsSetup(let setup):
+    let new = try await setup.create(Profile(name: "Ana"), deviceName: "Ana's iPhone")
+    show(new.recoveryPhrase)
+}
+```
+
+`setup.link(deviceName:)` adds this device to an identity another device holds, and `setup.recover(_:deviceName:)` starts again from the recovery phrase. [docs/api.md](docs/api.md#opening) has the rest.
 
 ## Docs
 

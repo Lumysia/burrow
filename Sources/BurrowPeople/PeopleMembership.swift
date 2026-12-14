@@ -72,6 +72,15 @@ package struct PeopleMembership: Membership {
     package let circle = CircleReader()
     package let roster = RosterReader()
 
+    package init(me: PeerDevice, book: DeviceBook, ends: EndBook, opening: OpeningKeys, records: RecordReader, now: @escaping @Sendable () -> UInt64) {
+        self.me = me
+        self.book = book
+        self.ends = ends
+        self.opening = opening
+        self.records = records
+        self.now = now
+    }
+
     package func scopes() async -> [LogScope] {
         [.own(me.person)] + pairs + Self.scopes(of: roster.current?.groups() ?? [])
     }

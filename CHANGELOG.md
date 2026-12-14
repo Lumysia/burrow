@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- `Burrow.open(_:)` in the new `BurrowAssembly` product opens the real Burrow: `.ready` with every area working between devices, or `.needsSetup` whose `create`, `link` and `recover` start it (docs/api.md, Opening). Link codes now carry the new device's address, so a scanning device can reach it over the internet.
 - `Readers.ownFriendsAndGroups`: a record kind whose values also reach the members of every group you are in (a status kind can't use it). Messages to a group member who isn't a friend now reach them through mutual friends and mail while they are offline.
 - Group members who aren't friends find each other's devices through group address records; a member who was removed or left can't look them up from then on.
 - When a group member replaces their root key, their seat, role and history move to the new identity on every member's device (`groupChanged`); `FakeBurrow.changeIdentity(of:)` moves the simulated person's seats the same way.

@@ -8,7 +8,7 @@ package enum FileFrame: Hashable, Sendable, Codable {
     case chunk(hash: Data, bytes: Data)
     case missing(hashes: [Data])
 
-    static let channel: ChannelName = "files"
+    package static let channel: ChannelName = "files"
     static let maximumBytes = Chunker.maximum + 1024
     static let batch = 8
 }
