@@ -36,6 +36,8 @@ package final class NoteBook: LogProjection {
         "CREATE TABLE carriers_note_acks (scope BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, time INTEGER NOT NULL, PRIMARY KEY (scope, author))",
     ])
 
+    package var owner: String { Self.schema.owner }
+
     static let day: UInt64 = 86_400_000
     static let noteLife = 7 * day
     static let keyLife = 30 * day

@@ -87,6 +87,13 @@ extension Database {
             .compactMap { row in (try? Wire.decode(SignedEntry.self, from: row["signed"], limit: SignedEntry.maximumBytes)).map { (UInt64(row["sequence"] as Int64), $0) } }
     }
 
+    func logs(applied: Bool) throws -> [LogKey] {
+        try Row.fetchAll(self, sql: "SELECT DISTINCT scope, author FROM sync_entries WHERE applied = ?", arguments: [applied]).compactMap { row in
+            guard let scope = try? Wire.decode(LogScope.self, from: row["scope"] as Data, limit: 1024), let author = try? DeviceID(bytes: row["author"]) else { return nil }
+            return LogKey(scope: scope, author: author)
+        }
+    }
+
     func highestStored(_ scope: LogScope, _ author: DeviceID) throws -> UInt64 {
         UInt64(try Int64.fetchOne(self, sql: "SELECT MAX(sequence) FROM sync_entries WHERE scope = ? AND author = ?", arguments: [scope.key, author.bytes]) ?? 0)
     }

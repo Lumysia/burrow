@@ -18,7 +18,7 @@ struct Place: Sendable {
 
     static let schemas = [
         SyncTables.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema,
-        ChatProjection.schema, MomentProjection.schema, FileService.schema, GroupBook.schema,
+        ChatProjection.schema, ChatProjection.keptSchema, MomentProjection.schema, FileService.schema, GroupBook.schema,
         KeptParcels.schema, NoteBook.schema,
         NetworkBook.schema,
     ]
@@ -87,6 +87,7 @@ final class Node: Lifecycle {
         let courier = Courier(me: peer, engine: engine, membership: membership, carriers: [keeping, mailing], doorbell: doorbell)
         let notes = Notes(me: peer, engine: engine, store: store, membership: membership, chats: chats, boards: boards, now: now)
         await engine.project(into: notes.book)
+        try await engine.rebuild()
         let keeper = LinkKeeper(network: network)
         let node = Node(
             network: network, boards: boards, lan: lan, keeper: keeper, engine: engine, people: people, circle: circle, talk: talk, addresses: addresses,

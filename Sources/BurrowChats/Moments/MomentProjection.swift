@@ -9,7 +9,9 @@ package final class MomentProjection: LogProjection {
         "CREATE INDEX moment_posts_time ON moment_posts (time, id)",
         "CREATE TABLE moment_scopes (moment BLOB NOT NULL, scope BLOB NOT NULL, PRIMARY KEY (moment, scope)) WITHOUT ROWID",
         "CREATE TABLE moment_changes (moment BLOB NOT NULL, via BLOB NOT NULL, scope BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, person BLOB NOT NULL, copier BLOB, time INTEGER NOT NULL, counter INTEGER NOT NULL, action TEXT NOT NULL, change BLOB NOT NULL, PRIMARY KEY (moment, via, scope, device, sequence)) WITHOUT ROWID",
-    ])
+    ], derived: true)
+
+    package var owner: String { Self.schema.owner }
 
     static let admitted = "((c.copier IS NULL AND EXISTS (SELECT 1 FROM moment_scopes s WHERE s.moment = c.moment AND s.scope = c.scope)) OR c.copier = m.author)"
     static let deleted = "EXISTS (SELECT 1 FROM moment_changes c WHERE c.moment = m.id AND c.action = 'delete' AND c.person = m.author AND \(admitted))"

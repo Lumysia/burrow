@@ -137,6 +137,7 @@ package actor Chats {
                 guard let chat else {
                     guard stored != nil else { return .held }
                     try db.execute(sql: "DELETE FROM chat_messages WHERE scope = ? AND author = ? AND sequence = ?", arguments: key)
+                    try projection.keepNote(nil, scope: scope, dot: dot, sender: other, time: time, db)
                     try projection.reindex(scope, dot, db)
                     return .withdrawn
                 }
@@ -146,6 +147,7 @@ package actor Chats {
                 }
                 guard stored.chat != chat else { return .held }
                 try db.execute(sql: "UPDATE chat_messages SET body = ? WHERE scope = ? AND author = ? AND sequence = ?", arguments: [try Wire.encode(chat)] + key)
+                try projection.keepNote(chat, scope: scope, dot: dot, sender: other, time: time, db)
                 try projection.reindex(scope, dot, db)
                 return .changed
             }

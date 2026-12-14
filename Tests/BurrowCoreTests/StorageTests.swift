@@ -23,15 +23,23 @@ struct StorageTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let derived = Schema(owner: "view", statements: ["CREATE TABLE shown (id INTEGER PRIMARY KEY)", "CREATE VIRTUAL TABLE found USING fts5(text)"], derived: true)
         let store = try Store(folder: folder, schemas: [schema, derived])
-        #expect(store.rebuilt == ["view"])
+        #expect(try store.database.read { try $0.pendingRebuilds() } == ["view"])
         try store.database.write { db in
             try db.execute(sql: "INSERT INTO notes (body) VALUES ('kept')")
             try db.execute(sql: "INSERT INTO shown (id) VALUES (1)")
         }
-        #expect(try Store(folder: folder, schemas: [derived, schema]).rebuilt.isEmpty)
+        let unsettled = try Store(folder: folder, schemas: [derived, schema])
+        #expect(try unsettled.database.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM shown") } == 0)
+        try unsettled.database.write { db in
+            try db.execute(sql: "INSERT INTO shown (id) VALUES (1)")
+            try db.settleRebuilds(["view"])
+        }
+        let settled = try Store(folder: folder, schemas: [derived, schema])
+        #expect(try settled.database.read { try $0.pendingRebuilds() }.isEmpty)
+        #expect(try settled.database.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM shown") } == 1)
         let changed = Schema(owner: "view", statements: ["CREATE TABLE shown (id INTEGER PRIMARY KEY, extra INTEGER)", "CREATE INDEX shown_extra ON shown (extra)"], derived: true)
         let reopened = try Store(folder: folder, schemas: [schema, changed])
-        #expect(reopened.rebuilt == ["view"])
+        #expect(try reopened.database.read { try $0.pendingRebuilds() } == ["view"])
         let (kept, shown, found) = try reopened.database.read { db in
             (try String.fetchOne(db, sql: "SELECT body FROM notes"), try Int.fetchOne(db, sql: "SELECT count(*) FROM shown"), try db.tableExists("found"))
         }

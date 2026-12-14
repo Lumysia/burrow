@@ -27,7 +27,6 @@ package final class Store: Sendable {
     static let fileName = "burrow.sqlite"
 
     package let database: any DatabaseWriter
-    package let rebuilt: Set<String>
 
     package convenience init(folder: URL, schemas: [Schema]) throws(StoreError) {
         do {
@@ -53,19 +52,19 @@ package final class Store: Sendable {
 
     private init(database: any DatabaseWriter, schemas: [Schema]) throws {
         self.database = database
-        rebuilt = try database.write { db in try Self.open(schemas, db) }
+        try database.write { db in try Self.open(schemas, db) }
     }
 
-    private static func open(_ schemas: [Schema], _ db: Database) throws -> Set<String> {
+    private static func open(_ schemas: [Schema], _ db: Database) throws {
         if try db.tableExists("burrow_schema") {
             guard try db.columns(in: "burrow_schema").contains(where: { $0.name == "owner" }) else { throw StoreError.differentSchema }
         } else {
             guard try objects(db).isEmpty else { throw StoreError.differentSchema }
-            try db.execute(sql: "CREATE TABLE burrow_schema (owner TEXT PRIMARY KEY NOT NULL, fingerprint TEXT NOT NULL, derived INTEGER NOT NULL, objects BLOB NOT NULL) WITHOUT ROWID")
+            try db.execute(sql: "CREATE TABLE burrow_schema (owner TEXT PRIMARY KEY NOT NULL, fingerprint TEXT NOT NULL, derived INTEGER NOT NULL, pending INTEGER NOT NULL, objects BLOB NOT NULL) WITHOUT ROWID")
         }
-        var stored: [String: (fingerprint: String, derived: Bool, objects: [String])] = [:]
-        for row in try Row.fetchAll(db, sql: "SELECT owner, fingerprint, derived, objects FROM burrow_schema") {
-            stored[row["owner"]] = (row["fingerprint"], row["derived"], try JSONDecoder().decode([String].self, from: row["objects"] as Data))
+        var stored: [String: (fingerprint: String, derived: Bool, pending: Bool, objects: [String])] = [:]
+        for row in try Row.fetchAll(db, sql: "SELECT owner, fingerprint, derived, pending, objects FROM burrow_schema") {
+            stored[row["owner"]] = (row["fingerprint"], row["derived"], row["pending"], try JSONDecoder().decode([String].self, from: row["objects"] as Data))
         }
         let owners = Set(schemas.map(\.owner))
         guard stored.allSatisfy({ owners.contains($0.key) || $0.value.derived }) else { throw StoreError.differentSchema }
@@ -76,16 +75,15 @@ package final class Store: Sendable {
         for (owner, old) in stored where old.derived && !owners.contains(owner) {
             try drop(owner, old.objects, db)
         }
-        var rebuilt = Set<String>()
-        for schema in schemas where stored[schema.owner]?.fingerprint != schema.fingerprint {
+        for schema in schemas where stored[schema.owner].map({ $0.fingerprint != schema.fingerprint || $0.pending }) ?? true {
             if let old = stored[schema.owner] { try drop(schema.owner, old.objects, db) }
             let before = try objects(db)
             for statement in schema.statements { try db.execute(sql: statement) }
             let created = try objects(db).subtracting(before).sorted()
-            try db.execute(sql: "INSERT INTO burrow_schema (owner, fingerprint, derived, objects) VALUES (?, ?, ?, ?)", arguments: [schema.owner, schema.fingerprint, schema.derived, try JSONEncoder().encode(created)])
-            if schema.derived { rebuilt.insert(schema.owner) }
+            try db.execute(sql: "INSERT INTO burrow_schema (owner, fingerprint, derived, pending, objects) VALUES (?, ?, ?, ?, ?)", arguments: [
+                schema.owner, schema.fingerprint, schema.derived, schema.derived, try JSONEncoder().encode(created),
+            ])
         }
-        return rebuilt
     }
 
     private static func objects(_ db: Database) throws -> Set<String> {
@@ -108,5 +106,15 @@ package final class Store: Sendable {
         values.isExcludedFromBackup = true
         try folder.setResourceValues(values)
         #endif
+    }
+}
+
+extension Database {
+    package func pendingRebuilds() throws -> Set<String> {
+        Set(try String.fetchAll(self, sql: "SELECT owner FROM burrow_schema WHERE pending = 1"))
+    }
+
+    package func settleRebuilds(_ owners: Set<String>) throws {
+        for owner in owners { try execute(sql: "UPDATE burrow_schema SET pending = 0 WHERE owner = ?", arguments: [owner]) }
     }
 }

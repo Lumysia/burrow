@@ -37,13 +37,19 @@ package final class ChatProjection: LogProjection {
         "CREATE INDEX chat_messages_time ON chat_messages (scope, time, author, sequence)",
         "CREATE TABLE chat_changes (scope BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, sender BLOB NOT NULL, time INTEGER NOT NULL, target_author BLOB NOT NULL, target_sequence INTEGER NOT NULL, change BLOB NOT NULL, PRIMARY KEY (scope, author, sequence)) WITHOUT ROWID",
         "CREATE INDEX chat_changes_target ON chat_changes (scope, target_author, target_sequence)",
-        "CREATE TABLE chat_receipts (scope BLOB NOT NULL, reader BLOB NOT NULL, author BLOB NOT NULL, through INTEGER NOT NULL, PRIMARY KEY (scope, reader, author)) WITHOUT ROWID",
         "CREATE TABLE chat_read (scope BLOB NOT NULL, author BLOB NOT NULL, through INTEGER NOT NULL, PRIMARY KEY (scope, author)) WITHOUT ROWID",
         "CREATE TABLE chat_marked (scope BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY (scope, author, sequence, mark)) WITHOUT ROWID",
-        "CREATE TABLE chat_receipts_beyond (scope BLOB NOT NULL, reader BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (scope, reader, author, sequence)) WITHOUT ROWID",
         "CREATE TABLE chat_cutoffs (scope BLOB NOT NULL, kind INTEGER NOT NULL, cutoff BLOB NOT NULL, PRIMARY KEY (scope, kind)) WITHOUT ROWID",
         "CREATE VIRTUAL TABLE chat_search USING fts5(text, scope UNINDEXED, author UNINDEXED, sequence UNINDEXED, tokenize = 'trigram')",
+    ], derived: true)
+
+    package static let keptSchema = Schema(owner: "chats kept", statements: [
+        "CREATE TABLE chat_receipts (scope BLOB NOT NULL, reader BLOB NOT NULL, author BLOB NOT NULL, through INTEGER NOT NULL, PRIMARY KEY (scope, reader, author)) WITHOUT ROWID",
+        "CREATE TABLE chat_receipts_beyond (scope BLOB NOT NULL, reader BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (scope, reader, author, sequence)) WITHOUT ROWID",
+        "CREATE TABLE chat_noted (scope BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, sender BLOB NOT NULL, time INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY (scope, author, sequence)) WITHOUT ROWID",
     ])
+
+    package var owner: String { Self.schema.owner }
 
     let me: PersonID
     let groups: GroupBook
@@ -104,7 +110,27 @@ package final class ChatProjection: LogProjection {
         for attachment in chat.attachments {
             try db.execute(sql: "INSERT OR IGNORE INTO file_scopes (file, scope) VALUES (?, ?)", arguments: [attachment.file.id.bytes, scope.key])
         }
+        try keepNote(note == .note ? chat : nil, scope: scope, dot: dot, sender: sender, time: time, db)
         try reindex(scope, dot, db)
+    }
+
+    func keepNote(_ chat: ChatMessage?, scope: LogScope, dot: Dot, sender: PersonID, time: HybridTime, _ db: Database) throws {
+        let key: StatementArguments = [scope.key, dot.device.bytes, Int64(dot.sequence)]
+        guard let chat else { return try db.execute(sql: "DELETE FROM chat_noted WHERE scope = ? AND author = ? AND sequence = ?", arguments: key) }
+        try db.execute(sql: "INSERT INTO chat_noted (scope, author, sequence, sender, time, body) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET body = excluded.body", arguments: key + [
+            sender.bytes, Int64(clamping: time.milliseconds), try Wire.encode(chat),
+        ])
+    }
+
+    package func rebuilt(_ db: Database) throws {
+        for row in try Row.fetchAll(db, sql: "SELECT scope, author, sequence, sender, time, body FROM chat_noted") {
+            guard let scope = try? Wire.decode(LogScope.self, from: row["scope"] as Data, limit: 1024), let device = try? DeviceID(bytes: row["author"]),
+                  let sender = try? PersonID(bytes: row["sender"]), let chat = try? Wire.decode(ChatMessage.self, from: row["body"] as Data, limit: ChatKinds.message.maximumBytes)
+            else { continue }
+            let dot = Dot(device: device, sequence: UInt64(row["sequence"] as Int64))
+            guard try StoredMessage.fetch(scope, dot, db) == nil else { continue }
+            try insert(chat, scope: scope, dot: dot, sender: sender, time: HybridTime(milliseconds: UInt64(row["time"] as Int64), counter: 0, device: device), live: true, note: .note, db)
+        }
     }
 
     func reindex(_ scope: LogScope, _ dot: Dot, _ db: Database) throws {

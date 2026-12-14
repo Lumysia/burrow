@@ -23,8 +23,14 @@ package struct Post: Sendable {
 }
 
 package protocol LogProjection: Sendable {
+    var owner: String { get }
     func apply(_ message: LoggedMessage, _ db: Database) throws
+    func rebuilt(_ db: Database) throws
     func holdingsChanged(in scope: LogScope) async
+}
+
+extension LogProjection {
+    package func rebuilt(_ db: Database) throws {}
 }
 
 package actor SyncEngine {
