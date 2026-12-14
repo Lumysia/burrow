@@ -214,6 +214,7 @@ extension FileService {
         }
         let writer = try PartialFile(partial)
         var offsets: [Data: [UInt64]] = [:]
+        var order: [Data] = []
         var sizes: [Data: Int] = [:]
         var downloaded: UInt64 = 0
         var reused: UInt64 = 0
@@ -224,6 +225,7 @@ extension FileService {
                 try writer.place(data, at: [spot.offset])
                 reused += UInt64(spot.size)
             } else {
+                if offsets[hash] == nil { order.append(hash) }
                 offsets[hash, default: []].append(spot.offset)
                 sizes[hash] = spot.size
             }
@@ -233,7 +235,7 @@ extension FileService {
             progress.downloaded = downloaded
             progress.state = .running(sources: sources.count)
         }
-        let pending = Pending(Array(offsets.keys))
+        let pending = Pending(order)
         let (places, expected) = (offsets, sizes)
         await pull(file, from: sources, pending: pending) { hash, data in
             guard let places = places[hash], data.count == expected[hash] else { return false }
