@@ -3,6 +3,7 @@ import Foundation
 public enum Limits {
     public static let textBytes = 16 * 1024
     public static let attachments = 16
+    public static let commentAttachments = 4
     public static let activityBytes = 1024
     public static let kindBytes = 120 * 1024
     public static let roomDetailsBytes = 1024
@@ -208,12 +209,16 @@ public struct MomentComment: Identifiable, Hashable, Sendable {
     public let author: PersonID
     public let postedAt: Date
     public var text: String
+    public var attachments: [Attachment]
+    public var replyTo: CommentID?
 
-    public init(id: CommentID, author: PersonID, postedAt: Date, text: String) {
+    public init(id: CommentID, author: PersonID, postedAt: Date, text: String, attachments: [Attachment] = [], replyTo: CommentID? = nil) {
         self.id = id
         self.author = author
         self.postedAt = postedAt
         self.text = text
+        self.attachments = attachments
+        self.replyTo = replyTo
     }
 }
 

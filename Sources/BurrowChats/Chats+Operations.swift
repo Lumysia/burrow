@@ -16,8 +16,8 @@ extension Chats {
         return MessageID(scope: scope, author: dot.device, sequence: dot.sequence)
     }
 
-    func attach(_ drafts: [AttachmentDraft]) async throws(BurrowError) -> [Attachment] {
-        guard drafts.count <= Limits.attachments else { throw .tooLarge(limit: Limits.attachments) }
+    func attach(_ drafts: [AttachmentDraft], limit: Int = Limits.attachments) async throws(BurrowError) -> [Attachment] {
+        guard drafts.count <= limit else { throw .tooLarge(limit: limit) }
         var attachments: [Attachment] = []
         for draft in drafts {
             attachments.append(Attachment(file: try await files.add(draft.source, readers: .messageReaders), name: draft.name, mediaType: draft.mediaType, thumbnail: draft.thumbnail))

@@ -115,10 +115,20 @@ extension FakeBurrow: Moments {
         hub.publish(.momentChanged(moment))
     }
 
-    public func comment(_ text: String, on moment: MomentID) async throws(BurrowError) {
+    public func comment(_ text: String, attachments: [AttachmentDraft], replyTo: CommentID?, on moment: MomentID) async throws(BurrowError) {
         try check(Draft(.text(text)))
+        guard !text.isEmpty || !attachments.isEmpty else { throw .invalid }
+        guard attachments.count <= Limits.commentAttachments else { throw .tooLarge(limit: Limits.commentAttachments) }
+        var stored: [Attachment] = []
+        for draft in attachments {
+            stored.append(Attachment(file: try await add(draft.source, readers: .messageReaders), name: draft.name, mediaType: draft.mediaType, thumbnail: draft.thumbnail))
+        }
+        if let replyTo {
+            guard let known = moments[moment] else { throw .notFound }
+            guard known.comments.contains(where: { $0.id == replyTo }) else { throw .invalid }
+        }
         try changeMoment(moment) { moment in
-            moment.comments.append(MomentComment(id: .random(), author: me, postedAt: Date(), text: text))
+            moment.comments.append(MomentComment(id: .random(), author: me, postedAt: Date(), text: text, attachments: stored, replyTo: replyTo))
         }
     }
 
