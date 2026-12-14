@@ -44,6 +44,7 @@ Shapes: `entry-body`, `signed-entry`, `sync-frame`, `parcel` and their parts in 
 | Entry size | `signed-entry` at most 256 KiB, its body at most 248 KiB; sequences start at 1 and stay below 2^63 |
 | Fork | two different bodies for one scope, author and sequence, or a `previous` that doesn't match: the log stops there |
 | Pair scope | `log-scope` `pair` holds the two person ids in byte order |
+| Record copies | a record kind for `ownAndFriends` is copied into every pair scope, one for `ownFriendsAndGroups` also into the `roster` scope of every group the writer is in |
 | Record change | its dot is `origin.dot` when present (a copy in a pair scope), else (author, sequence) of its entry, and its time likewise; `set.replaces` and `remove.observed` list dots of the writer's own person only, and an origin must be one too |
 | Channel | named `sync`, opened by the lower device id on a link; one `sync-frame` per channel message, at most 576 KiB |
 | Exchange | each side sends `holdings` for every scope it shares with the other; each pushes `entries` the other lacks, in sequence order, and answers received entries with fresh `holdings`. A `holdings` report never lowers what the sender believes the other holds; a `want`, sent once after a membership change, sets it exactly, so entries refused under an older end are sent again |
@@ -78,7 +79,7 @@ Shapes: `listed-device`, `device-listing`, `signed-device-list`, `device-label`,
 | Chain | `chain` is the time (ms) its version 1 was issued; each later version names the id of the one before as `previous`. A fresh start after losing every device is a new chain |
 | Accepting a list | a higher version of the current chain, or a new chain started after the current list was issued; versions in between aren't needed |
 | Conflict | two lists for one chain and version, a list whose `previous` differs from the version before it that was seen, or a new chain started no later than the current list, or a list of an older chain issued after the current chain started. The person is held at the current list until the conflict is settled |
-| Kinds | `burrow.device-label` (record, latest per key, own; key the device id bytes, value `device-label`), `burrow.receiving-key` (record, per device, own and friends; value `receiving-key`), `burrow.device-list` (message v1, a `signed-device-list`), `burrow.device-end` and `burrow.device-held` (message v1, a `device-end`), kept forever; `burrow.device-request` (message v1, a `device-request-note`, 7 days) and `burrow.keeper-handover` (message v1, a `handover-note`, 30 days), own scope only |
+| Kinds | `burrow.device-label` (record, latest per key, own; key the device id bytes, value `device-label`), `burrow.receiving-key` (record, per device, own, friends and groups; value `receiving-key`), `burrow.device-list` (message v1, a `signed-device-list`), `burrow.device-end` and `burrow.device-held` (message v1, a `device-end`), kept forever; `burrow.device-request` (message v1, a `device-request-note`, 7 days) and `burrow.keeper-handover` (message v1, a `handover-note`, 30 days), own scope only |
 | Receiving key | renewed every 7 days; sealed to only while under 8 weeks old |
 | Removal | the keeper appends the new list, then a `burrow.device-end` per removed device with its own position, to every scope it is in. A device that holds more of the removed one in a scope appends `burrow.device-held` with its position; the keeper answers with a `burrow.device-end` at that position. A device's end in a scope is the highest valid `burrow.device-end`, or what this device held when it learned of the removal if that is higher |
 | Valid end note | its entry's `basis` is the id of a list of the device's person that names the entry's author as keeper and doesn't list the device |
@@ -122,7 +123,7 @@ Shapes: `chat-message`, `chat-change`, `receipt`, `message-mark`, `read-key`, `a
 |---|---|
 | Channel | `status`, opened by each side of a link toward its own devices and friends (toward friends only while not hidden); one `status-item` per message, at most 96 KiB. The opener sends every live item that device may read, then each change |
 | Item | `kind` and `key` name the slot; no `value` clears it; `ttl` is milliseconds until it expires, at most a day. Every item from a device goes when its channel closes |
-| Readers | a kind with readers `own` goes to own devices only, `ownAndFriends` also to friends |
+| Readers | a kind with readers `own` goes to own devices only, `ownAndFriends` also to friends; a status kind can't have `ownFriendsAndGroups` |
 | Presence | kind `burrow.presence` (status, own and friends, 90 s, sent again every 45 s), key empty, value `presence-status`: the app's activity bytes and the ticket of an all-friends room |
 | Kinds | `burrow.presence-settings` (record, latest per key, own; `hidden` to a CBOR bool), `burrow.last-seen` (record, per device, own; an array of `seen-device`: when this device last saw each own or friend device, ms) |
 

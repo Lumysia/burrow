@@ -45,10 +45,10 @@ extension SyncEngine: RecordEngine {
         return stream
     }
 
-    package func seed(_ scope: LogScope) async throws(BurrowError) {
+    package func seed(_ scope: LogScope, for readers: Readers) async throws(BurrowError) {
         let basis = await membership.basis(of: scope)
         for descriptor in registry.kinds.values {
-            guard case .record(let rule, .ownAndFriends) = descriptor.category else { continue }
+            guard case .record(let rule, readers) = descriptor.category else { continue }
             try database { db in
                 let target = RecordSlot(kind: descriptor.name, rule: rule, scope: scope, person: me.peer.person)
                 guard try Records.isEmpty(target, db) else { return }

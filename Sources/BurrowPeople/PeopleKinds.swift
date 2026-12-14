@@ -45,7 +45,7 @@ package enum HandoverNote: Hashable, Sendable, Codable {
 
 package enum PeopleKinds {
     package static let deviceLabel = KindDescriptor(name: "burrow.device-label", category: .record(.latestPerKey, .own), maximumBytes: 1024, retention: .forever)
-    package static let receivingKey = KindDescriptor(name: "burrow.receiving-key", category: .record(.perDevice, .ownAndFriends), maximumBytes: 2048, retention: .forever)
+    package static let receivingKey = KindDescriptor(name: "burrow.receiving-key", category: .record(.perDevice, .ownFriendsAndGroups), maximumBytes: 2048, retention: .forever)
     package static let deviceList = KindDescriptor(name: "burrow.device-list", category: .message(version: 1), maximumBytes: SignedDeviceList.maximumBytes, retention: .forever)
     package static let deviceEnd = KindDescriptor(name: "burrow.device-end", category: .message(version: 1), maximumBytes: 256, retention: .forever)
     package static let deviceHeld = KindDescriptor(name: "burrow.device-held", category: .message(version: 1), maximumBytes: 256, retention: .forever)

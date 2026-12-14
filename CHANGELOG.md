@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- `Readers.ownFriendsAndGroups`: a record kind whose values also reach the members of every group you are in (a status kind can't use it). Messages to a group member who isn't a friend now reach them through mutual friends and mail while they are offline.
 - Group members who aren't friends find each other's devices through group address records; a member who was removed or left can't look them up from then on.
 - When a group member replaces their root key, their seat, role and history move to the new identity on every member's device (`groupChanged`); `FakeBurrow.changeIdentity(of:)` moves the simulated person's seats the same way.
 - **Breaking** `FakeBurrow.knock(on:from:)` is `async`: add `await`. A fake room's public listing is updated before `remove`, `leave` and a join return.

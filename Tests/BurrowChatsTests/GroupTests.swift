@@ -192,4 +192,15 @@ struct GroupTests {
         try await until { await !cards(await cy.chat.groupService.publishing(), of: cy).isEmpty }
         #expect(Set(await cy.chat.groupService.publishing()).isDisjoint(with: try await secrets(ben, id)))
     }
+
+    @Test
+    func aParcelReachesAMemberWhoIsNotAFriend() async throws {
+        let (_, ben, cy, id) = try await threeInAGroup()
+        try await until { await ben.people.membership.sealingKey(of: cy.peer) != nil }
+        await cy.setOnline(false)
+        _ = try await ben.conversations.send(Draft(.text("parcel")), to: .group(id))
+        let draft = try #require(try await ben.engine.draft(for: cy.peer, route: CarrierRoute("test")))
+        _ = await cy.engine.receive(draft.sealed)
+        try await until { try await texts(cy, id) == ["parcel"] }
+    }
 }

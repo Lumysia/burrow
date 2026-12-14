@@ -54,7 +54,6 @@ Known gaps, most likely to matter first.
 - A live channel buffers up to 16 MiB of unacknowledged messages per direction while its connection is being replaced; `send` waits beyond that.
 - Which group secrets a device retired is kept in memory, so a restart between a removal and the next publish leaves today's record under the old secret readable until it expires.
 - A device that has a group's content but not yet the removal it was written after serves it to the removed member as if they were still in (the group secret included); serving content only once its basis is known would close it.
-- Parcels can't be sealed to a group member who isn't a friend: their receiving keys are records in pair scopes only.
 - Group state is replayed from all changes on each question; a long-lived group would want the state cached per head.
 - A room host forwards a guest's messages in order, so one guest whose channel holds 16 MiB unacknowledged stalls that sender's messages to everyone; a per-recipient queue would isolate it.
 - Nothing builds `LiveArea` for apps yet: the assembly must pass `Strangers.relayOnly` with the device's relay list, proxy and an `AnnouncementBoard` on its Nostr relays.
