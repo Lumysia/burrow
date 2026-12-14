@@ -31,10 +31,16 @@ package enum Wire {
         guard data.count <= limit else { throw .tooLarge(limit: limit) }
         do {
             let item = try CBORReader.item(from: data)
-            guard item.encode(options: options).elementsEqual(data) else { throw WireError.malformed }
+            guard Self.same(item.encode(options: options), data) else { throw WireError.malformed }
             return try ItemDecoder.value(type, from: item)
         } catch {
             throw .malformed
+        }
+    }
+
+    private static func same(_ encoded: [UInt8], _ data: Data) -> Bool {
+        encoded.count == data.count && encoded.withUnsafeBytes { left in
+            data.withUnsafeBytes { right in left.count == 0 || memcmp(left.baseAddress!, right.baseAddress!, left.count) == 0 }
         }
     }
 }
