@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- Removing a friend who just replaced their root, then confirming their new identity before the removal reached them, now ends the friendship on their side too: the removal goes to the new identity until it confirms.
 - Creating a group with many members no longer fails with `.tooLarge` well below 64; two admins adding the 64th member at once no longer leave 65: one add loses and that person isn't in `members`.
 - Two large messages in a row on a live channel (each under 16 MiB but together over it) no longer stall the channel: the receiver acknowledges by bytes as well as by count.
 - **Breaking** `ConversationSummary.hiddenAt` is now `isHidden`: engines decide whether a hidden chat is back. `clear` and `hide` now cover only the messages the device held at that moment, so a message still on its way from an offline friend, or one you send in the same millisecond, no longer disappears. Reading a message after an unread one was cleared now reaches the sender as read without marking the cleared one read.
