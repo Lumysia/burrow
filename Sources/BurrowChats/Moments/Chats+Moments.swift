@@ -54,10 +54,10 @@ extension Chats {
         guard let moment = try moments(where: "m.id = ?", [id.bytes]).first else { throw .notFound }
         if action == .delete, moment.author != me.person { throw .notAllowed }
         let payload = try ChatKinds.payload(MomentKinds.change, MomentChange(moment: id, action: action))
-        for scope in try audience(of: id) {
-            guard try await mayPost(scope) else { throw .notAllowed }
-            _ = try await engine.append(payload, to: scope)
-        }
+        var scopes: [LogScope] = []
+        for scope in try audience(of: id) where try await mayPost(scope) { scopes.append(scope) }
+        guard !scopes.isEmpty else { throw .notAllowed }
+        for scope in scopes { _ = try await engine.append(payload, to: scope) }
     }
 
     func audience(of moment: MomentID) throws(BurrowError) -> [LogScope] {

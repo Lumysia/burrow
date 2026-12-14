@@ -79,6 +79,11 @@ struct MomentTests {
         #expect(MomentProjection.verified(copy, copiedBy: cy.peer.person) == nil)
         let cyList = try #require(try await cy.people.book.current(of: cy.peer.person))
         #expect(MomentProjection.verified(MomentCopy(entry: copy.entry, list: cyList), copiedBy: ana.peer.person) == nil)
+
+        try await ana.area.remove(cy.peer.person)
+        try await until { await !ana.chats.canWrite(LogScope(.pair(cy.peer.person), me: ana.peer.person)) }
+        try await ana.moments.comment("Thanks", on: id)
+        try await until { try await ben.moment(id)?.comments.map(\.text) == ["Nice", "Thanks"] }
     }
 
     @Test
