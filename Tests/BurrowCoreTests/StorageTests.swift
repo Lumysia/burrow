@@ -16,8 +16,41 @@ struct StorageTests {
         #expect(try reopened.database.read { try String.fetchOne($0, sql: "SELECT body FROM notes") } == "kept")
         let changed = Schema(owner: "test", statements: schema.statements + ["CREATE INDEX notes_body ON notes (body)"])
         #expect(throws: StoreError.differentSchema) { try Store(folder: folder, schemas: [changed]) }
-        let other = Schema(owner: "other", statements: ["CREATE TABLE marks (id INTEGER PRIMARY KEY)"])
-        #expect(Store.fingerprint([schema, other]) == Store.fingerprint([other, schema]))
+        #expect(throws: StoreError.differentSchema) { try Store(folder: folder, schemas: []) }
+    }
+
+    @Test func aChangedDerivedSchemaIsRebuiltAndKeptTablesStay() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let derived = Schema(owner: "view", statements: ["CREATE TABLE shown (id INTEGER PRIMARY KEY)", "CREATE VIRTUAL TABLE found USING fts5(text)"], derived: true)
+        let store = try Store(folder: folder, schemas: [schema, derived])
+        #expect(store.rebuilt == ["view"])
+        try store.database.write { db in
+            try db.execute(sql: "INSERT INTO notes (body) VALUES ('kept')")
+            try db.execute(sql: "INSERT INTO shown (id) VALUES (1)")
+        }
+        #expect(try Store(folder: folder, schemas: [derived, schema]).rebuilt.isEmpty)
+        let changed = Schema(owner: "view", statements: ["CREATE TABLE shown (id INTEGER PRIMARY KEY, extra INTEGER)", "CREATE INDEX shown_extra ON shown (extra)"], derived: true)
+        let reopened = try Store(folder: folder, schemas: [schema, changed])
+        #expect(reopened.rebuilt == ["view"])
+        let (kept, shown, found) = try reopened.database.read { db in
+            (try String.fetchOne(db, sql: "SELECT body FROM notes"), try Int.fetchOne(db, sql: "SELECT count(*) FROM shown"), try db.tableExists("found"))
+        }
+        #expect(kept == "kept")
+        #expect(shown == 0)
+        #expect(!found)
+        let dropped = try Store(folder: folder, schemas: [schema])
+        let stillShown = try dropped.database.read { db in try db.tableExists("shown") }
+        #expect(!stillShown)
+        #expect(throws: StoreError.differentSchema) { try Store(folder: folder, schemas: [Schema(owner: "test", statements: schema.statements, derived: true)]) }
+    }
+
+    @Test func aStoreFromBeforeOwnersIsRefused() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let old = try DatabaseQueue(path: folder.appending(path: "burrow.sqlite").path)
+        try old.write { try $0.execute(sql: "CREATE TABLE burrow_schema (fingerprint TEXT NOT NULL)") }
+        try old.close()
+        #expect(throws: StoreError.differentSchema) { try Store(folder: folder, schemas: [schema]) }
     }
 
     @Test func fileSecretsAreOwnerOnly() throws {
