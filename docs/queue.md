@@ -68,5 +68,6 @@ Known gaps, most likely to matter first.
 - Board notes are read on catch-up only, for every friend device and two days on three boards; hundreds of friends would want reads spread out or limited to people with something new.
 - The sync catch-up dials friends one at a time and waits out each one that is offline (about a minute on the test network), so a catch-up with many offline friends takes minutes before entries flow; dialing them side by side would cut it.
 - A note row is forgotten after 30 days, so an ack can tick an undelivered chat message older than that whose row is gone.
+- An edit or retraction made after the friend took a note reaches them only by sync: notes carry chat messages, not their changes, and an acknowledged message leaves the sheet.
 - On a macOS runner the whole `swift test` process once went silent for 33 minutes with about 80 tests in flight, live network tests among them (run 49220244693); the same code passed in 5.5 minutes on main. A stall of the whole process looks like a starved or deadlocked thread pool, not one slow test.
 - `FileTests.aFetchWaitsForAnOfflineHolderAndAChangedFileIsNoLongerOffered` failed once on macOS: after `stopOffering`, a fetch whose holder is still linked alternates between running and `waitingForSource` on its retry backoff, and the 10 s poll can miss the waiting state.

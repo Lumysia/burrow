@@ -90,5 +90,5 @@ keep-frame = { "hold": { "_0": sealed-parcel } } / { "held": { "until": uint } }
 held-mark = { "scope": log-scope, "author": identifier, "heldBy": 0 / 1 / 2 }
 mail-address = { "key": bstr .size 32, "address": tstr }
 push-target = { "url": tstr }
-note = { "dot": dot, "time": uint, "counter": uint .le 4294967295, "payload": app-payload }
+note = { "dot": dot, "time": uint, "counter": uint .le 4294967295, ? "payload": app-payload }
 note-sheet = { "notes": [* note], "acks": [* dot] }

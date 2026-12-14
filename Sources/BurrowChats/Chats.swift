@@ -122,14 +122,44 @@ package actor Chats {
         hub.publish(.messageReceived(message, isMuted: muted, isFromMe: stored.mine))
     }
 
-    package func receiveNote(in scope: LogScope, dot: Dot, time: HybridTime, payload: AppPayload) async {
+    package func receiveNote(in scope: LogScope, dot: Dot, time: HybridTime, payload: AppPayload?) async -> Bool {
         guard case .pair(let other) = visible(scope),
-              await membership.devices(in: scope).contains(where: { $0.peer.device == dot.device && $0.peer.person == other && $0.isActive }),
-              let chat = ChatKinds.decoded(ChatMessage.self, payload, ChatKinds.message),
-              (try? read({ db in try StoredMessage.fetch(scope, dot, db) })) == nil,
-              (try? write({ db in try projection.insert(chat, scope: scope, dot: dot, sender: other, time: time, live: true, note: .note, db) })) != nil
-        else { return }
-        await announce(dot, in: scope, live: true)
+              await membership.devices(in: scope).contains(where: { $0.peer.device == dot.device && $0.peer.person == other && $0.isActive })
+        else { return false }
+        let chat = payload.flatMap { ChatKinds.decoded(ChatMessage.self, $0, ChatKinds.message) }
+        guard payload == nil || chat != nil else { return false }
+        let key: StatementArguments = [scope.key, dot.device.bytes, Int64(dot.sequence)]
+        let taken: NoteTaken
+        do {
+            taken = try write { db -> NoteTaken in
+                let stored = try StoredMessage.fetch(scope, dot, db)
+                if let stored, stored.note != .note { return .held }
+                guard let chat else {
+                    guard stored != nil else { return .held }
+                    try db.execute(sql: "DELETE FROM chat_messages WHERE scope = ? AND author = ? AND sequence = ?", arguments: key)
+                    try projection.reindex(scope, dot, db)
+                    return .withdrawn
+                }
+                guard let stored else {
+                    try projection.insert(chat, scope: scope, dot: dot, sender: other, time: time, live: true, note: .note, db)
+                    return .added
+                }
+                guard stored.chat != chat else { return .held }
+                try db.execute(sql: "UPDATE chat_messages SET body = ? WHERE scope = ? AND author = ? AND sequence = ?", arguments: [try Wire.encode(chat)] + key)
+                try projection.reindex(scope, dot, db)
+                return .changed
+            }
+        } catch {
+            return false
+        }
+        switch taken {
+        case .held: break
+        case .added: await announce(dot, in: scope, live: true)
+        case .changed:
+            if let stored = try? read({ db in try StoredMessage.fetch(scope, dot, db) }) { hub.publish(.messageChanged(await show([stored], in: scope)[0])) }
+        case .withdrawn: await refresh(scope)
+        }
+        return true
     }
 
     @discardableResult
@@ -286,4 +316,8 @@ extension Date {
     init(milliseconds: UInt64) {
         self.init(timeIntervalSince1970: TimeInterval(milliseconds) / 1000)
     }
+}
+
+enum NoteTaken {
+    case held, added, changed, withdrawn
 }

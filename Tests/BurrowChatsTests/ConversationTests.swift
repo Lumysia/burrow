@@ -194,8 +194,8 @@ struct ConversationTests {
         let entry = try #require(try await ana.engine.entry(Dot(device: two.author, sequence: two.sequence), in: scope)?.decoded())
         guard case .message(let payload) = entry.content else { Issue.record("not a message"); return }
 
-        await ben.chats.receiveNote(in: scope, dot: Dot(device: ben.peer.device, sequence: two.sequence), time: entry.time, payload: payload)
-        await ben.chats.receiveNote(in: scope, dot: Dot(device: two.author, sequence: two.sequence), time: entry.time, payload: payload)
+        #expect(await !ben.chats.receiveNote(in: scope, dot: Dot(device: ben.peer.device, sequence: two.sequence), time: entry.time, payload: payload))
+        #expect(await ben.chats.receiveNote(in: scope, dot: Dot(device: two.author, sequence: two.sequence), time: entry.time, payload: payload))
         try await until { try await ben.messages(theirs).map(\.content) == [.text("two")] }
         #expect(await ben.item(theirs)?.unread == 1)
         try await ben.conversations.markRead([MessageID(scope: theirs, author: two.author, sequence: two.sequence)])

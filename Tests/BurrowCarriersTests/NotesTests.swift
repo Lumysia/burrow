@@ -163,4 +163,49 @@ struct NotesTests {
         await ben.notes.catchUp()
         #expect(try await ben.received(later, from: ana)?.content == .text("a week later"))
     }
+
+    @Test func aNoteTheReaderFailedToStoreIsNotAcknowledged() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await friends(ana, ben)
+        await ben.setOnline(false)
+        let id = try await ana.send("Meet at four", to: ben)
+        try await until { await ana.sheet(to: ben)?.notes.count == 1 }
+        try await ben.notes.book.store.database.write { db in
+            try db.execute(sql: "CREATE TRIGGER failing BEFORE INSERT ON chat_messages WHEN NEW.note = 1 BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        }
+        await ben.notes.catchUp()
+        try #require(try await ben.received(id, from: ana) == nil)
+        await ana.notes.catchUp()
+        #expect(try await ana.noted(id) != id.sequence)
+        #expect(try await ana.chat.message(id)?.delivery != .received)
+    }
+
+    @Test func anEditedNoteCarriesTheCurrentText() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await friends(ana, ben)
+        await ben.setOnline(false)
+        let id = try await ana.send("Meet at four", to: ben)
+        try await ana.chat.conversations.edit(id, to: .text("Meet at five"))
+        world.advance(days: 2)
+        await ana.notes.catchUp()
+        await ben.notes.catchUp()
+        #expect(try await ben.received(id, from: ana)?.content == .text("Meet at five"))
+    }
+
+    @Test func aRetractedNoteIsNeverPublishedAgain() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await friends(ana, ben)
+        await ben.setOnline(false)
+        let id = try await ana.send("Meet at four", to: ben)
+        try await until { await ana.sheet(to: ben)?.notes.count == 1 }
+        try await ana.chat.conversations.retract(id)
+        world.advance(days: 2)
+        await ana.notes.catchUp()
+        await ben.notes.catchUp()
+        #expect(try await ben.received(id, from: ana) == nil)
+        #expect(await ana.sheet(to: ben)?.notes.allSatisfy { $0.payload == nil } ?? true)
+    }
 }
