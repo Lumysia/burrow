@@ -6,7 +6,9 @@ Known gaps, most likely to matter first.
 - There is no real `Burrow.open(_:)` yet; it arrives with the assembly once the network, sync and social modules exist. Until then apps open `FakeBurrow`.
 - Record entries are never pruned and a new device replays all of them; snapshots (state plus the dots they cover) would let new devices start from one entry. Their test: a record at 1, a message at 2, a removal at 3, a snapshot covering 1 and 3; 2 must still arrive, the old add stay removed, and a new concurrent add survive.
 - Tombstones of retired origins in friends' copies are kept for good (one row per removed or replaced value per friend); dropping them needs to know every device of the writer has seen the removal.
-- What a device handed to a carrier is remembered in memory only; after a restart the next parcel starts from the last report, so some entries travel twice.
+- What a device handed to a carrier is remembered in memory only, per route; after a restart the next parcel on each route starts from the last report, so some entries travel twice.
+- A keeper's copy expires after 7 days; if the recipient hasn't reported by then, the sender doesn't hand those entries to a keeper again (the Rust code re-handed at half the life). Mail still covers it.
+- A keeper that isn't the recipient's friend keeps its copy until it expires: nothing tells keepers that a parcel was delivered another way.
 - Every record change is its own signed entry (about 3.4 KB of signature); batching changes made together into one entry would cut that for read positions and delivery marks.
 - Apps can't read a friend's `ownAndFriends` records yet: the engine has them per pair scope, but `AppData` has no call for another person's values.
 - A forked log (one author, one number, two entries) stops that log and is recorded, but nothing tells the person yet; B4 decides how.

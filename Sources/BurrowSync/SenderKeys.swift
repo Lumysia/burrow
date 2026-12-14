@@ -133,7 +133,7 @@ extension SyncEngine {
     private func lacking(_ peer: PeerDevice, in scope: LogScope, route: CarrierRoute, windows: ReaderWindows?) throws(BurrowError) -> [SignedEntry] {
         let handedThrough = handed[route]?[peer.device]?[scope] ?? [:]
         return try database { db in
-            try db.authors(in: scope).flatMap { author in
+            try db.authors(in: scope).filter { $0 != peer.device }.flatMap { author in
                 let reported = try db.reports(scope, author)[peer.device]?.contiguous ?? 0
                 return try db.entries(scope, author, after: max(reported, handedThrough[author] ?? 0), through: try db.log(scope, author).contiguous)
                     .filter { entry in entry.decoded().map { windows?.allows($0.sequence, of: author) ?? true } ?? false }

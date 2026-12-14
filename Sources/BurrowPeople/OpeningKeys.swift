@@ -26,6 +26,11 @@ package final class OpeningKeys: Sendable {
         return ReceivingKey(key: key.sealingKey, issued: UInt64(row["issued"] as Int64))
     }
 
+    package func ids() throws(BurrowError) -> [Digest] {
+        try store.reading { db in try Data.fetchAll(db, sql: "SELECT id FROM people_opening ORDER BY issued DESC") }
+            .compactMap { try? Wire.decode(Digest.self, from: $0, limit: 1024) }
+    }
+
     package func key(for id: Digest) throws(BurrowError) -> OpeningKey? {
         try secrets.reading(Self.secretName(id)).flatMap { try? OpeningKey(seed: $0, suite: id.suite) }
     }
