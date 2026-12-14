@@ -1,6 +1,6 @@
 [package]
 name = "burrow-shim"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 license = "MPL-2.0"
 description = "The byte-moving layer under Burrow's Swift network module: iroh endpoints, boards and mail"

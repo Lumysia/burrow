@@ -130,7 +130,35 @@ impl LocalDht {
 #[derive(uniffi::Object)]
 pub struct LocalBoardServer {
     url: String,
-    task: tokio::task::JoinHandle<()>,
+    running: Mutex<Option<(tokio::sync::oneshot::Sender<()>, tokio::task::JoinHandle<()>)>>,
+}
+
+impl LocalBoardServer {
+    fn serve<F, C>(listener: tokio::net::TcpListener, url: String, connection: C) -> Arc<Self>
+    where
+        C: Fn(tokio::net::TcpStream) -> F + Send + 'static,
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let (stop, mut stopped) = tokio::sync::oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            let mut connections = tokio::task::JoinSet::new();
+            loop {
+                tokio::select! {
+                    _ = &mut stopped => break,
+                    accepted = listener.accept() => match accepted {
+                        Ok((stream, _)) => {
+                            connections.spawn(connection(stream));
+                        }
+                        Err(_) => break,
+                    },
+                    Some(_) = connections.join_next(), if !connections.is_empty() => {}
+                }
+            }
+            drop(listener);
+            connections.shutdown().await;
+        });
+        Arc::new(Self { url, running: Mutex::new(Some((stop, task))) })
+    }
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -140,12 +168,7 @@ impl LocalBoardServer {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(ShimError::failed)?;
         let url = format!("ws://{}", listener.local_addr().map_err(ShimError::failed)?);
         let events = Arc::new(std::sync::Mutex::new(Vec::<nostr::prelude::Event>::new()));
-        let task = tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(serve_nostr(stream, events.clone()));
-            }
-        });
-        Ok(Arc::new(Self { url, task }))
+        Ok(Self::serve(listener, url, move |stream| serve_nostr(stream, events.clone())))
     }
 
     #[uniffi::constructor]
@@ -153,20 +176,18 @@ impl LocalBoardServer {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(ShimError::failed)?;
         let url = format!("http://{}/", listener.local_addr().map_err(ShimError::failed)?);
         let records = Arc::new(std::sync::Mutex::new(HashMap::<String, Vec<u8>>::new()));
-        let task = tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(serve_pkarr(stream, records.clone()));
-            }
-        });
-        Ok(Arc::new(Self { url, task }))
+        Ok(Self::serve(listener, url, move |stream| serve_pkarr(stream, records.clone())))
     }
 
     pub fn url(&self) -> String {
         self.url.clone()
     }
 
-    pub fn stop(&self) {
-        self.task.abort();
+    pub async fn stop(&self) {
+        if let Some((stop, task)) = self.running.lock().await.take() {
+            let _ = stop.send(());
+            let _ = task.await;
+        }
     }
 }
 

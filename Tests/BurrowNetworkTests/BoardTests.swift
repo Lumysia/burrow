@@ -41,6 +41,16 @@ struct BoardTests {
         }
     }
 
+    @Test func stoppingTheBoardServersClosesTheConnectionsTheyHaveOpen() async throws {
+        let net = try await TestBoards.start()
+        let nostr = try #require(TCPProbe(net.nostrRelay))
+        let pkarr = try #require(TCPProbe(net.pkarrRelay))
+        #expect(!nostr.isClosed(waitingSeconds: 1))
+        await net.stop()
+        #expect(nostr.isClosed(waitingSeconds: 3))
+        #expect(pkarr.isClosed(waitingSeconds: 3))
+    }
+
     @Test func announcementsAreListedByTopicUntilTheyExpire() async throws {
         let net = try await TestBoards.start()
         let board = try await AnnouncementBoard(relays: [net.nostrRelay], work: 8)

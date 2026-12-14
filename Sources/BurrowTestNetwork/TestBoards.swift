@@ -39,8 +39,8 @@ package final class TestBoards: Sendable {
     }
 
     package func stop() async {
-        nostr.stop()
-        pkarr.stop()
+        await nostr.stop()
+        await pkarr.stop()
         await dht.stop()
     }
 }
