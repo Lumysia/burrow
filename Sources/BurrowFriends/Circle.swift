@@ -127,7 +127,7 @@ package actor Circle {
         let (stream, continuation) = AsyncStream<Set<PersonID>>.makeStream()
         let id = UUID()
         watching[id] = continuation
-        continuation.onTermination = { _ in Task { [weak self] in await self?.unwatch(id) } }
+        continuation.onTermination = { [weak self] _ in Task { await self?.unwatch(id) } }
         return stream
     }
 
