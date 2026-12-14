@@ -42,7 +42,6 @@ Known gaps, most likely to matter first.
 - A request received before the asker replaced their root stays pending on our side until we confirm their new identity; one we sent to someone who then replaced their root is told again only after we confirm the change.
 - Two of my devices sending a request to the same person while apart, at the same epoch, keep one reply secret by last write; if the other side heard the losing one, my answer to them waits until a link comes up from either side.
 - After a friendship ends and starts again, the pair scope still holds their old finding record until the new one syncs; a bond can settle on it and drop the reply route a little early, which only matters if their side has also lost my current finding secret.
-- `held` from a mutual friend or mail needs B8's held marks; only `held(.ownDevice)` shows today.
 - Unread counts and summaries are recomputed per conversation on every change; a very long chat list would want them kept incrementally.
 - Files are served only once complete; serving chunks of a partial fetch would spread a big file faster in a group.
 - File reads, writes and digests run on the file service's actor; a many-GB fetch should move them off it.
