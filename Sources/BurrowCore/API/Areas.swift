@@ -107,8 +107,14 @@ public protocol Moments: Sendable {
     var feed: MomentFeed { get }
     func post(_ text: String, attachments: [AttachmentDraft], to audience: MomentAudience) async throws(BurrowError) -> MomentID
     func delete(_ moment: MomentID) async throws(BurrowError)
-    func comment(_ text: String, on moment: MomentID) async throws(BurrowError)
+    func comment(_ text: String, attachments: [AttachmentDraft], replyTo: CommentID?, on moment: MomentID) async throws(BurrowError)
     func setLiked(_ liked: Bool, _ moment: MomentID) async throws(BurrowError)
+}
+
+extension Moments {
+    public func comment(_ text: String, on moment: MomentID) async throws(BurrowError) {
+        try await comment(text, attachments: [], replyTo: nil, on: moment)
+    }
 }
 
 public protocol Live: Sendable {

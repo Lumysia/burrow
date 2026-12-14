@@ -39,9 +39,15 @@ extension Chats {
         try await change(id, .delete)
     }
 
-    package func comment(_ text: String, on id: MomentID) async throws(BurrowError) {
+    package func comment(_ text: String, attachments: [AttachmentDraft], replyTo: CommentID?, on id: MomentID) async throws(BurrowError) {
         try Self.check(.text(text))
-        try await change(id, .comment(salt: MomentKinds.salt(), text: text))
+        guard !text.isEmpty || !attachments.isEmpty else { throw .invalid }
+        if let replyTo {
+            guard let moment = try moments(where: "m.id = ?", [id.bytes]).first else { throw .notFound }
+            guard moment.comments.contains(where: { $0.id == replyTo }) else { throw .invalid }
+        }
+        let stored = try await attach(attachments, limit: Limits.commentAttachments)
+        try await change(id, .comment(salt: MomentKinds.salt(), text: text, attachments: stored.isEmpty ? nil : stored, replyTo: replyTo))
     }
 
     package func setLiked(_ liked: Bool, _ id: MomentID) async throws(BurrowError) {
@@ -174,9 +180,9 @@ extension Chats {
                           let decoded = try? Wire.decode(MomentChange.self, from: change["change"], limit: MomentKinds.change.maximumBytes)
                     else { continue }
                     switch decoded.action {
-                    case .comment(let salt, let text):
+                    case .comment(let salt, let text, let attachments, let replyTo):
                         guard let comment = MomentKinds.commentID(moment: id, author: person, salt: salt), !comments.contains(where: { $0.id == comment }) else { continue }
-                        comments.append(MomentComment(id: comment, author: person, postedAt: Date(milliseconds: UInt64(change["time"] as Int64)), text: text))
+                        comments.append(MomentComment(id: comment, author: person, postedAt: Date(milliseconds: UInt64(change["time"] as Int64)), text: text, attachments: attachments ?? [], replyTo: replyTo))
                     case .like(let liked):
                         likes[person] = liked
                     case .delete:

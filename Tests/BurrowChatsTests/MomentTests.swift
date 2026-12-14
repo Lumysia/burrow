@@ -54,6 +54,73 @@ struct MomentTests {
     }
 
     @Test
+    func aCommentCanCarryFilesThatEveryReaderFetchesThroughTheAuthor() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        try await world.befriend(ben, ana)
+        try await world.befriend(cy, ana)
+        let id = try await ana.moments.post("New bike", attachments: [], to: .friends([ben.peer.person, cy.peer.person]))
+        try await until { try await ben.moment(id) != nil }
+
+        let clip = Data((0..<70_000).map { UInt8(truncatingIfNeeded: $0 &* 7) })
+        try clip.write(to: ben.folder.appending(path: "ride.mp4"))
+        let draft = AttachmentDraft(source: .inPlace(FileLocation(root: "app", path: "ride.mp4")), name: "ride.mp4", mediaType: "video/mp4", thumbnail: Data([9]))
+        try await ben.moments.comment("", attachments: [draft], replyTo: nil, on: id)
+
+        try await until { try await ana.moment(id)?.comments.first?.attachments.count == 1 }
+        let attachment = try #require(try await ana.moment(id)?.comments.first?.attachments.first)
+        #expect(attachment.name == "ride.mp4" && attachment.mediaType == "video/mp4" && attachment.thumbnail == Data([9]))
+        #expect(try await ana.moment(id)?.comments.first?.text == "")
+        let fromBen = ana.files.fetch(attachment.file, to: FileLocation(root: "app", path: "ride.mp4"))
+        #expect(try await finished(fromBen, within: .seconds(40))?.state == .done)
+
+        try await until { try await cy.moment(id)?.comments.first?.attachments == [attachment] }
+        let fromAna = cy.files.fetch(attachment.file, to: FileLocation(root: "app", path: "ride.mp4"))
+        #expect(try await finished(fromAna, within: .seconds(40))?.state == .done)
+        #expect(try Data(contentsOf: cy.folder.appending(path: "ride.mp4")) == clip)
+    }
+
+    @Test
+    func aCommentNeedsTextOrAFileAndAtMostFourFiles() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ben, ana)
+        let id = try await ana.moments.post("Hello", attachments: [], to: .friends([ben.peer.person]))
+        try await until { try await ben.moment(id) != nil }
+        await #expect(throws: BurrowError.invalid) { try await ben.moments.comment("", on: id) }
+        let draft = AttachmentDraft(source: .inPlace(FileLocation(root: "app", path: "none.jpg")), name: "none.jpg", mediaType: "image/jpeg")
+        await #expect(throws: BurrowError.tooLarge(limit: Limits.commentAttachments)) {
+            try await ben.moments.comment("x", attachments: Array(repeating: draft, count: Limits.commentAttachments + 1), replyTo: nil, on: id)
+        }
+        try await ben.moments.comment("fine", on: id)
+        try await until { try await ana.moment(id)?.comments.map(\.text) == ["fine"] }
+        #expect(try await ana.moment(id)?.comments.first?.attachments == [])
+        #expect(try await ana.moment(id)?.comments.first?.replyTo == nil)
+    }
+
+    @Test
+    func aReplyNamesTheCommentItAnswersAndThatCommentMustExist() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        try await world.befriend(ben, ana)
+        try await world.befriend(cy, ana)
+        let id = try await ana.moments.post("Trail map", attachments: [], to: .friends([ben.peer.person, cy.peer.person]))
+        try await until { try await ben.moment(id) != nil }
+        try await ben.moments.comment("Which loop?", on: id)
+        try await until { try await ana.moment(id)?.comments.count == 1 }
+        let question = try #require(try await ana.moment(id)?.comments.first)
+
+        try await ana.moments.comment("The north one", attachments: [], replyTo: question.id, on: id)
+        try await until { try await cy.moment(id)?.comments.count == 2 }
+        let answer = try #require(try await cy.moment(id)?.comments.last)
+        #expect(answer.text == "The north one" && answer.author == ana.peer.person && answer.replyTo == question.id)
+        #expect(try await cy.moment(id)?.comments.first?.replyTo == nil)
+        await #expect(throws: BurrowError.invalid) { try await cy.moments.comment("?", attachments: [], replyTo: CommentID.random(), on: id) }
+    }
+
+    @Test
     func aCopiedCommentCountsOnlyFromTheMomentsAuthorWithTheCommentersSignature() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

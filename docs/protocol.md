@@ -157,6 +157,7 @@ Shapes: `moment-post`, `moment-action`, `moment-change`, `moment-copy` in [wire.
 | Ids | a moment is Digest(`"moment id"`, author person id, salt); a comment Digest(`"moment comment"`, moment id, commenter person id, salt) |
 | Audience | to friends: the post in the pair scope with each one; to a group: the post in its content log |
 | Changes | written into every scope of the moment the writer is in; a delete counts only from the author, comments and likes are ordered by (hybrid time, author device, sequence) of the entry that wrote them, a like being the latest per person; in a group, posts and changes count from members and above at their basis |
+| Comments | text, optionally up to 4 `attachment`s (`Limits.commentAttachments`) and the id of the comment of the same moment it answers; `burrow.moment-change` is at most 48 KiB. An attachment's file is offered in the scope the comment arrives in, like a post's |
 | Copies | the author's device copies every comment or like it gets in one audience pair scope into each other one, as the commenter's `signed-entry` with their `signed-device-list`. A copy counts when its writer is the moment's author, the list verifies, the entry is in the pair scope of the writer and the list's person and is signed by a device on the list |
 
 ## Files

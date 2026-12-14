@@ -37,12 +37,14 @@ package final class MomentProjection: LogProjection {
         case MomentKinds.change.name:
             guard let change = ChatKinds.decoded(MomentChange.self, message.payload, MomentKinds.change) else { return }
             try insert(change, via: message.scope, scope: message.scope, dot: message.dot, person: message.author, copier: nil, time: message.time, db)
+            try offerFiles(of: change, in: message.scope, db)
         case MomentKinds.copy.name:
             guard case .pair = message.scope,
                   let copy = ChatKinds.decoded(MomentCopy.self, message.payload, MomentKinds.copy),
                   let original = Self.verified(copy, copiedBy: message.author)
             else { return }
             try insert(original.change, via: message.scope, scope: original.body.scope, dot: Dot(device: original.body.author, sequence: original.body.sequence), person: original.person, copier: message.author, time: original.body.time, db)
+            try offerFiles(of: original.change, in: message.scope, db)
         default:
             break
         }
@@ -58,6 +60,13 @@ package final class MomentProjection: LogProjection {
               let change = ChatKinds.decoded(MomentChange.self, payload, MomentKinds.change), change.action != .delete
         else { return nil }
         return (body, listing.person, change)
+    }
+
+    private func offerFiles(of change: MomentChange, in scope: LogScope, _ db: Database) throws {
+        guard case .comment(_, _, let attachments?, _) = change.action else { return }
+        for attachment in attachments {
+            try db.execute(sql: "INSERT OR IGNORE INTO file_scopes (file, scope) VALUES (?, ?)", arguments: [attachment.file.id.bytes, scope.key])
+        }
     }
 
     private func insert(_ change: MomentChange, via: LogScope, scope: LogScope, dot: Dot, person: PersonID, copier: PersonID?, time: HybridTime, _ db: Database) throws {

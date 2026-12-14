@@ -10,7 +10,7 @@ package struct MomentPost: Hashable, Sendable, Codable {
 }
 
 package enum MomentAction: Hashable, Sendable, Codable {
-    case comment(salt: Data, text: String)
+    case comment(salt: Data, text: String, attachments: [Attachment]?, replyTo: CommentID?)
     case like(Bool)
     case delete
 }
@@ -27,7 +27,7 @@ package struct MomentCopy: Hashable, Sendable, Codable {
 
 package enum MomentKinds {
     package static let post = KindDescriptor(name: "burrow.moment", category: .message(version: 1), maximumBytes: 120 * 1024, retention: .days(retentionDays))
-    package static let change = KindDescriptor(name: "burrow.moment-change", category: .message(version: 1), maximumBytes: 20 * 1024, retention: .days(retentionDays))
+    package static let change = KindDescriptor(name: "burrow.moment-change", category: .message(version: 1), maximumBytes: 48 * 1024, retention: .days(retentionDays))
     package static let copy = KindDescriptor(name: "burrow.moment-copy", category: .message(version: 1), maximumBytes: 96 * 1024, retention: .days(retentionDays))
     package static let all = [post, change, copy]
     static let retentionDays = 30
