@@ -60,6 +60,11 @@ package final class FileFetchJob: FileFetch {
         continuation.finish()
     }
 
+    func replaced() {
+        stop()
+        continuation.finish()
+    }
+
     func stop() {
         state.withLock { state in
             state.stopped = true
@@ -141,7 +146,11 @@ extension FileService {
     }
 
     private func begin(_ job: FileFetchJob) {
-        if let running = fetches[job.key], running !== job { running.stop() }
+        for (key, running) in fetches where key.destination == job.destination && running !== job {
+            running.replaced()
+            fetches[key] = nil
+            if key.file != job.file.id { removePartial(of: running) }
+        }
         fetches[job.key] = job
         job.start()
     }
@@ -149,13 +158,16 @@ extension FileService {
     func abandon(_ job: FileFetchJob) {
         guard fetches[job.key] === job else { return }
         fetches[job.key] = nil
-        if let url = try? resolve(job.destination) { try? FileManager.default.removeItem(at: Self.partial(url)) }
-        try? write { db in try db.execute(sql: "DELETE FROM file_fetched WHERE file = ? AND destination = ?", arguments: [job.file.id.bytes, Self.key(job.destination)]) }
+        removePartial(of: job)
     }
 
-    static func partial(_ url: URL) -> URL { url.appendingPathExtension("partial") }
+    private func removePartial(of job: FileFetchJob) {
+        if let url = try? resolve(job.destination) { try? FileManager.default.removeItem(at: Self.partial(url, for: job.file.id)) }
+    }
 
-    static func key(_ location: FileLocation) -> String { location.root + "/" + location.path }
+    static func partial(_ url: URL, for file: FileID) -> URL {
+        url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).\(file).partial")
+    }
 
     func run(_ job: FileFetchJob) async {
         do {
@@ -176,7 +188,9 @@ extension FileService {
         let sources = await sources(of: file)
         guard let list = try await chunkList(of: file, from: sources, job: job) else { return true }
         guard list.bytes == job.file.size else { throw .invalid }
-        let partial = Self.partial(url)
+        let spots = Self.spots(of: list, in: url)
+        if Self.holds(spots) { return try finish(job, list) }
+        let partial = Self.partial(url, for: file)
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             if !FileManager.default.fileExists(atPath: partial.path) { _ = FileManager.default.createFile(atPath: partial.path, contents: nil) }
@@ -186,24 +200,20 @@ extension FileService {
         } catch {
             throw .storageFull
         }
-        let destination = Self.key(job.destination)
-        let done = Set(try read { db in try Int64.fetchAll(db, sql: "SELECT offset FROM file_fetched WHERE file = ? AND destination = ?", arguments: [file.bytes, destination]) })
         var offsets: [Data: [UInt64]] = [:]
         var sizes: [Data: Int] = [:]
-        var offset: UInt64 = 0
         var downloaded: UInt64 = 0
         var reused: UInt64 = 0
-        for chunk in list.chunks {
-            if done.contains(Int64(offset)) {
-                downloaded += UInt64(chunk.size)
-            } else if let data = local(chunk.hash) {
-                try place(data, at: [offset], in: partial, file: file, destination: destination)
-                reused += UInt64(chunk.size)
+        for (hash, spot) in Self.spots(of: list, in: partial) {
+            if Self.verified(hash, at: spot) {
+                downloaded += UInt64(spot.size)
+            } else if let data = local(hash) {
+                try Self.place(data, at: [spot.offset], in: partial)
+                reused += UInt64(spot.size)
             } else {
-                offsets[chunk.hash, default: []].append(offset)
-                sizes[chunk.hash] = Int(chunk.size)
+                offsets[hash, default: []].append(spot.offset)
+                sizes[hash] = spot.size
             }
-            offset += UInt64(chunk.size)
         }
         job.update { progress in
             progress.reusedLocally = reused
@@ -214,28 +224,50 @@ extension FileService {
         let (places, expected) = (offsets, sizes)
         await pull(file, from: sources, pending: pending) { hash, data in
             guard let places = places[hash], data.count == expected[hash] else { return false }
-            guard (try? await self.place(data, at: places, in: partial, file: file, destination: destination)) != nil else { return false }
+            guard (try? Self.place(data, at: places, in: partial)) != nil else { return false }
             job.update { $0.downloaded += UInt64(data.count) * UInt64(places.count) }
             return true
         }
         guard pending.remaining.isEmpty else { return true }
-        do {
-            if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-            try FileManager.default.moveItem(at: partial, to: url)
-        } catch {
-            throw .storageFull
+        guard Self.holds(Self.spots(of: list, in: partial)) else {
+            try? FileManager.default.removeItem(at: partial)
+            throw .invalid
         }
+        guard rename(partial.path, url.path) == 0 else { throw .storageFull }
+        return try finish(job, list)
+    }
+
+    private func finish(_ job: FileFetchJob, _ list: ChunkList) throws(BurrowError) -> Bool {
+        let file = job.file.id
         let blocks = try read { db in
             Dictionary(try Row.fetchAll(db, sql: "SELECT hash, bytes FROM file_blocks WHERE file = ?", arguments: [file.bytes]).map { ($0["hash"] as Data, $0["bytes"] as Data) }, uniquingKeysWith: { first, _ in first })
         }
         try register(file, size: job.file.size, chunks: list.chunks, blocks: blocks, at: job.destination, readers: .messageReaders)
-        try write { db in try db.execute(sql: "DELETE FROM file_fetched WHERE file = ? AND destination = ?", arguments: [file.bytes, destination]) }
         if fetches[job.key] === job { fetches[job.key] = nil }
         job.update { $0.state = .done }
         return false
     }
 
-    private func place(_ data: Data, at offsets: [UInt64], in partial: URL, file: FileID, destination: String) throws(BurrowError) {
+    private static func spots(of list: ChunkList, in url: URL) -> [(hash: Data, spot: FileSpot)] {
+        var offset: UInt64 = 0
+        return list.chunks.map { chunk in
+            defer { offset += UInt64(chunk.size) }
+            return (chunk.hash, FileSpot(url: url, offset: offset, size: Int(chunk.size)))
+        }
+    }
+
+    private static func holds(_ spots: [(hash: Data, spot: FileSpot)]) -> Bool {
+        guard let url = spots.first?.spot.url, let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? UInt64,
+              size == spots.reduce(0, { $0 + UInt64($1.spot.size) })
+        else { return false }
+        return spots.allSatisfy { verified($0.hash, at: $0.spot) }
+    }
+
+    private static func verified(_ hash: Data, at spot: FileSpot) -> Bool {
+        read(spot).map { Suite.one.contentDigest($0) == hash } ?? false
+    }
+
+    private static func place(_ data: Data, at offsets: [UInt64], in partial: URL) throws(BurrowError) {
         do {
             let handle = try FileHandle(forWritingTo: partial)
             defer { try? handle.close() }
@@ -245,11 +277,6 @@ extension FileService {
             }
         } catch {
             throw .storageFull
-        }
-        try write { db in
-            for offset in offsets {
-                try db.execute(sql: "INSERT OR IGNORE INTO file_fetched (file, destination, offset) VALUES (?, ?, ?)", arguments: [file.bytes, destination, Int64(offset)])
-            }
         }
     }
 

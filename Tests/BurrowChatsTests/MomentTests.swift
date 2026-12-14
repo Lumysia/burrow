@@ -10,15 +10,6 @@ import Testing
 struct MomentTests {
     let world = chatsWorld()
 
-    func payloads(_ node: World.Node, of kind: KindDescriptor) async throws -> [AppPayload] {
-        try await node.engine.database { db in
-            try Data.fetchAll(db, sql: "SELECT signed FROM sync_entries").compactMap { bytes -> AppPayload? in
-                guard let signed = try? Wire.decode(SignedEntry.self, from: bytes, limit: SignedEntry.maximumBytes), case .message(let payload) = signed.decoded()?.content else { return nil }
-                return payload
-            }
-        }.filter { $0.kind == kind.name }
-    }
-
     @Test
     func aMomentReachesOnlyItsAudienceAndEveryReaderSeesEveryCommentAndLike() async throws {
         let ana = try await world.person(named: "Ana")
@@ -53,8 +44,8 @@ struct MomentTests {
         if let draft = try await ana.engine.draft(for: dan.peer, route: CarrierRoute("test")) { _ = await dan.engine.receive(draft.sealed) }
         try await Task.sleep(for: .milliseconds(200))
         #expect(try await dan.feed().isEmpty)
-        #expect(try await payloads(dan, of: MomentKinds.post).isEmpty)
-        #expect(try await payloads(dan, of: MomentKinds.copy).isEmpty)
+        #expect(try await dan.payloads(of: MomentKinds.post).isEmpty)
+        #expect(try await dan.payloads(of: MomentKinds.copy).isEmpty)
 
         await #expect(throws: BurrowError.notAllowed) { try await ben.moments.delete(id) }
         try await ana.moments.delete(id)
@@ -74,7 +65,7 @@ struct MomentTests {
         try await ben.moments.comment("Nice", on: id)
         try await until { try await cy.moment(id)?.comments.count == 1 }
 
-        let copy = try #require(try await payloads(cy, of: MomentKinds.copy).compactMap { ChatKinds.decoded(MomentCopy.self, $0, MomentKinds.copy) }.first)
+        let copy = try #require(try await cy.payloads(of: MomentKinds.copy).compactMap { ChatKinds.decoded(MomentCopy.self, $0, MomentKinds.copy) }.first)
         #expect(MomentProjection.verified(copy, copiedBy: ana.peer.person) != nil)
         #expect(MomentProjection.verified(copy, copiedBy: cy.peer.person) == nil)
         let cyList = try #require(try await cy.people.book.current(of: cy.peer.person))
@@ -109,5 +100,19 @@ struct MomentTests {
         let second = try await ana.moments.post("Welcome Dan", attachments: [], to: .group(group))
         try await until { try await dan.moment(second) != nil }
         #expect(try await dan.moment(first) == nil)
+    }
+
+    @Test
+    func aMomentThatFailsForOneFriendIsPostedToNone() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        for friend in [ben, cy] { try await world.befriend(friend, ana) }
+        let blocked = LogScope(.pair(cy.peer.person), me: ana.peer.person).key.map { String(format: "%02x", $0) }.joined()
+        try await ana.engine.database { db in
+            try db.execute(sql: "CREATE TRIGGER failing BEFORE INSERT ON sync_entries WHEN NEW.scope = X'\(blocked)' BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        }
+        await #expect(throws: BurrowError.self) { try await ana.moments.post("Ridge at dawn", attachments: [], to: .friends([ben.peer.person, cy.peer.person])) }
+        #expect(try await ana.payloads(of: MomentKinds.post).isEmpty)
     }
 }

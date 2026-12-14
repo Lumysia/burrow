@@ -4,6 +4,8 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- A file fetch checks what it resumes and the finished file before it replaces the destination, so a retry after a storage error can no longer overwrite a good copy with zeros. Each fetch keeps its partial as a hidden `.<name>.<file id>.partial` beside the destination, and a new fetch to the same destination ends the earlier one's progress stream.
+- Posting a moment, creating a group, adding a member and `replaceRootKey` either finish everywhere or change nothing; a failed `replaceRootKey` keeps the old root, so the keeper can still manage devices after reopening.
 - Behind a proxy (`.system`, `.http`, `.socks5`) a device now gets a relay when the proxy is slow to open tunnels or refuses some; before, it never got one if opening took more than about 3 s. `makeInvite` and link codes wait up to 15 s for that relay.
 - A message written the moment a friendship begins or you are added to a group now arrives as `messageReceived` (unread, `.live`), even when it reaches you before you learned of the friendship or the add; only what your person had before this device existed arrives as quiet history.
 - A short text to a friend who stays offline also goes as a sealed note on the boards: it shows on their side at their next catch-up and comes back `received` once they acknowledge it.

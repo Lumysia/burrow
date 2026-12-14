@@ -115,15 +115,17 @@ package final class DeviceBook: Sendable {
 
     package func move(_ old: PersonID, to new: PersonID, by change: SignedRootChange) throws(BurrowError) -> Bool {
         guard let bytes = try? Wire.encode(change) else { throw .invalid }
-        return try store.writing { db in
-            if let known = try Data.fetchOne(db, sql: "SELECT new FROM people_moves WHERE old = ?", arguments: [old.bytes]) {
-                guard known != new.bytes else { return true }
-                try db.execute(sql: "UPDATE people_moves SET rival = ? WHERE old = ?", arguments: [new.bytes, old.bytes])
-                return false
-            }
-            try db.execute(sql: "INSERT INTO people_moves (old, new, change) VALUES (?, ?, ?)", arguments: [old.bytes, new.bytes, bytes])
-            return true
+        return try store.writing { db in try Self.move(old, to: new, by: bytes, db) }
+    }
+
+    static func move(_ old: PersonID, to new: PersonID, by change: Data, _ db: Database) throws -> Bool {
+        if let known = try Data.fetchOne(db, sql: "SELECT new FROM people_moves WHERE old = ?", arguments: [old.bytes]) {
+            guard known != new.bytes else { return true }
+            try db.execute(sql: "UPDATE people_moves SET rival = ? WHERE old = ?", arguments: [new.bytes, old.bytes])
+            return false
         }
+        try db.execute(sql: "INSERT INTO people_moves (old, new, change) VALUES (?, ?, ?)", arguments: [old.bytes, new.bytes, change])
+        return true
     }
 
     package func moved(_ old: PersonID) throws(BurrowError) -> (new: PersonID, confirmed: Bool, contested: Bool)? {
@@ -154,7 +156,11 @@ package final class DeviceBook: Sendable {
     }
 
     package func confirmMove(_ old: PersonID) throws(BurrowError) {
-        try store.writing { db in try db.execute(sql: "UPDATE people_moves SET confirmed = 1 WHERE old = ? AND rival IS NULL", arguments: [old.bytes]) }
+        try store.writing { db in try Self.confirmMove(old, db) }
+    }
+
+    static func confirmMove(_ old: PersonID, _ db: Database) throws {
+        try db.execute(sql: "UPDATE people_moves SET confirmed = 1 WHERE old = ? AND rival IS NULL", arguments: [old.bytes])
     }
 
     package func published() throws(BurrowError) -> Digest? {
