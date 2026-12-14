@@ -85,7 +85,10 @@ package actor Circle {
         let events = hub.subscribe()
         watchers = streams.map { stream in
             Task { [weak self] in
-                for await _ in stream { await self?.refresh() }
+                for await _ in stream {
+                    await self?.refresh()
+                    await self?.followMoves()
+                }
             }
         } + [
             Task { [weak self] in
@@ -95,7 +98,7 @@ package actor Circle {
                 for await event in events {
                     switch event {
                     case .identityChanged(let person):
-                        await self?.follow(person)
+                        try? await self?.follow(person)
                         await self?.show([person])
                     case .identityConflict(let person): await self?.show([person])
                     case .devicesChanged: await self?.checkOwnDevices()
@@ -106,6 +109,7 @@ package actor Circle {
         ]
         await refresh()
         try await takeOwnMove()
+        await followMoves()
         if await people.isKeeper {
             if snapshot.current.codeSalt == nil { _ = try await resetCode() }
             if snapshot.current.finding == nil { try await rotateFinding() }

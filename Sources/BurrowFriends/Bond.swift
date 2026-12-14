@@ -62,25 +62,74 @@ package enum Choice: Hashable, Sendable, CaseIterable {
     case block
 }
 
+package struct Say: Hashable, Sendable, Comparable, Codable {
+    package enum Word: UInt64, Hashable, Sendable {
+        case ask = 1
+        case accept = 2
+        case no = 3
+    }
+
+    package let seq: UInt64
+    package let word: Word
+    package let saw: UInt64
+
+    static let limit: UInt64 = 1 << 30
+
+    package init(seq: UInt64, word: Word, saw: UInt64) {
+        self.seq = seq
+        self.word = word
+        self.saw = saw
+    }
+
+    package init?(number: UInt64) {
+        guard let word = Word(rawValue: number >> 30 & 3) else { return nil }
+        self.init(seq: number >> 32, word: word, saw: number & (Self.limit - 1))
+        guard seq > 0, seq < Self.limit else { return nil }
+    }
+
+    package var number: UInt64 { seq << 32 | word.rawValue << 30 | saw }
+    package var yes: Bool { word != .no }
+
+    package static func < (lhs: Self, rhs: Self) -> Bool { lhs.number < rhs.number }
+
+    package init(from decoder: any Decoder) throws {
+        guard let say = Say(number: try decoder.singleValueContainer().decode(UInt64.self)) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "say"))
+        }
+        self = say
+    }
+
+    package func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(number)
+    }
+}
+
 package struct Bond: Hashable, Sendable {
-    package var friendship: Friendship?
-    package var told: UInt64 = 0
+    package var mine: Say?
+    package var theirs: Say?
+    package var told: Say?
     package var asks: [UInt64: Ask] = [:]
     package var routes: Set<Route> = []
     package var profile: Profile?
 
-    package init(friendship: Friendship? = nil, told: UInt64 = 0, asks: [UInt64: Ask] = [:], routes: Set<Route> = [], profile: Profile? = nil) {
-        self.friendship = friendship
+    package init(mine: Say? = nil, theirs: Say? = nil, told: Say? = nil, asks: [UInt64: Ask] = [:], routes: Set<Route> = [], profile: Profile? = nil) {
+        self.mine = mine
+        self.theirs = theirs
         self.told = told
         self.asks = asks
         self.routes = routes
         self.profile = profile
     }
 
-    package var stage: FriendStage? { friendship?.stage }
-    package var number: UInt64 { friendship?.number ?? 0 }
-    package var owes: Bool { stage != nil && stage != .received && told < number }
-    package var ask: Ask? { friendship.flatMap { asks[$0.epoch] } }
+    package var stage: FriendStage? { Self.stage(mine, theirs) }
+    package var isEmpty: Bool { mine == nil && theirs == nil }
+    package var ask: Ask? { mine.flatMap { $0.word == .ask ? asks[$0.seq] : nil } }
+
+    package var owes: Bool {
+        guard let mine else { return false }
+        return told.map { $0 < mine } ?? true
+    }
 
     package var replies: [Data] {
         routes.compactMap { if case .reply(let secret) = $0 { secret } else { nil } }
@@ -90,142 +139,128 @@ package struct Bond: Hashable, Sendable {
         Dictionary(routes.compactMap { if case .device(let id, let address) = $0 { (id, address) } else { nil } }) { first, second in first ?? second }
     }
 
+    package static func stage(_ mine: Say?, _ theirs: Say?) -> FriendStage? {
+        switch (mine, theirs) {
+        case (nil, nil):
+            return nil
+        case (_, let t?) where t.word == .no:
+            return mine.map { $0.word == .ask && t.saw < $0.seq } == true ? .sent : .ended
+        case (let m?, _) where m.word == .no:
+            return theirs.map { $0.word == .ask && m.saw < $0.seq } == true ? .received : .ended
+        case (let m?, nil):
+            return m.word == .ask ? .sent : nil
+        case (nil, let t?):
+            return t.word == .ask ? .received : nil
+        case (let m?, let t?):
+            switch (m.word, t.word) {
+            case (.ask, .accept): return t.saw < m.seq ? .sent : .friend
+            case (.accept, .ask): return m.saw < t.seq ? .received : .friend
+            default: return .friend
+            }
+        }
+    }
+
+    package var tellable: Bool { owes && (mine?.word != .ask || ask != nil) }
+
     package struct Heard: Hashable, Sendable {
         package let bond: Bond
-        package let reply: TalkStage
+        package let taken: Bool
         package let took: Bool
     }
 
-    package func sending(_ introduced: Introduced, reply: Data) -> Bond {
+    func saying(_ word: Say.Word) -> Bond {
         var next = self
-        switch friendship {
-        case .some(let current) where current.stage == .friend:
+        let seq = Swift.min(Swift.max(mine?.seq ?? 0, theirs?.saw ?? 0) + 1, Say.limit - 1)
+        next.mine = Say(seq: seq, word: word, saw: theirs?.seq ?? 0)
+        return next
+    }
+
+    package func sending(_ introduced: Introduced, reply: Data) -> Bond {
+        var next: Bond
+        switch stage {
+        case .friend:
             return self
-        case .some(let current) where current.stage == .received:
-            next.friendship = current.moved(to: .friend)
-            return next
-        case .some(let current) where current.stage == .sent:
-            guard !asks.values.contains(where: { $0.way == introduced.way }) else { return self }
-            next.friendship = Friendship(epoch: current.epoch + 1, stage: .sent)
-        default:
-            next.friendship = (friendship ?? Self.start).moved(to: .sent)
+        case .received:
+            return saying(.accept)
+        case .sent:
+            guard let mine, let ask = asks[mine.seq], ask.way != introduced.way else { return self }
+            next = self
+            next.asks[mine.seq] = Ask(reply: ask.reply, way: introduced.way)
+        case .ended, nil:
+            next = saying(.ask)
+            next.asks[next.mine!.seq] = Ask(reply: reply, way: introduced.way)
         }
-        next.asks[next.number >> 3] = Ask(reply: reply, way: introduced.way)
         next.routes.insert(.device(introduced.device, address: introduced.address))
         next.profile = introduced.profile
         return next
     }
 
     package func choosing(_ choice: Choice) throws(BurrowError) -> Bond {
-        var next = self
-        switch (choice, friendship) {
-        case (.accept, .some(let current)) where current.stage == .received:
-            next.friendship = current.moved(to: .friend)
-        case (.decline, .some(let current)) where current.stage == .received,
-             (.remove, .some(let current)) where current.stage != .ended:
-            next.friendship = current.moved(to: .ended)
-        case (.block, .some(let current)):
-            next.friendship = current.stage == .ended ? current : current.moved(to: .ended)
-            next.told = max(told, next.number)
-        case (.block, nil):
-            return self
+        switch (choice, stage) {
+        case (.accept, .received):
+            return saying(.accept)
+        case (.decline, .received), (.remove, .received), (.remove, .sent), (.remove, .friend):
+            return saying(.no)
+        case (.block, let stage):
+            var next = stage == nil || stage == .ended ? self : saying(.no)
+            next.told = next.mine
+            return next
         default:
             throw .notFound
         }
-        return next
     }
 
-    package func hearing(_ theirs: TalkStage, _ incoming: Incoming?, about told: UInt64?) -> Heard {
+    package func hearing(_ said: Say?, seen: Say?, _ incoming: Incoming?) -> Heard {
         var next = self
         var took = false
-        let reply: TalkStage
-        switch (theirs, stage) {
-        case (.asked, .received):
-            if let incoming, !replies.contains(incoming.reply) {
-                next.routes = routes.filter { if case .reply = $0 { false } else { true } }
+        if let said, theirs.map({ $0 < said }) ?? true {
+            let restoring = isEmpty && said.yes && incoming?.admitted == true
+            next.theirs = restoring ? Say(seq: said.seq, word: .ask, saw: said.saw) : said
+            if next.stage == .received && stage != .received {
+                guard let incoming, incoming.admitted else { return Heard(bond: self, taken: false, took: false) }
+            }
+            took = isEmpty || next.stage == .received && stage != .received
+            if let incoming {
                 next.routes.insert(.reply(incoming.reply))
                 next.routes.insert(.device(incoming.device, address: nil))
                 next.profile = incoming.profile
-                took = true
             }
-            reply = .heard
-        case (.asked, .ended) where owes:
-            reply = .ended
-        case (.asked, .ended), (.asked, nil), (.friends, nil):
-            guard let incoming, incoming.admitted else {
-                reply = .ended
-                break
-            }
-            next.friendship = (friendship ?? Self.start).moved(to: .received)
-            next.routes.insert(.reply(incoming.reply))
-            next.routes.insert(.device(incoming.device, address: nil))
-            next.profile = incoming.profile
-            took = true
-            reply = .heard
-        case (.asked, .sent), (.friends, .sent):
-            next.friendship = friendship?.moved(to: .friend)
-            reply = .friends
-        case (.ended, .sent), (.ended, .received), (.ended, .friend):
-            next.friendship = friendship?.moved(to: .ended)
-            reply = .ended
-        case (_, .some(let mine)):
-            reply = Self.said(mine)
-        case (_, nil):
-            reply = .ended
         }
-        if let acknowledged = theirs == .heard ? told : next.number, acknowledged <= next.number, Self.agree(theirs, Friendship(number: acknowledged)?.stage) {
-            next.told = max(next.told, acknowledged)
+        if let seen, let mine = next.mine {
+            next.told = Self.larger(next.told, Swift.min(seen, mine))
         }
-        return Heard(bond: next, reply: reply, took: took)
+        return Heard(bond: next, taken: true, took: took)
     }
 
     package func settled(paired: Bool) -> Bond {
-        guard let stage, told >= number, stage == .ended || stage == .friend && paired, asks.count + routes.count > 0 || profile != nil else { return self }
-        return Bond(friendship: friendship, told: told)
+        guard !owes, stage == .ended || stage == .friend && paired, !asks.isEmpty || !routes.isEmpty || profile != nil else { return self }
+        return Bond(mine: mine, theirs: theirs, told: told)
     }
 
-    package func carried() -> Bond? {
+    package func merged(with other: Bond) -> Bond {
+        Bond(
+            mine: Self.larger(mine, other.mine),
+            theirs: Self.larger(theirs, other.theirs),
+            told: Self.larger(told, other.told),
+            asks: asks.merging(other.asks) { one, two in one.reply.lexicographicallyPrecedes(two.reply) ? two : one },
+            routes: routes.union(other.routes),
+            profile: profile ?? other.profile
+        )
+    }
+
+    package func carried() -> Bond {
         var next = self
-        switch stage {
-        case .received, nil: return nil
-        case .sent: next.told = 0
-        case .friend, .ended: next.told = number
-        }
+        if stage == .sent { next.told = nil }
         return next
     }
 
-    package func followed() -> Bond {
-        var next = self
-        switch stage {
-        case .sent: next.told = 0
-        case .friend: next.told = number
-        case .received, .ended, nil: break
-        }
-        return next
+    package func retired() -> Bond {
+        var next = stage == nil || stage == .ended ? self : saying(.no)
+        next.told = next.mine
+        return Bond(mine: next.mine, theirs: theirs, told: next.told)
     }
 
-    package func quietlyEnded() -> Bond {
-        guard let friendship, friendship.stage != .ended else { return self }
-        var next = Bond(friendship: friendship.moved(to: .ended))
-        next.told = next.number
-        return next
+    static func larger(_ one: Say?, _ two: Say?) -> Say? {
+        [one, two].compactMap { $0 }.max()
     }
-
-    package static func said(_ stage: FriendStage) -> TalkStage {
-        switch stage {
-        case .received: .heard
-        case .sent: .asked
-        case .friend: .friends
-        case .ended: .ended
-        }
-    }
-
-    static func agree(_ theirs: TalkStage, _ mine: FriendStage?) -> Bool {
-        switch (theirs, mine) {
-        case (.heard, .sent), (.friends, .friend), (.ended, .ended): true
-        default: false
-        }
-    }
-
-    static let start = Friendship(epoch: 0, stage: .ended)
 }

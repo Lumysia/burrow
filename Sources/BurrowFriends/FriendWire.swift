@@ -1,13 +1,7 @@
 import BurrowCore
 import BurrowNetwork
+import BurrowPeople
 import Foundation
-
-package enum TalkStage: String, Hashable, Sendable, Codable {
-    case asked
-    case heard
-    case friends
-    case ended
-}
 
 package struct FriendRequest: Hashable, Sendable, Codable {
     package let profile: Profile
@@ -25,7 +19,8 @@ package enum FriendFrame: Hashable, Sendable, Codable {
     case hello(way: Way?)
     case introduce(profile: Profile)
     case unknown
-    case stage(TalkStage, request: FriendRequest?, answer: Bool)
+    case say(Say?, seen: Say?, request: FriendRequest?, moved: SignedRootChange?, answer: Bool)
+    case notYet
     case pointers([BoardPointer])
 
     package static let channel: ChannelName = "friends"

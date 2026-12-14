@@ -133,6 +133,9 @@ struct LifecycleCaseTests {
         await ben.setOnline(true)
         try await world.meet([moved, ben])
         await moved.talk.catchUp()
+        #expect(try await eventually { try ben.people.book.moved(ana.peer.person)?.new == moved.peer.person })
+        #expect(await ben.relation(of: ana.peer.person) == .requestReceived)
+        try await ben.people.confirm(ana.peer.person)
         #expect(try await eventually { await ben.relation(of: moved.peer.person) == .requestReceived })
     }
 
