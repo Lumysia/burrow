@@ -11,6 +11,9 @@ package enum FileFrame: Hashable, Sendable, Codable {
     package static let channel: ChannelName = "files"
     static let maximumBytes = Chunker.maximum + 1024
     static let batch = 8
+    /// Wants a fetch keeps in flight to one source, so the next batch is on its way while the
+    /// last one is written.
+    static let window = 8
 }
 
 struct FileSpot: Sendable {
@@ -222,10 +225,19 @@ package actor FileService {
         return scopes.contains(where: shared.contains)
     }
 
-    func bytes(of hash: Data, in file: FileID) -> Data? {
-        if let block = try? read({ db in try Data.fetchOne(db, sql: "SELECT bytes FROM file_blocks WHERE hash = ? AND file = ?", arguments: [hash, file.bytes]) }) { return block }
-        guard (try? read({ db in try Bool.fetchOne(db, sql: "SELECT 1 FROM file_chunks WHERE hash = ? AND file = ?", arguments: [hash, file.bytes]) })) == true else { return nil }
+    func bytes(of hash: Data, in file: FileID, from served: ServedFile?) -> Data? {
+        guard let spot = try? read({ db in try Row.fetchOne(db, sql: "SELECT offset, size FROM file_chunks WHERE hash = ? AND file = ? LIMIT 1", arguments: [hash, file.bytes]) }) else {
+            return try? read { db in try Data.fetchOne(db, sql: "SELECT bytes FROM file_blocks WHERE hash = ? AND file = ?", arguments: [hash, file.bytes]) }
+        }
+        if let data = served?.read(at: UInt64(spot["offset"] as Int64), size: Int(spot["size"] as Int64)), Suite.one.contentDigest(data) == hash { return data }
         return local(hash)
+    }
+
+    func serving(_ file: FileID) -> ServedFile? {
+        guard let entry = try? read({ db in try Row.fetchOne(db, sql: "SELECT root, path, modified FROM file_entries WHERE file = ? AND offered = 1", arguments: [file.bytes]) }),
+              let url = try? resolve(FileLocation(root: entry["root"], path: entry["path"])),
+              Self.modified(url) == entry["modified"] else { return nil }
+        return ServedFile(url)
     }
 
     func local(_ hash: Data) -> Data? {
@@ -255,9 +267,10 @@ package actor FileService {
             for try await frame in channel.messages {
                 guard case .want(let file, let hashes) = try? Wire.decode(FileFrame.self, from: frame, limit: FileFrame.maximumBytes), hashes.count <= FileFrame.batch else { return }
                 let allowed = await mayServe(file, to: channel.peer)
+                let served = allowed ? serving(file) : nil
                 var missing: [Data] = []
                 for hash in hashes {
-                    if allowed, let data = bytes(of: hash, in: file) {
+                    if allowed, let data = bytes(of: hash, in: file, from: served) {
                         try await channel.send(try Wire.encode(FileFrame.chunk(hash: hash, bytes: data)))
                     } else {
                         missing.append(hash)

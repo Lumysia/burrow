@@ -109,21 +109,33 @@ package final class FileFetchJob: FileFetch {
 }
 
 final class Pending: Sendable {
-    private let state: Mutex<(queue: [Data], misses: [PeerDevice: Set<Data>])>
+    private struct State {
+        var queue: [Data]
+        var head = 0
+        var misses: [PeerDevice: Set<Data>] = [:]
+    }
+
+    private let state: Mutex<State>
 
     init(_ hashes: [Data]) {
-        state = Mutex((hashes, [:]))
+        state = Mutex(State(queue: hashes))
     }
 
     func next(for peer: PeerDevice) -> [Data] {
         state.withLock { state in
             let lacking = state.misses[peer] ?? []
             var batch: [Data] = []
-            var rest: [Data] = []
-            for hash in state.queue {
-                if batch.count < FileFrame.batch, !lacking.contains(hash) { batch.append(hash) } else { rest.append(hash) }
+            var skipped: [Data] = []
+            while batch.count < FileFrame.batch, state.head < state.queue.count {
+                let hash = state.queue[state.head]
+                state.head += 1
+                if lacking.contains(hash) { skipped.append(hash) } else { batch.append(hash) }
             }
-            state.queue = rest
+            state.queue.append(contentsOf: skipped)
+            if state.head > 4096, state.head * 2 > state.queue.count {
+                state.queue.removeFirst(state.head)
+                state.head = 0
+            }
             return batch
         }
     }
@@ -135,7 +147,7 @@ final class Pending: Sendable {
         }
     }
 
-    var remaining: [Data] { state.withLock { $0.queue } }
+    var remaining: [Data] { state.withLock { Array($0.queue[$0.head...]) } }
 }
 
 extension FileService {
@@ -200,7 +212,9 @@ extension FileService {
         } catch {
             throw .storageFull
         }
+        let writer = try PartialFile(partial)
         var offsets: [Data: [UInt64]] = [:]
+        var order: [Data] = []
         var sizes: [Data: Int] = [:]
         var downloaded: UInt64 = 0
         var reused: UInt64 = 0
@@ -208,9 +222,10 @@ extension FileService {
             if Self.verified(hash, at: spot) {
                 downloaded += UInt64(spot.size)
             } else if let data = local(hash) {
-                try Self.place(data, at: [spot.offset], in: partial)
+                try writer.place(data, at: [spot.offset])
                 reused += UInt64(spot.size)
             } else {
+                if offsets[hash] == nil { order.append(hash) }
                 offsets[hash, default: []].append(spot.offset)
                 sizes[hash] = spot.size
             }
@@ -220,11 +235,11 @@ extension FileService {
             progress.downloaded = downloaded
             progress.state = .running(sources: sources.count)
         }
-        let pending = Pending(Array(offsets.keys))
+        let pending = Pending(order)
         let (places, expected) = (offsets, sizes)
         await pull(file, from: sources, pending: pending) { hash, data in
             guard let places = places[hash], data.count == expected[hash] else { return false }
-            guard (try? Self.place(data, at: places, in: partial)) != nil else { return false }
+            guard (try? writer.place(data, at: places)) != nil else { return false }
             job.update { $0.downloaded += UInt64(data.count) * UInt64(places.count) }
             return true
         }
@@ -267,18 +282,6 @@ extension FileService {
         read(spot).map { Suite.one.contentDigest($0) == hash } ?? false
     }
 
-    private static func place(_ data: Data, at offsets: [UInt64], in partial: URL) throws(BurrowError) {
-        do {
-            let handle = try FileHandle(forWritingTo: partial)
-            defer { try? handle.close() }
-            for offset in offsets {
-                try handle.seek(toOffset: offset)
-                try handle.write(contentsOf: data)
-            }
-        } catch {
-            throw .storageFull
-        }
-    }
 
     private func chunkList(of file: FileID, from sources: [PeerDevice], job: FileFetchJob) async throws(BurrowError) -> ChunkList? {
         var blocks = try read { db in
@@ -328,33 +331,32 @@ extension FileService {
         guard let link = try? await network.link(to: source), let channel = try? await link.open(FileFrame.channel) else { return }
         defer { Task { await channel.close() } }
         var frames = channel.messages.makeAsyncIterator()
-        while true {
-            let batch = pending.next(for: source)
-            guard !batch.isEmpty else { return }
-            var open = Set(batch)
-            do {
-                try await channel.send(try Wire.encode(FileFrame.want(file: file, hashes: batch)))
-                while !open.isEmpty {
-                    guard let bytes = try await frames.next(), let frame = try? Wire.decode(FileFrame.self, from: bytes, limit: FileFrame.maximumBytes) else { break }
-                    switch frame {
-                    case .chunk(let hash, let data):
-                        guard open.remove(hash) != nil else { continue }
-                        let delivered = Suite.one.contentDigest(data) == hash ? await deliver(hash, data) : false
-                        if !delivered { pending.giveBack([hash], missingAt: source) }
-                    case .missing(let hashes):
-                        let lacking = open.intersection(hashes)
-                        open.subtract(lacking)
-                        pending.giveBack(lacking, missingAt: source)
-                    case .want:
-                        break
-                    }
+        var open = Set<Data>()
+        do {
+            while true {
+                while open.count <= FileFrame.batch * (FileFrame.window - 1) {
+                    let batch = pending.next(for: source)
+                    guard !batch.isEmpty else { break }
+                    open.formUnion(batch)
+                    try await channel.send(try Wire.encode(FileFrame.want(file: file, hashes: batch)))
                 }
-            } catch {}
-            if !open.isEmpty {
-                pending.giveBack(open, missingAt: source)
-                return
+                guard !open.isEmpty else { return }
+                guard let bytes = try await frames.next(), let frame = try? Wire.decode(FileFrame.self, from: bytes, limit: FileFrame.maximumBytes) else { break }
+                switch frame {
+                case .chunk(let hash, let data):
+                    guard open.remove(hash) != nil else { continue }
+                    let delivered = Suite.one.contentDigest(data) == hash ? await deliver(hash, data) : false
+                    if !delivered { pending.giveBack([hash], missingAt: source) }
+                case .missing(let hashes):
+                    let lacking = open.intersection(hashes)
+                    open.subtract(lacking)
+                    pending.giveBack(lacking, missingAt: source)
+                case .want:
+                    break
+                }
             }
-        }
+        } catch {}
+        if !open.isEmpty { pending.giveBack(open, missingAt: source) }
     }
 
     private func sources(of file: FileID) async -> [PeerDevice] {
