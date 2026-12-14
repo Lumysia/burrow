@@ -83,7 +83,7 @@ let package = Package(
         .testTarget(name: "BurrowFakeTests", dependencies: ["BurrowCore", "BurrowFake"]),
         .testTarget(name: "BurrowPeopleTests", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowPeople", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport"]),
         .testTarget(name: "BurrowFriendsTests", dependencies: ["BurrowCore", "BurrowFriends", "BurrowNetwork", "BurrowPeople", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", "BurrowTestWorld"]),
-        .testTarget(name: "BurrowChatsTests", dependencies: ["BurrowChats", "BurrowCore", "BurrowFriends", "BurrowNetwork", "BurrowPeople", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport"]),
+        .testTarget(name: "BurrowChatsTests", dependencies: ["BurrowChats", "BurrowCore", "BurrowFriends", "BurrowNetwork", "BurrowPeople", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", "BurrowTestWorld"]),
         .testTarget(name: "BurrowLiveTests", dependencies: ["BurrowCore", "BurrowFriends", "BurrowLive", "BurrowNetwork", "BurrowPeople", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", "BurrowTestWorld"]),
         .testTarget(name: "BurrowSyncTests", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(

@@ -111,6 +111,16 @@ Shapes: `chat-message`, `chat-change`, `receipt`, `message-mark`, `read-key`, `a
 | Presence | kind `burrow.presence` (status, own and friends, 90 s, sent again every 45 s), key empty, value `presence-status`: the app's activity bytes and the ticket of an all-friends room |
 | Kinds | `burrow.presence-settings` (record, latest per key, own; `hidden` to a CBOR bool), `burrow.last-seen` (record, per device, own; an array of `seen-device`: when this device last saw each own or friend device, ms) |
 
+## Files
+
+Shapes: `chunk-info`, `chunk-list`, `file-frame` in [wire.cddl](wire.cddl).
+
+| Fact | Value |
+|---|---|
+| Chunks | FastCDC with gear table g[i] = the first 8 bytes (big-endian) of Digest(`"chunk gear"`, the byte i); hash ← (hash << 1) + g[byte], starting at the minimum; cut where hash & 0xFFFF800000000000 = 0 before 64 KiB, hash & 0xFFFE000000000000 = 0 after, or at 256 KiB; nothing shorter than 16 KiB except the last chunk |
+| Ids | a chunk is SHA-256 of its bytes; a `chunk-list` level 0 lists the file's chunks in order; while its encoding is over 256 KiB it is chunked the same way and listed at the next level; the file id is SHA-256 of the top list's encoding, which travels as a chunk of its own |
+| Channel | `files`; the asker sends `want` with the file id and at most 8 chunk or list ids, the holder answers each with `chunk` or names it in `missing` |
+
 ## Links
 
 Each device is an iroh endpoint (ALPN `burrow/1`) whose Ed25519 key is Derive(`"endpoint key"`, device signing seed). TLS 1.3 key exchange is X25519MLKEM768 only; there is no 0-RTT.

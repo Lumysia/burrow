@@ -45,6 +45,8 @@ enum FuzzTarget {
         roundTrip([Dot].self, data)
         roundTrip(MessageMark.self, data)
         roundTrip(ReadKey.self, data)
+        roundTrip(ChunkList.self, data)
+        roundTrip(FileFrame.self, data)
         roundTrip(StatusItem.self, data)
         roundTrip(PresenceStatus.self, data)
         roundTrip([SeenDevice].self, data)

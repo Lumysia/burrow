@@ -162,6 +162,17 @@ What others do with edits, unsending and group membership, and what we take:
 | Backfilled messages count as read | History restored to a new device isn't news. |
 | Search is FTS5 with the trigram tokenizer, queried with `LIKE` | It finds substrings in any script (Chinese has no spaces), is case-insensitive, and needs no language-specific tokenizer. |
 
+## Files
+
+| Choice | Why |
+|---|---|
+| Content-defined chunks by our own FastCDC (gear hash, normalized chunking, 16 KiB minimum, 64 KiB average, 256 KiB maximum) | No maintained Swift implementation exists; [fastcdc-rs](https://docs.rs/fastcdc/latest/fastcdc/v2020/) (MIT) is the reference for the algorithm. The cut test is 30 lines, and the gear table comes from `Suite` digests so another implementation can rebuild it. |
+| A chunk's id is plain SHA-256 of its bytes (`Suite.contentDigest`); a file's id is SHA-256 of its chunk list, and a list too big for one chunk is chunked again one level up | The same bytes give the same id anywhere, so any local file with a matching chunk is reused; a file of any size has a 32-byte id. |
+| Chunks travel only on a `files` channel of an authenticated link, each checked against its digest; no key per file | The link is already encrypted and proves the peer; a digest check makes every holder as good as the author. |
+| A holder serves a chunk only for a file the asker may read: its own devices always; for files sent with a message, people in a conversation that carries it; for a file no conversation names, friends | What a reader may fetch follows who can see the reference; a file whose reference sits inside app bytes (a profile, an app record) is meant for friends at most. |
+| A fetch asks every device in the conversations that carry the file and the person's own devices, all at once in batches of 8 chunks, and anyone linked when no conversation is known; done chunks are kept in a table and the partial file sits next to the destination | Several holders share the work, a missing chunk moves to another holder, and calling `fetch` again after a restart continues where it stopped. |
+| A file added in place is checked against its modification time and each chunk's digest before serving; a mismatch stops offering it | The app may change its own files at any time; a stale copy must never go out. |
+
 ## What sync needs from people, friends and groups
 
 Sync learns who is in a scope only through `Membership` (`Sources/BurrowSync/Membership.swift`); B4 implements it for devices, B5 adds pair scopes, B6 groups.

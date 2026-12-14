@@ -1,14 +1,15 @@
 import BurrowCore
 @testable import BurrowChats
 @testable import BurrowSync
+import BurrowTestWorld
 import Foundation
 import Testing
 
 @Suite(.timeLimit(.minutes(2)))
 struct ConversationTests {
-    let world = ChatsWorld()
+    let world = chatsWorld()
 
-    func friends() async throws -> (ChatsWorld.Node, ChatsWorld.Node) {
+    func friends() async throws -> (World.Node, World.Node) {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
         try await world.befriend(ana, ben)
@@ -18,7 +19,7 @@ struct ConversationTests {
     @Test
     func aMessageReachesTheFriendUnreadAndComesBackDelivered() async throws {
         let (ana, ben) = try await friends()
-        let id = try await ana.area.send(Draft(.text("hello")), to: .pair(ben.peer.person))
+        let id = try await ana.conversations.send(Draft(.text("hello")), to: .pair(ben.peer.person))
         let theirs = Scope.pair(ana.peer.person)
         #expect(try await eventually { await ben.item(theirs)?.unread == 1 })
         let item = try #require(await ben.item(theirs))
@@ -41,25 +42,25 @@ struct ConversationTests {
     func onlyFriendsCanBeWrittenTo() async throws {
         let ana = try await world.person(named: "Ana")
         let stranger = try await world.person(named: "Cy")
-        await #expect(throws: BurrowError.notAllowed) { try await ana.area.send(Draft(.text("hi")), to: .pair(stranger.peer.person)) }
+        await #expect(throws: BurrowError.notAllowed) { try await ana.conversations.send(Draft(.text("hi")), to: .pair(stranger.peer.person)) }
         await #expect(throws: BurrowError.tooLarge(limit: Limits.textBytes)) {
-            try await ana.area.send(Draft(.text(String(repeating: "a", count: Limits.textBytes + 1))), to: .own)
+            try await ana.conversations.send(Draft(.text(String(repeating: "a", count: Limits.textBytes + 1))), to: .own)
         }
     }
 
     @Test
     func editsShowTheLatestAndUnsendWinsOverAnyEdit() async throws {
         let (ana, ben) = try await friends()
-        let id = try await ana.area.send(Draft(.text("first")), to: .pair(ben.peer.person))
-        try await ana.area.edit(id, to: .text("second"))
+        let id = try await ana.conversations.send(Draft(.text("first")), to: .pair(ben.peer.person))
+        try await ana.conversations.edit(id, to: .text("second"))
         let theirs = MessageID(scope: .pair(ana.peer.person), author: id.author, sequence: id.sequence)
         #expect(try await eventually { try await ben.message(theirs)?.content == .text("second") })
         #expect(try await ben.message(theirs)?.isEdited == true)
-        await #expect(throws: BurrowError.notAllowed) { try await ben.area.edit(theirs, to: .text("mine now")) }
+        await #expect(throws: BurrowError.notAllowed) { try await ben.conversations.edit(theirs, to: .text("mine now")) }
 
         let forged = try ChatKinds.payload(ChatKinds.change, ChatChange.edit(target: Dot(device: id.author, sequence: id.sequence), content: .text("forged")))
         _ = try await ben.engine.append(forged, to: LogScope(.pair(ana.peer.person), me: ben.peer.person))
-        try await ana.area.retract(id)
+        try await ana.conversations.retract(id)
         world.advance(seconds: 60)
         let late = try ChatKinds.payload(ChatKinds.change, ChatChange.edit(target: Dot(device: id.author, sequence: id.sequence), content: .text("later edit")))
         _ = try await ana.engine.append(late, to: LogScope(.pair(ben.peer.person), me: ana.peer.person))
@@ -72,25 +73,25 @@ struct ConversationTests {
     func readingClearsUnreadOnEveryDeviceAndTellsTheSender() async throws {
         let (ana, ben) = try await friends()
         let benTablet = try await world.device(of: ben)
-        let first = try await ana.area.send(Draft(.text("one")), to: .pair(ben.peer.person))
-        let second = try await ana.area.send(Draft(.text("two")), to: .pair(ben.peer.person))
+        let first = try await ana.conversations.send(Draft(.text("one")), to: .pair(ben.peer.person))
+        let second = try await ana.conversations.send(Draft(.text("two")), to: .pair(ben.peer.person))
         let scope = Scope.pair(ana.peer.person)
         #expect(try await eventually { await ben.item(scope)?.unread == 2 })
         #expect(try await eventually { await benTablet.item(scope)?.unread == 2 })
 
-        try await ben.area.markRead([MessageID(scope: scope, author: second.author, sequence: second.sequence)])
+        try await ben.conversations.markRead([MessageID(scope: scope, author: second.author, sequence: second.sequence)])
         #expect(await ben.item(scope)?.unread == 1)
-        try await ben.area.markRead([MessageID(scope: scope, author: first.author, sequence: first.sequence)])
+        try await ben.conversations.markRead([MessageID(scope: scope, author: first.author, sequence: first.sequence)])
         #expect(await ben.item(scope)?.unread == 0)
         #expect(try await eventually { await benTablet.item(scope)?.unread == 0 })
         #expect(try await eventually { try await ana.message(second)?.status == .read })
         #expect(try await ana.message(second)?.readBy == [ben.peer.person])
 
-        try await ben.area.setReadReceipts(false)
+        try await ben.conversations.setReadReceipts(false)
         #expect(try await eventually { await benTablet.chats.readReceipts == false })
-        let third = try await ana.area.send(Draft(.text("three")), to: .pair(ben.peer.person))
+        let third = try await ana.conversations.send(Draft(.text("three")), to: .pair(ben.peer.person))
         #expect(try await eventually { await ben.item(scope)?.unread == 1 })
-        try await ben.area.markRead([MessageID(scope: scope, author: third.author, sequence: third.sequence)])
+        try await ben.conversations.markRead([MessageID(scope: scope, author: third.author, sequence: third.sequence)])
         #expect(try await eventually { try await ana.message(third)?.status == .delivered })
         try await Task.sleep(for: .milliseconds(300))
         #expect(try await ana.message(third)?.status == .delivered)
@@ -101,22 +102,22 @@ struct ConversationTests {
         let (ana, ben) = try await friends()
         let anaLaptop = try await world.device(of: ana)
         let scope = Scope.pair(ben.peer.person)
-        let kept = try await ana.area.send(Draft(.text("kept")), to: scope)
-        let gone = try await ana.area.send(Draft(.text("gone")), to: scope)
+        let kept = try await ana.conversations.send(Draft(.text("kept")), to: scope)
+        let gone = try await ana.conversations.send(Draft(.text("gone")), to: scope)
         #expect(try await eventually { try await anaLaptop.messages(scope).count == 2 })
 
-        try await ana.area.deleteForMe(gone)
+        try await ana.conversations.deleteForMe(gone)
         #expect(try await eventually { try await anaLaptop.messages(scope).map(\.id) == [kept] })
-        #expect(try await ana.area.search("gone", in: nil).isEmpty)
+        #expect(try await ana.conversations.search("gone", in: nil).isEmpty)
 
-        try await ana.area.hide(scope)
+        try await ana.conversations.hide(scope)
         #expect(try await eventually { await anaLaptop.item(scope) == nil })
         world.advance(seconds: 1)
-        _ = try await ben.area.send(Draft(.text("back")), to: .pair(ana.peer.person))
+        _ = try await ben.conversations.send(Draft(.text("back")), to: .pair(ana.peer.person))
         #expect(try await eventually { await anaLaptop.item(scope)?.last?.content == .text("back") })
 
         world.advance(seconds: 1)
-        try await anaLaptop.area.clear(scope)
+        try await anaLaptop.conversations.clear(scope)
         #expect(try await eventually { try await ana.messages(scope).isEmpty })
         #expect(try await eventually { await ana.item(scope) == nil })
     }
@@ -125,20 +126,20 @@ struct ConversationTests {
     func savedMessagesStayOnMyDevicesAndSearchFindsAnyScript() async throws {
         let ana = try await world.person(named: "Ana")
         let laptop = try await world.device(of: ana)
-        let id = try await ana.area.send(Draft(.text("钥匙在门垫下面")), to: .own)
+        let id = try await ana.conversations.send(Draft(.text("钥匙在门垫下面")), to: .own)
         #expect(try await eventually { try await laptop.messages(.own).map(\.id) == [id] })
         #expect(try await laptop.message(id)?.status == .delivered)
         #expect(await laptop.items().first?.title == .saved)
-        #expect(try await laptop.area.search("门垫", in: .own).map(\.id) == [id])
-        #expect(try await laptop.area.search("KEY", in: nil).isEmpty)
-        _ = try await laptop.area.send(Draft(.text("Keys under the mat")), to: .own)
-        #expect(try await eventually { try await ana.area.search("keys", in: nil).count == 1 })
+        #expect(try await laptop.conversations.search("门垫", in: .own).map(\.id) == [id])
+        #expect(try await laptop.conversations.search("KEY", in: nil).isEmpty)
+        _ = try await laptop.conversations.send(Draft(.text("Keys under the mat")), to: .own)
+        #expect(try await eventually { try await ana.conversations.search("keys", in: nil).count == 1 })
     }
 
     @Test
     func historyOnANewDeviceArrivesQuietlyAndRead() async throws {
         let (ana, ben) = try await friends()
-        _ = try await ana.area.send(Draft(.text("old news")), to: .pair(ben.peer.person))
+        _ = try await ana.conversations.send(Draft(.text("old news")), to: .pair(ben.peer.person))
         #expect(try await eventually { await ben.item(.pair(ana.peer.person))?.unread == 1 })
         world.advance(seconds: 3600)
         let tablet = try await world.device(of: ben)

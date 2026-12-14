@@ -1,0 +1,15 @@
+import BurrowCore
+import Foundation
+
+package final class FilesArea: Files {
+    let service: FileService
+
+    package init(service: FileService) {
+        self.service = service
+    }
+
+    package func add(_ source: FileSource, readers: FileReaders) async throws(BurrowError) -> FileRef { try await service.add(source, readers: readers) }
+    package func fetch(_ file: FileRef, to destination: FileLocation) -> any FileFetch { service.fetch(file, to: destination) }
+    package func stopOffering(_ file: FileRef) async { await service.stopOffering(file) }
+    package func setStorageLimit(_ bytes: UInt64?) async throws(BurrowError) { try await service.setStorageLimit(bytes) }
+}

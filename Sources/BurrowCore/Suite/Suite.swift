@@ -43,6 +43,10 @@ extension Suite {
         Digest(suite: self, bytes: Data(SHA256.hash(data: framed(purpose, parts))))
     }
 
+    package func contentDigest(_ data: some DataProtocol) -> Data {
+        Data(SHA256.hash(data: data))
+    }
+
     package func derive(_ purpose: Purpose, from secret: Data, _ parts: Data..., byteCount: Int = 32) -> Data {
         let key = HKDF<SHA256>.deriveKey(
             inputKeyMaterial: SymmetricKey(data: secret),

@@ -67,6 +67,9 @@ package final class ChatProjection: LogProjection {
             message.scope.key, message.dot.device.bytes, Int64(message.dot.sequence), message.author.bytes, Int64(clamping: message.time.milliseconds),
             message.arrival == .live, try Wire.encode(chat), mine, read, marks.contains(Mark.deleted.rawValue),
         ])
+        for attachment in chat.attachments {
+            try db.execute(sql: "INSERT OR IGNORE INTO file_scopes (file, scope) VALUES (?, ?)", arguments: [attachment.file.id.bytes, message.scope.key])
+        }
         try reindex(message.scope, message.dot, db)
     }
 

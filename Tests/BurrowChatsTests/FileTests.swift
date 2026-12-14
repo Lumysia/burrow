@@ -1,0 +1,141 @@
+import BurrowCore
+@testable import BurrowChats
+import BurrowTestWorld
+import Foundation
+import Synchronization
+import Testing
+
+@Suite(.timeLimit(.minutes(2)))
+struct FileTests {
+    let world = chatsWorld()
+
+    static func noise(_ count: Int, seed: UInt64) -> Data {
+        var state = seed
+        return Data((0..<count).map { _ in
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return UInt8(truncatingIfNeeded: state >> 33)
+        })
+    }
+
+    @Test
+    func chunksDependOnContentSoAnInsertionChangesOnlyNearbyChunks() {
+        let data = Self.noise(3 * 1024 * 1024, seed: 7)
+        let chunks = Chunker.chunks(of: data)
+        #expect(chunks.dropLast().allSatisfy { Int($0.size) >= Chunker.minimum && Int($0.size) <= Chunker.maximum })
+        #expect(chunks.reduce(0) { $0 + Int($1.size) } == data.count)
+        #expect((24...96).contains(chunks.count))
+        let shifted = Chunker.chunks(of: Data([42]) + data)
+        #expect(Set(shifted.map(\.hash)).intersection(chunks.map(\.hash)).count >= chunks.count - 2)
+    }
+
+    @Test
+    func aBigChunkListBecomesItsOwnChunkedFile() throws {
+        let chunks = (0..<20_000).map { index in ChunkInfo(hash: Data(repeating: UInt8(index % 251), count: 31) + Data([UInt8(index % 256)]), size: 65_536) }
+        let (root, blocks) = Chunker.blocks(for: chunks)
+        let rootBlock = try #require(blocks[root])
+        let top = try #require(Chunker.list(rootBlock))
+        #expect(top.level == 1)
+        let joined = top.chunks.reduce(into: Data()) { $0.append(blocks[$1.hash] ?? Data()) }
+        #expect(Chunker.list(joined)?.chunks == chunks)
+    }
+
+    @Test
+    func anAttachmentTravelsWithItsMessageAndIsFetchedByItsReadersOnly() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        try await world.befriend(ana, ben)
+        try await world.befriend(ana, cy)
+        let bytes = Self.noise(1_500_000, seed: 1)
+        try bytes.write(to: ana.folder.appending(path: "trail.gpx"))
+        let draft = AttachmentDraft(source: .inPlace(FileLocation(root: "app", path: "trail.gpx")), name: "trail.gpx", mediaType: "application/gpx+xml")
+        _ = try await ana.conversations.send(Draft(.text("the route"), attachments: [draft]), to: .pair(ben.peer.person))
+        #expect(try await eventually { try await ben.messages(.pair(ana.peer.person)).first?.attachments.count == 1 })
+        let attachment = try #require(try await ben.messages(.pair(ana.peer.person)).first?.attachments.first)
+        #expect(attachment.file.size == UInt64(bytes.count))
+
+        let fetch = ben.files.fetch(attachment.file, to: FileLocation(root: "app", path: "inbox/trail.gpx"))
+        #expect(try await finished(fetch)?.downloaded == UInt64(bytes.count))
+        #expect(try Data(contentsOf: ben.folder.appending(path: "inbox/trail.gpx")) == bytes)
+
+        let tablet = try await world.device(of: ben)
+        let fromBoth = tablet.files.fetch(attachment.file, to: FileLocation(root: "app", path: "copy.gpx"))
+        #expect(try await finished(fromBoth)?.state == .done)
+
+        let snoop = cy.files.fetch(attachment.file, to: FileLocation(root: "app", path: "snooped.gpx"))
+        #expect(try await eventually { await latest(snoop)?.state == .waitingForSource })
+        #expect(!FileManager.default.fileExists(atPath: cy.folder.appending(path: "snooped.gpx").path))
+    }
+
+    @Test
+    func aNewVersionReusesTheChunksAlreadyOnTheDevice() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let old = Self.noise(2_000_000, seed: 3)
+        var new = old
+        new.replaceSubrange(1_000_000..<1_000_010, with: Data(repeating: 0, count: 40))
+        try old.write(to: ben.folder.appending(path: "mod-v1.pak"))
+        _ = try await ben.files.add(.inPlace(FileLocation(root: "app", path: "mod-v1.pak")), readers: .ownDevices)
+        try new.write(to: ana.folder.appending(path: "mod-v2.pak"))
+        let ref = try await ana.files.add(.copy(ana.folder.appending(path: "mod-v2.pak")), readers: .messageReaders)
+        let fetch = ben.files.fetch(ref, to: FileLocation(root: "app", path: "mod-v2.pak"))
+        let finishedFetch = try await finished(fetch)
+        let done = try #require(finishedFetch)
+        #expect(done.reusedLocally > UInt64(new.count) * 8 / 10)
+        #expect(done.downloaded < UInt64(new.count) / 5)
+        #expect(try Data(contentsOf: ben.folder.appending(path: "mod-v2.pak")) == new)
+    }
+
+    @Test
+    func aFetchWaitsForAnOfflineHolderAndAChangedFileIsNoLongerOffered() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let path = ana.folder.appending(path: "clip.mov")
+        try Self.noise(400_000, seed: 9).write(to: path)
+        let ref = try await ana.files.add(.inPlace(FileLocation(root: "app", path: "clip.mov")), readers: .messageReaders)
+        await ana.setOnline(false)
+        let fetch = ben.files.fetch(ref, to: FileLocation(root: "app", path: "clip.mov"))
+        #expect(try await eventually { await latest(fetch)?.state == .waitingForSource })
+        await ana.setOnline(true)
+        #expect(try await finished(fetch)?.state == .done)
+
+        try await Task.sleep(for: .milliseconds(1100))
+        try Self.noise(400_000, seed: 10).write(to: path)
+        let again = ben.files.fetch(ref, to: FileLocation(root: "app", path: "other/clip.mov"))
+        #expect(try await finished(again)?.state == .done)
+        await ben.fileService.stopOffering(ref)
+        let third = ben.files.fetch(ref, to: FileLocation(root: "app", path: "third.mov"))
+        #expect(try await eventually { await latest(third)?.state == .waitingForSource })
+    }
+}
+
+let progressSeen = ProgressLog()
+
+final class ProgressLog: Sendable {
+    private let latest = Mutex<[ObjectIdentifier: FileProgress]>([:])
+    private let watched = Mutex<Set<ObjectIdentifier>>([])
+
+    func watch(_ fetch: any FileFetch) {
+        let id = ObjectIdentifier(fetch as AnyObject)
+        guard watched.withLock({ $0.insert(id).inserted }) else { return }
+        Task {
+            for await progress in fetch.progress { self.latest.withLock { $0[id] = progress } }
+        }
+    }
+
+    func value(_ fetch: any FileFetch) -> FileProgress? {
+        latest.withLock { $0[ObjectIdentifier(fetch as AnyObject)] }
+    }
+}
+
+func latest(_ fetch: any FileFetch) async -> FileProgress? {
+    progressSeen.watch(fetch)
+    return progressSeen.value(fetch)
+}
+
+func finished(_ fetch: any FileFetch, within timeout: Duration = .seconds(10)) async throws -> FileProgress? {
+    _ = try await eventually(timeout) { await latest(fetch)?.state == .done }
+    return await latest(fetch)
+}

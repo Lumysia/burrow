@@ -40,7 +40,20 @@ extension Chats {
         default:
             touched = []
         }
-        for scope in touched { await refresh(scope) }
+        let removes = kind.name == ChatKinds.deleted.name || kind.name == ChatKinds.cleared.name
+        for scope in touched {
+            if removes { await forgetGone(in: scope) }
+            await refresh(scope)
+        }
+    }
+
+    private func forgetGone(in scope: LogScope) async {
+        guard let visible = visible(scope), let view = views[visible] else { return }
+        let gone = (try? read { db in
+            try Row.fetchAll(db, sql: "SELECT m.author, m.sequence FROM chat_messages m LEFT JOIN chat_scopes c ON c.scope = m.scope WHERE m.scope = ? AND (m.deleted = 1 OR m.time <= COALESCE(c.cleared, -1))", arguments: [scope.key])
+                .compactMap { row in (try? DeviceID(bytes: row["author"])).map { MessageID(scope: visible, author: $0, sequence: UInt64(row["sequence"] as Int64)) } }
+        }) ?? []
+        await MainActor.run { for id in gone { view.forget(id) } }
     }
 
     private func mark(_ elements: Set<Data>, _ mark: Mark, _ kind: KindDescriptor) -> Set<LogScope> {

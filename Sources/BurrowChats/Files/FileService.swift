@@ -1,0 +1,255 @@
+import BurrowCore
+import BurrowSync
+import Foundation
+import GRDB
+
+package enum FileFrame: Hashable, Sendable, Codable {
+    case want(file: FileID, hashes: [Data])
+    case chunk(hash: Data, bytes: Data)
+    case missing(hashes: [Data])
+
+    static let channel: ChannelName = "files"
+    static let maximumBytes = Chunker.maximum + 1024
+    static let batch = 8
+}
+
+struct FileSpot: Sendable {
+    let url: URL
+    let offset: UInt64
+    let size: Int
+}
+
+package actor FileService {
+    package static let schema = Schema(owner: "files", statements: [
+        "CREATE TABLE file_entries (file BLOB PRIMARY KEY NOT NULL, size INTEGER NOT NULL, readers INTEGER NOT NULL, root TEXT NOT NULL, path TEXT NOT NULL, stored INTEGER NOT NULL, offered INTEGER NOT NULL, modified REAL NOT NULL, added INTEGER NOT NULL) WITHOUT ROWID",
+        "CREATE TABLE file_chunks (hash BLOB NOT NULL, file BLOB NOT NULL, offset INTEGER NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (hash, file, offset)) WITHOUT ROWID",
+        "CREATE INDEX file_chunks_file ON file_chunks (file, offset)",
+        "CREATE TABLE file_blocks (hash BLOB NOT NULL, file BLOB NOT NULL, bytes BLOB NOT NULL, PRIMARY KEY (hash, file)) WITHOUT ROWID",
+        "CREATE TABLE file_scopes (file BLOB NOT NULL, scope BLOB NOT NULL, PRIMARY KEY (file, scope)) WITHOUT ROWID",
+        "CREATE TABLE file_fetched (file BLOB NOT NULL, destination TEXT NOT NULL, offset INTEGER NOT NULL, PRIMARY KEY (file, destination, offset)) WITHOUT ROWID",
+        "CREATE TABLE file_settings (name TEXT PRIMARY KEY NOT NULL, value INTEGER NOT NULL) WITHOUT ROWID",
+    ])
+    static let storedRoot = ""
+
+    let me: PeerDevice
+    let store: Store
+    let membership: any Membership
+    let network: any Network
+    let roots: [String: URL]
+    let storage: URL
+    let now: @Sendable () -> UInt64
+    var fetches: [FetchKey: FileFetchJob] = [:]
+    var linked: Set<PeerDevice> = []
+    private var listener: Task<Void, Never>?
+
+    package init(me: PeerDevice, store: Store, membership: any Membership, network: any Network, roots: [String: URL], storage: URL, now: @escaping @Sendable () -> UInt64) {
+        self.me = me
+        self.store = store
+        self.membership = membership
+        self.network = network
+        self.roots = roots
+        self.storage = storage
+        self.now = now
+    }
+
+    package func start() {
+        guard listener == nil else { return }
+        let links = network.links
+        listener = Task { [weak self] in
+            for await link in links { await self?.adopt(link) }
+        }
+    }
+
+    package func close() {
+        listener?.cancel()
+        listener = nil
+        for job in fetches.values { job.stop() }
+        fetches = [:]
+    }
+
+    private func adopt(_ link: any Link) {
+        let channels = link.incoming
+        let peer = link.peer
+        linked.insert(peer)
+        Task { [weak self] in
+            for await channel in channels where channel.name == FileFrame.channel {
+                Task { await self?.serve(channel) }
+            }
+            await self?.unlink(peer)
+        }
+        for job in fetches.values { job.sourceAppeared() }
+    }
+
+    private func unlink(_ peer: PeerDevice) {
+        linked.remove(peer)
+    }
+
+    func read<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
+        do { return try store.database.read(body) } catch { throw .store(.unreadable(String(describing: error))) }
+    }
+
+    func write<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
+        do { return try store.database.write(body) } catch { throw .store(.unreadable(String(describing: error))) }
+    }
+
+    func resolve(_ location: FileLocation) throws(BurrowError) -> URL {
+        let base = location.root == Self.storedRoot ? storage : roots[location.root]
+        guard let base, !location.path.isEmpty, !location.path.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }) else { throw .notFound }
+        return base.appending(path: location.path)
+    }
+
+    package func add(_ source: FileSource, readers: FileReaders) throws(BurrowError) -> FileRef {
+        let url: URL
+        switch source {
+        case .copy(let copied): url = copied
+        case .inPlace(let location): url = try resolve(location)
+        }
+        let chunks = try Chunker.chunks(of: url)
+        let (root, blocks) = Chunker.blocks(for: chunks)
+        guard let file = try? FileID(bytes: root) else { throw .invalid }
+        let size = chunks.reduce(UInt64(0)) { $0 + UInt64($1.size) }
+        let location: FileLocation
+        switch source {
+        case .copy(let copied):
+            location = FileLocation(root: Self.storedRoot, path: "files/\(file)")
+            let target = try resolve(location)
+            if !FileManager.default.fileExists(atPath: target.path) {
+                let partial = target.appendingPathExtension("partial")
+                do {
+                    try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? FileManager.default.removeItem(at: partial)
+                    try FileManager.default.copyItem(at: copied, to: partial)
+                    try FileManager.default.moveItem(at: partial, to: target)
+                } catch {
+                    throw .storageFull
+                }
+            }
+        case .inPlace(let inPlace):
+            location = inPlace
+        }
+        try register(file, size: size, chunks: chunks, blocks: blocks, at: location, readers: readers)
+        try enforceStorageLimit()
+        return FileRef(id: file, size: size)
+    }
+
+    func register(_ file: FileID, size: UInt64, chunks: [ChunkInfo], blocks: [Data: Data], at location: FileLocation, readers: FileReaders) throws(BurrowError) {
+        let modified = Self.modified(try resolve(location)) ?? 0
+        try write { db in
+            let wider = readers == .messageReaders ? 1 : 0
+            try db.execute(sql: """
+                INSERT INTO file_entries (file, size, readers, root, path, stored, offered, modified, added) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
+                ON CONFLICT DO UPDATE SET readers = max(readers, excluded.readers), root = excluded.root, path = excluded.path, stored = excluded.stored, offered = 1, modified = excluded.modified
+                """, arguments: [file.bytes, Int64(clamping: size), wider, location.root, location.path, location.root == Self.storedRoot, modified, Int64(clamping: now())])
+            try db.execute(sql: "DELETE FROM file_chunks WHERE file = ?", arguments: [file.bytes])
+            var offset: Int64 = 0
+            for chunk in chunks {
+                try db.execute(sql: "INSERT OR IGNORE INTO file_chunks (hash, file, offset, size) VALUES (?, ?, ?, ?)", arguments: [chunk.hash, file.bytes, offset, Int64(chunk.size)])
+                offset += Int64(chunk.size)
+            }
+            for (hash, bytes) in blocks {
+                try db.execute(sql: "INSERT OR IGNORE INTO file_blocks (hash, file, bytes) VALUES (?, ?, ?)", arguments: [hash, file.bytes, bytes])
+            }
+        }
+    }
+
+    static func modified(_ url: URL) -> Double? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)?.timeIntervalSince1970
+    }
+
+    package func stopOffering(_ file: FileRef) {
+        guard let entry = try? read({ db in try Row.fetchOne(db, sql: "SELECT root, path, stored FROM file_entries WHERE file = ?", arguments: [file.id.bytes]) }) else { return }
+        if entry["stored"] as Bool, let url = try? resolve(FileLocation(root: entry["root"], path: entry["path"])) { try? FileManager.default.removeItem(at: url) }
+        try? write { db in
+            try db.execute(sql: "DELETE FROM file_entries WHERE file = ?", arguments: [file.id.bytes])
+            try db.execute(sql: "DELETE FROM file_chunks WHERE file = ?", arguments: [file.id.bytes])
+            try db.execute(sql: "DELETE FROM file_blocks WHERE file = ?", arguments: [file.id.bytes])
+        }
+    }
+
+    package func setStorageLimit(_ bytes: UInt64?) throws(BurrowError) {
+        try write { db in
+            if let bytes {
+                try db.execute(sql: "INSERT INTO file_settings (name, value) VALUES ('storage limit', ?) ON CONFLICT DO UPDATE SET value = excluded.value", arguments: [Int64(clamping: bytes)])
+            } else {
+                try db.execute(sql: "DELETE FROM file_settings WHERE name = 'storage limit'")
+            }
+        }
+        try enforceStorageLimit()
+    }
+
+    private func enforceStorageLimit() throws(BurrowError) {
+        let (limit, stored) = try read { db in
+            (try Int64.fetchOne(db, sql: "SELECT value FROM file_settings WHERE name = 'storage limit'"),
+             try Row.fetchAll(db, sql: "SELECT file, size FROM file_entries WHERE stored = 1 ORDER BY added"))
+        }
+        guard let limit else { return }
+        var total = stored.reduce(Int64(0)) { $0 + ($1["size"] as Int64) }
+        for row in stored where total > limit {
+            guard let file = try? FileID(bytes: row["file"]) else { continue }
+            stopOffering(FileRef(id: file, size: UInt64(row["size"] as Int64)))
+            total -= row["size"] as Int64
+        }
+    }
+
+    func mayServe(_ file: FileID, to peer: PeerDevice) async -> Bool {
+        if peer.person == me.person { return true }
+        guard let (readers, scopes) = try? read({ db in
+            (try Int.fetchOne(db, sql: "SELECT readers FROM file_entries WHERE file = ?", arguments: [file.bytes]),
+             try Data.fetchAll(db, sql: "SELECT scope FROM file_scopes WHERE file = ?", arguments: [file.bytes]))
+        }), readers != 0 else { return false }
+        let shared = Set(await membership.scopes(sharedWith: peer.person).map(\.key))
+        if scopes.isEmpty { return shared.contains(LogScope(.pair(peer.person), me: me.person).key) }
+        return scopes.contains(where: shared.contains)
+    }
+
+    func bytes(of hash: Data, in file: FileID) -> Data? {
+        if let block = try? read({ db in try Data.fetchOne(db, sql: "SELECT bytes FROM file_blocks WHERE hash = ? AND file = ?", arguments: [hash, file.bytes]) }) { return block }
+        guard (try? read({ db in try Bool.fetchOne(db, sql: "SELECT 1 FROM file_chunks WHERE hash = ? AND file = ?", arguments: [hash, file.bytes]) })) == true else { return nil }
+        return local(hash)
+    }
+
+    func local(_ hash: Data) -> Data? {
+        let rows = (try? read { db in
+            try Row.fetchAll(db, sql: "SELECT e.file, e.root, e.path, e.modified, c.offset, c.size FROM file_chunks c JOIN file_entries e ON e.file = c.file WHERE c.hash = ? AND e.offered = 1", arguments: [hash])
+        }) ?? []
+        for row in rows {
+            guard let url = try? resolve(FileLocation(root: row["root"], path: row["path"])) else { continue }
+            let spot = FileSpot(url: url, offset: UInt64(row["offset"] as Int64), size: Int(row["size"] as Int64))
+            if Self.modified(url) == row["modified"], let data = Self.read(spot), Suite.one.contentDigest(data) == hash { return data }
+            let file: Data = row["file"]
+            try? write { db in try db.execute(sql: "UPDATE file_entries SET offered = 0 WHERE file = ?", arguments: [file]) }
+        }
+        return nil
+    }
+
+    static func read(_ spot: FileSpot) -> Data? {
+        guard let handle = try? FileHandle(forReadingFrom: spot.url) else { return nil }
+        defer { try? handle.close() }
+        guard (try? handle.seek(toOffset: spot.offset)) != nil, let data = try? handle.read(upToCount: spot.size), data.count == spot.size else { return nil }
+        return data
+    }
+
+    private func serve(_ channel: any Channel) async {
+        defer { Task { await channel.close() } }
+        do {
+            for try await frame in channel.messages {
+                guard case .want(let file, let hashes) = try? Wire.decode(FileFrame.self, from: frame, limit: FileFrame.maximumBytes), hashes.count <= FileFrame.batch else { return }
+                let allowed = await mayServe(file, to: channel.peer)
+                var missing: [Data] = []
+                for hash in hashes {
+                    if allowed, let data = bytes(of: hash, in: file) {
+                        try await channel.send(try Wire.encode(FileFrame.chunk(hash: hash, bytes: data)))
+                    } else {
+                        missing.append(hash)
+                    }
+                }
+                if !missing.isEmpty { try await channel.send(try Wire.encode(FileFrame.missing(hashes: missing))) }
+            }
+        } catch {}
+    }
+}
+
+struct FetchKey: Hashable {
+    let file: FileID
+    let destination: FileLocation
+}

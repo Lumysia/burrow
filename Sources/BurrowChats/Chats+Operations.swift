@@ -7,14 +7,22 @@ extension Chats {
     package func send(_ draft: Draft, to scope: Scope) async throws(BurrowError) -> MessageID {
         guard let content = ChatContent(draft.content) else { throw .invalid }
         try Self.check(content)
-        guard draft.attachments.count <= Limits.attachments else { throw .tooLarge(limit: Limits.attachments) }
-        guard draft.attachments.isEmpty else { throw .notAllowed }
         if let reply = draft.replyTo, reply.scope != scope { throw .invalid }
         let logScope = LogScope(scope, me: me.person)
         guard await canWrite(logScope) else { throw .notAllowed }
-        let chat = ChatMessage(content: content, attachments: [], replyTo: draft.replyTo.map { Dot(device: $0.author, sequence: $0.sequence) })
+        let attachments = try await attach(draft.attachments)
+        let chat = ChatMessage(content: content, attachments: attachments, replyTo: draft.replyTo.map { Dot(device: $0.author, sequence: $0.sequence) })
         let dot = try await engine.append(try ChatKinds.payload(ChatKinds.message, chat), to: logScope)
         return MessageID(scope: scope, author: dot.device, sequence: dot.sequence)
+    }
+
+    func attach(_ drafts: [AttachmentDraft]) async throws(BurrowError) -> [Attachment] {
+        guard drafts.count <= Limits.attachments else { throw .tooLarge(limit: Limits.attachments) }
+        var attachments: [Attachment] = []
+        for draft in drafts {
+            attachments.append(Attachment(file: try await files.add(draft.source, readers: .messageReaders), name: draft.name, mediaType: draft.mediaType, thumbnail: draft.thumbnail))
+        }
+        return attachments
     }
 
     package func edit(_ id: MessageID, to content: MessageContent) async throws(BurrowError) {
