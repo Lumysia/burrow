@@ -7,6 +7,7 @@ struct CarriersWireSchemaTests {
     static var types: [String: any Codable.Type] { [
         "keep-frame": KeepFrame.self,
         "mail-address": MailAddress.self,
+        "push-target": PushTarget.self,
     ] }
 
     @Test func everyCarrierRuleHasAFixtureThatTheCodeReadsBackExactly() throws {

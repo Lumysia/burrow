@@ -8,12 +8,14 @@ final class NetworkArea: NetworkControl {
     let network: IrohNetwork
     let boards: Boards
     let mailing: Mailing
+    let doorbell: Doorbell
 
-    init(book: NetworkBook, network: IrohNetwork, boards: Boards, mailing: Mailing) {
+    init(book: NetworkBook, network: IrohNetwork, boards: Boards, mailing: Mailing, doorbell: Doorbell) {
         self.book = book
         self.network = network
         self.boards = boards
         self.mailing = mailing
+        self.doorbell = doorbell
     }
 
     func settings() async -> NetworkSettings {
@@ -29,6 +31,7 @@ final class NetworkArea: NetworkControl {
     func update(_ options: NetworkOptions) async throws(BurrowError) {
         try book.setOptions(options)
         try await mailing.setEnabled(options.mail)
+        try await doorbell.setTarget(options.pushURL)
     }
 
     func probe(_ url: URL, for list: ServerList, token: String?) async -> ProbeResult {

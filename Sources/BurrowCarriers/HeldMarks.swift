@@ -3,7 +3,7 @@ import BurrowSync
 import Foundation
 
 package enum CarrierKinds {
-    package static let all = [HeldMark.kind, MailAddress.kind]
+    package static let all = [HeldMark.kind, MailAddress.kind, PushTarget.kind]
 }
 
 struct HeldMarks: Sendable {
