@@ -34,7 +34,8 @@ enum FuzzTarget {
         roundTrip(HandoverNote.self, data)
         if let change = roundTrip(SignedRootChange.self, data) { _ = change.verified() }
         roundTrip(Profile.self, data)
-        roundTrip(FriendNote.self, data)
+        roundTrip(Ask.self, data)
+        roundTrip(FriendRoute.self, data)
         roundTrip(InviteTerms.self, data)
         roundTrip(InviteUse.self, data)
         roundTrip(FriendFrame.self, data)

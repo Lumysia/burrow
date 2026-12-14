@@ -47,11 +47,11 @@ struct FindingTests {
     @Test func aFriendCodeFindsThePersonUntilItIsReset() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
-        let code = await ana.area.friendCode()
+        let code = try await ana.area.friendCode()
         #expect(try await eventually { (try? await ben.area.lookUp(code: code))?.profile.name == "Ana" })
         _ = try await ana.area.resetFriendCode()
         await #expect(throws: BurrowError.notFound) { try await ben.area.lookUp(code: code) }
-        #expect(try await eventually { (try? await ben.area.lookUp(code: await ana.area.friendCode())) != nil })
+        #expect(try await eventually { (try? await ben.area.lookUp(code: try await ana.area.friendCode())) != nil })
     }
 
     @Test func anInviteWorksWhileTheDeviceThatMadeItIsOff() async throws {

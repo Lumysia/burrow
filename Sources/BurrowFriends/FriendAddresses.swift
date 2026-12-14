@@ -76,14 +76,21 @@ package actor FriendAddresses: AddressBook {
 
     package func address(of peer: PeerDevice) async -> DeviceAddress? {
         if let entry = known[peer], ContinuousClock.now - entry.learned < Self.trusted { return entry.address }
-        for slot in await slots(for: peer) {
+        guard let circle else { return known[peer]?.address }
+        let reach = await circle.reach(peer.person)
+        if let address = reach.addresses[peer.device] { learn(address, for: peer, sequence: 0) }
+        for slot in slots(for: peer, reach) {
             for record in await boards.get(slot.board) {
-                guard let card = slot.open(record.value), card.device == peer else { continue }
-                learn(card.address, for: peer, sequence: record.sequence)
-                break
+                guard let card = slot.open(record.value), card.device.person == peer.person else { continue }
+                learn(card.address, for: card.device, sequence: record.sequence)
+                if card.device == peer { break }
             }
         }
         return known[peer]?.address
+    }
+
+    package func known(_ peer: PeerDevice) -> DeviceAddress? {
+        known[peer]?.address
     }
 
     package func learn(_ address: DeviceAddress, for peer: PeerDevice, sequence: Int64) {
@@ -128,8 +135,8 @@ package actor FriendAddresses: AddressBook {
         let day = FindingSlot.day(at: now())
         var slots: [(FindingSlot, Data?)] = []
         if let finding = state.finding { slots.append((.finding(finding, device: me.device, day: day), nil)) }
-        for (person, note) in state.notes where state.stage(of: person) == .sent {
-            if let reply = note.reply { slots.append((.reply(reply, device: me.device, day: day), nil)) }
+        for ask in state.bonds.values.flatMap(\.asks.values) {
+            slots.append((.reply(ask.reply, device: me.device, day: day), nil))
         }
         for invite in circle.openInvites() {
             slots.append((.door(Ticket(id: invite.id, secret: invite.terms.secret), day: day), nil))
@@ -143,18 +150,18 @@ package actor FriendAddresses: AddressBook {
         return slots
     }
 
-    private func slots(for peer: PeerDevice) async -> [FindingSlot] {
-        guard let circle else { return [] }
-        let state = circle.state
+    private func slots(for peer: PeerDevice, _ reach: Reach) -> [FindingSlot] {
         let today = FindingSlot.day(at: now())
-        let days = [today, today - 1]
-        if let finding = await circle.finding(of: peer.person) {
-            return days.map { .finding(finding, device: peer.device, day: $0) }
-        }
-        switch state.notes[peer.person]?.route {
-        case .reply(let reply): return days.map { .reply(reply, device: peer.device, day: $0) }
-        case .finding(let finding): return days.map { .finding(finding, device: peer.device, day: $0) }
-        case nil: return []
+        return [today, today - 1].flatMap { day in
+            reach.findings.map { FindingSlot.finding($0, device: peer.device, day: day) }
+                + reach.replies.map { FindingSlot.reply($0, device: peer.device, day: day) }
+                + reach.ways.compactMap { way -> FindingSlot? in
+                    switch way {
+                    case .invite(let ticket): .door(ticket, day: day)
+                    case .code(let salt): .code(FriendCode(person: peer.person, salt: salt), day: day)
+                    case .restore: nil
+                    }
+                }
         }
     }
 

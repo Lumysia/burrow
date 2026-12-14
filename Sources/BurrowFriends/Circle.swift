@@ -5,8 +5,7 @@ import Foundation
 import Synchronization
 
 package struct CircleState: Hashable, Sendable {
-    package var friendships: [PersonID: Friendship] = [:]
-    package var notes: [PersonID: FriendNote] = [:]
+    package var bonds: [PersonID: Bond] = [:]
     package var blocked: Set<PersonID> = []
     package var muted: Set<PersonID> = []
     package var nicknames: [PersonID: String] = [:]
@@ -18,10 +17,10 @@ package struct CircleState: Hashable, Sendable {
     package var inviteUses: Set<InviteUse> = []
     package var revoked: Set<Data> = []
 
-    package func stage(of person: PersonID) -> FriendStage? { friendships[person]?.stage }
+    package func stage(of person: PersonID) -> FriendStage? { bonds[person]?.stage }
 
     package var friends: Set<PersonID> {
-        Set(friendships.compactMap { $0.value.stage == .friend && !blocked.contains($0.key) ? $0.key : nil })
+        Set(bonds.compactMap { $0.value.stage == .friend && !blocked.contains($0.key) ? $0.key : nil })
     }
 
     package func relation(of person: PersonID) -> Relation {
@@ -126,8 +125,14 @@ package actor Circle {
 
     package func watch() -> AsyncStream<Set<PersonID>> {
         let (stream, continuation) = AsyncStream<Set<PersonID>>.makeStream()
-        watching[UUID()] = continuation
+        let id = UUID()
+        watching[id] = continuation
+        continuation.onTermination = { _ in Task { [weak self] in await self?.unwatch(id) } }
         return stream
+    }
+
+    private func unwatch(_ id: UUID) {
+        watching[id] = nil
     }
 
     package func rotateFinding() async throws(BurrowError) {
@@ -138,26 +143,27 @@ package actor Circle {
     package func finding(of person: PersonID) async -> Data? {
         if person == me.person { return snapshot.current.finding }
         guard snapshot.current.friends.contains(person) else { return nil }
-        return await friendSecret(FriendKinds.finding, of: person)
+        return await friendSecrets(FriendKinds.finding, of: person).first
     }
 
     package func recovery(of person: PersonID) async -> Data? {
         if person == me.person { return await secret(FriendKinds.recovery, in: .own(person), of: person) }
         guard snapshot.current.friends.contains(person) else { return nil }
-        return await friendSecret(FriendKinds.recovery, of: person)
+        return await friendSecrets(FriendKinds.recovery, of: person).first
     }
 
-    private func friendSecret(_ kind: KindDescriptor, of person: PersonID) async -> Data? {
+    func friendSecrets(_ kind: KindDescriptor, of person: PersonID) async -> [Data] {
         var places = [(LogScope(.pair(person), me: me.person), person)]
         if let old = try? people.book.confirmedMove(to: person) { places.append((LogScope(.pair(old), me: me.person), old)) }
         if let myOld = try? people.book.confirmedMove(to: me.person) { places.append((LogScope(.pair(person), me: myOld), person)) }
+        var secrets: [Data] = []
         for (scope, owner) in places {
-            if let secret = await secret(kind, in: scope, of: owner) { return secret }
+            if let secret = await secret(kind, in: scope, of: owner), !secrets.contains(secret) { secrets.append(secret) }
         }
-        return nil
+        return secrets
     }
 
-    private func secret(_ kind: KindDescriptor, in scope: LogScope, of person: PersonID) async -> Data? {
+    func secret(_ kind: KindDescriptor, in scope: LogScope, of person: PersonID) async -> Data? {
         guard case .latest(let values) = try? await engine.records(of: kind.name, rule: .latestPerKey, in: scope, of: person),
               let secret = values[Data()], secret.count == 32
         else { return nil }
@@ -166,42 +172,6 @@ package actor Circle {
 
     package nonisolated func restoreProof(_ secret: Data, for person: PersonID) -> Data {
         Suite.one.digest(.restoreProof, secret, person.bytes).bytes
-    }
-
-    func follow(_ old: PersonID) async {
-        guard let move = try? people.book.moved(old), move.confirmed, !move.contested, move.new != me.person,
-              let friendship = snapshot.current.friendships[old], friendship.stage != .ended
-        else { return }
-        let state = snapshot.current
-        try? await engine.apply(.raise(key: move.new.bytes, to: friendship.number), to: FriendKinds.friendship.name)
-        if let nickname = state.nicknames[old] { try? await engine.apply(.set(key: move.new.bytes, value: Data(nickname.utf8)), to: FriendKinds.nickname.name) }
-        if state.muted.contains(old) { try? await engine.apply(.insert(move.new.bytes), to: FriendKinds.muted.name) }
-        if state.blocked.contains(old) { try? await engine.apply(.insert(move.new.bytes), to: FriendKinds.blocked.name) }
-        try? await engine.apply(.raise(key: old.bytes, to: friendship.moved(to: .ended).number), to: FriendKinds.friendship.name)
-        await refresh()
-    }
-
-    private func takeOwnMove() async throws(BurrowError) {
-        guard let old = try people.book.confirmedMove(to: me.person) else { return }
-        let marker = old.bytes
-        if case .latest(let values) = try await engine.state(of: FriendKinds.settings.name), values[FriendSetting.movedFrom.key] == marker { return }
-        for kind in FriendKinds.moved {
-            guard case .record(let rule, _) = kind.category else { continue }
-            switch try await engine.records(of: kind.name, rule: rule, in: .own(old), of: old) {
-            case .latest(let values):
-                for (key, value) in values where !(kind == FriendKinds.settings && key == FriendSetting.movedFrom.key) {
-                    try await engine.apply(.set(key: key, value: value), to: kind.name)
-                }
-            case .set(let values):
-                for value in values { try await engine.apply(.insert(value), to: kind.name) }
-            case .maximum(let values):
-                for (key, value) in values { try await engine.apply(.raise(key: key, to: value), to: kind.name) }
-            case .perDevice:
-                break
-            }
-        }
-        try await engine.apply(.set(key: FriendSetting.movedFrom.key, value: marker), to: FriendKinds.settings.name)
-        await refresh()
     }
 
     private nonisolated func listedOwnDevices() -> Set<DeviceID> {
@@ -232,12 +202,16 @@ package actor Circle {
         let old = snapshot.replace(new)
         guard old != new else { return }
         if old.friends != new.friends { await engine.membershipChanged() }
-        let touched = Set(old.friendships.keys).union(new.friendships.keys).union(old.blocked).union(new.blocked)
-            .union(old.muted.symmetricDifference(new.muted)).union(Set(old.nicknames.keys).union(new.nicknames.keys)).union(old.notes.keys).union(new.notes.keys)
+        let touched = Set(old.bonds.keys).union(new.bonds.keys).union(old.blocked).union(new.blocked)
+            .union(old.muted.symmetricDifference(new.muted)).union(Set(old.nicknames.keys).union(new.nicknames.keys))
         await show(touched)
         for person in touched { announce(person, from: old, to: new) }
-        let moved = Set(touched.filter { old.friendships[$0] != new.friendships[$0] || old.notes[$0] != new.notes[$0] || old.blocked.contains($0) != new.blocked.contains($0) })
+        let moved = Set(touched.filter { old.bonds[$0] != new.bonds[$0] || old.blocked.contains($0) != new.blocked.contains($0) })
         for continuation in watching.values { continuation.yield(moved) }
+        if old.friends.subtracting(new.friends).contains(where: { (try? people.book.moved($0))?.confirmed != true }) {
+            try? await engine.apply(.set(key: Data(), value: Randomness.bytes(32)), to: FriendKinds.finding.name)
+            await reload()
+        }
     }
 
     private func announce(_ person: PersonID, from old: CircleState, to new: CircleState) {
@@ -246,7 +220,7 @@ package actor Circle {
         guard before != after else { return }
         switch after {
         case .requestReceived:
-            if let note = new.notes[person] { hub.publish(.friendRequestReceived(Introduction(person: person, profile: note.profile))) }
+            if let profile = new.bonds[person]?.profile { hub.publish(.friendRequestReceived(Introduction(person: person, profile: profile))) }
         case .friend:
             hub.publish(.friendAccepted(person))
         default:
@@ -256,16 +230,8 @@ package actor Circle {
 
     private func read() async throws(BurrowError) -> CircleState {
         var state = CircleState()
-        if case .maximum(let values) = try await engine.state(of: FriendKinds.friendship.name) {
-            for (key, number) in values {
-                if let person = try? PersonID(bytes: key), let friendship = Friendship(number: number) { state.friendships[person] = friendship }
-            }
-        }
-        if case .latest(let values) = try await engine.state(of: FriendKinds.note.name) {
-            for (key, value) in values {
-                if let person = try? PersonID(bytes: key), let note = Self.decoded(FriendNote.self, value, FriendKinds.note) { state.notes[person] = note }
-            }
-        }
+        let engine = engine
+        state.bonds = try await bonds { (kind) throws(BurrowError) in try await engine.state(of: kind.name) }
         state.blocked = try await people(in: FriendKinds.blocked)
         state.muted = try await people(in: FriendKinds.muted)
         if case .latest(let values) = try await engine.state(of: FriendKinds.nickname.name) {
@@ -331,12 +297,14 @@ package actor Circle {
     }
 
     func profile(of person: PersonID, in state: CircleState) async -> Profile {
+        if let profile = await pairProfile(of: person) { return profile }
+        return state.bonds[person]?.profile ?? Profile(name: "")
+    }
+
+    func pairProfile(of person: PersonID) async -> Profile? {
         let pair = LogScope(.pair(person), me: me.person)
-        if case .latest(let values) = try? await engine.records(of: PeopleKinds.profile.name, rule: .latestPerKey, in: pair, of: person),
-           let profile = values[Data()].flatMap({ Self.decoded(Profile.self, $0, PeopleKinds.profile) }) {
-            return profile
-        }
-        return state.notes[person]?.profile ?? Profile(name: "")
+        guard case .latest(let values) = try? await engine.records(of: PeopleKinds.profile.name, rule: .latestPerKey, in: pair, of: person) else { return nil }
+        return values[Data()].flatMap { Self.decoded(Profile.self, $0, PeopleKinds.profile) }
     }
 
     func myProfile() async -> Profile {
@@ -347,57 +315,9 @@ package actor Circle {
         return Profile(name: "")
     }
 
-    package func move(_ person: PersonID, to stage: FriendStage, note: FriendNote?) async throws(BurrowError) {
-        let current = snapshot.current.friendships[person] ?? Friendship(epoch: 0, stage: .ended)
-        let next = current.moved(to: stage)
-        let moves = next > current && current.stage != stage
-        try await setNote(note?.owed(at: moves ? next : current), for: person)
-        if moves { try await engine.apply(.raise(key: person.bytes, to: next.number), to: FriendKinds.friendship.name) }
-        await refresh()
-        if moves, current.stage == .friend, stage == .ended { try await rotateFinding() }
-    }
-
-    package func setNote(_ note: FriendNote?, for person: PersonID) async throws(BurrowError) {
-        guard snapshot.current.notes[person] != note else { return }
-        try await engine.apply(.set(key: person.bytes, value: try note.map { (note) throws(BurrowError) in try Self.encoded(note) }), to: FriendKinds.note.name)
-        await refresh()
-    }
-
-    package nonisolated func owes(_ person: PersonID) -> FriendNote? {
-        let state = snapshot.current
-        guard let note = state.notes[person], note.friendship == state.friendships[person]?.number else { return nil }
-        return note
-    }
-
-    package func settle(_ person: PersonID, heard: Bool) async {
-        guard let note = owes(person) else { return }
-        try? await setNote(heard ? note.heard(true) : nil, for: person)
-    }
-
-    package func answer(_ person: PersonID, with stage: FriendStage) async throws(BurrowError) {
-        let state = snapshot.current
-        let owed: FriendNote?
-        switch (state.stage(of: person), stage) {
-        case (.received, .friend), (.received, .ended), (.sent, .ended):
-            if let note = state.notes[person] {
-                owed = note.heard(false)
-            } else {
-                owed = FriendNote(profile: await profile(of: person, in: state), route: nil)
-            }
-        case (.friend, .ended):
-            let route = await finding(of: person).map(Route.finding)
-            owed = FriendNote(profile: await profile(of: person, in: state), route: route, device: state.notes[person]?.device)
-        default:
-            throw .notFound
-        }
-        try await move(person, to: stage, note: owed)
-    }
-
     package func setBlocked(_ blocked: Bool, _ person: PersonID) async throws(BurrowError) {
         guard person != me.person else { throw .invalid }
-        if blocked, let stage = snapshot.current.stage(of: person), stage != .ended {
-            try await move(person, to: .ended, note: nil)
-        }
+        if blocked { try await choose(.block, for: person) }
         try await engine.apply(blocked ? .insert(person.bytes) : .remove(person.bytes), to: FriendKinds.blocked.name)
         await refresh()
     }

@@ -40,41 +40,6 @@ package enum Way: Hashable, Sendable, Codable {
     case restore(proof: Data)
 }
 
-package enum Route: Hashable, Sendable, Codable {
-    case reply(Data)
-    case finding(Data)
-}
-
-package struct FriendNote: Hashable, Sendable, Codable {
-    package let profile: Profile
-    package let route: Route?
-    package let way: Way?
-    package let device: PeerDevice?
-    package let heard: Bool
-    package let friendship: UInt64
-
-    package init(profile: Profile, route: Route?, way: Way? = nil, device: PeerDevice? = nil, heard: Bool = false, friendship: UInt64 = 0) {
-        self.profile = profile
-        self.route = route
-        self.way = way
-        self.device = device
-        self.heard = heard
-        self.friendship = friendship
-    }
-
-    package func heard(_ heard: Bool) -> FriendNote {
-        FriendNote(profile: profile, route: route, way: way, device: device, heard: heard, friendship: friendship)
-    }
-
-    func owed(at friendship: Friendship) -> FriendNote {
-        FriendNote(profile: profile, route: route, way: way, device: device, heard: heard, friendship: friendship.number)
-    }
-
-    package var reply: Data? {
-        if case .reply(let secret) = route { secret } else { nil }
-    }
-}
-
 package struct Ticket: Hashable, Sendable, Codable {
     package let id: Data
     package let secret: Data
@@ -116,7 +81,10 @@ package struct InviteUse: Hashable, Sendable, Codable {
 
 package enum FriendKinds {
     package static let friendship = KindDescriptor(name: "burrow.friendship", category: .record(.maximum, .own), maximumBytes: 64, retention: .forever)
-    package static let note = KindDescriptor(name: "burrow.friend-note", category: .record(.latestPerKey, .own), maximumBytes: 20 * 1024, retention: .forever)
+    package static let told = KindDescriptor(name: "burrow.friend-told", category: .record(.maximum, .own), maximumBytes: 64, retention: .forever)
+    package static let ask = KindDescriptor(name: "burrow.friend-ask", category: .record(.latestPerKey, .own), maximumBytes: 256, retention: .forever)
+    package static let route = KindDescriptor(name: "burrow.friend-route", category: .record(.addRemoveSet, .own), maximumBytes: 2048, retention: .forever)
+    package static let profile = KindDescriptor(name: "burrow.friend-profile", category: .record(.latestPerKey, .own), maximumBytes: 20 * 1024, retention: .forever)
     package static let blocked = KindDescriptor(name: "burrow.blocked", category: .record(.addRemoveSet, .own), maximumBytes: 64, retention: .forever)
     package static let muted = KindDescriptor(name: "burrow.muted", category: .record(.addRemoveSet, .own), maximumBytes: 64, retention: .forever)
     package static let nickname = KindDescriptor(name: "burrow.nickname", category: .record(.latestPerKey, .own), maximumBytes: 1024, retention: .forever)
@@ -129,8 +97,8 @@ package enum FriendKinds {
 
     package static let recovery = KindDescriptor(name: "burrow.recovery", category: .record(.latestPerKey, .ownAndFriends), maximumBytes: 64, retention: .forever)
 
-    package static let all = [friendship, note, blocked, muted, nickname, settings, invite, inviteUse, inviteRevoked, finding, recovery]
-    package static let moved = [PeopleKinds.profile, finding, friendship, blocked, muted, nickname, settings, invite, inviteUse, inviteRevoked]
+    package static let all = [friendship, told, ask, route, profile, blocked, muted, nickname, settings, invite, inviteUse, inviteRevoked, finding, recovery]
+    package static let moved = [PeopleKinds.profile, finding, blocked, muted, nickname, settings, invite, inviteUse, inviteRevoked]
 }
 
 package enum FriendSetting: String, Sendable {

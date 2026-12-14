@@ -16,12 +16,6 @@ package actor FriendTalk {
     private var watchers: [Task<Void, Never>] = []
     private var linked: [PeerDevice: Int] = [:]
 
-    struct Introduced {
-        let device: PeerDevice
-        let way: Way?
-        let profile: Profile
-    }
-
     package init(circle: Circle, people: People, network: any Network, addresses: FriendAddresses?) {
         self.circle = circle
         self.people = people
@@ -50,9 +44,10 @@ package actor FriendTalk {
     }
 
     package func catchUp() async {
-        for person in circle.state.friendships.keys where needsTelling(person) {
+        for person in circle.state.bonds.keys where needsTelling(person) {
             await tell(person)
         }
+        await circle.settleAll()
         for person in circle.state.friends where !linked.keys.contains(where: { $0.person == person }) {
             await findRecovered(person)
         }
@@ -65,7 +60,7 @@ package actor FriendTalk {
               (try? people.book.listing(of: person))?.device(card.device.device) == nil
         else { return }
         guard let link = try? await network.link(to: card.device) else { return }
-        _ = await exchange(stageFrame(for: person), on: link)
+        _ = await exchange(stageFrame(for: person), on: link, about: nil)
     }
 
     private func adopt(_ link: any Link) async {
@@ -81,7 +76,7 @@ package actor FriendTalk {
             let pointers = await addresses.pointers()
             if !pointers.isEmpty { await post(.pointers(pointers), on: link) }
         }
-        if needsTelling(person) { _ = await exchange(stageFrame(for: person), on: link) }
+        if needsTelling(person) { _ = await exchange(stageFrame(for: person), on: link, about: circle.state.bonds[person]?.number) }
     }
 
     private func unlinked(_ peer: PeerDevice) {
@@ -102,9 +97,9 @@ package actor FriendTalk {
     package func lookUp(_ device: PeerDevice, way: Way?) async throws(BurrowError) -> Introduction {
         guard device.person != circle.me.person else { throw .invalid }
         guard let link = try? await network.link(to: device) else { throw .unreachable }
-        switch await exchange(.hello(way: way), on: link) {
+        switch await exchange(.hello(way: way), on: link, about: nil) {
         case .introduce(let profile):
-            introduced[device.person] = Introduced(device: device, way: way, profile: profile)
+            introduced[device.person] = Introduced(device: device.device, address: await addresses?.known(device), way: way, profile: profile)
             return Introduction(person: device.person, profile: profile)
         case .unknown:
             throw .notFound
@@ -115,52 +110,43 @@ package actor FriendTalk {
 
     package func sendRequest(to introduction: Introduction) async throws(BurrowError) {
         guard let introduced = introduced[introduction.person] else { throw .notFound }
-        let person = introduction.person
-        switch circle.state.stage(of: person) {
-        case .friend, .sent:
-            return
-        case .received:
-            try await circle.answer(person, with: .friend)
-        case .ended, nil:
-            let note = FriendNote(profile: introduced.profile, route: .reply(Randomness.bytes(32)), way: introduced.way, device: introduced.device)
-            try await circle.move(person, to: .sent, note: note)
-        }
-        await tell(person)
+        try await circle.send(introduced, to: introduction.person)
+        await tell(introduction.person)
     }
 
     func needsTelling(_ person: PersonID) -> Bool {
         let state = circle.state
-        guard let note = circle.owes(person), !note.heard, !state.blocked.contains(person), state.stage(of: person) != .received else { return false }
+        guard state.bonds[person]?.owes == true, !state.blocked.contains(person) else { return false }
         return (try? people.book.moved(person))?.confirmed != true
     }
 
     func tell(_ person: PersonID) async {
-        guard needsTelling(person) else { return }
-        let first = circle.state.notes[person]?.device
-        let listed = ((try? people.book.listing(of: person))?.devices ?? []).map { PeerDevice(person: person, device: $0.id) }
-        for device in ([first].compactMap { $0 } + listed.filter { $0 != first }) {
-            guard let link = try? await network.link(to: device) else { continue }
-            if await exchange(stageFrame(for: person), on: link) != nil { return }
+        guard needsTelling(person), let bond = circle.state.bonds[person] else { return }
+        let routed = bond.devices.keys.sorted { $0.bytes.lexicographicallyPrecedes($1.bytes) }
+        let listed = ((try? people.book.listing(of: person))?.devices ?? []).map(\.id)
+        let frame = await stageFrame(for: person)
+        for device in routed + listed.filter({ !routed.contains($0) }) {
+            guard let link = try? await network.link(to: PeerDevice(person: person, device: device)) else { continue }
+            if await exchange(frame, on: link, about: bond.number) != nil { return }
         }
     }
 
     private func stageFrame(for person: PersonID) async -> FriendFrame {
-        let state = circle.state
-        switch state.stage(of: person) {
+        let bond = circle.state.bonds[person] ?? Bond()
+        switch bond.stage {
         case .sent:
-            let note = state.notes[person]
-            let request = FriendRequest(profile: await circle.myProfile(), reply: note?.reply ?? Data(count: 32), way: note?.way)
-            return .stage(.asked, request: request, answer: false)
-        case .received: return .stage(.heard, request: nil, answer: false)
+            guard let ask = bond.ask else { return .stage(.asked, request: nil, answer: false) }
+            return .stage(.asked, request: FriendRequest(profile: await circle.myProfile(), reply: ask.reply, way: ask.way), answer: false)
         case .friend:
             guard let secret = await circle.recovery(of: person) else { return .stage(.friends, request: nil, answer: false) }
             let request = FriendRequest(profile: await circle.myProfile(), reply: Randomness.bytes(32), way: .restore(proof: circle.restoreProof(secret, for: circle.me.person)))
             return .stage(.friends, request: request, answer: false)
-        case .ended, nil: return .stage(.ended, request: nil, answer: false)
+        case .received, .ended, nil:
+            return .stage(bond.stage.map(Bond.said) ?? .ended, request: nil, answer: false)
         }
     }
 
-    private func exchange(_ frame: FriendFrame, on link: any Link) async -> FriendFrame? {
+    private func exchange(_ frame: FriendFrame, on link: any Link, about told: UInt64?) async -> FriendFrame? {
         guard let channel = try? await link.open(FriendFrame.channel), let bytes = try? Wire.encode(frame) else { return nil }
         let deadline = Task {
             try await Task.sleep(for: Self.answerWait)
@@ -171,7 +157,7 @@ package actor FriendTalk {
         do {
             for try await reply in channel.messages {
                 guard let answer = try? Wire.decode(FriendFrame.self, from: reply, limit: FriendFrame.maximumBytes) else { break }
-                if case .stage(let stage, _, _) = answer { await heard(answer, stage, from: link.peer) }
+                if case .stage(let stage, let request, _) = answer { _ = await circle.hear(stage, request: request, from: link.peer, about: told, allowed: false) }
                 await channel.close()
                 return answer
             }
@@ -197,8 +183,11 @@ package actor FriendTalk {
         case .hello(let way):
             guard circle.admits(way, from: peer.person) else { return .unknown }
             return .introduce(profile: await circle.myProfile())
-        case .stage(let stage, _, _):
-            return await heard(frame, stage, from: peer)
+        case .stage(let stage, let request, let isAnswer):
+            let allowed = canAsk()
+            guard let heard = await circle.hear(stage, request: request, from: peer, about: nil, allowed: allowed) else { return nil }
+            if heard.took { recordAsk() }
+            return isAnswer ? nil : .stage(heard.reply, request: nil, answer: true)
         case .pointers(let pointers):
             let person = peer.person
             if person == circle.me.person || circle.state.friends.contains(person) { await addresses?.take(pointers) }
@@ -208,58 +197,13 @@ package actor FriendTalk {
         }
     }
 
-    @discardableResult
-    private func heard(_ frame: FriendFrame, _ stage: TalkStage, from peer: PeerDevice) async -> FriendFrame? {
-        guard case .stage(_, let request, let isAnswer) = frame else { return nil }
-        let person = peer.person
-        let reply: TalkStage
-        switch (stage, circle.state.stage(of: person)) {
-        case (.asked, .friend), (.heard, .friend):
-            reply = .friends
-        case (.friends, .friend), (.ended, .ended):
-            await circle.settle(person, heard: false)
-            reply = stage
-        case (.asked, .sent), (.friends, .sent):
-            try? await circle.move(person, to: .friend, note: nil)
-            reply = .friends
-        case (.asked, .received), (.friends, .received), (.heard, .received):
-            reply = .heard
-        case (.asked, .ended), (.asked, nil):
-            reply = await take(request, from: peer) ? .heard : .ended
-        case (.friends, nil):
-            _ = await take(request, from: peer)
-            reply = .heard
-        case (.friends, .ended), (.heard, .ended), (.heard, nil), (.ended, nil):
-            reply = .ended
-        case (.ended, .sent), (.ended, .friend), (.ended, .received):
-            try? await circle.move(person, to: .ended, note: nil)
-            reply = .ended
-        case (.heard, .sent):
-            await circle.settle(person, heard: true)
-            reply = .asked
-        }
-        guard !isAnswer else { return nil }
-        return .stage(reply, request: nil, answer: true)
-    }
-
-    private func take(_ request: FriendRequest?, from peer: PeerDevice) async -> Bool {
-        let person = peer.person
-        guard let request, request.reply.count == 32, circle.admits(request.way, from: person), allowAsk() else { return false }
-        do {
-            if case .invite(let ticket) = request.way { try await circle.use(ticket.id, by: person) }
-            let note = FriendNote(profile: request.profile, route: .reply(request.reply), device: peer, heard: true)
-            try await circle.move(person, to: .received, note: note)
-            return true
-        } catch {
-            return false
-        }
-    }
-
-    private func allowAsk() -> Bool {
+    private func canAsk() -> Bool {
         let now = ContinuousClock.now
         asks.removeAll { now - $0 > Self.askWindow }
-        guard asks.count < Self.asksPerWindow else { return false }
-        asks.append(now)
-        return true
+        return asks.count < Self.asksPerWindow
+    }
+
+    private func recordAsk() {
+        asks.append(.now)
     }
 }

@@ -63,17 +63,15 @@ package final class FriendsArea: Friends {
     }
 
     package func accept(_ person: PersonID) async throws(BurrowError) {
-        guard circle.state.stage(of: person) == .received else { throw .notFound }
-        try await circle.answer(person, with: .friend)
+        try await circle.choose(.accept, for: person)
     }
 
     package func decline(_ person: PersonID) async throws(BurrowError) {
-        guard circle.state.stage(of: person) == .received else { throw .notFound }
-        try await circle.answer(person, with: .ended)
+        try await circle.choose(.decline, for: person)
     }
 
     package func remove(_ person: PersonID) async throws(BurrowError) {
-        try await circle.answer(person, with: .ended)
+        try await circle.choose(.remove, for: person)
     }
 
     package func setBlocked(_ blocked: Bool, _ person: PersonID) async throws(BurrowError) {
@@ -92,8 +90,13 @@ package final class FriendsArea: Friends {
         try await circle.setFindableByCode(findable)
     }
 
-    package func friendCode() async -> FriendCode {
-        circle.code() ?? FriendCode(person: circle.me.person, salt: Data(count: FriendCode.saltBytes))
+    package func friendCode() async throws(BurrowError) -> FriendCode {
+        let changes = await circle.watch()
+        if let code = circle.code() { return code }
+        for await _ in changes {
+            if let code = circle.code() { return code }
+        }
+        throw .closed
     }
 
     package func resetFriendCode() async throws(BurrowError) -> FriendCode {
