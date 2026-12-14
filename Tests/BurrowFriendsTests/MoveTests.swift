@@ -69,7 +69,7 @@ struct MoveTests {
         try await ben.people.confirm(old)
         let new = try reopened(wiring).peer.person
         #expect(try await eventually { await ben.talk.needsTelling(new) })
-        #expect(ben.circle.state.bonds[old]?.owes == false)
+        #expect(try await eventually { ben.circle.state.bonds[old]?.owes == false })
 
         let newAna = try await world.node(reopened(wiring), list: nil, wiring: wiring)
         #expect(await newAna.relation(of: ben.peer.person) == .friend)
