@@ -26,6 +26,7 @@ final class Slot {
             content = .map([key: slot])
             return slot
         }
+        content = .empty
         let slot = Slot()
         entries[key] = slot
         content = .map(entries)
@@ -34,11 +35,13 @@ final class Slot {
 
     func appended() -> Slot {
         let slot = Slot()
-        if case .array(let slots) = content {
-            content = .array(slots + [slot])
-        } else {
+        guard case .array(var slots) = content else {
             content = .array([slot])
+            return slot
         }
+        content = .empty
+        slots.append(slot)
+        content = .array(slots)
         return slot
     }
 }

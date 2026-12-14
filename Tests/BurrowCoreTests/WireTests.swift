@@ -19,6 +19,14 @@ struct WireTests {
 
     func bytes(_ item: CBOR) -> Data { Data(item.encode(options: Wire.options)) }
 
+    @Test(.timeLimit(.minutes(1))) func longArraysAndMapsEncodeInLinearTime() throws {
+        let count = 200_000
+        let array = try Wire.decode([UInt32].self, from: try Wire.encode(Array(0..<UInt32(count))), limit: .max)
+        #expect(array.count == count)
+        let map = try Wire.decode([String: UInt32].self, from: try Wire.encode(Dictionary(uniqueKeysWithValues: (0..<UInt32(20_000)).map { ("k\($0)", $0) })), limit: .max)
+        #expect(map.count == 20_000)
+    }
+
     func signatureItem(suite: CBOR) -> CBOR {
         .map([.utf8String("suite"): suite, .utf8String("mlDSA"): .byteString([UInt8](signature.mlDSA)), .utf8String("ed25519"): .byteString([UInt8](signature.ed25519))])
     }
