@@ -46,6 +46,27 @@ struct FindingTests {
         #expect(try await eventually { await ben.addresses.address(of: ana.peer)?.endpoint == ana.peer.device.bytes })
     }
 
+    @Test func addressesPassedOnBeforeTheirFindingSecretAreReadOnceItArrives() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let before = try #require(ana.circle.state.finding)
+        try await until { await ben.circle.finding(of: ana.peer.person) == before }
+        try await until {
+            await ben.circle.settleAll()
+            return await ben.circle.reach(ana.peer.person).addresses.isEmpty
+        }
+        world.boards.setReachable(false)
+        await ben.setOnline(false)
+        try await ana.circle.rotateFinding()
+        await ana.addresses.publishAgain()
+        let fresh = await world.resolver(for: ben)
+        await fresh.take(await ana.addresses.pointers(), from: ana.peer.person)
+        #expect(await fresh.address(of: ana.peer) == nil)
+        await ben.setOnline(true)
+        #expect(try await eventually { await fresh.address(of: ana.peer)?.endpoint == ana.peer.device.bytes })
+    }
+
     @Test func aFriendCodeFindsThePersonUntilItIsReset() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
@@ -58,12 +79,12 @@ struct FindingTests {
 
     @Test func anInviteWorksWhileTheDeviceThatMadeItIsOff() async throws {
         let ana = try await world.person(named: "Ana")
-        let tablet = try await world.device(of: ana)
         let ben = try await world.person(named: "Ben")
         let invite = try await ana.area.makeInvite(uses: nil, validFor: .seconds(3600))
         let ticket = try #require(InviteLink(invite.link)).ticket
         let door = [FindingSlot.door(ticket, day: FindingSlot.day(at: world.now))]
         #expect(try await eventually { await ben.addresses.card(at: door)?.device == ana.peer })
+        let tablet = try await world.device(of: ana)
         await ana.engine.catchUp()
         #expect(try await eventually { !(await tablet.area.invites()).isEmpty })
         world.advance(seconds: 1)

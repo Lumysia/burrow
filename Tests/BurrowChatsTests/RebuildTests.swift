@@ -53,6 +53,7 @@ struct RebuildTests {
         world.advance(seconds: 1)
         _ = try await ana.conversations.send(Draft(.text("crew")), to: .group(group))
         try await until { try await cy.messages(.group(group)).map(\.content) == [.text("crew")] }
+        try await until { await MainActor.run { cy.directory.groups[group]?.myRole } == .member }
         world.advance(seconds: 1)
         _ = try await cy.conversations.send(Draft(.text("aye")), to: .group(group))
         try await until { try await ana.messages(.group(group)).count == 2 }
