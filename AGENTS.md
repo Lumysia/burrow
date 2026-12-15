@@ -24,7 +24,7 @@ One Swift package (`Package.swift` at the root). Each work package is one module
 
 ## Checks
 
-- `swift build` and `swift test` on Linux (Swift 6.4, `libsqlite3-dev`; 6.2.1 is too old for swift-crypto 5) and on macOS 26 with Xcode 26.
+- `swift build` and `swift test` on Linux (Swift 6.4, `libsqlite3-dev`; 6.2.1 is too old for swift-crypto 5) and on macOS 26 with Xcode 26. macOS CI builds with Swift 6.3, which rejects some captures 6.4 accepts, so build once with 6.3.3 before pushing concurrency changes.
 - `.github/scripts/check-wire-schema.sh` checks the wire fixtures against `docs/wire.cddl`; the fuzzer builds with `swift build -c release --product BurrowFuzz -Xswiftc -sanitize=fuzzer,address -Xswiftc -DFUZZING` (Linux).
 - CI runs all of these, plus an iOS build (`xcodebuild build -scheme Burrow-Package -destination 'generic/platform=iOS Simulator'`); Markdown-only changes run nothing.
 
