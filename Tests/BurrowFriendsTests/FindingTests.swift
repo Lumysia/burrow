@@ -59,9 +59,11 @@ struct FindingTests {
         world.boards.setReachable(false)
         await ben.setOnline(false)
         try await ana.circle.rotateFinding()
-        await ana.addresses.publishAgain()
+        let rotated = await world.resolver(for: ana)
+        await rotated.publish(from: FixedAddress(address: DeviceAddress(endpoint: ana.peer.device.bytes, relays: ["https://relay.example.org/"], direct: [])))
+        try await until { await !rotated.pointers().isEmpty }
         let fresh = await world.resolver(for: ben)
-        await fresh.take(await ana.addresses.pointers(), from: ana.peer.person)
+        await fresh.take(await rotated.pointers(), from: ana.peer.person)
         #expect(await fresh.address(of: ana.peer) == nil)
         await ben.setOnline(true)
         #expect(try await eventually { await fresh.address(of: ana.peer)?.endpoint == ana.peer.device.bytes })
