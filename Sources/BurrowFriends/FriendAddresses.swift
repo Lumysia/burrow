@@ -26,6 +26,8 @@ package actor FriendAddresses: AddressBook {
     private var listener: Task<Void, Never>?
     private var known: [PeerDevice: Known] = [:]
     private var held: [Data: BoardPointer] = [:]
+    private var kept: [PersonID?: [BoardPointer]] = [:]
+    private var findingWatcher: Task<Void, Never>?
     private var publisher: Task<Void, Never>?
     private var watcher: Task<Void, Never>?
     private var current: DeviceAddress?
@@ -47,8 +49,12 @@ package actor FriendAddresses: AddressBook {
     package func attach(_ circle: Circle) async {
         self.circle = circle
         let changes = await circle.watch()
+        let findings = await circle.watchFindings()
         watcher = Task { [weak self] in
             for await _ in changes { await self?.publishAgain() }
+        }
+        findingWatcher = Task { [weak self] in
+            for await _ in findings { await self?.takeKept() }
         }
         if let found = lan?.found() {
             listener = Task { [weak self] in
@@ -71,7 +77,7 @@ package actor FriendAddresses: AddressBook {
 
     private func heard(_ entry: LocalEntry) async {
         guard let locator = Base32.decode(entry.name), locator.count == 32 else { return }
-        await take([BoardPointer(locator: locator, sequence: Int64(now()), value: entry.value)])
+        await take([BoardPointer(locator: locator, sequence: Int64(now()), value: entry.value)], from: nil)
     }
 
     package func publish(from source: any AddressSource) {
@@ -94,10 +100,12 @@ package actor FriendAddresses: AddressBook {
     package func close() {
         publisher?.cancel()
         watcher?.cancel()
+        findingWatcher?.cancel()
         listener?.cancel()
         groupWatcher?.cancel()
         publisher = nil
         watcher = nil
+        findingWatcher = nil
         listener = nil
         groupWatcher = nil
     }
@@ -223,8 +231,25 @@ package actor FriendAddresses: AddressBook {
         return Array(held.values.sorted { $0.sequence > $1.sequence }.prefix(Self.pointersPerLink))
     }
 
-    package func take(_ pointers: [BoardPointer]) async {
+    package func take(_ pointers: [BoardPointer], from sender: PersonID?) async {
+        let unread = await read(pointers)
+        kept[sender] = Array(((sender == nil ? kept[sender] ?? [] : []) + unread).suffix(Self.pointersPerLink))
+    }
+
+    private func takeKept() async {
         guard let circle else { return }
+        let friends = circle.state.friends.union([me.person])
+        for (sender, pointers) in kept {
+            if let sender, !friends.contains(sender) {
+                kept[sender] = nil
+            } else {
+                kept[sender] = await read(pointers)
+            }
+        }
+    }
+
+    private func read(_ pointers: [BoardPointer]) async -> [BoardPointer] {
+        guard let circle else { return [] }
         let today = FindingSlot.day(at: now())
         var wanted: [Data: (FindingSlot, PeerDevice)] = [:]
         for person in circle.state.friends.union([me.person]) {
@@ -236,10 +261,16 @@ package actor FriendAddresses: AddressBook {
                 }
             }
         }
+        var unread: [BoardPointer] = []
         for pointer in pointers.prefix(Self.pointersPerLink) {
-            guard let (slot, peer) = wanted[pointer.locator], let card = slot.open(pointer.value), card.device == peer else { continue }
+            guard let (slot, peer) = wanted[pointer.locator] else {
+                unread.append(pointer)
+                continue
+            }
+            guard let card = slot.open(pointer.value), card.device == peer else { continue }
             learn(card.address, for: peer, sequence: pointer.sequence)
             if (held[pointer.locator]?.sequence ?? .min) < pointer.sequence { held[pointer.locator] = pointer }
         }
+        return unread
     }
 }

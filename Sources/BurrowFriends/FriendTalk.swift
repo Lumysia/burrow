@@ -258,7 +258,7 @@ package actor FriendTalk {
             return heard.taken ? .say(heard.bond.mine, seen: heard.bond.theirs, request: nil, moved: try? people.book.change(to: circle.me.person), answer: true) : .notYet
         case .pointers(let pointers):
             let person = peer.person
-            if person == circle.me.person || circle.state.friends.contains(person) { await addresses?.take(pointers) }
+            if person == circle.me.person || circle.state.friends.contains(person) { await addresses?.take(pointers, from: person) }
             return nil
         case .introduce, .unknown, .notYet:
             return nil

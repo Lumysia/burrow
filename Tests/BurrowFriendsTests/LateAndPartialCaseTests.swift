@@ -104,6 +104,26 @@ struct LateAndPartialCaseTests {
         #expect(other.circle.state.stage(of: asker) == .received)
     }
 
+    @Test func aRequestSentWhileAnOlderWordSettlesKeepsItsAskAndRoute() async throws {
+        let phone = try await world.person(named: "Kai")
+        let other = try await world.person(named: "Rei")
+        let peer = other.peer
+        try await ask(phone, other)
+        await other.setOnline(false)
+        try await phone.area.remove(peer.person)
+        let cancel = try #require(phone.circle.state.bonds[peer.person])
+        let introduced = Introduced(device: peer.device, address: cancel.devices[peer.device] ?? nil, way: nil, profile: cancel.profile ?? Profile(name: "Rei"))
+        async let settled = phone.circle.hear(nil, seen: cancel.mine, request: nil, from: peer, allowed: false)
+        async let sent: Void = phone.circle.send(introduced, to: peer.person)
+        _ = await settled
+        try await sent
+        let bond = try #require(phone.circle.state.bonds[peer.person])
+        #expect(bond.stage == .sent)
+        #expect(bond.ask != nil)
+        #expect(bond.devices.keys.contains(peer.device))
+        #expect(bond.profile == introduced.profile)
+    }
+
     @Test(arguments: [true, false])
     func anAnswerOwedAcrossMyRootReplacementIsStillDelivered(_ accept: Bool) async throws {
         let (responder, wiring, secrets, store) = try await sharedNode()

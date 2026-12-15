@@ -57,6 +57,7 @@ package actor SyncEngine {
     static let advanceChunk = 64
     private var recordWatchers: [KindName: [UUID: AsyncStream<RecordState>.Continuation]] = [:]
     private var messageWatchers: [UUID: AsyncStream<LoggedMessage>.Continuation] = [:]
+    var membershipWatchers: [UUID: AsyncStream<Void>.Continuation] = [:]
     private var peopleWatchers: [KindName: [UUID: AsyncStream<PersonID>.Continuation]] = [:]
     private var listener: Task<Void, Never>?
     var projections: [any LogProjection] = []
@@ -89,6 +90,8 @@ package actor SyncEngine {
         links = [:]
         for watchers in recordWatchers.values { for watcher in watchers.values { watcher.finish() } }
         for watcher in messageWatchers.values { watcher.finish() }
+        for watcher in membershipWatchers.values { watcher.finish() }
+        membershipWatchers = [:]
         for watcher in growthWatchers.values { watcher.finish() }
         growthWatchers = [:]
         for watchers in peopleWatchers.values { for watcher in watchers.values { watcher.finish() } }
@@ -148,6 +151,18 @@ package actor SyncEngine {
 
     private func unwatchMessages(_ id: UUID) {
         messageWatchers[id] = nil
+    }
+
+    package func membershipChanges() -> AsyncStream<Void> {
+        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let id = UUID()
+        membershipWatchers[id] = continuation
+        continuation.onTermination = { _ in Task { await self.unwatchMembership(id) } }
+        return stream
+    }
+
+    private func unwatchMembership(_ id: UUID) {
+        membershipWatchers[id] = nil
     }
 
     @discardableResult

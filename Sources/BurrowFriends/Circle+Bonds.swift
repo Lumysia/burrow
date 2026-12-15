@@ -71,11 +71,13 @@ extension Circle {
 
     @discardableResult
     func act(on person: PersonID, _ change: (Bond) throws(BurrowError) -> Bond) async throws(BurrowError) -> Bond {
-        let old = snapshot.current.bonds[person] ?? Bond()
-        let new = try change(old).settled(paired: await paired(person))
-        try await write(new, over: old, for: person)
-        await refresh()
-        return new
+        try await changingBonds { () async throws(BurrowError) -> Bond in
+            let old = snapshot.current.bonds[person] ?? Bond()
+            let new = try change(old).settled(paired: await paired(person))
+            try await write(new, over: old, for: person)
+            await refresh()
+            return new
+        }
     }
 
     package func send(_ introduced: Introduced, to person: PersonID) async throws(BurrowError) {
@@ -138,15 +140,17 @@ extension Circle {
 
     func follow(_ old: PersonID) async throws(BurrowError) {
         guard let move = try people.book.moved(old), move.confirmed, !move.contested, move.new != me.person else { return }
-        let state = snapshot.current
-        guard let bond = state.bonds[old], bond.stage != nil, bond.stage != .ended || bond.owes else { return }
-        let current = state.bonds[move.new] ?? Bond()
-        try await write(current.merged(with: bond), over: current, for: move.new)
-        if let nickname = state.nicknames[old], state.nicknames[move.new] == nil { try await engine.apply(.set(key: move.new.bytes, value: Data(nickname.utf8)), to: FriendKinds.nickname.name) }
-        if state.muted.contains(old) { try await engine.apply(.insert(move.new.bytes), to: FriendKinds.muted.name) }
-        if state.blocked.contains(old) { try await engine.apply(.insert(move.new.bytes), to: FriendKinds.blocked.name) }
-        try await write(bond.retired(), over: bond, for: old)
-        await refresh()
+        try await changingBonds { () async throws(BurrowError) in
+            let state = snapshot.current
+            guard let bond = state.bonds[old], bond.stage != nil, bond.stage != .ended || bond.owes else { return }
+            let current = state.bonds[move.new] ?? Bond()
+            try await write(current.merged(with: bond), over: current, for: move.new)
+            if let nickname = state.nicknames[old], state.nicknames[move.new] == nil { try await engine.apply(.set(key: move.new.bytes, value: Data(nickname.utf8)), to: FriendKinds.nickname.name) }
+            if state.muted.contains(old) { try await engine.apply(.insert(move.new.bytes), to: FriendKinds.muted.name) }
+            if state.blocked.contains(old) { try await engine.apply(.insert(move.new.bytes), to: FriendKinds.blocked.name) }
+            try await write(bond.retired(), over: bond, for: old)
+            await refresh()
+        }
     }
 
     func takeOwnMove() async throws(BurrowError) {

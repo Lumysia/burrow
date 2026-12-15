@@ -35,8 +35,8 @@ package actor Chats {
         self.list = list
         self.history = history
         self.now = now
-        projection = ChatProjection(me: me.person, groups: groups.book)
-        momentProjection = MomentProjection(groups: groups.book)
+        projection = ChatProjection(me: me.person, groups: groups.book, files: files.scopes)
+        momentProjection = MomentProjection(groups: groups.book, files: files.scopes)
     }
 
     package func start() async throws(BurrowError) {

@@ -106,7 +106,7 @@ final class Node: Lifecycle {
         await addresses.publish(from: network)
         try await groups.start()
         try await chats.start()
-        await files.start()
+        await files.start(membershipChanges: await engine.membershipChanges())
         try await live.start()
         try await courier.start()
         try await notes.start()

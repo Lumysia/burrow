@@ -5,7 +5,6 @@ import Synchronization
 package final class MemoryNetwork: Sendable {
     private let nodes = Mutex<[PeerDevice: MemoryNode]>([:])
     private let open = Mutex<[Set<PeerDevice>: MemoryLink]>([:])
-    private let failing = Mutex<[ChannelName: Int]>([:])
     private let routes = Mutex<[Set<PeerDevice>: NetworkPath.Route]>([:])
 
     package init() {}
@@ -18,18 +17,6 @@ package final class MemoryNetwork: Sendable {
 
     fileprivate func route(between first: PeerDevice, and second: PeerDevice) -> NetworkPath.Route {
         routes.withLock { $0[[first, second]] } ?? .direct
-    }
-
-    package func failNextOpen(of name: ChannelName) {
-        failing.withLock { $0[name, default: 0] += 1 }
-    }
-
-    fileprivate func failsOpening(_ name: ChannelName) -> Bool {
-        failing.withLock { failing in
-            guard let count = failing[name], count > 0 else { return false }
-            failing[name] = count - 1
-            return true
-        }
     }
 
     package func node(for peer: PeerDevice) -> MemoryNode {
@@ -130,7 +117,6 @@ final class MemoryLink: Link {
 
     func open(_ name: ChannelName) async throws(ChannelError) -> any Channel {
         guard let other = state.withLock({ $0.closed ? nil : $0.other }) else { throw .closed }
-        if network?.failsOpening(name) == true { throw .unreachable }
         let (near, far) = MemoryChannel.pair(name: name, near: peer, far: me, route: network?.route(between: me, and: peer) ?? .direct)
         state.withLock { $0.channels.append(near) }
         other.state.withLock { $0.channels.append(far) }

@@ -62,9 +62,12 @@ struct FileTests {
         let fromBoth = tablet.files.fetch(attachment.file, to: FileLocation(root: "app", path: "copy.gpx"))
         #expect(try await finished(fromBoth)?.state == .done)
 
-        let snoop = cy.files.fetch(attachment.file, to: FileLocation(root: "app", path: "snooped.gpx"))
-        #expect(try await eventually { await latest(snoop)?.state == .waitingForSource })
-        #expect(!FileManager.default.fileExists(atPath: cy.folder.appending(path: "snooped.gpx").path))
+        let early = cy.files.fetch(attachment.file, to: FileLocation(root: "app", path: "early.gpx"))
+        #expect(try await eventually { await latest(early)?.state == .waitingForSource })
+        #expect(!FileManager.default.fileExists(atPath: cy.folder.appending(path: "early.gpx").path))
+        _ = try await ana.conversations.send(Draft(.text("for you too"), attachments: [draft]), to: .pair(cy.peer.person))
+        #expect(try await finished(early)?.state == .done)
+        #expect(try Data(contentsOf: cy.folder.appending(path: "early.gpx")) == bytes)
     }
 
     @Test
@@ -151,17 +154,55 @@ struct FileTests {
     }
 
     @Test
-    func aFetchTriesAgainWhenAHolderStillLinkedFailsOnce() async throws {
-        let ana = try await world.person(named: "Ana")
-        let ben = try await world.person(named: "Ben")
-        try await world.befriend(ana, ben)
-        let bytes = Self.noise(300_000, seed: 11)
-        try bytes.write(to: ana.folder.appending(path: "map.bin"))
-        let ref = try await ana.files.add(.inPlace(FileLocation(root: "app", path: "map.bin")), readers: .messageReaders)
-        world.network.failNextOpen(of: FileFrame.channel)
-        let fetch = ben.files.fetch(ref, to: FileLocation(root: "app", path: "map.bin"))
+    func aFetchAsksAgainWhenItsHolderLinksWhileItIsStillAsking() async throws {
+        let (ana, ben, ref, bytes) = try await sharedFile(seed: 13)
+        await ana.setOnline(false)
+        let network = HeldNetwork(ben.router.network(for: []))
+        let service = FileService(me: ben.peer, store: await ben.fileService.store, membership: await ben.fileService.membership, network: network, roots: ["app": ben.folder], storage: ben.folder.appending(path: "held"), now: { 0 })
+        await service.start(membershipChanges: AsyncStream { $0.finish() })
+        let fetch = service.fetch(ref, to: FileLocation(root: "app", path: "map.bin"), route: .any)
+        for await _ in network.dialed { break }
+        await ana.setOnline(true)
+        try await until { await service.linked.contains(ana.peer) }
+        network.release()
         #expect(try await finished(fetch)?.state == .done)
         #expect(try Data(contentsOf: ben.folder.appending(path: "map.bin")) == bytes)
+        await service.close()
+    }
+
+    @Test
+    func aRefusedFetchGoesOnOnceItsHolderMayServeIt() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let bytes = Self.noise(70_000, seed: 51)
+        try bytes.write(to: ana.folder.appending(path: "face.jpg"))
+        let ref = try await ana.files.add(.inPlace(FileLocation(root: "app", path: "face.jpg")), readers: .messageReaders)
+        _ = try await ben.network.link(to: ana.peer)
+        let fetch = ben.files.fetch(ref, to: FileLocation(root: "app", path: "face.jpg"))
+        #expect(try await eventually { await latest(fetch)?.state == .waitingForSource })
+        #expect(!FileManager.default.fileExists(atPath: ben.folder.appending(path: "face.jpg").path))
+        try await world.befriend(ana, ben)
+        #expect(try await finished(fetch)?.state == .done)
+        #expect(try Data(contentsOf: ben.folder.appending(path: "face.jpg")) == bytes)
+    }
+
+    @Test
+    func aFetchIsServedByTheSourceThatHoldsTheFileWhateverTheOthersAnswer() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        try await world.befriend(ana, ben)
+        try await world.befriend(cy, ben)
+        for round in 0..<12 {
+            let bytes = Self.noise(70_000, seed: UInt64(100 + round))
+            try bytes.write(to: ana.folder.appending(path: "shot-\(round).jpg"))
+            let ref = try await ana.files.add(.inPlace(FileLocation(root: "app", path: "shot-\(round).jpg")), readers: .messageReaders)
+            let fetch = ben.files.fetch(ref, to: FileLocation(root: "app", path: "shot-\(round).jpg"))
+            var states: [FileProgress.State] = []
+            for await progress in fetch.progress { states.append(progress.state) }
+            #expect(states.last == .done)
+            #expect(!states.contains(.waitingForSource))
+        }
     }
 
     @Test
@@ -240,6 +281,34 @@ struct FileTests {
         await first.cancel()
         #expect(try await finished(second)?.state == .done)
         #expect(try Data(contentsOf: url) == new)
+    }
+}
+
+final class HeldNetwork: Network {
+    let dialed: AsyncStream<Void>
+    private let base: any Network
+    private let entered: AsyncStream<Void>.Continuation
+    private let gate: AsyncStream<Void>
+    private let opened: AsyncStream<Void>.Continuation
+
+    init(_ base: any Network) {
+        self.base = base
+        (dialed, entered) = AsyncStream.makeStream()
+        (gate, opened) = AsyncStream.makeStream()
+    }
+
+    var links: AsyncStream<any Link> { base.links }
+
+    func release() {
+        opened.finish()
+    }
+
+    func link(to peer: PeerDevice) async throws(ChannelError) -> any Link {
+        let result: Result<any Link, ChannelError>
+        do { result = .success(try await base.link(to: peer)) } catch { result = .failure(error) }
+        entered.yield()
+        for await _ in gate {}
+        return try result.get()
     }
 }
 

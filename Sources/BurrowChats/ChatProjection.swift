@@ -53,12 +53,14 @@ package final class ChatProjection: LogProjection {
 
     let me: PersonID
     let groups: GroupBook
+    let files: FileScopes
     let holdings: AsyncStream<LogScope>
     private let holdingsContinuation: AsyncStream<LogScope>.Continuation
 
-    package init(me: PersonID, groups: GroupBook) {
+    package init(me: PersonID, groups: GroupBook, files: FileScopes) {
         self.me = me
         self.groups = groups
+        self.files = files
         (holdings, holdingsContinuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(64))
     }
 
@@ -107,9 +109,7 @@ package final class ChatProjection: LogProjection {
             INSERT INTO chat_messages (scope, author, sequence, sender, time, live, body, mine, read, deleted, note, cleared, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT DO UPDATE SET sender = excluded.sender, time = excluded.time, body = excluded.body, note = \(NoteState.replacedNote.rawValue) WHERE note = \(NoteState.note.rawValue) AND excluded.note = \(NoteState.entry.rawValue)
             """, arguments: arguments + [sender.bytes, Int64(clamping: time.milliseconds), live, try Wire.encode(chat), mine, read, marks.contains(Mark.deleted.rawValue), note.rawValue] + StatementArguments(cuts))
-        for attachment in chat.attachments {
-            try db.execute(sql: "INSERT OR IGNORE INTO file_scopes (file, scope) VALUES (?, ?)", arguments: [attachment.file.id.bytes, scope.key])
-        }
+        for attachment in chat.attachments { try files.offer(attachment.file.id, in: scope, db) }
         try keepNote(note == .note ? chat : nil, scope: scope, dot: dot, sender: sender, time: time, db)
         try reindex(scope, dot, db)
     }

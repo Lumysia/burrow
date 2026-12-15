@@ -66,6 +66,9 @@ package actor Circle {
     private var watchers: [Task<Void, Never>] = []
     private var refreshing: Task<Void, Never>?
     private var watching: [UUID: AsyncStream<Set<PersonID>>.Continuation] = [:]
+    private var findingWatching: [UUID: AsyncStream<Void>.Continuation] = [:]
+    private var changing = false
+    private var turns: [CheckedContinuation<Void, Never>] = []
     private var ownDevices: Set<DeviceID> = []
 
     package init(people: People, engine: SyncEngine, membership: PeopleMembership, hub: EventHub, directory: FriendDirectory, now: @escaping @Sendable () -> UInt64) {
@@ -81,6 +84,7 @@ package actor Circle {
     package func start() async throws(BurrowError) {
         try await engine.register(FriendKinds.all)
         let streams = FriendKinds.all.map { engine.changes(of: $0.name) }
+        let findings = engine.changes(ofOthers: FriendKinds.finding.name)
         let profiles = engine.changes(ofOthers: PeopleKinds.profile.name)
         let events = hub.subscribe()
         watchers = streams.map { stream in
@@ -91,6 +95,9 @@ package actor Circle {
                 }
             }
         } + [
+            Task { [weak self] in
+                for await _ in findings { await self?.findingChanged() }
+            },
             Task { [weak self] in
                 for await person in profiles { await self?.show([person]) }
             },
@@ -125,6 +132,36 @@ package actor Circle {
         watchers = []
         for continuation in watching.values { continuation.finish() }
         watching = [:]
+        for continuation in findingWatching.values { continuation.finish() }
+        findingWatching = [:]
+    }
+
+    package func watchFindings() -> AsyncStream<Void> {
+        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let id = UUID()
+        findingWatching[id] = continuation
+        continuation.onTermination = { [weak self] _ in Task { await self?.unwatchFindings(id) } }
+        return stream
+    }
+
+    private func unwatchFindings(_ id: UUID) {
+        findingWatching[id] = nil
+    }
+
+    private func findingChanged() {
+        for continuation in findingWatching.values { continuation.yield() }
+    }
+
+    func changingBonds<T>(_ body: () async throws(BurrowError) -> T) async throws(BurrowError) -> T {
+        if changing {
+            await withCheckedContinuation { turns.append($0) }
+        } else {
+            changing = true
+        }
+        defer {
+            if turns.isEmpty { changing = false } else { turns.removeFirst().resume() }
+        }
+        return try await body()
     }
 
     package func watch() -> AsyncStream<Set<PersonID>> {
