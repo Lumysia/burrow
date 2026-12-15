@@ -155,6 +155,16 @@ package final class FileFetchJob: FileFetch {
     }
 }
 
+final class Fetched: Sendable {
+    private let state = Mutex<[Data: Data]>([:])
+
+    func take(_ data: Data, for hash: Data) {
+        state.withLock { $0[hash] = data }
+    }
+
+    var blocks: [Data: Data] { state.withLock { $0 } }
+}
+
 final class Pending: Sendable {
     enum Turn {
         case ask([Data])
@@ -428,19 +438,19 @@ extension FileService {
     }
 
     private func blocks(_ hashes: Set<Data>, of file: FileID, from sources: [PeerDevice], job: FileFetchJob) async -> [Data: Data] {
-        let fetched = Mutex<[Data: Data]>([:])
+        let fetched = Fetched()
         await withTaskGroup(of: Void.self) { group in
             for source in sources {
                 group.addTask {
                     await self.pull(file, from: source, pending: Pending(Array(hashes)), job: job) { hash, data in
-                        fetched.withLock { $0[hash] = data }
+                        fetched.take(data, for: hash)
                         return true
                     }
                 }
             }
-            for await _ in group where fetched.withLock({ $0.count }) == hashes.count { group.cancelAll() }
+            for await _ in group where fetched.blocks.count == hashes.count { group.cancelAll() }
         }
-        return fetched.withLock { $0 }
+        return fetched.blocks
     }
 
     private func pull(_ file: FileID, from sources: [PeerDevice], pending: Pending, job: FileFetchJob, deliver: @escaping @Sendable (Data, Data) async -> Bool) async {
