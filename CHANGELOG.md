@@ -4,6 +4,9 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- A file fetch no longer stalls for up to a minute while its holder is online. A fetch with several sources is served by the one that holds the file whatever the others answer, and a waiting fetch goes on by itself when a holder gets the file, may newly serve it (a new friend, a conversation that names it) or links; the 1 to 64 s retry is gone. Nothing changes in the API.
+- A friend request sent right after removing the same person could lose its details and never be sent; changes to one friendship now happen one after another.
+- Addresses a friend's device passes on are no longer dropped when they arrive before that friend's finding record.
 - `FileRef(of:)` gives the reference `Files.add` returns for the same bytes, without a store, so an app can name a file before an identity exists; `BurrowFake` returns it too instead of a random id. A profile's `avatar` is such a reference: add the file with `readers: .messageReaders` and friends fetch it (they see the reference in the directory); nothing about profiles or tables changes.
 - A comment on a moment can carry up to 4 attachments and say which comment it answers: `Moments.comment(_:attachments:replyTo:on:)` (`comment(_:on:)` stays as a shortcut), `MomentComment.attachments` and `.replyTo`, and `Limits.commentAttachments`. A comment may have no text when it has an attachment. Comments made before still read as they were; an older app skips a comment with attachments. Fetch the files like a moment's.
 - Devices behind a proxy (the system proxy included) link directly again on the same network and through hole punching; only relays, boards and mail go through the proxy. Before, a proxy made every link relay only.
@@ -26,7 +29,6 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 - A message written the moment a friendship begins or you are added to a group now arrives as `messageReceived` (unread, `.live`), even when it reaches you before you learned of the friendship or the add; only what your person had before this device existed arrives as quiet history.
 - A short text to a friend who stays offline also goes as a sealed note on the boards: it shows on their side at their next catch-up and comes back `received` once they acknowledge it.
 - `Limits.kindBytes` (120 KiB) is the largest `maximumBytes` a kind may register with; `FakeBurrow` now refuses bigger kinds with `.tooLarge` as the real registry does.
-- A file fetch no longer stalls in `waitingForSource` when a holder that is still connected fails once; it tries again with backoff.
 - `Burrow.open(_:)` in the new `BurrowAssembly` product opens the real Burrow: `.ready` with every area working between devices, or `.needsSetup` whose `create`, `link` and `recover` start it (docs/api.md, Opening). Link codes now carry the new device's address, so a scanning device can reach it over the internet.
 - `Readers.ownFriendsAndGroups`: a record kind whose values also reach the members of every group you are in (a status kind can't use it). Messages to a group member who isn't a friend now reach them through mutual friends and mail while they are offline.
 - Group members who aren't friends find each other's devices through group address records; a member who was removed or left can't look them up from then on.

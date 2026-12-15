@@ -49,8 +49,10 @@ Known gaps, most likely to matter first.
 - The lifecycle model checker models a root replacement by its records (join, told again while pending, no sync between moved and unmoved devices); reaching the new identity through the signed change in frames is covered by named tests only.
 - After a friendship ends and starts again, the pair scope still holds their old finding record until the new one syncs; a bond can settle on it and drop the reply route a little early, which only matters if their side has also lost my current finding secret.
 - Unread counts and summaries are recomputed per conversation on every change; a very long chat list would want them kept incrementally.
-- A file attached to a comment by someone who isn't a friend of the other readers reaches them only through the moment's author, once the author's device holds the file (an app fetches it); until then the others see its preview and wait.
-- A fetch started the moment a friend's message arrives can wait several seconds for its first link: it retries after 1, 2, 4 and 8 s, so a test or screen waiting for the file should allow about 15 s.
+- A file attached to a comment by someone who isn't a friend of the other readers reaches them only through the moment's author, once the author's device holds the file (an app fetches it); until then the others see its preview, and their fetch waits and goes on by itself when the author has it.
+- A source that never answers a want keeps those chunks until its link ends; a fetch could hand them to another source after a while.
+- A fetch never redials a source whose link dropped; it waits for whatever keeps links (sync catch-up, the friend keeper) to bring one up.
+- A member's device can show a group's messages before its copy of the roster arrives; posting in that moment fails with `.notAllowed`.
 - Files are served only once complete; serving chunks of a partial fetch would spread a big file faster in a group.
 - File reads, writes and digests run on the file service's actor; a many-GB fetch should move them off it.
 - A fetch dials every holder it knows at once; a 64-person group would want a few at a time.
