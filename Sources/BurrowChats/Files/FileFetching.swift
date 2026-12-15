@@ -18,7 +18,9 @@ package final class FileFetchJob: FileFetch {
         var paused = false
         var stopped = false
         var waiting = false
-        var retries = 0
+        var woken = false
+        var run = 0
+        var sources: [PeerDevice] = []
         var relayAllowed: Bool
         var relayed: Set<PeerDevice> = []
         var watching = false
@@ -34,11 +36,18 @@ package final class FileFetchJob: FileFetch {
 
     var key: FetchKey { FetchKey(file: file.id, destination: destination) }
 
+    enum Outcome {
+        case again, waiting, finished, replaced
+    }
+
     func start() {
         state.withLock { state in
             guard state.task == nil, !state.paused, !state.stopped else { return }
             state.waiting = false
-            state.task = Task { [service] in await service.run(self) }
+            state.woken = false
+            state.run += 1
+            let run = state.run
+            state.task = Task { [service] in await service.run(self, run) }
         }
     }
 
@@ -109,34 +118,36 @@ package final class FileFetchJob: FileFetch {
         }
     }
 
-    func sourceAppeared() {
-        guard state.withLock({ $0.waiting }) else { return }
-        start()
+    func wake() {
+        let waiting = state.withLock { state in
+            if state.task != nil { state.woken = true }
+            return state.waiting
+        }
+        if waiting { start() }
     }
 
-    func retryLater() {
-        let delay = state.withLock { state -> Duration in
-            defer { state.retries += 1 }
-            return .seconds(1 << min(state.retries, 6))
-        }
-        Task { [weak self] in
-            try? await Task.sleep(for: delay)
-            self?.sourceAppeared()
-        }
+    func asks(_ sources: [PeerDevice]) {
+        state.withLock { $0.sources = sources }
     }
 
-    func ended(waiting: Bool) {
+    var asked: [PeerDevice] { state.withLock { $0.sources } }
+
+    func ended(_ run: Int, waiting: Bool) -> Outcome {
         state.withLock { state in
+            guard state.run == run, state.task != nil else { return .replaced }
+            if waiting, state.woken {
+                state.woken = false
+                return .again
+            }
             state.task = nil
             state.waiting = waiting
+            return waiting ? .waiting : .finished
         }
     }
 
     func update(_ change: (inout FileProgress) -> Void) {
         let progress = state.withLock { state -> FileProgress in
-            let before = state.progress.downloaded
             change(&state.progress)
-            if state.progress.downloaded > before { state.retries = 0 }
             return state.progress
         }
         continuation.yield(progress)
@@ -145,10 +156,18 @@ package final class FileFetchJob: FileFetch {
 }
 
 final class Pending: Sendable {
+    enum Turn {
+        case ask([Data])
+        case later
+        case never
+    }
+
     private struct State {
         var queue: [Data]
         var head = 0
         var misses: [PeerDevice: Set<Data>] = [:]
+        var asked = 0
+        var returns: [PeerDevice: AsyncStream<Void>.Continuation] = [:]
     }
 
     private let state: Mutex<State>
@@ -157,7 +176,13 @@ final class Pending: Sendable {
         state = Mutex(State(queue: hashes))
     }
 
-    func next(for peer: PeerDevice) -> [Data] {
+    func returns(for peer: PeerDevice) -> AsyncStream<Void> {
+        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        state.withLock { $0.returns[peer] = continuation }
+        return stream
+    }
+
+    func next(for peer: PeerDevice) -> Turn {
         state.withLock { state in
             let lacking = state.misses[peer] ?? []
             var batch: [Data] = []
@@ -172,15 +197,31 @@ final class Pending: Sendable {
                 state.queue.removeFirst(state.head)
                 state.head = 0
             }
-            return batch
+            state.asked += batch.count
+            if !batch.isEmpty { return .ask(batch) }
+            return state.asked > 0 ? .later : .never
         }
     }
 
-    func giveBack(_ hashes: some Sequence<Data>, missingAt peer: PeerDevice?) {
-        state.withLock { state in
+    func delivered() {
+        settle(1) { _ in }
+    }
+
+    func giveBack(_ hashes: some Collection<Data>, missingAt peer: PeerDevice) {
+        settle(hashes.count) { state in
             state.queue.append(contentsOf: hashes)
-            if let peer { state.misses[peer, default: []].formUnion(hashes) }
+            state.misses[peer, default: []].formUnion(hashes)
         }
+    }
+
+    private func settle(_ count: Int, _ change: (inout State) -> Void) {
+        let waiting = state.withLock { state in
+            let before = state.queue.count
+            change(&state)
+            state.asked -= count
+            return state.queue.count > before || state.asked == 0 ? Array(state.returns.values) : []
+        }
+        for returned in waiting { returned.yield() }
     }
 
     var remaining: [Data] { state.withLock { Array($0.queue[$0.head...]) } }
@@ -217,19 +258,36 @@ extension FileService {
         url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).\(file).partial")
     }
 
-    func run(_ job: FileFetchJob) async {
-        do {
-            let waiting = try await download(job)
-            job.ended(waiting: waiting)
-            guard waiting else { return }
-            let relayed = job.takeRelayed()
-            job.update { $0.state = relayed.sources.isEmpty ? .waitingForSource : .waitingForDirectPath }
-            if relayed.sources.isEmpty, !linked.isDisjoint(with: await sources(of: job.file.id)) { job.retryLater() }
-            if relayed.watch { Task { await self.watch(relayed.sources, for: job) } }
-        } catch {
-            job.ended(waiting: false)
-            if !Task.isCancelled { job.update { $0.state = .failed(error) } }
+    func run(_ job: FileFetchJob, _ run: Int) async {
+        while true {
+            do {
+                let waiting = try await download(job)
+                switch job.ended(run, waiting: waiting) {
+                case .again:
+                    continue
+                case .finished, .replaced:
+                    return
+                case .waiting:
+                    let relayed = job.takeRelayed()
+                    job.update { $0.state = relayed.sources.isEmpty ? .waitingForSource : .waitingForDirectPath }
+                    if relayed.watch { Task { await self.watch(relayed.sources, for: job) } }
+                    return
+                }
+            } catch {
+                if job.ended(run, waiting: false) != .replaced { job.update { $0.state = .failed(error) } }
+                return
+            }
         }
+    }
+
+    func wake(_ file: FileID? = nil, for source: PeerDevice) async {
+        for job in fetches.values where file == nil || job.file.id == file {
+            if await sources(of: job.file.id).contains(source) { job.wake() }
+        }
+    }
+
+    func wakeWhereSourcesChanged() async {
+        for job in fetches.values where await sources(of: job.file.id) != job.asked { job.wake() }
     }
 
     private nonisolated func watch(_ sources: Set<PeerDevice>, for job: FileFetchJob) async {
@@ -245,7 +303,7 @@ extension FileService {
             }
             for await direct in group where direct {
                 group.cancelAll()
-                job.sourceAppeared()
+                job.wake()
                 return
             }
         }
@@ -259,6 +317,7 @@ extension FileService {
         let file = job.file.id
         let url = try resolve(job.destination)
         let sources = await sources(of: file)
+        job.asks(sources)
         guard let list = try await chunkList(of: file, from: sources, job: job) else { return true }
         guard list.bytes == job.file.size else { throw .invalid }
         let spots = Self.spots(of: list, in: url)
@@ -351,19 +410,13 @@ extension FileService {
         var wanted = [file.bytes]
         var level: [Data] = []
         while true {
-            let missing = wanted.filter { blocks[$0] == nil }
+            let missing = Set(wanted.filter { blocks[$0] == nil })
             if !missing.isEmpty {
-                let pending = Pending(missing)
-                let fetched = Mutex<[Data: Data]>([:])
-                await pull(file, from: sources, pending: pending, job: job) { hash, data in
-                    fetched.withLock { $0[hash] = data }
-                    return true
-                }
-                guard pending.remaining.isEmpty else { return nil }
-                let got = fetched.withLock { $0 }
+                let got = await self.blocks(missing, of: file, from: sources, job: job)
                 try write { db in
                     for (hash, bytes) in got { try db.execute(sql: "INSERT OR IGNORE INTO file_blocks (hash, file, bytes) VALUES (?, ?, ?)", arguments: [hash, file.bytes, bytes]) }
                 }
+                guard got.count == missing.count else { return nil }
                 blocks.merge(got) { first, _ in first }
             }
             let joined = level.isEmpty ? blocks[file.bytes] ?? Data() : wanted.reduce(into: Data()) { $0.append(blocks[$1] ?? Data()) }
@@ -372,6 +425,22 @@ extension FileService {
             level = list.chunks.map(\.hash)
             wanted = level
         }
+    }
+
+    private func blocks(_ hashes: Set<Data>, of file: FileID, from sources: [PeerDevice], job: FileFetchJob) async -> [Data: Data] {
+        let fetched = Mutex<[Data: Data]>([:])
+        await withTaskGroup(of: Void.self) { group in
+            for source in sources {
+                group.addTask {
+                    await self.pull(file, from: source, pending: Pending(Array(hashes)), job: job) { hash, data in
+                        fetched.withLock { $0[hash] = data }
+                        return true
+                    }
+                }
+            }
+            for await _ in group where fetched.withLock({ $0.count }) == hashes.count { group.cancelAll() }
+        }
+        return fetched.withLock { $0 }
     }
 
     private func pull(_ file: FileID, from sources: [PeerDevice], pending: Pending, job: FileFetchJob, deliver: @escaping @Sendable (Data, Data) async -> Bool) async {
@@ -402,28 +471,36 @@ extension FileService {
         }
         defer { following.cancel() }
         for await _ in known { break }
+        var returned = pending.returns(for: source).makeAsyncIterator()
         var frames = channel.messages.makeAsyncIterator()
         var open = Set<Data>()
         do {
             while true {
+                var turn = Pending.Turn.never
                 while open.count <= FileFrame.batch * (FileFrame.window - 1), job.mayUse(route.withLock { $0 }, of: source) {
-                    let batch = pending.next(for: source)
-                    guard !batch.isEmpty else { break }
+                    turn = pending.next(for: source)
+                    guard case .ask(let batch) = turn else { break }
                     open.formUnion(batch)
                     try await channel.send(try Wire.encode(FileFrame.want(file: file, hashes: batch)))
                 }
-                guard !open.isEmpty else { return }
+                if open.isEmpty {
+                    guard case .later = turn, await returned.next() != nil else { return }
+                    continue
+                }
                 guard let bytes = try await frames.next(), let frame = try? Wire.decode(FileFrame.self, from: bytes, limit: FileFrame.maximumBytes) else { break }
                 switch frame {
                 case .chunk(let hash, let data):
                     guard open.remove(hash) != nil else { continue }
-                    let delivered = Suite.one.contentDigest(data) == hash ? await deliver(hash, data) : false
-                    if !delivered { pending.giveBack([hash], missingAt: source) }
+                    if Suite.one.contentDigest(data) == hash, await deliver(hash, data) {
+                        pending.delivered()
+                    } else {
+                        pending.giveBack([hash], missingAt: source)
+                    }
                 case .missing(let hashes):
                     let lacking = open.intersection(hashes)
                     open.subtract(lacking)
                     pending.giveBack(lacking, missingAt: source)
-                case .want:
+                case .want, .have:
                     break
                 }
             }

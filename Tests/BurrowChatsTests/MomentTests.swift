@@ -72,12 +72,13 @@ struct MomentTests {
         let attachment = try #require(try await ana.moment(id)?.comments.first?.attachments.first)
         #expect(attachment.name == "ride.mp4" && attachment.mediaType == "video/mp4" && attachment.thumbnail == Data([9]))
         #expect(try await ana.moment(id)?.comments.first?.text == "")
-        let fromBen = ana.files.fetch(attachment.file, to: FileLocation(root: "app", path: "ride.mp4"))
-        #expect(try await finished(fromBen, within: .seconds(40))?.state == .done)
-
         try await until { try await cy.moment(id)?.comments.first?.attachments == [attachment] }
         let fromAna = cy.files.fetch(attachment.file, to: FileLocation(root: "app", path: "ride.mp4"))
-        #expect(try await finished(fromAna, within: .seconds(40))?.state == .done)
+        #expect(try await eventually { await latest(fromAna)?.state == .waitingForSource })
+
+        let fromBen = ana.files.fetch(attachment.file, to: FileLocation(root: "app", path: "ride.mp4"))
+        #expect(try await finished(fromBen)?.state == .done)
+        #expect(try await finished(fromAna)?.state == .done)
         #expect(try Data(contentsOf: cy.folder.appending(path: "ride.mp4")) == clip)
     }
 

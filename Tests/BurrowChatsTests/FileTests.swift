@@ -62,9 +62,12 @@ struct FileTests {
         let fromBoth = tablet.files.fetch(attachment.file, to: FileLocation(root: "app", path: "copy.gpx"))
         #expect(try await finished(fromBoth)?.state == .done)
 
-        let snoop = cy.files.fetch(attachment.file, to: FileLocation(root: "app", path: "snooped.gpx"))
-        #expect(try await eventually { await latest(snoop)?.state == .waitingForSource })
-        #expect(!FileManager.default.fileExists(atPath: cy.folder.appending(path: "snooped.gpx").path))
+        let early = cy.files.fetch(attachment.file, to: FileLocation(root: "app", path: "early.gpx"))
+        #expect(try await eventually { await latest(early)?.state == .waitingForSource })
+        #expect(!FileManager.default.fileExists(atPath: cy.folder.appending(path: "early.gpx").path))
+        _ = try await ana.conversations.send(Draft(.text("for you too"), attachments: [draft]), to: .pair(cy.peer.person))
+        #expect(try await finished(early)?.state == .done)
+        #expect(try Data(contentsOf: cy.folder.appending(path: "early.gpx")) == bytes)
     }
 
     @Test
@@ -151,17 +154,55 @@ struct FileTests {
     }
 
     @Test
-    func aFetchTriesAgainWhenAHolderStillLinkedFailsOnce() async throws {
+    func aFetchGoesOnWhenItsHolderComesBackWhileItIsStillAsking() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
         try await world.befriend(ana, ben)
-        let bytes = Self.noise(300_000, seed: 11)
-        try bytes.write(to: ana.folder.appending(path: "map.bin"))
-        let ref = try await ana.files.add(.inPlace(FileLocation(root: "app", path: "map.bin")), readers: .messageReaders)
-        world.network.failNextOpen(of: FileFrame.channel)
-        let fetch = ben.files.fetch(ref, to: FileLocation(root: "app", path: "map.bin"))
+        for round in 0..<8 {
+            let bytes = Self.noise(70_000, seed: UInt64(200 + round))
+            try bytes.write(to: ana.folder.appending(path: "map-\(round).bin"))
+            let ref = try await ana.files.add(.inPlace(FileLocation(root: "app", path: "map-\(round).bin")), readers: .messageReaders)
+            await ana.setOnline(false)
+            let fetch = ben.files.fetch(ref, to: FileLocation(root: "app", path: "map-\(round).bin"))
+            await ana.setOnline(true)
+            #expect(try await finished(fetch)?.state == .done)
+            #expect(try Data(contentsOf: ben.folder.appending(path: "map-\(round).bin")) == bytes)
+        }
+    }
+
+    @Test
+    func aRefusedFetchGoesOnOnceItsHolderMayServeIt() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let bytes = Self.noise(70_000, seed: 51)
+        try bytes.write(to: ana.folder.appending(path: "face.jpg"))
+        let ref = try await ana.files.add(.inPlace(FileLocation(root: "app", path: "face.jpg")), readers: .messageReaders)
+        _ = try await ben.network.link(to: ana.peer)
+        let fetch = ben.files.fetch(ref, to: FileLocation(root: "app", path: "face.jpg"))
+        #expect(try await eventually { await latest(fetch)?.state == .waitingForSource })
+        #expect(!FileManager.default.fileExists(atPath: ben.folder.appending(path: "face.jpg").path))
+        try await world.befriend(ana, ben)
         #expect(try await finished(fetch)?.state == .done)
-        #expect(try Data(contentsOf: ben.folder.appending(path: "map.bin")) == bytes)
+        #expect(try Data(contentsOf: ben.folder.appending(path: "face.jpg")) == bytes)
+    }
+
+    @Test
+    func aFetchIsServedByTheSourceThatHoldsTheFileWhateverTheOthersAnswer() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        try await world.befriend(ana, ben)
+        try await world.befriend(cy, ben)
+        for round in 0..<12 {
+            let bytes = Self.noise(70_000, seed: UInt64(100 + round))
+            try bytes.write(to: ana.folder.appending(path: "shot-\(round).jpg"))
+            let ref = try await ana.files.add(.inPlace(FileLocation(root: "app", path: "shot-\(round).jpg")), readers: .messageReaders)
+            let fetch = ben.files.fetch(ref, to: FileLocation(root: "app", path: "shot-\(round).jpg"))
+            var states: [FileProgress.State] = []
+            for await progress in fetch.progress { states.append(progress.state) }
+            #expect(states.last == .done)
+            #expect(!states.contains(.waitingForSource))
+        }
     }
 
     @Test

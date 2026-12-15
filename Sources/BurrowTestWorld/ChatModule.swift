@@ -47,7 +47,7 @@ package struct ChatModule: ChatHolder {
     package func start() async throws {
         try await groupService.start()
         try await chats.start()
-        await fileService.start()
+        await fileService.start(membershipChanges: await engine.membershipChanges())
         await engine.catchUp()
     }
 

@@ -7,6 +7,7 @@ package enum FileFrame: Hashable, Sendable, Codable {
     case want(file: FileID, hashes: [Data])
     case chunk(hash: Data, bytes: Data)
     case missing(hashes: [Data])
+    case have(file: FileID)
 
     package static let channel: ChannelName = "files"
     static let maximumBytes = Chunker.maximum + 1024
@@ -14,6 +15,21 @@ package enum FileFrame: Hashable, Sendable, Codable {
     /// Wants a fetch keeps in flight to one source, so the next batch is on its way while the
     /// last one is written.
     static let window = 8
+    static let asksKept = 256
+}
+
+package final class FileScopes: Sendable {
+    let changes: AsyncStream<Void>
+    private let changed: AsyncStream<Void>.Continuation
+
+    init() {
+        (changes, changed) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+    }
+
+    func offer(_ file: FileID, in scope: LogScope, _ db: Database) throws {
+        try db.execute(sql: "INSERT OR IGNORE INTO file_scopes (file, scope) VALUES (?, ?)", arguments: [file.bytes, scope.key])
+        if db.changesCount > 0 { db.afterNextTransaction { [changed] _ in changed.yield() } }
+    }
 }
 
 struct FileSpot: Sendable {
@@ -41,8 +57,12 @@ package actor FileService {
     let storage: URL
     let now: @Sendable () -> UInt64
     var fetches: [FetchKey: FileFetchJob] = [:]
-    var linked: Set<PeerDevice> = []
-    private var listener: Task<Void, Never>?
+    private var links: [PeerDevice: any Link] = [:]
+    private var asked: [PeerDevice: [FileID]] = [:]
+    private var watchers: [Task<Void, Never>] = []
+    package nonisolated let scopes = FileScopes()
+
+    var linked: Set<PeerDevice> { Set(links.keys) }
 
     package init(me: PeerDevice, store: Store, membership: any Membership, network: any Network, roots: [String: URL], storage: URL, now: @escaping @Sendable () -> UInt64) {
         self.me = me
@@ -54,36 +74,78 @@ package actor FileService {
         self.now = now
     }
 
-    package func start() {
-        guard listener == nil else { return }
+    package func start(membershipChanges: AsyncStream<Void>) {
+        guard watchers.isEmpty else { return }
         let links = network.links
-        listener = Task { [weak self] in
-            for await link in links { await self?.adopt(link) }
-        }
+        let scopeChanges = scopes.changes
+        watchers = [
+            Task { [weak self] in
+                for await link in links { await self?.adopt(link) }
+            },
+            Task { [weak self] in
+                for await _ in membershipChanges { await self?.readersOrSourcesChanged() }
+            },
+            Task { [weak self] in
+                for await _ in scopeChanges { await self?.readersOrSourcesChanged() }
+            },
+        ]
     }
 
     package func close() {
-        listener?.cancel()
-        listener = nil
+        for watcher in watchers { watcher.cancel() }
+        watchers = []
         for job in fetches.values { job.stop() }
         fetches = [:]
+        links = [:]
+        asked = [:]
     }
 
-    private func adopt(_ link: any Link) {
+    private func adopt(_ link: any Link) async {
         let channels = link.incoming
-        let peer = link.peer
-        linked.insert(peer)
+        links[link.peer] = link
         Task { [weak self] in
             for await channel in channels where channel.name == FileFrame.channel {
                 Task { await self?.serve(channel) }
             }
-            await self?.unlink(peer)
+            await self?.unlink(link)
         }
-        for job in fetches.values { job.sourceAppeared() }
+        await wake(for: link.peer)
     }
 
-    private func unlink(_ peer: PeerDevice) {
-        linked.remove(peer)
+    private func unlink(_ link: any Link) {
+        guard let current = links[link.peer], current as AnyObject === link as AnyObject else { return }
+        links[link.peer] = nil
+        asked[link.peer] = nil
+    }
+
+    private func readersOrSourcesChanged() async {
+        await answerAsked()
+        await wakeWhereSourcesChanged()
+    }
+
+    private func noteAsked(_ file: FileID, by peer: PeerDevice) {
+        guard links[peer] != nil, asked[peer]?.contains(file) != true else { return }
+        asked[peer, default: []].append(file)
+        if let count = asked[peer]?.count, count > FileFrame.asksKept { asked[peer]?.removeFirst(count - FileFrame.asksKept) }
+    }
+
+    private func answerAsked(_ file: FileID? = nil) async {
+        for (peer, files) in asked {
+            for wanted in files where file == nil || wanted == file {
+                guard await mayServe(wanted, to: peer), serving(wanted) != nil, let link = links[peer], let index = asked[peer]?.firstIndex(of: wanted) else { continue }
+                asked[peer]?.remove(at: index)
+                Task {
+                    guard let channel = try? await link.open(FileFrame.channel) else { return }
+                    try? await channel.send(Wire.encode(FileFrame.have(file: wanted)))
+                    await channel.close()
+                }
+            }
+        }
+    }
+
+    private func offered(_ file: FileID) {
+        guard asked.values.contains(where: { $0.contains(file) }) else { return }
+        Task { await answerAsked(file) }
     }
 
     func read<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
@@ -110,6 +172,7 @@ package actor FileService {
                 try write { db in
                     try db.execute(sql: "UPDATE file_entries SET readers = max(readers, ?), offered = 1 WHERE file = ?", arguments: [readers == .messageReaders ? 1 : 0, known.id.bytes])
                 }
+                offered(known.id)
                 return known
             }
         }
@@ -173,6 +236,7 @@ package actor FileService {
                 try db.execute(sql: "INSERT OR IGNORE INTO file_blocks (hash, file, bytes) VALUES (?, ?, ?)", arguments: [hash, file.bytes, bytes])
             }
         }
+        offered(file)
     }
 
     static func modified(_ url: URL) -> Double? {
@@ -265,18 +329,28 @@ package actor FileService {
         defer { Task { await channel.close() } }
         do {
             for try await frame in channel.messages {
-                guard case .want(let file, let hashes) = try? Wire.decode(FileFrame.self, from: frame, limit: FileFrame.maximumBytes), hashes.count <= FileFrame.batch else { return }
-                let allowed = await mayServe(file, to: channel.peer)
-                let served = allowed ? serving(file) : nil
-                var missing: [Data] = []
-                for hash in hashes {
-                    if allowed, let data = bytes(of: hash, in: file, from: served) {
-                        try await channel.send(try Wire.encode(FileFrame.chunk(hash: hash, bytes: data)))
-                    } else {
-                        missing.append(hash)
+                switch try? Wire.decode(FileFrame.self, from: frame, limit: FileFrame.maximumBytes) {
+                case .want(let file, let hashes):
+                    guard hashes.count <= FileFrame.batch else { return }
+                    let allowed = await mayServe(file, to: channel.peer)
+                    let served = allowed ? serving(file) : nil
+                    var missing: [Data] = []
+                    for hash in hashes {
+                        if allowed, let data = bytes(of: hash, in: file, from: served) {
+                            try await channel.send(try Wire.encode(FileFrame.chunk(hash: hash, bytes: data)))
+                        } else {
+                            missing.append(hash)
+                        }
                     }
+                    guard !missing.isEmpty else { continue }
+                    if served == nil { noteAsked(file, by: channel.peer) }
+                    try await channel.send(try Wire.encode(FileFrame.missing(hashes: missing)))
+                    if served == nil { await answerAsked(file) }
+                case .have(let file):
+                    await wake(file, for: channel.peer)
+                case .chunk, .missing, nil:
+                    return
                 }
-                if !missing.isEmpty { try await channel.send(try Wire.encode(FileFrame.missing(hashes: missing))) }
             }
         } catch {}
     }

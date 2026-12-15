@@ -4,6 +4,7 @@ import GRDB
 
 extension SyncEngine {
     package func membershipChanged() async {
+        for watcher in membershipWatchers.values { watcher.yield() }
         for (id, state) in sessions {
             let peer = state.session.peer
             if await sharedScopes(with: peer) != state.session.scopes {

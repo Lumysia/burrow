@@ -17,9 +17,11 @@ package final class MomentProjection: LogProjection {
     static let deleted = "EXISTS (SELECT 1 FROM moment_changes c WHERE c.moment = m.id AND c.action = 'delete' AND c.person = m.author AND \(admitted))"
 
     let groups: GroupBook
+    let files: FileScopes
 
-    package init(groups: GroupBook) {
+    package init(groups: GroupBook, files: FileScopes) {
         self.groups = groups
+        self.files = files
     }
 
     package func apply(_ message: LoggedMessage, _ db: Database) throws {
@@ -31,9 +33,7 @@ package final class MomentProjection: LogProjection {
                 id.bytes, message.author.bytes, Int64(clamping: message.time.milliseconds), message.payload.bytes, try Wire.encode(MessageMark(scope: message.scope, dot: message.dot)),
             ])
             try db.execute(sql: "INSERT OR IGNORE INTO moment_scopes (moment, scope) VALUES (?, ?)", arguments: [id.bytes, message.scope.key])
-            for attachment in post.attachments {
-                try db.execute(sql: "INSERT OR IGNORE INTO file_scopes (file, scope) VALUES (?, ?)", arguments: [attachment.file.id.bytes, message.scope.key])
-            }
+            for attachment in post.attachments { try files.offer(attachment.file.id, in: message.scope, db) }
         case MomentKinds.change.name:
             guard let change = ChatKinds.decoded(MomentChange.self, message.payload, MomentKinds.change) else { return }
             try insert(change, via: message.scope, scope: message.scope, dot: message.dot, person: message.author, copier: nil, time: message.time, db)
@@ -64,9 +64,7 @@ package final class MomentProjection: LogProjection {
 
     private func offerFiles(of change: MomentChange, in scope: LogScope, _ db: Database) throws {
         guard case .comment(_, _, let attachments?, _) = change.action else { return }
-        for attachment in attachments {
-            try db.execute(sql: "INSERT OR IGNORE INTO file_scopes (file, scope) VALUES (?, ?)", arguments: [attachment.file.id.bytes, scope.key])
-        }
+        for attachment in attachments { try files.offer(attachment.file.id, in: scope, db) }
     }
 
     private func insert(_ change: MomentChange, via: LogScope, scope: LogScope, dot: Dot, person: PersonID, copier: PersonID?, time: HybridTime, _ db: Database) throws {
