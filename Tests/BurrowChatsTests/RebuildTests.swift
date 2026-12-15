@@ -24,6 +24,28 @@ struct RebuildTests {
         return all
     }
 
+    @Test func aReopenedDeviceShowsItsNewestMomentsWithoutBeingAsked() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let created = try LocalPerson.create(at: world.now)
+        let first = try wiring(folder)
+        let ana = try await world.node(created.person, list: created.list, wiring: first)
+        let ben = try await world.person(named: "Ben")
+        try await world.meet([ana, ben])
+        try await world.befriend(ana, ben)
+        world.advance(seconds: 1)
+        _ = try await ana.moments.post("Low tide", attachments: [], to: .friends([ben.peer.person]))
+        world.advance(seconds: 1)
+        let harbour = try await ben.moments.post("Harbour lights", attachments: [], to: .friends([ana.peer.person]))
+        try await until { try await ana.moment(harbour) != nil }
+        await ana.close()
+
+        let second = try wiring(folder)
+        let reopened = try await world.node(try #require(try LocalPerson.load(from: second.store, secrets: secrets)), list: nil, wiring: second)
+        let feed = reopened.moments.feed
+        #expect(await MainActor.run { feed.moments.map(\.text) } == ["Harbour lights", "Low tide"])
+        #expect(await MainActor.run { feed.hasOlder } == false)
+    }
+
     @Test func aChangedProjectionSchemaIsRebuiltFromTheLogAndTheKeptTables() async throws {
         defer { for folder in [folder, upgraded] { try? FileManager.default.removeItem(at: folder) } }
         let created = try LocalPerson.create(at: world.now)
