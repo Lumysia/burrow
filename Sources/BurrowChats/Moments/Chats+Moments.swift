@@ -13,6 +13,7 @@ extension Chats {
             }
         }
         self.feed = feed
+        try? await feed.loadOlder()
         return feed
     }
 

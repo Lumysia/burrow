@@ -211,6 +211,7 @@ What others do with edits, unsending and group membership, and what we take:
 | Copies owed are worked out from the tables (each change a reader wrote against each audience scope without a copy), on start and on every moment message | A crash between projecting and copying loses nothing, and two of the author's devices copying at once only duplicate bytes, which readers merge by the original's position. |
 | A comment carries attachments and the comment it answers as optional fields of the comment action, up to `Limits.commentAttachments` (4), and the change kind allows 48 KiB | Comments written before it still decode and no table changes (the moments projection is derived), so nobody starts over; 4 files with inline thumbnails and a long text fit one change, and its copy (the change, a signature and a device list) stays under the copy kind's 96 KiB. |
 | Moment and comment ids are digests of the author and a salt | One post written into several scopes is one moment, and nobody can claim an id in another person's name. |
+| The moment feed loads its newest page when the identity opens; a conversation view starts empty | There is one feed and it is small, and an app that pages only from a list that already has rows would never show it; the fake's feed was always filled, so the difference went unseen in app tests. A conversation is opened on demand and its owner pages it. |
 
 ## Files
 
