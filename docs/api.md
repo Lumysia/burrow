@@ -47,6 +47,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 ## Read models
 
 - `DeviceList`, `FriendDirectory`, `ChatList`, `ConversationView`, `MomentFeed` and `HistoryStatus` are `@MainActor` and `@Observable`; bind screens to them directly. The display rules live in them: which chats are listed and in what order, titles (`ChatTitle`, `PersonName`, a stranger by short code), unread totals without muted chats, message status from delivery and receipts.
+- `Files.keepAttachments(_:)` holds for this run only: call it after every open. `mediaTypes` are prefixes (`"image/"`), `space` counts only what keeping fetched, and such copies also count toward `setStorageLimit`. `nil` stops keeping and deletes what it fetched. A kept file is fetched to its place like any other (`fetch(_:to:)`), which then needs no network.
 - `MomentFeed` holds its newest page from the moment the identity opens, and a `ConversationView` starts empty; `loadOlder()` pages back in both. New and changed messages and moments appear by themselves.
 - `HistoryStatus` says per conversation and per gap whether history is complete, being fetched (from which device, how many, total only when known), waiting for a device that has it, or missing (past retention, or no device kept it). An expired carrier or mail copy is never a reason for missing. `overall` is fetching while any gap is, else waiting while any gap waits, else missing if a gap is missing, else complete.
 

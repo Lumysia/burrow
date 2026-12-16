@@ -8,6 +8,7 @@ package final class FileFetchJob: FileFetch {
     package let file: FileRef
     package let progress: AsyncStream<FileProgress>
     let destination: FileLocation
+    let kept: Bool
     private let continuation: AsyncStream<FileProgress>.Continuation
     private let service: FileService
     private let state: Mutex<State>
@@ -26,9 +27,10 @@ package final class FileFetchJob: FileFetch {
         var watching = false
     }
 
-    init(file: FileRef, destination: FileLocation, route: FetchRoute, service: FileService) {
+    init(file: FileRef, destination: FileLocation, route: FetchRoute, service: FileService, kept: Bool = false) {
         self.file = file
         self.destination = destination
+        self.kept = kept
         self.service = service
         state = Mutex(State(progress: FileProgress(total: file.size, reusedLocally: 0, downloaded: 0, state: .waitingForSource), relayAllowed: route == .any))
         (progress, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -260,7 +262,7 @@ extension FileService {
         removePartial(of: job)
     }
 
-    private func removePartial(of job: FileFetchJob) {
+    func removePartial(of job: FileFetchJob) {
         if let url = try? resolve(job.destination) { try? FileManager.default.removeItem(at: Self.partial(url, for: job.file.id)) }
     }
 
@@ -268,18 +270,29 @@ extension FileService {
         url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).\(file).partial")
     }
 
+    enum Attempt {
+        case done, waiting, behind
+    }
+
     func run(_ job: FileFetchJob, _ run: Int) async {
-        while true {
+        guard job.kept else { return await attempts(of: job, run) }
+        guard await takeKeptTurn() else { return }
+        await attempts(of: job, run)
+        giveKeptTurn()
+    }
+
+    private func attempts(of job: FileFetchJob, _ run: Int) async {
+        while !Task.isCancelled {
             do {
-                let waiting = try await download(job)
-                switch job.ended(run, waiting: waiting) {
+                let attempt = try await attempt(job)
+                switch job.ended(run, waiting: attempt != .done) {
                 case .again:
                     continue
                 case .finished, .replaced:
                     return
                 case .waiting:
                     let relayed = job.takeRelayed()
-                    job.update { $0.state = relayed.sources.isEmpty ? .waitingForSource : .waitingForDirectPath }
+                    job.update { $0.state = attempt == .behind ? .running(sources: 1) : relayed.sources.isEmpty ? .waitingForSource : .waitingForDirectPath }
                     if relayed.watch { Task { await self.watch(relayed.sources, for: job) } }
                     return
                 }
@@ -290,14 +303,33 @@ extension FileService {
         }
     }
 
+    private func attempt(_ job: FileFetchJob) async throws(BurrowError) -> Attempt {
+        let file = job.file.id
+        if let front = downloading[file], front !== job {
+            if behind[file]?.contains(where: { $0 === job }) != true { behind[file, default: []].append(job) }
+            return .behind
+        }
+        downloading[file] = job
+        defer {
+            downloading[file] = nil
+            for other in behind.removeValue(forKey: file) ?? [] { other.wake() }
+        }
+        return try await download(job) ? .waiting : .done
+    }
+
     func wake(_ file: FileID? = nil, for source: PeerDevice) async {
         for job in fetches.values where file == nil || job.file.id == file {
             if await sources(of: job.file.id).contains(source) { job.wake() }
         }
     }
 
+    private func sources(for job: FileFetchJob) async -> [PeerDevice] {
+        let sources = await sources(of: job.file.id)
+        return job.kept ? sources.filter(linked.contains) : sources
+    }
+
     func wakeWhereSourcesChanged() async {
-        for job in fetches.values where await sources(of: job.file.id) != job.asked { job.wake() }
+        for job in fetches.values where await sources(for: job) != job.asked { job.wake() }
     }
 
     private nonisolated func watch(_ sources: Set<PeerDevice>, for job: FileFetchJob) async {
@@ -326,8 +358,16 @@ extension FileService {
     private func download(_ job: FileFetchJob) async throws(BurrowError) -> Bool {
         let file = job.file.id
         let url = try resolve(job.destination)
-        let sources = await sources(of: file)
+        if let held = heldCopy(of: file) {
+            if job.kept || held.url == url { return finished(job) }
+            if held.stored, Self.copy(held.url, to: url) {
+                job.update { $0.reusedLocally = job.file.size }
+                return finished(job)
+            }
+        }
+        let sources = await sources(for: job)
         job.asks(sources)
+        if job.kept, sources.isEmpty { return true }
         guard let list = try await chunkList(of: file, from: sources, job: job) else { return true }
         guard list.bytes == job.file.size else { throw .invalid }
         let spots = Self.spots(of: list, in: url)
@@ -387,10 +427,19 @@ extension FileService {
         let blocks = try read { db in
             Dictionary(try Row.fetchAll(db, sql: "SELECT hash, bytes FROM file_blocks WHERE file = ?", arguments: [file.bytes]).map { ($0["hash"] as Data, $0["bytes"] as Data) }, uniquingKeysWith: { first, _ in first })
         }
-        try register(file, size: job.file.size, chunks: list.chunks, blocks: blocks, at: job.destination, readers: .messageReaders)
+        if heldCopy(of: file) == nil { try register(file, size: job.file.size, chunks: list.chunks, blocks: blocks, at: job.destination, readers: .messageReaders) }
+        return finished(job)
+    }
+
+    private func finished(_ job: FileFetchJob) -> Bool {
         if fetches[job.key] === job { fetches[job.key] = nil }
         job.update { $0.state = .done }
         return false
+    }
+
+    private static func copy(_ held: URL, to url: URL) -> Bool {
+        (try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)) != nil
+            && (try? FileManager.default.copyItem(at: held, to: url)) != nil
     }
 
     private static func spots(of list: ChunkList, in url: URL) -> [(hash: Data, spot: FileSpot)] {

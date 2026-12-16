@@ -46,6 +46,22 @@ public struct FileProgress: Hashable, Sendable {
     }
 }
 
+public struct AttachmentKeeping: Hashable, Sendable {
+    public var mediaTypes: Set<String>
+    public var largestFile: UInt64
+    public var space: UInt64
+
+    public init(mediaTypes: Set<String>, largestFile: UInt64, space: UInt64) {
+        self.mediaTypes = mediaTypes
+        self.largestFile = largestFile
+        self.space = space
+    }
+
+    package func covers(mediaType: String, size: UInt64) -> Bool {
+        size <= largestFile && mediaTypes.contains { mediaType.hasPrefix($0) }
+    }
+}
+
 /// Which paths a fetch may take its bytes over.
 public enum FetchRoute: Hashable, Sendable {
     case any

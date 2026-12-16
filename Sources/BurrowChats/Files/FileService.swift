@@ -15,7 +15,7 @@ package enum FileFrame: Hashable, Sendable, Codable {
     /// Wants a fetch keeps in flight to one source, so the next batch is on its way while the
     /// last one is written.
     static let window = 8
-    static let asksKept = 256
+    static let asksKept = 4096
 }
 
 package final class FileScopes: Sendable {
@@ -26,9 +26,26 @@ package final class FileScopes: Sendable {
         (changes, changed) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
-    func offer(_ file: FileID, in scope: LogScope, _ db: Database) throws {
-        try db.execute(sql: "INSERT OR IGNORE INTO file_scopes (file, scope) VALUES (?, ?)", arguments: [file.bytes, scope.key])
-        if db.changesCount > 0 { db.afterNextTransaction { [changed] _ in changed.yield() } }
+    func offer(_ attachment: Attachment, in scope: LogScope, at time: HybridTime, listedIn list: FileList, _ db: Database) throws {
+        let file = attachment.file
+        try db.execute(sql: "INSERT OR IGNORE INTO file_scopes (file, scope) VALUES (?, ?)", arguments: [file.id.bytes, scope.key])
+        let offered = db.changesCount > 0
+        try db.execute(sql: "INSERT OR IGNORE INTO \(list.rawValue) (file, scope, size, media, time) VALUES (?, ?, ?, ?, ?)", arguments: [
+            file.id.bytes, scope.key, Int64(clamping: file.size), attachment.mediaType, Int64(clamping: time.milliseconds),
+        ])
+        if offered || db.changesCount > 0 { db.afterNextTransaction { [changed] _ in changed.yield() } }
+    }
+}
+
+enum FileList: String, CaseIterable {
+    case chats = "chat_files"
+    case moments = "moment_files"
+
+    var statements: [String] {
+        [
+            "CREATE TABLE \(rawValue) (file BLOB NOT NULL, scope BLOB NOT NULL, size INTEGER NOT NULL, media TEXT NOT NULL, time INTEGER NOT NULL, PRIMARY KEY (file, scope)) WITHOUT ROWID",
+            "CREATE INDEX \(rawValue)_time ON \(rawValue) (time)",
+        ]
     }
 }
 
@@ -60,6 +77,11 @@ package actor FileService {
     private var links: [PeerDevice: any Link] = [:]
     private var asked: [PeerDevice: [FileID]] = [:]
     private var watchers: [Task<Void, Never>] = []
+    var keeping: AttachmentKeeping?
+    var keptAtWork = 0
+    var keptTurns: [CheckedContinuation<Bool, Never>] = []
+    var downloading: [FileID: FileFetchJob] = [:]
+    var behind: [FileID: [FileFetchJob]] = [:]
     package nonisolated let scopes = FileScopes()
 
     var linked: Set<PeerDevice> { Set(links.keys) }
@@ -86,7 +108,10 @@ package actor FileService {
                 for await _ in membershipChanges { await self?.readersOrSourcesChanged() }
             },
             Task { [weak self] in
-                for await _ in scopeChanges { await self?.readersOrSourcesChanged() }
+                for await _ in scopeChanges {
+                    await self?.readersOrSourcesChanged()
+                    await self?.keepUp()
+                }
             },
         ]
     }
@@ -98,6 +123,7 @@ package actor FileService {
         fetches = [:]
         links = [:]
         asked = [:]
+        releaseKeptTurns()
     }
 
     private func adopt(_ link: any Link) async {
@@ -297,11 +323,15 @@ package actor FileService {
         return local(hash)
     }
 
-    func serving(_ file: FileID) -> ServedFile? {
-        guard let entry = try? read({ db in try Row.fetchOne(db, sql: "SELECT root, path, modified FROM file_entries WHERE file = ? AND offered = 1", arguments: [file.bytes]) }),
+    func heldCopy(of file: FileID) -> (url: URL, stored: Bool)? {
+        guard let entry = try? read({ db in try Row.fetchOne(db, sql: "SELECT root, path, modified, stored FROM file_entries WHERE file = ? AND offered = 1", arguments: [file.bytes]) }),
               let url = try? resolve(FileLocation(root: entry["root"], path: entry["path"])),
               Self.modified(url) == entry["modified"] else { return nil }
-        return ServedFile(url)
+        return (url, entry["stored"])
+    }
+
+    func serving(_ file: FileID) -> ServedFile? {
+        heldCopy(of: file).flatMap { ServedFile($0.url) }
     }
 
     func local(_ hash: Data) -> Data? {

@@ -9,7 +9,7 @@ package final class MomentProjection: LogProjection {
         "CREATE INDEX moment_posts_time ON moment_posts (time, id)",
         "CREATE TABLE moment_scopes (moment BLOB NOT NULL, scope BLOB NOT NULL, PRIMARY KEY (moment, scope)) WITHOUT ROWID",
         "CREATE TABLE moment_changes (moment BLOB NOT NULL, via BLOB NOT NULL, scope BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, person BLOB NOT NULL, copier BLOB, time INTEGER NOT NULL, counter INTEGER NOT NULL, action TEXT NOT NULL, change BLOB NOT NULL, PRIMARY KEY (moment, via, scope, device, sequence)) WITHOUT ROWID",
-    ], derived: true)
+    ] + FileList.moments.statements, derived: true)
 
     package var owner: String { Self.schema.owner }
 
@@ -33,18 +33,18 @@ package final class MomentProjection: LogProjection {
                 id.bytes, message.author.bytes, Int64(clamping: message.time.milliseconds), message.payload.bytes, try Wire.encode(MessageMark(scope: message.scope, dot: message.dot)),
             ])
             try db.execute(sql: "INSERT OR IGNORE INTO moment_scopes (moment, scope) VALUES (?, ?)", arguments: [id.bytes, message.scope.key])
-            for attachment in post.attachments { try files.offer(attachment.file.id, in: message.scope, db) }
+            for attachment in post.attachments { try files.offer(attachment, in: message.scope, at: message.time, listedIn: .moments, db) }
         case MomentKinds.change.name:
             guard let change = ChatKinds.decoded(MomentChange.self, message.payload, MomentKinds.change) else { return }
             try insert(change, via: message.scope, scope: message.scope, dot: message.dot, person: message.author, copier: nil, time: message.time, db)
-            try offerFiles(of: change, in: message.scope, db)
+            try offerFiles(of: change, in: message.scope, at: message.time, db)
         case MomentKinds.copy.name:
             guard case .pair = message.scope,
                   let copy = ChatKinds.decoded(MomentCopy.self, message.payload, MomentKinds.copy),
                   let original = Self.verified(copy, copiedBy: message.author)
             else { return }
             try insert(original.change, via: message.scope, scope: original.body.scope, dot: Dot(device: original.body.author, sequence: original.body.sequence), person: original.person, copier: message.author, time: original.body.time, db)
-            try offerFiles(of: original.change, in: message.scope, db)
+            try offerFiles(of: original.change, in: message.scope, at: original.body.time, db)
         default:
             break
         }
@@ -62,9 +62,9 @@ package final class MomentProjection: LogProjection {
         return (body, listing.person, change)
     }
 
-    private func offerFiles(of change: MomentChange, in scope: LogScope, _ db: Database) throws {
+    private func offerFiles(of change: MomentChange, in scope: LogScope, at time: HybridTime, _ db: Database) throws {
         guard case .comment(_, _, let attachments?, _) = change.action else { return }
-        for attachment in attachments { try files.offer(attachment.file.id, in: scope, db) }
+        for attachment in attachments { try files.offer(attachment, in: scope, at: time, listedIn: .moments, db) }
     }
 
     private func insert(_ change: MomentChange, via: LogScope, scope: LogScope, dot: Dot, person: PersonID, copier: PersonID?, time: HybridTime, _ db: Database) throws {
