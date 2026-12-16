@@ -38,6 +38,8 @@ public final class FakeBurrow: Sendable {
     var kinds: [KindName: KindDescriptor] = [:]
     var records: [KindName: RecordState] = [:]
     var recordWatchers: [KindName: [UUID: AsyncStream<RecordState>.Continuation]] = [:]
+    var sharedRecords: [KindName: [PersonID: RecordState]] = [:]
+    var sharedWatchers: [KindName: [UUID: AsyncStream<PersonID>.Continuation]] = [:]
     var statuses: [KindName: [String: StatusEntry<Data>]] = [:]
     var statusWatchers: [KindName: [UUID: AsyncStream<[StatusEntry<Data>]>.Continuation]] = [:]
     var rooms: [RoomID: FakeRoom] = [:]

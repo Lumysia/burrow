@@ -20,6 +20,8 @@ package protocol RecordEngine: Sendable {
     func apply(_ operation: RecordOperation, to kind: KindName) async throws(BurrowError)
     func state(of kind: KindName) async throws(BurrowError) -> RecordState
     func changes(of kind: KindName) -> AsyncStream<RecordState>
+    func state(of kind: KindName, by person: PersonID) async throws(BurrowError) -> RecordState
+    func changes(ofOthers kind: KindName) -> AsyncStream<PersonID>
 }
 
 package protocol StatusEngine: Sendable {
@@ -38,6 +40,14 @@ public struct AppData: Sendable {
 
     public func register(_ kinds: [any DataKind]) async throws(BurrowError) {
         try await records.register(kinds.map(\.descriptor))
+    }
+
+    public func of(_ person: PersonID) -> SharedData {
+        SharedData(records: records, person: person)
+    }
+
+    public func others(changing kind: some DataKind) -> AsyncStream<PersonID> {
+        records.changes(ofOthers: kind.descriptor.name)
     }
 
     public func set<Key, Value>(_ value: Value?, for key: Key, in kind: LatestRecords<Key, Value>) async throws(BurrowError) {
@@ -134,11 +144,11 @@ public struct AppData: Sendable {
         return bytes
     }
 
-    private static func decoded<Value: Decodable>(_ type: Value.Type, _ bytes: Data, _ kind: some DataKind) -> Value? {
+    fileprivate static func decoded<Value: Decodable>(_ type: Value.Type, _ bytes: Data, _ kind: some DataKind) -> Value? {
         try? Wire.decode(type, from: bytes, limit: kind.descriptor.maximumBytes)
     }
 
-    private static func latest<Key, Value>(_ state: RecordState, _ kind: LatestRecords<Key, Value>) -> [Key: Value] {
+    fileprivate static func latest<Key, Value>(_ state: RecordState, _ kind: LatestRecords<Key, Value>) -> [Key: Value] {
         guard case .latest(let entries) = state else { return [:] }
         return Dictionary(entries.compactMap { key, value in
             guard let key = decoded(Key.self, key, kind), let value = decoded(Value.self, value, kind) else { return nil }
@@ -146,19 +156,44 @@ public struct AppData: Sendable {
         }, uniquingKeysWith: { first, _ in first })
     }
 
-    private static func elements<Element: Decodable & Hashable>(_ state: RecordState, _ kind: some DataKind) -> Set<Element> {
+    fileprivate static func elements<Element: Decodable & Hashable>(_ state: RecordState, _ kind: some DataKind) -> Set<Element> {
         guard case .set(let elements) = state else { return [] }
         return Set(elements.compactMap { decoded(Element.self, $0, kind) })
     }
 
-    private static func perDevice<Value>(_ state: RecordState, _ kind: PerDeviceRecords<Value>) -> [DeviceID: Value] {
+    fileprivate static func perDevice<Value>(_ state: RecordState, _ kind: PerDeviceRecords<Value>) -> [DeviceID: Value] {
         guard case .perDevice(let values) = state else { return [:] }
         return values.compactMapValues { decoded(Value.self, $0, kind) }
     }
 
-    private static func maximum<Key>(_ state: RecordState, _ kind: MaximumRecords<Key>) -> [Key: UInt64] {
+    fileprivate static func maximum<Key>(_ state: RecordState, _ kind: MaximumRecords<Key>) -> [Key: UInt64] {
         guard case .maximum(let values) = state else { return [:] }
         return Dictionary(values.compactMap { key, value in decoded(Key.self, key, kind).map { ($0, value) } }, uniquingKeysWith: max)
+    }
+}
+
+public struct SharedData: Sendable {
+    let records: any RecordEngine
+    public let person: PersonID
+
+    public func values<Key, Value>(in kind: LatestRecords<Key, Value>) async throws(BurrowError) -> [Key: Value] {
+        AppData.latest(try await records.state(of: kind.descriptor.name, by: person), kind)
+    }
+
+    public func elements<Element>(in kind: RecordSet<Element>) async throws(BurrowError) -> Set<Element> {
+        AppData.elements(try await records.state(of: kind.descriptor.name, by: person), kind)
+    }
+
+    public func elements<Element>(in kind: GrowingSet<Element>) async throws(BurrowError) -> Set<Element> {
+        AppData.elements(try await records.state(of: kind.descriptor.name, by: person), kind)
+    }
+
+    public func values<Value>(in kind: PerDeviceRecords<Value>) async throws(BurrowError) -> [DeviceID: Value] {
+        AppData.perDevice(try await records.state(of: kind.descriptor.name, by: person), kind)
+    }
+
+    public func values<Key>(in kind: MaximumRecords<Key>) async throws(BurrowError) -> [Key: UInt64] {
+        AppData.maximum(try await records.state(of: kind.descriptor.name, by: person), kind)
     }
 }
 

@@ -10,7 +10,7 @@ Known gaps, most likely to matter first.
 - A keeper's copy expires after 7 days; if the recipient hasn't reported by then, the sender doesn't hand those entries to a keeper again (the Rust code re-handed at half the life). Mail still covers it.
 - A keeper that isn't the recipient's friend keeps its copy until it expires: nothing tells keepers that a parcel was delivered another way.
 - Every record change is its own signed entry (about 3.4 KB of signature); batching changes made together into one entry would cut that for read positions and delivery marks.
-- Apps can't read a friend's `ownAndFriends` records yet: the engine has them per pair scope, but `AppData` has no call for another person's values.
+- `AppData.of(_:)` reads a friend's records from the pair scope only; a group member who isn't a friend shares `ownFriendsAndGroups` records through the roster scope, which it doesn't read.
 - A forked log (one author, one number, two entries) stops that log and is recorded, but nothing tells the person yet; B4 decides how.
 - A link code's short code is three words for display only; typing it instead of scanning needs a board lookup.
 - If the keeper stops between applying a held note and writing its raised end note, that raise waits for another held note: notes are handled as they arrive, not replayed on start.

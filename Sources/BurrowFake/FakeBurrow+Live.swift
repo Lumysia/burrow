@@ -201,6 +201,26 @@ extension FakeBurrow: RecordEngine {
         return stream
     }
 
+    package func state(of kind: KindName, by person: PersonID) async throws(BurrowError) -> RecordState {
+        let own = try await state(of: kind)
+        guard person != me else { return own }
+        guard case .record(let rule, _) = kinds[kind]?.category else { throw .wrongCategory(kind) }
+        return sharedRecords[kind]?[person] ?? Self.empty(rule)
+    }
+
+    package nonisolated func changes(ofOthers kind: KindName) -> AsyncStream<PersonID> {
+        let (stream, continuation) = AsyncStream<PersonID>.makeStream()
+        let id = UUID()
+        Task { @MainActor [weak self] in
+            guard let self else { return continuation.finish() }
+            sharedWatchers[kind, default: [:]][id] = continuation
+        }
+        continuation.onTermination = { [weak self] _ in
+            Task { @MainActor in self?.sharedWatchers[kind]?[id] = nil }
+        }
+        return stream
+    }
+
     private static func empty(_ rule: MergeRule) -> RecordState {
         switch rule {
         case .latestPerKey: .latest([:])
