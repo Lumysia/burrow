@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- An attachment can carry its original beside a smaller copy for showing: `AttachmentDraft.original` (source, name, media type) and `Attachment.original` (`AttachmentOriginal`). Keeping fetches the shown files first and originals in the space left. Attachments without one are unchanged.
 - `Files.keepAttachments(_:)`: with an `AttachmentKeeping` rule (media type prefixes, largest file, space) a device fetches the matching attachments of its chats and moments by itself, when they arrive and again after opening, keeps the newest that fit the space and serves them to their other readers; a photo no longer needs its sender online when it is looked at. `nil` (the start state) keeps nothing. Call it after every open. A `fetch(_:to:)` of a file Burrow stores copies it locally, and one fetch per file runs at a time; a second one shows `running` while it waits.
 - `BurrowFake` keeps the bytes of a file added with `.copy`, as the real store does, so an app's test can delete its source after sending it and still fetch it. Nothing to do.
 - An app can read what another person shares with this one: `AppData.of(_:)` gives that person's records of kinds whose readers include friends (`SharedData.values(in:)`, `elements(in:)`), and `AppData.others(changing:)` says whose changed. `BurrowFake` has `share(_:in:from:)` to play a friend. Nothing to do.
