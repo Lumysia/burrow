@@ -135,6 +135,7 @@ public protocol Files: Sendable {
     func fetch(_ file: FileRef, to destination: FileLocation, route: FetchRoute) -> any FileFetch
     func stopOffering(_ file: FileRef) async
     func setStorageLimit(_ bytes: UInt64?) async throws(BurrowError)
+    func keepAttachments(_ keeping: AttachmentKeeping?) async
 }
 
 extension Files {

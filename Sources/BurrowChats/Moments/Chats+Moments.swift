@@ -153,6 +153,7 @@ extension Chats {
             try db.execute(sql: "DELETE FROM moment_scopes WHERE moment IN (SELECT id FROM moment_posts WHERE time < ?)", arguments: [cutoff])
             try db.execute(sql: "DELETE FROM moment_posts WHERE time < ?", arguments: [cutoff])
             try db.execute(sql: "DELETE FROM moment_changes WHERE time < ?", arguments: [cutoff])
+            try db.execute(sql: "DELETE FROM \(FileList.moments.rawValue) WHERE time < ?", arguments: [cutoff])
         }
     }
 

@@ -36,6 +36,7 @@ public final class FakeBurrow: Sendable {
     let copiedFiles = FileManager.default.temporaryDirectory.appending(path: "burrow-fake-\(UUID().uuidString)")
     public var fileRoots: [String: URL] = [:]
     var storageLimit: UInt64?
+    public internal(set) var attachmentKeeping: AttachmentKeeping?
     var kinds: [KindName: KindDescriptor] = [:]
     var records: [KindName: RecordState] = [:]
     var recordWatchers: [KindName: [UUID: AsyncStream<RecordState>.Continuation]] = [:]

@@ -41,7 +41,7 @@ package final class ChatProjection: LogProjection {
         "CREATE TABLE chat_marked (scope BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, mark INTEGER NOT NULL, PRIMARY KEY (scope, author, sequence, mark)) WITHOUT ROWID",
         "CREATE TABLE chat_cutoffs (scope BLOB NOT NULL, kind INTEGER NOT NULL, cutoff BLOB NOT NULL, PRIMARY KEY (scope, kind)) WITHOUT ROWID",
         "CREATE VIRTUAL TABLE chat_search USING fts5(text, scope UNINDEXED, author UNINDEXED, sequence UNINDEXED, tokenize = 'trigram')",
-    ], derived: true)
+    ] + FileList.chats.statements, derived: true)
 
     package static let keptSchema = Schema(owner: "chats kept", statements: [
         "CREATE TABLE chat_receipts (scope BLOB NOT NULL, reader BLOB NOT NULL, author BLOB NOT NULL, through INTEGER NOT NULL, PRIMARY KEY (scope, reader, author)) WITHOUT ROWID",
@@ -109,7 +109,7 @@ package final class ChatProjection: LogProjection {
             INSERT INTO chat_messages (scope, author, sequence, sender, time, live, body, mine, read, deleted, note, cleared, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT DO UPDATE SET sender = excluded.sender, time = excluded.time, body = excluded.body, note = \(NoteState.replacedNote.rawValue) WHERE note = \(NoteState.note.rawValue) AND excluded.note = \(NoteState.entry.rawValue)
             """, arguments: arguments + [sender.bytes, Int64(clamping: time.milliseconds), live, try Wire.encode(chat), mine, read, marks.contains(Mark.deleted.rawValue), note.rawValue] + StatementArguments(cuts))
-        for attachment in chat.attachments { try files.offer(attachment.file.id, in: scope, db) }
+        for attachment in chat.attachments { try files.offer(attachment, in: scope, at: time, listedIn: .chats, db) }
         try keepNote(note == .note ? chat : nil, scope: scope, dot: dot, sender: sender, time: time, db)
         try reindex(scope, dot, db)
     }

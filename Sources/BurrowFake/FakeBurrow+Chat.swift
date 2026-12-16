@@ -192,4 +192,8 @@ extension FakeBurrow: Files {
     public func setStorageLimit(_ bytes: UInt64?) async throws(BurrowError) {
         storageLimit = bytes
     }
+
+    public func keepAttachments(_ keeping: AttachmentKeeping?) async {
+        attachmentKeeping = keeping
+    }
 }
