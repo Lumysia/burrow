@@ -73,6 +73,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 - Concurrent changes to one key from devices that hadn't seen each other settle by hybrid time on every device alike; a change made after seeing another always wins. A remove takes away only what the removing device had seen, so an add made elsewhere at the same time stays.
 - A message kind with `.days(n)` retention is removed by its author's device n days after writing and then by everyone holding a copy; records keep their history.
 - Records merge by the rule their type names; statuses expire after their `expiry` and reach only `readers`. Values a newer app wrote that this one can't decode are skipped, not thrown.
+- `data.of(person)` reads what that person shares with this one: their records of kinds whose readers include friends, as this device holds them now. A stranger, or a kind for own devices only, reads as empty; `of(me)` is the own state. `data.others(changing:)` yields a person each time their shared records of that kind change here; it starts with no element, so read once after subscribing.
 - Record keys and set elements are compared by an identity encoding: strings in Unicode NFC, -0.0 as 0.0, NaN as one NaN. A custom key type must encode equal values to equal bytes.
 - `MessageKind.decode` tells a newer version (`newerVersion`, show "needs an update") from another kind and from malformed bytes.
 

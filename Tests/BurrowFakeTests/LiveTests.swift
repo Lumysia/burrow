@@ -10,6 +10,20 @@ struct LiveTests {
 
     func guest() -> PeerDevice { PeerDevice(person: .random(), device: .random()) }
 
+    @Test func whatAFriendSharesIsReadUnderTheirName() async throws {
+        let scores = LatestRecords<String, String>("scores", readers: .ownAndFriends, maximumBytes: 64)
+        try await fake.burrow.data.register([scores])
+        let friend = PersonID.random()
+        var changed = fake.burrow.data.others(changing: scores).makeAsyncIterator()
+        await Task.yield()
+        try fake.share(["rank": "1500"], in: scores, from: friend)
+        #expect(await changed.next() == friend)
+        #expect(try await fake.burrow.data.of(friend).values(in: scores) == ["rank": "1500"])
+        #expect(try await fake.burrow.data.values(in: scores).isEmpty)
+        try await fake.burrow.data.set("900", for: "rank", in: scores)
+        #expect(try await fake.burrow.data.of(fake.me).values(in: scores) == ["rank": "900"])
+    }
+
     @Test func aFriendRoomLetsAValidTicketInWithoutTheHost() async throws {
         let room = try await fake.burrow.live.openRoom(access: .allFriends, guestLimit: 2)
         var members = room.members.makeAsyncIterator()

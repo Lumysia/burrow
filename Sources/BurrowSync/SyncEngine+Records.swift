@@ -37,6 +37,12 @@ extension SyncEngine: RecordEngine {
         try stateOfRegistered(kind)
     }
 
+    package func state(of kind: KindName, by person: PersonID) async throws(BurrowError) -> RecordState {
+        guard person != me.peer.person else { return try stateOfRegistered(kind) }
+        let (rule, _) = try registry.record(kind).get()
+        return try records(of: kind, rule: rule, in: LogScope(.pair(person), me: me.peer.person), of: person)
+    }
+
     package nonisolated func changes(of kind: KindName) -> AsyncStream<RecordState> {
         let (stream, continuation) = AsyncStream<RecordState>.makeStream()
         let id = UUID()

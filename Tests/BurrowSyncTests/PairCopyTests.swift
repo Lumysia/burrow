@@ -29,6 +29,24 @@ import Testing
         try await device.recordState("shown", .addRemoveSet, in: cast.pair, of: cast.a.peer.person)
     }
 
+    @Test func aFriendReadsWhatAPersonSharesAndHearsWhoChanged() async throws {
+        let cast = try await cast()
+        let scores = LatestRecords<String, String>("scores", readers: .ownAndFriends, maximumBytes: 64)
+        let diary = LatestRecords<String, String>("diary", readers: .own, maximumBytes: 64)
+        for device in [cast.a, cast.b, cast.c] { try await device.data.register([scores, diary]) }
+        var changed = cast.c.data.others(changing: scores).makeAsyncIterator()
+        try await cast.a.data.set("1500", for: "rank", in: scores)
+        try await cast.a.data.set("secret", for: "today", in: diary)
+        try await cast.c.deliver(cast.a.held(in: cast.pair))
+        let sharer = cast.a.peer.person
+        #expect(await changed.next() == sharer)
+        #expect(try await cast.c.data.of(sharer).values(in: scores) == ["rank": "1500"])
+        #expect(try await cast.c.data.of(sharer).values(in: diary).isEmpty)
+        #expect(try await cast.a.data.of(sharer).values(in: scores) == ["rank": "1500"])
+        #expect(try await cast.a.data.of(cast.c.peer.person).values(in: scores).isEmpty)
+        #expect(try await cast.c.data.values(in: scores).isEmpty)
+    }
+
     @Test func aRemovalReachesTheFriendsCopyEvenWhenTheRemoverNeverSawThatCopy() async throws {
         let cast = try await cast()
         try await cast.a.data.insert("trophy", into: shown)

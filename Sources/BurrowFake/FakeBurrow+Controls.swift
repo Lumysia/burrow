@@ -135,6 +135,13 @@ extension FakeBurrow {
         return moment
     }
 
+    public func share<Key, Value>(_ values: [Key: Value], in kind: LatestRecords<Key, Value>, from person: PersonID) throws {
+        var entries: [Data: Data] = [:]
+        for (key, value) in values { entries[try Wire.identity(key)] = try Wire.encode(value) }
+        sharedRecords[kind.descriptor.name, default: [:]][person] = .latest(entries)
+        for watcher in sharedWatchers[kind.descriptor.name, default: [:]].values { watcher.yield(person) }
+    }
+
     public func setStatus(_ value: Data?, key: String = "", of kind: KindName, from peer: PeerDevice) {
         statuses[kind, default: [:]]["\(peer.device)/\(key)"] = value.map { StatusEntry(peer: peer, key: key, value: $0, updated: Date()) }
         let entries = Array(statuses[kind, default: [:]].values)

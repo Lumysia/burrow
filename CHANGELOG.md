@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- An app can read what another person shares with this one: `AppData.of(_:)` gives that person's records of kinds whose readers include friends (`SharedData.values(in:)`, `elements(in:)`), and `AppData.others(changing:)` says whose changed. `BurrowFake` has `share(_:in:from:)` to play a friend. Nothing to do.
 - `Moments.feed` holds its newest moments as soon as the identity opens, as `BurrowFake`'s always did; before, it stayed empty until the app called `loadOlder()`, so a screen that only paged from a non-empty list showed nothing. `loadOlder()` still pages back.
 - A file fetch no longer stalls for up to a minute while its holder is online. A fetch with several sources is served by the one that holds the file whatever the others answer, and a waiting fetch goes on by itself when a holder gets the file, may newly serve it (a new friend, a conversation that names it) or links; the 1 to 64 s retry is gone. Nothing changes in the API.
 - A friend request sent right after removing the same person could lose its details and never be sent; changes to one friendship now happen one after another.
