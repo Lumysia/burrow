@@ -140,6 +140,7 @@ extension FakeBurrow: Lifecycle {
     public func close() async {
         for room in rooms.values { await room.close() }
         incoming.continuation.finish()
+        try? FileManager.default.removeItem(at: copiedFiles)
     }
 }
 

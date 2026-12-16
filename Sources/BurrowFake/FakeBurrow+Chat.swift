@@ -163,7 +163,13 @@ extension FakeBurrow: Files {
         }
         guard let contents = try? Data(contentsOf: url) else { throw .notFound }
         let file = FileRef(of: contents)
-        storedFiles[file.id] = url
+        if case .copy = source {
+            let kept = copiedFiles.appending(path: file.id.description)
+            guard (try? FileManager.default.createDirectory(at: copiedFiles, withIntermediateDirectories: true)) != nil, (try? contents.write(to: kept)) != nil else { throw .storageFull }
+            storedFiles[file.id] = kept
+        } else {
+            storedFiles[file.id] = url
+        }
         return file
     }
 
