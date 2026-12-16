@@ -32,12 +32,23 @@ extension FileService {
             removePartial(of: job)
         }
         for file in keptFiles() where !ids.contains(file.id) { stopOffering(file) }
+        if !wanted.isEmpty { prepareKeptFolder() }
         for file in wanted where heldCopy(of: file.id) == nil {
             let job = FileFetchJob(file: file, destination: Self.keptLocation(of: file.id), route: .any, service: self, kept: true)
             guard fetches[job.key] == nil else { continue }
             fetches[job.key] = job
             job.start()
         }
+    }
+
+    private func prepareKeptFolder() {
+        guard var folder = try? resolve(FileLocation(root: Self.storedRoot, path: Self.keptFolder)) else { return }
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        #if canImport(Darwin)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
+        #endif
     }
 
     private func keptFiles() -> [FileRef] {
