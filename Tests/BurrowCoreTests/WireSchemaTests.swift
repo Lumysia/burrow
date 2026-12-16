@@ -64,6 +64,7 @@ struct WireSchemaTests {
         "address-card": AddressCard.self,
         "board-pointer": BoardPointer.self,
         "attachment": Attachment.self,
+        "attachment-original": AttachmentOriginal.self,
         "chat-content": ChatContent.self,
         "chat-message": ChatMessage.self,
         "chat-change": ChatChange.self,

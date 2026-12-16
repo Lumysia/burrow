@@ -112,7 +112,7 @@ Shapes: `listed-device`, `device-listing`, `signed-device-list`, `device-label`,
 
 ## Chats
 
-Shapes: `chat-message`, `chat-change`, `receipt`, `chat-cutoff`, `message-mark`, `log-key`, `attachment`, `chat-content` in [wire.cddl](wire.cddl).
+Shapes: `chat-message`, `chat-change`, `receipt`, `chat-cutoff`, `message-mark`, `log-key`, `attachment`, `attachment-original`, `chat-content` in [wire.cddl](wire.cddl).
 
 | Fact | Value |
 |---|---|
@@ -120,6 +120,7 @@ Shapes: `chat-message`, `chat-change`, `receipt`, `chat-cutoff`, `message-mark`,
 | References | a reply or change names its target by author device and sequence in the same scope |
 | Changes | count only when the change's author is the same person as the target's; any unsend hides the message; otherwise the edit with the highest (time, author device, sequence) shows |
 | Text | at most 16 KiB of UTF-8; a `burrow.chat` payload at most 120 KiB |
+| Originals | an `attachment` may carry `original`: the file as picked, with its name and media type, when `file` is a smaller copy for showing. Both files are offered in the scope the entry arrives in |
 
 ## Presence and statuses
 

@@ -27,13 +27,18 @@ package final class FileScopes: Sendable {
     }
 
     func offer(_ attachment: Attachment, in scope: LogScope, at time: HybridTime, listedIn list: FileList, _ db: Database) throws {
-        let file = attachment.file
-        try db.execute(sql: "INSERT OR IGNORE INTO file_scopes (file, scope) VALUES (?, ?)", arguments: [file.id.bytes, scope.key])
-        let offered = db.changesCount > 0
-        try db.execute(sql: "INSERT OR IGNORE INTO \(list.rawValue) (file, scope, size, media, time) VALUES (?, ?, ?, ?, ?)", arguments: [
-            file.id.bytes, scope.key, Int64(clamping: file.size), attachment.mediaType, Int64(clamping: time.milliseconds),
-        ])
-        if offered || db.changesCount > 0 { db.afterNextTransaction { [changed] _ in changed.yield() } }
+        var files = [(attachment.file, attachment.mediaType, false)]
+        if let original = attachment.original { files.append((original.file, original.mediaType, true)) }
+        var new = false
+        for (file, media, isOriginal) in files {
+            try db.execute(sql: "INSERT OR IGNORE INTO file_scopes (file, scope) VALUES (?, ?)", arguments: [file.id.bytes, scope.key])
+            new = new || db.changesCount > 0
+            try db.execute(sql: "INSERT OR IGNORE INTO \(list.rawValue) (file, scope, size, media, time, original) VALUES (?, ?, ?, ?, ?, ?)", arguments: [
+                file.id.bytes, scope.key, Int64(clamping: file.size), media, Int64(clamping: time.milliseconds), isOriginal,
+            ])
+            new = new || db.changesCount > 0
+        }
+        if new { db.afterNextTransaction { [changed] _ in changed.yield() } }
     }
 }
 
@@ -43,8 +48,8 @@ enum FileList: String, CaseIterable {
 
     var statements: [String] {
         [
-            "CREATE TABLE \(rawValue) (file BLOB NOT NULL, scope BLOB NOT NULL, size INTEGER NOT NULL, media TEXT NOT NULL, time INTEGER NOT NULL, PRIMARY KEY (file, scope)) WITHOUT ROWID",
-            "CREATE INDEX \(rawValue)_time ON \(rawValue) (time)",
+            "CREATE TABLE \(rawValue) (file BLOB NOT NULL, scope BLOB NOT NULL, size INTEGER NOT NULL, media TEXT NOT NULL, time INTEGER NOT NULL, original INTEGER NOT NULL, PRIMARY KEY (file, scope)) WITHOUT ROWID",
+            "CREATE INDEX \(rawValue)_time ON \(rawValue) (original, time DESC)",
         ]
     }
 }

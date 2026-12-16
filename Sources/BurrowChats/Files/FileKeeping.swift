@@ -57,12 +57,12 @@ extension FileService {
     }
 
     private func wantedFiles(_ keeping: AttachmentKeeping) -> [FileRef] {
-        let lists = FileList.allCases.map { "SELECT file, size, media, time FROM \($0.rawValue) WHERE size <= ?1" }.joined(separator: " UNION ALL ")
+        let lists = FileList.allCases.map { "SELECT file, size, media, time, original FROM \($0.rawValue) WHERE size <= ?1" }.joined(separator: " UNION ALL ")
         return (try? read { db in
             var wanted: [FileRef] = []
             var seen: Set<Data> = []
             var space: UInt64 = 0
-            let rows = try Row.fetchCursor(db, sql: "\(lists) ORDER BY time DESC, file", arguments: [Int64(clamping: keeping.largestFile)])
+            let rows = try Row.fetchCursor(db, sql: "\(lists) ORDER BY original, time DESC, file", arguments: [Int64(clamping: keeping.largestFile)])
             while let row = try rows.next() {
                 let size = UInt64(row["size"] as Int64)
                 guard keeping.covers(mediaType: row["media"], size: size), seen.insert(row["file"]).inserted, let file = try? FileID(bytes: row["file"]) else { continue }

@@ -58,6 +58,7 @@ enum FuzzTarget {
         roundTrip(LogKey.self, data)
         roundTrip(ChunkList.self, data)
         roundTrip(FileFrame.self, data)
+        roundTrip(Attachment.self, data)
         roundTrip(GroupChange.self, data)
         roundTrip(GroupInvite.self, data)
         roundTrip(MomentPost.self, data)

@@ -20,7 +20,10 @@ extension Chats {
         guard drafts.count <= limit else { throw .tooLarge(limit: limit) }
         var attachments: [Attachment] = []
         for draft in drafts {
-            attachments.append(Attachment(file: try await files.add(draft.source, readers: .messageReaders), name: draft.name, mediaType: draft.mediaType, thumbnail: draft.thumbnail))
+            let file = try await files.add(draft.source, readers: .messageReaders)
+            var original: FileRef?
+            if let picked = draft.original { original = try await files.add(picked.source, readers: .messageReaders) }
+            attachments.append(draft.attachment(file: file, original: original))
         }
         return attachments
     }
