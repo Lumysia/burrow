@@ -55,17 +55,31 @@ public struct FileRef: Hashable, Sendable, Codable {
     }
 }
 
+public struct AttachmentOriginal: Hashable, Sendable, Codable {
+    public let file: FileRef
+    public var name: String
+    public var mediaType: String
+
+    public init(file: FileRef, name: String, mediaType: String) {
+        self.file = file
+        self.name = name
+        self.mediaType = mediaType
+    }
+}
+
 public struct Attachment: Hashable, Sendable, Codable {
     public let file: FileRef
     public var name: String
     public var mediaType: String
     public var thumbnail: Data?
+    public var original: AttachmentOriginal?
 
-    public init(file: FileRef, name: String, mediaType: String, thumbnail: Data? = nil) {
+    public init(file: FileRef, name: String, mediaType: String, thumbnail: Data? = nil, original: AttachmentOriginal? = nil) {
         self.file = file
         self.name = name
         self.mediaType = mediaType
         self.thumbnail = thumbnail
+        self.original = original
     }
 }
 
@@ -174,16 +188,35 @@ public enum FileReaders: Hashable, Sendable, Codable {
 }
 
 public struct AttachmentDraft: Hashable, Sendable {
+    public struct Original: Hashable, Sendable {
+        public var source: FileSource
+        public var name: String
+        public var mediaType: String
+
+        public init(source: FileSource, name: String, mediaType: String) {
+            self.source = source
+            self.name = name
+            self.mediaType = mediaType
+        }
+    }
+
     public var source: FileSource
     public var name: String
     public var mediaType: String
     public var thumbnail: Data?
+    public var original: Original?
 
-    public init(source: FileSource, name: String, mediaType: String, thumbnail: Data? = nil) {
+    public init(source: FileSource, name: String, mediaType: String, thumbnail: Data? = nil, original: Original? = nil) {
         self.source = source
         self.name = name
         self.mediaType = mediaType
         self.thumbnail = thumbnail
+        self.original = original
+    }
+
+    package func attachment(file: FileRef, original picked: FileRef?) -> Attachment {
+        let kept = original.flatMap { original in picked.flatMap { $0 == file ? nil : AttachmentOriginal(file: $0, name: original.name, mediaType: original.mediaType) } }
+        return Attachment(file: file, name: name, mediaType: mediaType, thumbnail: thumbnail, original: kept)
     }
 }
 

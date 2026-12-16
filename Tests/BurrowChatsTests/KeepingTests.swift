@@ -81,6 +81,35 @@ struct KeepingTests {
     }
 
     @Test
+    func aPhotoWithAnOriginalKeepsItsShownCopyFirstAndTheOriginalWhenThereIsSpace() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let shown = FileTests.noise(20_000, seed: 31)
+        let picked = FileTests.noise(120_000, seed: 32)
+        try shown.write(to: ana.folder.appending(path: "cliff.jpg"))
+        try picked.write(to: ana.folder.appending(path: "cliff.png"))
+        let original = AttachmentDraft.Original(source: .inPlace(FileLocation(root: "app", path: "cliff.png")), name: "cliff.png", mediaType: "image/png")
+        let draft = AttachmentDraft(source: .inPlace(FileLocation(root: "app", path: "cliff.jpg")), name: "cliff.jpg", mediaType: "image/jpeg", original: original)
+        let older = try await send("older.jpg", seed: 33, from: ana, to: ben)
+        world.advance(seconds: 1)
+        _ = try await ana.conversations.send(Draft(.text("the cliff"), attachments: [draft]), to: .pair(ben.peer.person))
+        try await until { try await ben.messages(.pair(ana.peer.person)).count == 2 }
+        let attachment = try #require(try await ben.messages(.pair(ana.peer.person)).first { $0.content == .text("the cliff") }?.attachments.first)
+        #expect(attachment.file == FileRef(of: shown))
+        #expect(attachment.original == AttachmentOriginal(file: FileRef(of: picked), name: "cliff.png", mediaType: "image/png"))
+
+        await ben.files.keepAttachments(Self.photos(space: 100_000))
+        try await until { await holds(ben, attachment.file) }
+        try await until { await holds(ben, older.file) }
+        #expect(await !holds(ben, FileRef(of: picked)))
+        #expect(await ben.fileService.fetches.isEmpty)
+
+        await ben.files.keepAttachments(Self.photos(space: 1_000_000))
+        try await until { await holds(ben, FileRef(of: picked)) }
+    }
+
+    @Test
     func aPhotoBeingShownWhileItIsKeptCrossesTheNetworkOnce() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

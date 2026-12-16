@@ -112,7 +112,7 @@ Shapes: `listed-device`, `device-listing`, `signed-device-list`, `device-label`,
 
 ## Chats
 
-Shapes: `chat-message`, `chat-change`, `receipt`, `chat-cutoff`, `message-mark`, `log-key`, `attachment`, `chat-content` in [wire.cddl](wire.cddl).
+Shapes: `chat-message`, `chat-change`, `receipt`, `chat-cutoff`, `message-mark`, `log-key`, `attachment`, `attachment-original`, `chat-content` in [wire.cddl](wire.cddl).
 
 | Fact | Value |
 |---|---|

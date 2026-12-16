@@ -19,7 +19,7 @@ extension FakeBurrow: Conversations {
         let id = makeMessageID(in: scope)
         var attachments: [Attachment] = []
         for draft in draft.attachments {
-            attachments.append(Attachment(file: try await add(draft.source, readers: .messageReaders), name: draft.name, mediaType: draft.mediaType, thumbnail: draft.thumbnail))
+            attachments.append(try await attached(draft))
         }
         let message = Message(id: id, sender: me, sentAt: Date(), content: draft.content, attachments: attachments, replyTo: draft.replyTo, delivery: scope == .own ? .received : .local, isRead: true)
         store(message)
@@ -99,7 +99,7 @@ extension FakeBurrow: Moments {
         }
         var stored: [Attachment] = []
         for draft in attachments {
-            stored.append(Attachment(file: try await add(draft.source, readers: .messageReaders), name: draft.name, mediaType: draft.mediaType, thumbnail: draft.thumbnail))
+            stored.append(try await attached(draft))
         }
         let moment = Moment(id: .random(), author: me, postedAt: Date(), text: text, attachments: stored, audience: audience)
         moments[moment.id] = moment
@@ -121,7 +121,7 @@ extension FakeBurrow: Moments {
         guard attachments.count <= Limits.commentAttachments else { throw .tooLarge(limit: Limits.commentAttachments) }
         var stored: [Attachment] = []
         for draft in attachments {
-            stored.append(Attachment(file: try await add(draft.source, readers: .messageReaders), name: draft.name, mediaType: draft.mediaType, thumbnail: draft.thumbnail))
+            stored.append(try await attached(draft))
         }
         if let replyTo {
             guard let known = moments[moment] else { throw .notFound }
@@ -191,6 +191,13 @@ extension FakeBurrow: Files {
 
     public func setStorageLimit(_ bytes: UInt64?) async throws(BurrowError) {
         storageLimit = bytes
+    }
+
+    private func attached(_ draft: AttachmentDraft) async throws(BurrowError) -> Attachment {
+        let file = try await add(draft.source, readers: .messageReaders)
+        var original: FileRef?
+        if let picked = draft.original { original = try await add(picked.source, readers: .messageReaders) }
+        return draft.attachment(file: file, original: original)
     }
 
     public func keepAttachments(_ keeping: AttachmentKeeping?) async {
