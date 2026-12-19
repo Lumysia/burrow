@@ -69,16 +69,16 @@ package enum Chunker {
     }
 
     package static func chunks(of url: URL) throws(BurrowError) -> [ChunkInfo] {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { throw .notFound }
-        defer { try? handle.close() }
+        guard let file = ReadableFile(url) else { throw .notFound }
         var result: [ChunkInfo] = []
         var pending = Data()
         var start = 0
+        var position: UInt64 = 0
         var finished = false
         while true {
             if !finished, pending.count - start < maximum {
-                let more: Data
-                do { more = try handle.read(upToCount: readSize) ?? Data() } catch { throw .notFound }
+                guard let more = file.read(at: position, upTo: readSize) else { throw .notFound }
+                position += UInt64(more.count)
                 pending = Data(pending[(pending.startIndex + start)...]) + more
                 start = 0
                 finished = more.isEmpty

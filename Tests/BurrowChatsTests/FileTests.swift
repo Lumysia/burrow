@@ -287,6 +287,27 @@ struct FileTests {
     }
 
     @Test
+    func aPartialFileThatWasOnlyExtendedIsFetchedInFullAndKeepsWhatItAlreadyHolds() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let bytes = Self.noise(300_000, seed: 53)
+        try bytes.write(to: ana.folder.appending(path: "original"))
+        let ref = try await ana.files.add(.inPlace(FileLocation(root: "app", path: "original")), readers: .messageReaders)
+        let url = ben.folder.appending(path: "copy")
+        let partial = FileService.partial(url, for: ref.id)
+        #expect(FileManager.default.createFile(atPath: partial.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: partial)
+        try handle.truncate(atOffset: UInt64(bytes.count))
+        try handle.seek(toOffset: 0)
+        try handle.write(contentsOf: bytes.prefix(100_000))
+        try handle.close()
+        let fetch = ben.files.fetch(ref, to: FileLocation(root: "app", path: "copy"))
+        #expect(try await finished(fetch)?.state == .done)
+        #expect(try Data(contentsOf: url) == bytes)
+    }
+
+    @Test
     func twoVersionsFetchedToOnePathKeepTheirOwnPartialFiles() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

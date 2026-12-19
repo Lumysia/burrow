@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- Fetching, adding in place and checking a big file no longer take memory as big as the file: blocks are read through `pread`, not `FileHandle`, whose blocks Apple's autorelease pool kept until the loop ended, so a 17 GB fetch was killed on an iPad. A resumed fetch also skips the parts of its partial file that were never written, where the file system tells (a new partial is all holes). Nothing to do.
 - A device linked from another one now has its person's data when linking ends. The scanning device's `hello` carries its address and the new device keeps it, the scanning device keeps the new device's real address, and `LinkingStep.catchingUp` comes between `linked` and `ready` while the new device syncs its own scope (up to 30 s, then it carries on). Before, neither device could find the other afterwards and the new device stayed empty until a back-off ended. **Breaking**: a `switch` over `LinkingStep` needs the new case; show that data is on its way.
 - Devices of one person forward each other the device lists of friends and group members over the sync session (new `list` sync frame), so a new device reads what friends wrote before it existed and a friend added on one device reaches the others with their history. Nothing to do.
 - A device dials a wanted device again at once when it learns that device's address or its own address changes, not only after the back-off. Nothing to do.
