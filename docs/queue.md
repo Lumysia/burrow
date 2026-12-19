@@ -55,6 +55,7 @@ Known gaps, most likely to matter first.
 - A member's device can show a group's messages before its copy of the roster arrives; posting in that moment fails with `.notAllowed`.
 - Files are served only once complete; serving chunks of a partial fetch would spread a big file faster in a group.
 - File reads, writes and digests run on the file service's actor; a many-GB fetch should move them off it.
+- A resumed fetch reads and hashes every chunk of its partial that holds data before it pulls, and the whole file again when done: a long read for a 17 GB file on a phone. APFS reports holes only for a file nothing was written to, so a half-written partial is read in full. A record of verified chunks beside the partial would make a resume cost only what is missing, at the price of trusting that record (`docs/design.md` says why the partial is the only truth).
 - A fetch dials every holder it knows at once; a 64-person group would want a few at a time.
 - `setStorageLimit` covers only Burrow's own copies (`.copy` adds); fetched files live where the app put them.
 - A reader whose device is never open at the same time as any holder still waits for a kept file: carriers move log entries only. Small files could ride a parcel once each has a key of its own (a wire change).
