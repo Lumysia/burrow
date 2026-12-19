@@ -244,6 +244,8 @@ final class Pending: Sendable {
 
     var failure: BurrowError? { state.withLock { $0.failure } }
 
+    var isDone: Bool { state.withLock { $0.asked == 0 && $0.head >= $0.queue.count } }
+
     private func settle(_ count: Int, _ change: (inout State) -> Void) {
         let waiting = state.withLock { state in
             let before = state.queue.count
@@ -535,6 +537,7 @@ extension FileService {
                 for source in sources {
                     group.addTask { await self.pull(file, from: source, pending: pending, job: job, deliver: deliver) }
                 }
+                for await _ in group where pending.isDone { group.cancelAll() }
             }
             let now = pending.remaining.count
             guard now < left else { return }

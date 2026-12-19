@@ -67,7 +67,7 @@ package final class IrohNetwork: Network, AddressSource {
         if let link = await table.live(peer) { return link }
         let attempt = await table.dial(peer) { [self] in try await dial(peer) }
         do {
-            return try await attempt.value
+            return try await joined(attempt)
         } catch HandshakeError.superseded {
             guard let link = await table.awaitLink(peer, for: LinkProtocol.handshakeDeadline) else { throw .unreachable }
             return link
@@ -216,4 +216,14 @@ extension ProxyBridge {
             throw .unreachable
         }
     }
+}
+
+private func joined<Success: Sendable>(_ attempt: Task<Success, any Error>) async throws -> Success {
+    let (outcomes, deliver) = AsyncStream<Result<Success, any Error>>.makeStream()
+    Task {
+        deliver.yield(await attempt.result)
+        deliver.finish()
+    }
+    for await outcome in outcomes { return try outcome.get() }
+    throw CancellationError()
 }

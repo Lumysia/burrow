@@ -6,6 +6,7 @@ package final class MemoryNetwork: Sendable {
     private let nodes = Mutex<[PeerDevice: MemoryNode]>([:])
     private let open = Mutex<[Set<PeerDevice>: MemoryLink]>([:])
     private let routes = Mutex<[Set<PeerDevice>: NetworkPath.Route]>([:])
+    private let stalled = Mutex<Set<PeerDevice>>([])
 
     package init() {}
 
@@ -13,6 +14,16 @@ package final class MemoryNetwork: Sendable {
         let pair: Set = [first, second]
         routes.withLock { $0[pair] = route }
         open.withLock { $0[pair] }?.carry(route)
+    }
+
+    package func setStalled(_ stalled: Bool, _ peer: PeerDevice) {
+        self.stalled.withLock { set in
+            if stalled { set.insert(peer) } else { set.remove(peer) }
+        }
+    }
+
+    fileprivate func isStalled(_ peer: PeerDevice) -> Bool {
+        stalled.withLock { $0.contains(peer) }
     }
 
     fileprivate func route(between first: PeerDevice, and second: PeerDevice) -> NetworkPath.Route {
@@ -82,7 +93,9 @@ package final class MemoryNode: Network {
     var isOnline: Bool { online.withLock { $0 } }
 
     package func link(to other: PeerDevice) async throws(ChannelError) -> any Link {
-        try network.link(from: self, to: other)
+        while network.isStalled(other), (try? await Task.sleep(for: .milliseconds(50))) != nil {}
+        guard !Task.isCancelled else { throw .unreachable }
+        return try network.link(from: self, to: other)
     }
 }
 
