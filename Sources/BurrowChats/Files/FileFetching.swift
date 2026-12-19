@@ -406,16 +406,19 @@ extension FileService {
         var sizes: [Data: Int] = [:]
         var downloaded: UInt64 = 0
         var reused: UInt64 = 0
-        for (hash, spot) in Self.spots(of: list, in: partial) {
-            if Self.verified(hash, at: spot) {
-                downloaded += UInt64(spot.size)
-            } else if let data = local(hash) {
-                try writer.place(data, at: [spot.offset])
-                reused += UInt64(spot.size)
-            } else {
-                if offsets[hash] == nil { order.append(hash) }
-                offsets[hash, default: []].append(spot.offset)
-                sizes[hash] = spot.size
+        do {
+            let written = ReadableFile(partial)
+            for (hash, spot) in Self.spots(of: list, in: partial) {
+                if let written, written.hasData(at: spot.offset, size: spot.size), Self.verified(hash, at: spot, in: written) {
+                    downloaded += UInt64(spot.size)
+                } else if let data = local(hash) {
+                    try writer.place(data, at: [spot.offset])
+                    reused += UInt64(spot.size)
+                } else {
+                    if offsets[hash] == nil { order.append(hash) }
+                    offsets[hash, default: []].append(spot.offset)
+                    sizes[hash] = spot.size
+                }
             }
         }
         job.update { progress in
@@ -475,13 +478,13 @@ extension FileService {
 
     private static func holds(_ spots: [(hash: Data, spot: FileSpot)]) -> Bool {
         guard let url = spots.first?.spot.url, let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? UInt64,
-              size == spots.reduce(0, { $0 + UInt64($1.spot.size) })
+              size == spots.reduce(0, { $0 + UInt64($1.spot.size) }), let file = ReadableFile(url)
         else { return false }
-        return spots.allSatisfy { verified($0.hash, at: $0.spot) }
+        return spots.allSatisfy { verified($0.hash, at: $0.spot, in: file) }
     }
 
-    private static func verified(_ hash: Data, at spot: FileSpot) -> Bool {
-        read(spot).map { Suite.one.contentDigest($0) == hash } ?? false
+    private static func verified(_ hash: Data, at spot: FileSpot, in file: ReadableFile) -> Bool {
+        file.read(at: spot.offset, size: spot.size).map { Suite.one.contentDigest($0) == hash } ?? false
     }
 
 

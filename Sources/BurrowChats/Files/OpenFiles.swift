@@ -26,24 +26,3 @@ package final class PartialFile: PartialWriting {
         }
     }
 }
-
-/// A file a channel serves chunks from, open while one want is answered, so each chunk is one
-/// positioned read.
-final class ServedFile: Sendable {
-    private let descriptor: Int32
-
-    init?(_ url: URL) {
-        descriptor = open(url.path, O_RDONLY | O_CLOEXEC)
-        guard descriptor >= 0 else { return nil }
-    }
-
-    deinit {
-        close(descriptor)
-    }
-
-    func read(at offset: UInt64, size: Int) -> Data? {
-        var data = Data(count: size)
-        let count = data.withUnsafeMutableBytes { buffer in pread(descriptor, buffer.baseAddress, size, off_t(offset)) }
-        return count == size ? data : nil
-    }
-}

@@ -323,7 +323,7 @@ package actor FileService {
         return scopes.contains(where: shared.contains)
     }
 
-    func bytes(of hash: Data, in file: FileID, from served: ServedFile?) -> Data? {
+    func bytes(of hash: Data, in file: FileID, from served: ReadableFile?) -> Data? {
         guard let spot = try? read({ db in try Row.fetchOne(db, sql: "SELECT offset, size FROM file_chunks WHERE hash = ? AND file = ? LIMIT 1", arguments: [hash, file.bytes]) }) else {
             return try? read { db in try Data.fetchOne(db, sql: "SELECT bytes FROM file_blocks WHERE hash = ? AND file = ?", arguments: [hash, file.bytes]) }
         }
@@ -338,8 +338,8 @@ package actor FileService {
         return (url, entry["stored"])
     }
 
-    func serving(_ file: FileID) -> ServedFile? {
-        heldCopy(of: file).flatMap { ServedFile($0.url) }
+    func serving(_ file: FileID) -> ReadableFile? {
+        heldCopy(of: file).flatMap { ReadableFile($0.url) }
     }
 
     func local(_ hash: Data) -> Data? {
@@ -357,10 +357,7 @@ package actor FileService {
     }
 
     static func read(_ spot: FileSpot) -> Data? {
-        guard let handle = try? FileHandle(forReadingFrom: spot.url) else { return nil }
-        defer { try? handle.close() }
-        guard (try? handle.seek(toOffset: spot.offset)) != nil, let data = try? handle.read(upToCount: spot.size), data.count == spot.size else { return nil }
-        return data
+        ReadableFile(spot.url)?.read(at: spot.offset, size: spot.size)
     }
 
     private func serve(_ channel: any Channel) async {
