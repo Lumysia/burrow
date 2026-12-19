@@ -60,8 +60,22 @@ package protocol Membership: Sendable {
     func basis(of scope: LogScope) async -> Digest?
     func sealingKey(of device: PeerDevice) async -> SealingKey?
     func openingKey(for id: Digest) async -> OpeningKey?
+    func lists() async -> [HeldList]
+    func take(list bytes: Data) async
+}
+
+package struct HeldList: Hashable, Sendable {
+    package let id: Digest
+    package let bytes: Data
+
+    package init(id: Digest, bytes: Data) {
+        self.id = id
+        self.bytes = bytes
+    }
 }
 
 extension Membership {
     package func windows(of person: PersonID, in scope: LogScope) async -> ReaderWindows? { nil }
+    package func lists() async -> [HeldList] { [] }
+    package func take(list bytes: Data) async {}
 }

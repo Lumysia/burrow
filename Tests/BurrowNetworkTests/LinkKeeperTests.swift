@@ -22,4 +22,30 @@ struct LinkKeeperTests {
         #expect(await first(bobNode.links, within: .seconds(5))?.peer == alice)
         await keeper.stop()
     }
+
+    @Test func dialsAWantedPeerAtOnceWhenToldItsAddressChanged() async throws {
+        let memory = MemoryNetwork()
+        let alice = PeerDevice(person: .random(), device: .random())
+        let bob = PeerDevice(person: .random(), device: .random())
+        let bobNode = memory.node(for: bob)
+        await memory.setOnline(false, bob)
+        let keeper = LinkKeeper(network: memory.node(for: alice), pace: .init(sweep: .seconds(600), longest: .seconds(600)))
+        await keeper.keep([bob])
+        try await Task.sleep(for: .milliseconds(100))
+        await memory.setOnline(true, bob)
+        await keeper.retry(bob)
+        #expect(await first(bobNode.links, within: .seconds(5))?.peer == alice)
+        await keeper.stop()
+    }
+
+    @Test func leavesAnUnwantedPeerAlone() async throws {
+        let memory = MemoryNetwork()
+        let alice = PeerDevice(person: .random(), device: .random())
+        let bob = PeerDevice(person: .random(), device: .random())
+        let bobNode = memory.node(for: bob)
+        let keeper = LinkKeeper(network: memory.node(for: alice), pace: .init(sweep: .seconds(600), longest: .seconds(600)))
+        await keeper.retry(bob)
+        #expect(await first(bobNode.links, within: .milliseconds(200)) == nil)
+        await keeper.stop()
+    }
 }

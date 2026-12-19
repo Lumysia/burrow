@@ -43,7 +43,7 @@ final class Node: Lifecycle {
     let notes: Notes
     let reach: Reach
 
-    static func open(_ person: LocalPerson, at place: Place) async throws(BurrowError) -> Burrow {
+    static func open(_ person: LocalPerson, at place: Place, knowing known: [PeerDevice: DeviceAddress] = [:]) async throws(BurrowError) -> Burrow {
         let choice = try place.book.choice()
         let peer = person.peer
         let now = place.now
@@ -62,12 +62,14 @@ final class Node: Lifecycle {
         do { boards = try await Boards.start(choice.boards) } catch { throw .unreachable }
         let lan = choice.options.localDiscovery ? LocalDiscovery.start() : nil
         let addresses = FriendAddresses(me: peer, boards: boards, lan: lan, now: now)
+        for (device, address) in known { await addresses.learn(address, for: device, sequence: 0) }
         let deviceDirectory = PeopleDirectory(book: book, me: peer.person)
         let network: IrohNetwork
         do { network = try await IrohNetwork.start(device: local, directory: deviceDirectory, addresses: addresses, settings: choice.endpoint) } catch { throw .unreachable }
         let router = ChannelRouter(network)
         let engine = SyncEngine(me: local, store: store, membership: membership, network: router.network(for: [SyncFrame.channel]), clock: HybridClock(device: peer.device, wall: now), hub: hub, history: history)
         let people = People(person: person, secrets: place.secrets, book: book, ends: ends, opening: opening, engine: engine, membership: membership, hub: hub, devices: devices, now: now)
+        membership.learner.attach { list in _ = try? await people.learn(list) }
         let circle = Circle(people: people, engine: engine, membership: membership, hub: hub, directory: directory, now: now)
         let talk = FriendTalk(circle: circle, people: people, network: router.network(for: [FriendFrame.channel]), addresses: addresses)
         let files = FileService(me: peer, store: store, membership: membership, network: router.network(for: [FileFrame.channel]), roots: place.fileRoots, storage: place.folder.appending(path: "files"), now: now)
@@ -92,7 +94,7 @@ final class Node: Lifecycle {
         let node = Node(
             network: network, boards: boards, lan: lan, keeper: keeper, engine: engine, people: people, circle: circle, talk: talk, addresses: addresses,
             groups: groups, chats: chats, files: files, live: live, courier: courier, keeping: keeping, notes: notes,
-            reach: Reach(membership: membership, keeper: keeper, events: hub.subscribe()) {
+            reach: Reach(membership: membership, keeper: keeper, events: hub.subscribe(), learned: addresses.learned, source: network) {
                 await Node.catchUp(engine: engine, talk: talk, courier: courier, notes: notes)
             }
         )
@@ -113,7 +115,7 @@ final class Node: Lifecycle {
         try await doorbell.setTarget(choice.options.pushURL)
         node.reach.start()
         return Burrow(
-            identity: PeopleArea(people: people, network: network) { peer, address in await addresses.learn(address, for: peer, sequence: 0) },
+            identity: PeopleArea(people: people, network: network, address: { await addresses.reachableAddress() }) { peer, address in await addresses.learn(address, for: peer, sequence: 0) },
             friends: FriendsArea(circle: circle, talk: talk, addresses: addresses),
             groups: GroupsArea(service: groups),
             conversations: ConversationsArea(chats: chats),
@@ -166,6 +168,12 @@ final class Node: Lifecycle {
         async let carried: Void = courier.catchUp()
         async let noted: Void = notes.catchUp()
         _ = await (synced, told, carried, noted)
+    }
+
+    func settled(within limit: Duration) async -> Bool {
+        let settled = await engine.settledWithOwnDevices(within: limit)
+        await circle.refresh()
+        return settled
     }
 
     func close() async {

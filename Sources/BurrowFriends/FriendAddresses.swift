@@ -32,6 +32,8 @@ package actor FriendAddresses: AddressBook {
     private var watcher: Task<Void, Never>?
     private var current: DeviceAddress?
     private var source: (any AddressSource)?
+    package nonisolated let learned: AsyncStream<PeerDevice>
+    private let announceLearned: AsyncStream<PeerDevice>.Continuation
 
     struct Known {
         let address: DeviceAddress
@@ -44,6 +46,7 @@ package actor FriendAddresses: AddressBook {
         self.boards = boards
         self.lan = lan
         self.now = now
+        (learned, announceLearned) = AsyncStream.makeStream()
     }
 
     package func attach(_ circle: Circle) async {
@@ -98,6 +101,7 @@ package actor FriendAddresses: AddressBook {
     }
 
     package func close() {
+        announceLearned.finish()
         publisher?.cancel()
         watcher?.cancel()
         findingWatcher?.cancel()
@@ -139,7 +143,9 @@ package actor FriendAddresses: AddressBook {
 
     package func learn(_ address: DeviceAddress, for peer: PeerDevice, sequence: Int64) {
         if let entry = known[peer], entry.sequence > sequence { return }
+        let changed = known[peer]?.address != address
         known[peer] = Known(address: address, sequence: sequence, learned: .now)
+        if changed { announceLearned.yield(peer) }
     }
 
     package func card(at slots: [FindingSlot]) async -> AddressCard? {

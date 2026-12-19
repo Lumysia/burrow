@@ -39,7 +39,7 @@ package struct LinkOffer: Hashable, Sendable, Codable {
 }
 
 package enum LinkFrame: Hashable, Sendable, Codable {
-    case hello(proof: Digest, list: SignedDeviceList)
+    case hello(proof: Digest, list: SignedDeviceList, address: DeviceAddress?)
     case join(name: String, key: VerifyingKey)
     case waiting(keeper: String)
     case done(list: SignedDeviceList)

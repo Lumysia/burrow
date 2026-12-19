@@ -26,9 +26,9 @@ struct DeviceSetup: Setup {
 }
 
 extension Place {
-    func start(_ person: LocalPerson, list: SignedDeviceList, deviceName: String) async throws(BurrowError) -> Burrow {
+    func start(_ person: LocalPerson, list: SignedDeviceList, deviceName: String, knowing known: [PeerDevice: DeviceAddress] = [:]) async throws(BurrowError) -> Burrow {
         try person.save(list, in: store, secrets: secrets)
-        let burrow = try await Node.open(person, at: self)
+        let burrow = try await Node.open(person, at: self, knowing: known)
         try await burrow.identity.renameDevice(person.peer.device, to: deviceName, color: nil)
         return burrow
     }
@@ -45,7 +45,14 @@ final class JoiningLink: Linking {
         work.withLock { work in
             work = Task {
                 do {
-                    output.yield(.ready(try await self.join(place: place, deviceName: deviceName, output: output)))
+                    let burrow = try await self.join(place: place, deviceName: deviceName, output: output)
+                    output.yield(.catchingUp)
+                    _ = await burrow.settled(within: Self.firstSync)
+                    guard !Task.isCancelled else {
+                        await burrow.close()
+                        throw BurrowError.closed
+                    }
+                    output.yield(.ready(burrow))
                     output.finish()
                 } catch {
                     output.finish(throwing: error)
@@ -53,6 +60,8 @@ final class JoiningLink: Linking {
             }
         }
     }
+
+    static let firstSync: Duration = .seconds(30)
 
     private func join(place: Place, deviceName: String, output: AsyncThrowingStream<LinkingStep, any Error>.Continuation) async throws(BurrowError) -> Burrow {
         let choice = try place.book.choice()
@@ -71,7 +80,8 @@ final class JoiningLink: Linking {
         }
         await network.close()
         guard finished, let joined = link.joined else { throw .closed }
-        return try await place.start(joined.person, list: joined.list, deviceName: deviceName)
+        let known = joined.introducerAddress.map { [joined.introducer: $0] } ?? [:]
+        return try await place.start(joined.person, list: joined.list, deviceName: deviceName, knowing: known)
     }
 
     func confirm(wordsMatch: Bool) async {

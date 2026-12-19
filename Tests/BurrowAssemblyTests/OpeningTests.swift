@@ -41,6 +41,32 @@ struct OpeningTests {
             return try await setup.create(Profile(name: name), deviceName: "\(name)'s Mac").burrow
         }
 
+        func link(_ name: String, to existing: Burrow, approvedBy keeper: Burrow? = nil) async throws -> Burrow {
+            guard case .needsSetup(let setup) = try await open(name) else { throw BurrowError.invalid }
+            let joining = setup.link(deviceName: "\(name)'s Phone")
+            var steps = joining.steps.makeAsyncIterator()
+            guard case .showCode(let code) = try await steps.next() else { throw BurrowError.invalid }
+            let scanning = existing.identity.addDevice(scanned: code)
+            var scanningSteps = scanning.steps.makeAsyncIterator()
+            guard case .compare = try await scanningSteps.next(), case .compare = try await steps.next() else { throw BurrowError.invalid }
+            let approving = keeper.map { keeper in
+                Task {
+                    for await event in keeper.events() {
+                        if case .deviceRequested(let request) = event { try await keeper.identity.approve(request); return }
+                    }
+                }
+            }
+            await scanning.confirm(wordsMatch: true)
+            await joining.confirm(wordsMatch: true)
+            var phone: Burrow?
+            while let step = try await steps.next() {
+                if case .ready(let burrow) = step { phone = burrow }
+            }
+            _ = try await approving?.value
+            guard let phone else { throw BurrowError.invalid }
+            return phone
+        }
+
         func stop() async {
             await net.stop()
             await boards.stop()
@@ -227,6 +253,103 @@ struct OpeningTests {
         try await until { await MainActor.run { mac.identity.devices.all.count } == 2 }
         await joined.close()
         await mac.close()
+        await place.stop()
+    }
+
+    @Test func aSecondDeviceHasItsPersonsDataWhenItIsReady() async throws {
+        let place = try await Place.start()
+        let mac = try await place.create("Ana")
+        let invite = try await mac.friends.makeInvite(uses: 1, validFor: .seconds(600))
+        let phone = try await place.link("Ana-phone", to: mac)
+        #expect(await phone.identity.myProfile().name == "Ana")
+        #expect(await phone.friends.invites().map(\.id) == [invite.id])
+        await phone.close()
+        await mac.close()
+        await place.stop()
+    }
+
+    @Test func aDeviceLinkedThroughANonKeeperHasItsPersonsDataWhenItIsReady() async throws {
+        let place = try await Place.start()
+        let mac = try await place.create("Ana")
+        let invite = try await mac.friends.makeInvite(uses: 1, validFor: .seconds(600))
+        let phone = try await place.link("Ana-phone", to: mac)
+        let tablet = try await place.link("Ana-tablet", to: phone, approvedBy: mac)
+        #expect(tablet.identity.me == mac.identity.me)
+        #expect(await tablet.identity.myProfile().name == "Ana")
+        #expect(await tablet.friends.invites().map(\.id) == [invite.id])
+        await tablet.close()
+        await phone.close()
+        await mac.close()
+        await place.stop()
+    }
+
+    @Test func aDeviceThatWasRemovedLinksAgainAndHasItsPersonsDataAgain() async throws {
+        let place = try await Place.start()
+        let mac = try await place.create("Ana")
+        let phone = try await place.link("Ana-phone", to: mac)
+        let before = phone.identity.thisDevice
+        try await mac.identity.removeDevice(before)
+        try await phone.identity.forgetThisDevice()
+        await phone.close()
+        try await until { await MainActor.run { mac.identity.devices.all.count } == 1 }
+        let invite = try await mac.friends.makeInvite(uses: 1, validFor: .seconds(600))
+
+        let again = try await place.link("Ana-phone", to: mac)
+        #expect(again.identity.me == mac.identity.me)
+        #expect(again.identity.thisDevice != before)
+        #expect(await again.identity.myProfile().name == "Ana")
+        #expect(await again.friends.invites().map(\.id).contains(invite.id))
+        try await until { await MainActor.run { mac.identity.devices.all.count } == 2 }
+        await again.close()
+        await mac.close()
+        await place.stop()
+    }
+
+    @Test func aSecondDeviceKnowsTheFriendsAndHistoryOfItsPerson() async throws {
+        let place = try await Place.start()
+        let ana = try await place.create("Ana")
+        let ben = try await place.create("Ben")
+        let invite = try await ana.friends.makeInvite(uses: 1, validFor: .seconds(3600))
+        try await ben.friends.sendRequest(to: try await ben.friends.lookUp(invite: invite.link))
+        try await until { await MainActor.run { ana.friends.directory.person(ben.identity.me)?.relation } == .requestReceived }
+        try await ana.friends.accept(ben.identity.me)
+        try await until { await MainActor.run { ben.friends.directory.person(ana.identity.me)?.relation } == .friend }
+        _ = try await ben.conversations.send(Draft(.text("before the phone")), to: .pair(ana.identity.me))
+        let anaView = await ana.conversations.open(.pair(ben.identity.me))
+        try await until { await MainActor.run { anaView.messages.count } == 1 }
+
+        let phone = try await place.link("Ana-phone", to: ana)
+        #expect(await MainActor.run { phone.friends.directory.person(ben.identity.me)?.relation } == .friend)
+        let phoneView = await phone.conversations.open(.pair(ben.identity.me))
+        try await phoneView.loadOlder()
+        try await until { await MainActor.run { phoneView.messages.count } == 1 }
+
+        await phone.close()
+        await ana.close()
+        await ben.close()
+        await place.stop()
+    }
+
+    @Test func aFriendAddedWhileASecondDeviceIsOnlineReachesItWithTheFriendsHistory() async throws {
+        let place = try await Place.start()
+        let ana = try await place.create("Ana")
+        let ben = try await place.create("Ben")
+        let phone = try await place.link("Ana-phone", to: ana)
+        let invite = try await ana.friends.makeInvite(uses: 1, validFor: .seconds(3600))
+        try await ben.friends.sendRequest(to: try await ben.friends.lookUp(invite: invite.link))
+        try await until { await MainActor.run { ana.friends.directory.person(ben.identity.me)?.relation } == .requestReceived }
+        try await ana.friends.accept(ben.identity.me)
+        try await until { await MainActor.run { ben.friends.directory.person(ana.identity.me)?.relation } == .friend }
+        _ = try await ben.conversations.send(Draft(.text("after the phone")), to: .pair(ana.identity.me))
+        let phoneView = await phone.conversations.open(.pair(ben.identity.me))
+        try await until(.seconds(45)) {
+            try await phoneView.loadOlder()
+            return await MainActor.run { phoneView.messages.count } == 1
+        }
+
+        await phone.close()
+        await ana.close()
+        await ben.close()
         await place.stop()
     }
 }

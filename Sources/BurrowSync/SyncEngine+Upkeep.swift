@@ -26,6 +26,7 @@ extension SyncEngine {
             }
         }
         await reattach()
+        for id in Array(sessions.keys) { await forwardLists(through: id) }
         await refreshHistory()
         catchUpSoon()
     }

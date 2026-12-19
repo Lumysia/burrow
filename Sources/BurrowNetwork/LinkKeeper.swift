@@ -40,6 +40,12 @@ package actor LinkKeeper {
         await sweep()
     }
 
+    package func retry(_ peer: PeerDevice) async {
+        guard wanted.contains(peer) else { return }
+        failures[peer] = nil
+        record(peer, linked: (try? await network.link(to: peer)) != nil)
+    }
+
     package func stop() {
         sweeper?.cancel()
         sweeper = nil

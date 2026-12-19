@@ -8,14 +8,20 @@ package final class PeopleArea: Identity {
     package let devices: DeviceList
     let people: People
     let network: any Network
+    let address: @Sendable () async -> DeviceAddress?
     let introduce: @Sendable (PeerDevice, DeviceAddress) async -> Void
 
-    package init(people: People, network: any Network, introduce: @escaping @Sendable (PeerDevice, DeviceAddress) async -> Void = { _, _ in }) {
+    package init(
+        people: People, network: any Network,
+        address: @escaping @Sendable () async -> DeviceAddress? = { nil },
+        introduce: @escaping @Sendable (PeerDevice, DeviceAddress) async -> Void = { _, _ in }
+    ) {
         me = people.me.person
         thisDevice = people.me.device
         devices = people.devices
         self.people = people
         self.network = network
+        self.address = address
         self.introduce = introduce
     }
 
@@ -32,7 +38,7 @@ package final class PeopleArea: Identity {
     }
 
     package func addDevice(scanned code: LinkCode) -> any Linking {
-        ExistingDeviceLink(people: people, code: code, network: network, introduce: introduce)
+        ExistingDeviceLink(people: people, code: code, network: network, address: address, introduce: introduce)
     }
 
     package func approve(_ request: DeviceRequest) async throws(BurrowError) {
