@@ -105,8 +105,20 @@ struct FileTests {
         #expect(try Data(contentsOf: ben.folder.appending(path: "big.bin")) == bytes)
     }
 
-    private func sharedFile(seed: UInt64) async throws -> (World.Node, World.Node, FileRef, Data) {
+    @Test
+    func aSourceThatNeverAnswersDoesNotHoldUpAFetchTheOthersServe() async throws {
         let ana = try await world.person(named: "Ana")
+        let sleeper = try await world.device(of: ana)
+        let (_, ben, file, bytes) = try await sharedFile(seed: 13, from: ana)
+        world.network.setStalled(true, sleeper.peer)
+        let fetch = ben.files.fetch(file, to: FileLocation(root: "app", path: "big.bin"), route: .any)
+        #expect(try await finished(fetch, within: .seconds(10))?.state == .done)
+        #expect(try Data(contentsOf: ben.folder.appending(path: "big.bin")) == bytes)
+    }
+
+    private func sharedFile(seed: UInt64, from sender: World.Node? = nil) async throws -> (World.Node, World.Node, FileRef, Data) {
+        let ana: World.Node
+        if let sender { ana = sender } else { ana = try await world.person(named: "Ana") }
         let ben = try await world.person(named: "Ben")
         try await world.befriend(ana, ben)
         let bytes = Self.noise(1_500_000, seed: seed)
