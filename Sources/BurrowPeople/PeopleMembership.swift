@@ -182,7 +182,7 @@ package struct PeopleMembership: Membership {
     }
 
     package func take(list bytes: Data) async {
-        guard let list = SignedDeviceList.decode(bytes), let person = list.verified()?.person, otherPeople.contains(person) else { return }
+        guard let list = SignedDeviceList.decode(bytes), let person = list.verified()?.person, person != me.person, !circle.refuses(person) else { return }
         await learner.offer(list)
     }
 

@@ -84,3 +84,8 @@ Known gaps, most likely to matter first.
 - On a macOS runner the whole `swift test` process once went silent for 33 minutes with about 80 tests in flight, live network tests among them (run 49220244693); the same code passed in 5.5 minutes on main. A stall of the whole process looks like a starved or deadlocked thread pool, not one slow test.
 - Two chat messages with the same millisecond from different devices can be ordered differently in the live chat list and after a reopen: `chat_messages` keeps only milliseconds, and the tie falls to device ids.
 - Tests leave one temp folder per test node under `/tmp` and never remove it; a few thousand runs filled about 5 GB on the dev box.
+- A link cancelled while the new device waits in `catchingUp` ends with `closed`; it should skip the wait and say cancelled.
+- `LinkKeeper.retry` joins a dial that is already running with the old address instead of starting one with the new address.
+- The own-address watcher calls `tryAllNow()` on every address change, which on a network that flaps defeats the back-off; it could wait for the address to hold for a few seconds.
+- The new device waits the whole 30 s for its first sync when the keeper's list has removed the device it is syncing with or no other device of the person is online; it could stop as soon as no live session with an own device remains.
+- Each own-device session resends the full signed list of every friend and group member (about 8 KB each); sending the digests first and only the lists the other lacks would cut it for large friend lists.

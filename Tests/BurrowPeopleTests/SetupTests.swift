@@ -67,6 +67,19 @@ struct SetupTests {
         #expect(try await eventually { try await mac.labels()[phone.peer.device] == "Phone" })
     }
 
+    @Test func aCodeNamingOneOfThePersonsOwnDevicesIsRefused() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let tablet = try await world.joining(mac, named: "Tablet")
+        try await world.meet([mac, tablet])
+        for named in [mac.peer, tablet.peer, PeerDevice(person: mac.peer.person, device: .random())] {
+            let offer = LinkOffer(peer: named, key: SigningKey.generate().verifyingKey.digest, secret: Randomness.bytes(LinkOffer.secretBytes))
+            let scanning = ExistingDeviceLink(people: mac.people, code: offer.code, network: world.network.node(for: mac.peer))
+            var failure: BurrowError?
+            do { for try await _ in scanning.steps {} } catch { failure = error as? BurrowError }
+            #expect(failure == .invalid)
+        }
+    }
+
     @Test func anotherDeviceAsksTheKeeperAndWaitsForItsAnswer() async throws {
         let mac = try await world.founder(named: "Mac")
         let tablet = try await world.joining(mac, named: "Tablet")

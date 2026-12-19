@@ -17,6 +17,8 @@ final class World: Sendable {
         var members: [DeviceID: Member] = [:]
         var friendships: Set<[PersonID]> = []
         var skew: [DeviceID: UInt64] = [:]
+        var held: [DeviceID: [HeldList]] = [:]
+        var taken: [DeviceID: [Data]] = [:]
         var now: UInt64 = 1_800_000_000_000
     }
 
@@ -103,6 +105,10 @@ struct WorldMembership: Membership {
     }
 
     func basis(of scope: LogScope) async -> Digest? { nil }
+
+    func lists() async -> [HeldList] { world.state.withLock { $0.held[me.device] ?? [] } }
+
+    func take(list bytes: Data) async { world.state.withLock { $0.taken[me.device, default: []].append(bytes) } }
 
     func sealingKey(of device: PeerDevice) async -> SealingKey? {
         world.state.withLock { state in state.members[device.device].flatMap { $0.receivingKeyIsStale ? nil : $0.receiving.sealingKey } }

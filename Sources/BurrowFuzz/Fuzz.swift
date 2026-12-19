@@ -20,7 +20,7 @@ enum FuzzTarget {
         roundTrip(Scope.self, data)
         roundTrip(MessageID.self, data)
         roundTrip(AppPayload.self, data)
-        roundTrip(SyncFrame.self, data)
+        if case .list(let bytes) = roundTrip(SyncFrame.self, data) { _ = SignedDeviceList.decode(bytes)?.verified() }
         roundTrip(Parcel.self, data)
         roundTrip(ParcelItem.self, data)
         roundTrip(SealedParcel.self, data)

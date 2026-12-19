@@ -172,6 +172,7 @@ package final class ExistingDeviceLink: Linking {
         self.people = people
         conversation.run { [weak self] conversation throws(BurrowError) in
             guard let offer = LinkOffer.read(code), let list = try people.book.current(of: people.me.person) else { throw .invalid }
+            guard offer.peer.person != people.me.person, (try? people.book.owner(of: offer.peer.device)) == nil else { throw .invalid }
             if let address = offer.address { await introduce(offer.peer, address) }
             await people.expectLink(from: offer.peer, key: offer.key)
             let channel: any Channel
