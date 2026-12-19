@@ -4,6 +4,8 @@ import Synchronization
 package final class ChannelRouter: Sendable {
     private let base: any Network
     private let state = Mutex<State>(State())
+    private let loss: AsyncStream<PeerDevice>.Continuation
+    package let lost: AsyncStream<PeerDevice>
 
     private struct State {
         var outlets: [RouterOutlet] = []
@@ -13,6 +15,7 @@ package final class ChannelRouter: Sendable {
 
     package init(_ base: any Network) {
         self.base = base
+        (lost, loss) = AsyncStream.makeStream()
     }
 
     package func network(for names: Set<ChannelName>) -> any Network {
@@ -50,6 +53,7 @@ package final class ChannelRouter: Sendable {
         Task { [weak self] in
             await routed.pump()
             self?.state.withLock { _ = $0.links.removeValue(forKey: id) }
+            self?.loss.yield(routed.peer)
         }
         return routed
     }
@@ -60,6 +64,7 @@ package final class ChannelRouter: Sendable {
             return state.outlets
         }
         for outlet in outlets { outlet.finish() }
+        loss.finish()
     }
 }
 
@@ -96,6 +101,8 @@ final class RoutedLink: Sendable {
         self.base = base
         views = Dictionary(uniqueKeysWithValues: outlets.map { (ObjectIdentifier($0), LinkView(base, names: $0.names)) })
     }
+
+    var peer: PeerDevice { base.peer }
 
     func view(for outlet: RouterOutlet) -> any Link {
         views[ObjectIdentifier(outlet)] ?? LinkView(base, names: [])

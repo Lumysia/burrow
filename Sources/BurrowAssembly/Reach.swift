@@ -8,15 +8,17 @@ final class Reach: Sendable {
     private let keeper: LinkKeeper
     private let events: AsyncStream<BurrowEvent>
     private let learned: AsyncStream<PeerDevice>
+    private let lost: AsyncStream<PeerDevice>
     private let source: any AddressSource
     private let first: @Sendable () async -> Void
     private let tasks = Mutex<[Task<Void, Never>]>([])
 
-    init(membership: PeopleMembership, keeper: LinkKeeper, events: AsyncStream<BurrowEvent>, learned: AsyncStream<PeerDevice>, source: any AddressSource, first: @escaping @Sendable () async -> Void) {
+    init(membership: PeopleMembership, keeper: LinkKeeper, events: AsyncStream<BurrowEvent>, learned: AsyncStream<PeerDevice>, lost: AsyncStream<PeerDevice>, source: any AddressSource, first: @escaping @Sendable () async -> Void) {
         self.membership = membership
         self.keeper = keeper
         self.events = events
         self.learned = learned
+        self.lost = lost
         self.source = source
         self.first = first
     }
@@ -38,6 +40,9 @@ final class Reach: Sendable {
                 },
                 Task { [keeper, learned] in
                     for await peer in learned { Task { await keeper.retry(peer) } }
+                },
+                Task { [keeper, lost] in
+                    for await peer in lost { Task { await keeper.retry(peer) } }
                 },
                 Task { [keeper, source] in
                     var known = source.address
