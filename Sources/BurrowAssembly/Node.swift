@@ -172,6 +172,7 @@ final class Node: Lifecycle {
 
     func settled(within limit: Duration) async -> Bool {
         let settled = await engine.settledWithOwnDevices(within: limit)
+        await circle.refresh()
         return settled
     }
 

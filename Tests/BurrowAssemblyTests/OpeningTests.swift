@@ -283,6 +283,28 @@ struct OpeningTests {
         await place.stop()
     }
 
+    @Test func aDeviceThatWasRemovedLinksAgainAndHasItsPersonsDataAgain() async throws {
+        let place = try await Place.start()
+        let mac = try await place.create("Ana")
+        let phone = try await place.link("Ana-phone", to: mac)
+        let before = phone.identity.thisDevice
+        try await mac.identity.removeDevice(before)
+        try await phone.identity.forgetThisDevice()
+        await phone.close()
+        try await until { await MainActor.run { mac.identity.devices.all.count } == 1 }
+        let invite = try await mac.friends.makeInvite(uses: 1, validFor: .seconds(600))
+
+        let again = try await place.link("Ana-phone", to: mac)
+        #expect(again.identity.me == mac.identity.me)
+        #expect(again.identity.thisDevice != before)
+        #expect(await again.identity.myProfile().name == "Ana")
+        #expect(await again.friends.invites().map(\.id).contains(invite.id))
+        try await until { await MainActor.run { mac.identity.devices.all.count } == 2 }
+        await again.close()
+        await mac.close()
+        await place.stop()
+    }
+
     @Test func aSecondDeviceKnowsTheFriendsAndHistoryOfItsPerson() async throws {
         let place = try await Place.start()
         let ana = try await place.create("Ana")
@@ -297,8 +319,9 @@ struct OpeningTests {
         try await until { await MainActor.run { anaView.messages.count } == 1 }
 
         let phone = try await place.link("Ana-phone", to: ana)
-        try await until { await MainActor.run { phone.friends.directory.person(ben.identity.me)?.relation } == .friend }
+        #expect(await MainActor.run { phone.friends.directory.person(ben.identity.me)?.relation } == .friend)
         let phoneView = await phone.conversations.open(.pair(ben.identity.me))
+        try await phoneView.loadOlder()
         try await until { await MainActor.run { phoneView.messages.count } == 1 }
 
         await phone.close()
@@ -319,7 +342,10 @@ struct OpeningTests {
         try await until { await MainActor.run { ben.friends.directory.person(ana.identity.me)?.relation } == .friend }
         _ = try await ben.conversations.send(Draft(.text("after the phone")), to: .pair(ana.identity.me))
         let phoneView = await phone.conversations.open(.pair(ben.identity.me))
-        try await until(.seconds(45)) { await MainActor.run { phoneView.messages.count } == 1 }
+        try await until(.seconds(45)) {
+            try await phoneView.loadOlder()
+            return await MainActor.run { phoneView.messages.count } == 1
+        }
 
         await phone.close()
         await ana.close()
