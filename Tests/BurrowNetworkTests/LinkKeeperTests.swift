@@ -3,6 +3,7 @@ import BurrowNetwork
 import BurrowTestSupport
 import Testing
 
+@Suite(.timeLimit(.minutes(1)))
 struct LinkKeeperTests {
     @Test func waitsLongerAfterEachFailureUpToTheLongest() {
         let pace = LinkKeeper.Pace(sweep: .seconds(180), longest: .seconds(1800))
@@ -35,6 +36,24 @@ struct LinkKeeperTests {
         await memory.setOnline(true, bob)
         await keeper.retry(bob)
         #expect(await first(bobNode.links, within: .seconds(5))?.peer == alice)
+        await keeper.stop()
+    }
+
+    @Test func aLostLinkIsDialedAgainAtOnceNotAtTheNextSweep() async throws {
+        let memory = MemoryNetwork()
+        let alice = PeerDevice(person: .random(), device: .random())
+        let bob = PeerDevice(person: .random(), device: .random())
+        let aliceNode = memory.node(for: alice)
+        let bobNode = memory.node(for: bob)
+        let router = ChannelRouter(aliceNode)
+        router.start()
+        let keeper = LinkKeeper(network: aliceNode, pace: .init(sweep: .seconds(600), longest: .seconds(600)))
+        let redial = Task { for await peer in router.lost { await keeper.retry(peer) } }
+        await keeper.keep([bob])
+        let linked = try #require(await first(bobNode.links, within: .seconds(5)))
+        await linked.close()
+        #expect(await first(bobNode.links, within: .seconds(5))?.peer == alice)
+        redial.cancel()
         await keeper.stop()
     }
 
