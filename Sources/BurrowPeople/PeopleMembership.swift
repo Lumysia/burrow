@@ -20,6 +20,20 @@ package final class RecordReader: Sendable {
     }
 }
 
+package final class ListReader: Sendable {
+    private let learn = Mutex<(@Sendable (SignedDeviceList) async -> Void)?>(nil)
+
+    package init() {}
+
+    package func attach(_ learn: @escaping @Sendable (SignedDeviceList) async -> Void) {
+        self.learn.withLock { $0 = learn }
+    }
+
+    func offer(_ list: SignedDeviceList) async {
+        await learn.withLock { $0 }?(list)
+    }
+}
+
 package protocol FriendCircle: Sendable {
     func friends() -> Set<PersonID>
     func refuses(_ person: PersonID) -> Bool
@@ -71,6 +85,7 @@ package struct PeopleMembership: Membership {
     let now: @Sendable () -> UInt64
     package let circle = CircleReader()
     package let roster = RosterReader()
+    package let learner = ListReader()
 
     package init(me: PeerDevice, book: DeviceBook, ends: EndBook, opening: OpeningKeys, records: RecordReader, now: @escaping @Sendable () -> UInt64) {
         self.me = me
@@ -153,6 +168,22 @@ package struct PeopleMembership: Membership {
                 return ScopeDevice(peer: peer, verifyingKey: known.device.verifyingKey, standing: .removed(through: through))
             }
         }
+    }
+
+    private var otherPeople: Set<PersonID> {
+        circle.friends.union((roster.current?.groups() ?? []).flatMap { roster.current?.members(of: $0) ?? [] }).subtracting([me.person])
+    }
+
+    package func lists() async -> [HeldList] {
+        otherPeople.sorted().compactMap { person in
+            guard let list = try? book.current(of: person), let bytes = try? Wire.encode(list) else { return nil }
+            return HeldList(id: list.digest, bytes: bytes)
+        }
+    }
+
+    package func take(list bytes: Data) async {
+        guard let list = SignedDeviceList.decode(bytes), let person = list.verified()?.person, otherPeople.contains(person) else { return }
+        await learner.offer(list)
     }
 
     package func basis(of scope: LogScope) async -> Digest? {

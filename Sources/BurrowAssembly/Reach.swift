@@ -7,35 +7,53 @@ final class Reach: Sendable {
     private let membership: PeopleMembership
     private let keeper: LinkKeeper
     private let events: AsyncStream<BurrowEvent>
+    private let learned: AsyncStream<PeerDevice>
+    private let source: any AddressSource
     private let first: @Sendable () async -> Void
-    private let task = Mutex<Task<Void, Never>?>(nil)
+    private let tasks = Mutex<[Task<Void, Never>]>([])
 
-    init(membership: PeopleMembership, keeper: LinkKeeper, events: AsyncStream<BurrowEvent>, first: @escaping @Sendable () async -> Void) {
+    init(membership: PeopleMembership, keeper: LinkKeeper, events: AsyncStream<BurrowEvent>, learned: AsyncStream<PeerDevice>, source: any AddressSource, first: @escaping @Sendable () async -> Void) {
         self.membership = membership
         self.keeper = keeper
         self.events = events
+        self.learned = learned
+        self.source = source
         self.first = first
     }
 
     func start() {
-        task.withLock { task in
-            task = Task { [membership, keeper, events, first] in
-                await keeper.keep(await Self.wanted(membership))
-                await first()
-                for await event in events {
-                    switch event {
-                    case .devicesChanged, .friendAccepted, .friendRemoved, .groupChanged, .identityChanged:
-                        await keeper.keep(await Self.wanted(membership))
-                    default:
-                        continue
+        tasks.withLock { tasks in
+            tasks = [
+                Task { [membership, keeper, events, first] in
+                    await keeper.keep(await Self.wanted(membership))
+                    await first()
+                    for await event in events {
+                        switch event {
+                        case .devicesChanged, .friendAccepted, .friendRemoved, .groupChanged, .identityChanged:
+                            await keeper.keep(await Self.wanted(membership))
+                        default:
+                            continue
+                        }
                     }
-                }
-            }
+                },
+                Task { [keeper, learned] in
+                    for await peer in learned { Task { await keeper.retry(peer) } }
+                },
+                Task { [keeper, source] in
+                    var known = source.address
+                    while !Task.isCancelled {
+                        let next = await source.addressChanged(from: known, within: .seconds(3600))
+                        guard next != known else { continue }
+                        known = next
+                        await keeper.tryAllNow()
+                    }
+                },
+            ]
         }
     }
 
     func stop() async {
-        task.withLock { $0?.cancel() }
+        tasks.withLock { $0.forEach { $0.cancel() } }
         await keeper.stop()
     }
 

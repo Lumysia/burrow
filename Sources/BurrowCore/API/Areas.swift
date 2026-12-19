@@ -27,6 +27,7 @@ public enum LinkingStep: Sendable {
     case compare(words: [String])
     case waitingForKeeper(keeper: String)
     case linked(Device)
+    case catchingUp
     case ready(Burrow)
 }
 
@@ -157,5 +158,6 @@ public protocol NetworkControl: Sendable {
 
 package protocol Lifecycle: Sendable {
     func catchUp() async
+    func settled(within limit: Duration) async -> Bool
     func close() async
 }

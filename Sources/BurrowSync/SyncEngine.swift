@@ -54,6 +54,7 @@ package actor SyncEngine {
     var pendingAdvances: Set<LogKey> = []
     var catching: Task<Void, Never>?
     var catchAgain = false
+    var settling: [UUID: Settling] = [:]
     static let advanceChunk = 64
     private var recordWatchers: [KindName: [UUID: AsyncStream<RecordState>.Continuation]] = [:]
     private var messageWatchers: [UUID: AsyncStream<LoggedMessage>.Continuation] = [:]

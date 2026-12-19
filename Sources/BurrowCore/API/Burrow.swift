@@ -103,6 +103,10 @@ public final class Burrow: Sendable {
 
     public func catchUp() async { await lifecycle.catchUp() }
 
+    package func settled(within limit: Duration) async -> Bool {
+        await lifecycle.settled(within: limit)
+    }
+
     public func close() async {
         await lifecycle.close()
         hub.finish()

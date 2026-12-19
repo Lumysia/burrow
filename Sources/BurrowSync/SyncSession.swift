@@ -5,12 +5,14 @@ package enum SyncFrame: Hashable, Sendable, Codable {
     case holdings(LogScope, [Holding])
     case want(LogScope, [Holding])
     case entries([SignedEntry])
+    case list(Data)
 
     package static let channel: ChannelName = "sync"
     static let batchBytes = SignedEntry.maximumBytes
     static let sendBudget = 4 * batchBytes
     static let pageSize = 64
     static let maximumBytes = 2 * SignedEntry.maximumBytes + 64 * 1024
+    static let listBytes = 64 * 1024
 }
 
 final class SyncSession: Sendable {
@@ -50,6 +52,7 @@ struct SessionState: Sendable {
     let session: SyncSession
     let lowerOpened: Bool
     var known: [LogScope: [DeviceID: UInt64]] = [:]
+    var forwarded: Set<Digest> = []
 }
 
 extension SyncEngine {
@@ -125,6 +128,7 @@ extension SyncEngine {
         }
         let session = SyncSession(channel: channel, scopes: scopes)
         sessions[session.id] = SessionState(session: session, lowerOpened: lowerOpened)
+        await forwardLists(through: session.id)
         for scope in scopes.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
             if let holdings = try? database({ db in try db.holdings(scope) }) {
                 session.send(.holdings(scope, holdings))
@@ -139,6 +143,14 @@ extension SyncEngine {
                 }
             } catch {}
             await self?.detach(session)
+        }
+    }
+
+    func forwardLists(through id: UUID) async {
+        guard let peer = sessions[id]?.session.peer, peer.person == me.peer.person else { return }
+        for list in await membership.lists() where sessions[id]?.forwarded.contains(list.id) == false {
+            sessions[id]?.forwarded.insert(list.id)
+            sessions[id]?.session.send(.list(list.bytes))
         }
     }
 
@@ -161,6 +173,9 @@ extension SyncEngine {
             record(holdings, in: scope, from: session.peer.device)
             sessions[session.id]?.known[scope] = Dictionary(holdings.map { ($0.author, $0.contiguous) }, uniquingKeysWith: max)
             await send(scope, to: session.id)
+        case .list(let bytes):
+            guard session.peer.person == me.peer.person, bytes.count <= SyncFrame.listBytes else { return }
+            await membership.take(list: bytes)
         case .entries(let entries):
             let touched = await receive(entries, in: session.scopes)
             for scope in touched.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
@@ -171,6 +186,7 @@ extension SyncEngine {
             }
         }
         await refreshHistory()
+        resumeSettled()
     }
 
     func record(_ holdings: [Holding], in scope: LogScope, from reporter: DeviceID) {
