@@ -1,12 +1,16 @@
 import BurrowCore
 import Foundation
 
+package protocol PartialWriting: Sendable {
+    func place(_ data: Data, at offsets: [UInt64]) throws(BurrowError)
+}
+
 /// The partial file of one download, open for writing until the download ends, so each chunk is
 /// one positioned write.
-final class PartialFile: Sendable {
+package final class PartialFile: PartialWriting {
     private let descriptor: Int32
 
-    init(_ url: URL) throws(BurrowError) {
+    package init(_ url: URL) throws(BurrowError) {
         descriptor = open(url.path, O_WRONLY | O_CLOEXEC)
         guard descriptor >= 0 else { throw .storageFull }
     }
@@ -15,7 +19,7 @@ final class PartialFile: Sendable {
         close(descriptor)
     }
 
-    func place(_ data: Data, at offsets: [UInt64]) throws(BurrowError) {
+    package func place(_ data: Data, at offsets: [UInt64]) throws(BurrowError) {
         for offset in offsets {
             let written = data.withUnsafeBytes { buffer in pwrite(descriptor, buffer.baseAddress, buffer.count, off_t(offset)) }
             guard written == data.count else { throw .storageFull }

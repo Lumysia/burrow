@@ -167,6 +167,12 @@ final class Fetched: Sendable {
     var blocks: [Data: Data] { state.withLock { $0 } }
 }
 
+enum ChunkDelivery {
+    case kept
+    case refused
+    case failed(BurrowError)
+}
+
 final class Pending: Sendable {
     enum Turn {
         case ask([Data])
@@ -180,6 +186,7 @@ final class Pending: Sendable {
         var misses: [PeerDevice: Set<Data>] = [:]
         var asked = 0
         var returns: [PeerDevice: AsyncStream<Void>.Continuation] = [:]
+        var failure: BurrowError?
     }
 
     private let state: Mutex<State>
@@ -196,6 +203,7 @@ final class Pending: Sendable {
 
     func next(for peer: PeerDevice) -> Turn {
         state.withLock { state in
+            guard state.failure == nil else { return .never }
             let lacking = state.misses[peer] ?? []
             var batch: [Data] = []
             var skipped: [Data] = []
@@ -225,6 +233,16 @@ final class Pending: Sendable {
             state.misses[peer, default: []].formUnion(hashes)
         }
     }
+
+    func fail(_ error: BurrowError) {
+        let waiting = state.withLock { state in
+            if state.failure == nil { state.failure = error }
+            return Array(state.returns.values)
+        }
+        for returned in waiting { returned.yield() }
+    }
+
+    var failure: BurrowError? { state.withLock { $0.failure } }
 
     private func settle(_ count: Int, _ change: (inout State) -> Void) {
         let waiting = state.withLock { state in
@@ -382,7 +400,7 @@ extension FileService {
         } catch {
             throw .storageFull
         }
-        let writer = try PartialFile(partial)
+        let writer = try partials(partial)
         var offsets: [Data: [UInt64]] = [:]
         var order: [Data] = []
         var sizes: [Data: Int] = [:]
@@ -408,11 +426,16 @@ extension FileService {
         let pending = Pending(order)
         let (places, expected) = (offsets, sizes)
         await pull(file, from: sources, pending: pending, job: job) { hash, data in
-            guard let places = places[hash], data.count == expected[hash] else { return false }
-            guard (try? writer.place(data, at: places)) != nil else { return false }
+            guard let places = places[hash], data.count == expected[hash] else { return .refused }
+            do throws(BurrowError) {
+                try writer.place(data, at: places)
+            } catch {
+                return .failed(error)
+            }
             job.update { $0.downloaded += UInt64(data.count) * UInt64(places.count) }
-            return true
+            return .kept
         }
+        if let failure = pending.failure { throw failure }
         guard pending.remaining.isEmpty else { return true }
         guard Self.holds(Self.spots(of: list, in: partial)) else {
             try? FileManager.default.removeItem(at: partial)
@@ -493,7 +516,7 @@ extension FileService {
                 group.addTask {
                     await self.pull(file, from: source, pending: Pending(Array(hashes)), job: job) { hash, data in
                         fetched.take(data, for: hash)
-                        return true
+                        return .kept
                     }
                 }
             }
@@ -502,9 +525,9 @@ extension FileService {
         return fetched.blocks
     }
 
-    private func pull(_ file: FileID, from sources: [PeerDevice], pending: Pending, job: FileFetchJob, deliver: @escaping @Sendable (Data, Data) async -> Bool) async {
+    private func pull(_ file: FileID, from sources: [PeerDevice], pending: Pending, job: FileFetchJob, deliver: @escaping @Sendable (Data, Data) async -> ChunkDelivery) async {
         var left = pending.remaining.count
-        while left > 0 {
+        while left > 0, pending.failure == nil {
             await withTaskGroup(of: Void.self) { group in
                 for source in sources {
                     group.addTask { await self.pull(file, from: source, pending: pending, job: job, deliver: deliver) }
@@ -516,7 +539,7 @@ extension FileService {
         }
     }
 
-    private nonisolated func pull(_ file: FileID, from source: PeerDevice, pending: Pending, job: FileFetchJob, deliver: @escaping @Sendable (Data, Data) async -> Bool) async {
+    private nonisolated func pull(_ file: FileID, from source: PeerDevice, pending: Pending, job: FileFetchJob, deliver: @escaping @Sendable (Data, Data) async -> ChunkDelivery) async {
         guard let link = try? await network.link(to: source), let channel = try? await link.open(FileFrame.channel) else { return }
         defer { Task { await channel.close() } }
         let route = Mutex<NetworkPath.Route?>(nil)
@@ -534,7 +557,7 @@ extension FileService {
         var frames = channel.messages.makeAsyncIterator()
         var open = Set<Data>()
         do {
-            while true {
+            while pending.failure == nil {
                 var turn = Pending.Turn.never
                 while open.count <= FileFrame.batch * (FileFrame.window - 1), job.mayUse(route.withLock { $0 }, of: source) {
                     turn = pending.next(for: source)
@@ -550,10 +573,14 @@ extension FileService {
                 switch frame {
                 case .chunk(let hash, let data):
                     guard open.remove(hash) != nil else { continue }
-                    if Suite.one.contentDigest(data) == hash, await deliver(hash, data) {
-                        pending.delivered()
-                    } else {
+                    guard Suite.one.contentDigest(data) == hash else {
                         pending.giveBack([hash], missingAt: source)
+                        continue
+                    }
+                    switch await deliver(hash, data) {
+                    case .kept: pending.delivered()
+                    case .refused: pending.giveBack([hash], missingAt: source)
+                    case .failed(let error): pending.fail(error)
                     }
                 case .missing(let hashes):
                     let lacking = open.intersection(hashes)

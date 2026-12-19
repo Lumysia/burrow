@@ -249,6 +249,29 @@ struct FileTests {
     }
 
     @Test
+    func aFetchThatCannotWriteFailsAndARetryKeepsWhatItWrote() async throws {
+        let (_, ben, ref, bytes) = try await sharedFile(seed: 14)
+        let room = Room(bytes.count / 3)
+        let full = FileService(
+            me: ben.peer, store: await ben.fileService.store, membership: await ben.fileService.membership, network: ben.router.network(for: []),
+            roots: ["app": ben.folder], storage: ben.folder.appending(path: "held"), now: { 0 },
+            partials: { url throws(BurrowError) in FillingPartial(try PartialFile(url), room: room) }
+        )
+        await full.start(membershipChanges: AsyncStream { $0.finish() })
+        let destination = FileLocation(root: "app", path: "full.bin")
+        let first = full.fetch(ref, to: destination, route: .any)
+        try await until { if case .failed(.storageFull) = await latest(first)?.state { true } else { false } }
+        let written = try #require(await latest(first)).downloaded
+        #expect(written > 0)
+        await full.close()
+        #expect(FileManager.default.fileExists(atPath: FileService.partial(ben.folder.appending(path: "full.bin"), for: ref.id).path))
+
+        let second = ben.files.fetch(ref, to: destination)
+        #expect(try await finished(second)?.state == .done)
+        #expect(try Data(contentsOf: ben.folder.appending(path: "full.bin")) == bytes)
+    }
+
+    @Test
     func aResumedFetchChecksThePartialFileInsteadOfTrustingIt() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
@@ -281,6 +304,34 @@ struct FileTests {
         await first.cancel()
         #expect(try await finished(second)?.state == .done)
         #expect(try Data(contentsOf: url) == new)
+    }
+}
+
+final class Room: Sendable {
+    let left: Mutex<Int>
+
+    init(_ bytes: Int) {
+        left = Mutex(bytes)
+    }
+}
+
+final class FillingPartial: PartialWriting {
+    private let file: PartialFile
+    private let room: Room
+
+    init(_ file: PartialFile, room: Room) {
+        self.file = file
+        self.room = room
+    }
+
+    func place(_ data: Data, at offsets: [UInt64]) throws(BurrowError) {
+        let fits = room.left.withLock { room in
+            guard room >= data.count * offsets.count else { return false }
+            room -= data.count * offsets.count
+            return true
+        }
+        guard fits else { throw .storageFull }
+        try file.place(data, at: offsets)
     }
 }
 
