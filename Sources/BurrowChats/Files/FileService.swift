@@ -78,6 +78,7 @@ package actor FileService {
     let roots: [String: URL]
     let storage: URL
     let now: @Sendable () -> UInt64
+    let partials: @Sendable (URL) throws(BurrowError) -> any PartialWriting
     var fetches: [FetchKey: FileFetchJob] = [:]
     private var links: [PeerDevice: any Link] = [:]
     private var asked: [PeerDevice: [FileID]] = [:]
@@ -91,7 +92,8 @@ package actor FileService {
 
     var linked: Set<PeerDevice> { Set(links.keys) }
 
-    package init(me: PeerDevice, store: Store, membership: any Membership, network: any Network, roots: [String: URL], storage: URL, now: @escaping @Sendable () -> UInt64) {
+    package init(me: PeerDevice, store: Store, membership: any Membership, network: any Network, roots: [String: URL], storage: URL, now: @escaping @Sendable () -> UInt64,
+                 partials: @escaping @Sendable (URL) throws(BurrowError) -> any PartialWriting = { url throws(BurrowError) in try PartialFile(url) }) {
         self.me = me
         self.store = store
         self.membership = membership
@@ -99,6 +101,7 @@ package actor FileService {
         self.roots = roots
         self.storage = storage
         self.now = now
+        self.partials = partials
     }
 
     package func start(membershipChanges: AsyncStream<Void>) {
