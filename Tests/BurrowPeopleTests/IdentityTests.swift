@@ -95,9 +95,48 @@ struct IdentityTests {
     @Test func onlyALoneKeeperOrAnOrdinaryDeviceForgetsItself() async throws {
         let mac = try await world.founder(named: "Mac")
         let phone = try await world.joining(mac, named: "Phone")
-        await #expect(throws: BurrowError.notAllowed) { try await area(mac).forgetThisDevice() }
-        try await area(phone).forgetThisDevice()
+        await #expect(throws: BurrowError.notAllowed) { _ = try await area(mac).forgetThisDevice() }
+        _ = try await area(phone).forgetThisDevice()
         #expect(try phone.secrets.read(LocalPerson.deviceSecret) == nil)
         #expect(try mac.secrets.read(LocalPerson.rootSecret) != nil)
+    }
+
+    @Test func aDeviceThatLeavesIsRemovedFromTheListByTheKeeper() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let phone = try await world.joining(mac, named: "Phone")
+        let tablet = try await world.joining(mac, named: "Tablet")
+        let told = try await area(phone).forgetThisDevice()
+        #expect(told)
+        #expect(try await eventually { try await mac.list().listing?.device(phone.peer.device) == nil })
+        #expect(try await mac.list().listing?.device(tablet.peer.device) != nil)
+        #expect(try mac.secrets.read(LocalPerson.rootSecret) != nil)
+    }
+
+    @Test func aDeviceStillLeavesWhenTheKeeperCannotBeReached() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let phone = try await world.joining(mac, named: "Phone")
+        await world.network.setOnline(false, mac.peer)
+        await phone.people.waitForKeeperOnLeaving(for: .milliseconds(300))
+        let told = try await area(phone).forgetThisDevice()
+        #expect(!told)
+        #expect(try phone.secrets.read(LocalPerson.deviceSecret) == nil)
+        #expect(try await mac.list().listing?.device(phone.peer.device) != nil)
+    }
+
+    @Test func aLoneKeeperLeavesWithNobodyToTell() async throws {
+        let mac = try await world.founder(named: "Mac")
+        #expect(try await area(mac).forgetThisDevice())
+    }
+
+    @Test func aLeavingDeviceAndANewDeviceAddedAtOnceDoNotForkTheKeepersList() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let phone = try await world.joining(mac, named: "Phone")
+        let newcomer = LocalPerson(person: mac.peer.person, signer: .generate(), root: nil)
+        async let left = area(phone).forgetThisDevice()
+        async let added: Void = mac.people.add(newcomer.listed)
+        _ = try await (left, added)
+        #expect(try await eventually { try await mac.list().listing?.device(phone.peer.device) == nil })
+        #expect(try mac.people.book.isConflicting(mac.peer.person) == false)
+        #expect(try await mac.list().listing?.device(newcomer.listed.id) != nil)
     }
 }

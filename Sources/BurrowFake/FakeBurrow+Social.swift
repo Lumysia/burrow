@@ -76,8 +76,9 @@ extension FakeBurrow: Identity {
         directory.update(entry)
     }
 
-    public func forgetThisDevice() async throws(BurrowError) {
+    public func forgetThisDevice() async throws(BurrowError) -> Bool {
         await close()
+        return true
     }
 }
 

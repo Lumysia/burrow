@@ -57,7 +57,7 @@ public protocol Identity: Sendable {
     func replaceRootKey() async throws(BurrowError) -> RecoveryPhrase
     func safetyCode(with person: PersonID) async throws(BurrowError) -> SafetyCode
     func confirmIdentity(of person: PersonID) async throws(BurrowError)
-    func forgetThisDevice() async throws(BurrowError)
+    func forgetThisDevice() async throws(BurrowError) -> Bool
 }
 
 public protocol Friends: Sendable {

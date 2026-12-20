@@ -46,6 +46,7 @@ struct WireSchemaTests {
         "link-offer": LinkOffer.self,
         "link-hello": LinkFrame.self,
         "link-frame": LinkFrame.self,
+        "device-left": DeviceRequestNote.self,
         "device-request-note": DeviceRequestNote.self,
         "handover-note": HandoverNote.self,
         "root-change": RootChange.self,

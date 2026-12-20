@@ -5,16 +5,18 @@ import GRDB
 
 extension People {
     package func handOver(to target: DeviceID) async throws(BurrowError) {
-        if let pending = try pendingHandover(), pending.target == target { return try await offer(pending.list, to: target) }
-        let current = try keeperList()
-        guard target != me.device, current.listing.device(target) != nil else { throw .notFound }
-        guard let root else { throw .notAllowed }
-        guard await membership.sealingKey(of: PeerDevice(person: me.person, device: target)) != nil else { throw .unreachable }
-        let next = try root.list(after: current.signed, keeper: target, devices: current.listing.devices, at: now())
-        try await publish(next)
-        try await learn(next)
-        try await offer(next.digest, to: target)
-        hub.publish(.devicesChanged)
+        try await changingList { () async throws(BurrowError) -> Void in
+            if let pending = try pendingHandover(), pending.target == target { return try await offer(pending.list, to: target) }
+            let current = try keeperList()
+            guard target != me.device, current.listing.device(target) != nil else { throw .notFound }
+            guard let root else { throw .notAllowed }
+            guard await membership.sealingKey(of: PeerDevice(person: me.person, device: target)) != nil else { throw .unreachable }
+            let next = try root.list(after: current.signed, keeper: target, devices: current.listing.devices, at: now())
+            try await publish(next)
+            try await learn(next)
+            try await offer(next.digest, to: target)
+            hub.publish(.devicesChanged)
+        }
     }
 
     func offerPendingHandover() async throws(BurrowError) {
@@ -43,11 +45,13 @@ extension People {
     }
 
     package func takeOver(with phrase: RecoveryPhrase) async throws(BurrowError) {
-        let root = RootKey(phrase)
-        guard root.person == me.person, let current = try book.current(of: me.person), let listing = current.listing else { throw .notAllowed }
-        try keep(root)
-        guard listing.keeper != me.device else { return try await publishCurrent() }
-        try await sign(keeper: me.device, devices: listing.devices.filter { $0.id != listing.keeper }, after: current)
+        try await changingList { () async throws(BurrowError) -> Void in
+            let root = RootKey(phrase)
+            guard root.person == me.person, let current = try book.current(of: me.person), let listing = current.listing else { throw .notAllowed }
+            try keep(root)
+            guard listing.keeper != me.device else { return try await publishCurrent() }
+            try await sign(keeper: me.device, devices: listing.devices.filter { $0.id != listing.keeper }, after: current)
+        }
     }
 
     func takeHandover(_ note: HandoverNote, _ message: LoggedMessage) async {
