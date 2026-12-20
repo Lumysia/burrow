@@ -71,26 +71,31 @@ package enum Chunker {
     package static func chunks(of url: URL) throws(BurrowError) -> [ChunkInfo] {
         guard let file = ReadableFile(url) else { throw .notFound }
         var result: [ChunkInfo] = []
-        var pending = Data()
+        let capacity = readSize + maximum
+        let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: capacity, alignment: 16)
+        defer { buffer.deallocate() }
+        var filled = 0
         var start = 0
         var position: UInt64 = 0
         var finished = false
         while true {
-            if !finished, pending.count - start < maximum {
-                guard let more = file.read(at: position, upTo: readSize) else { throw .notFound }
-                position += UInt64(more.count)
-                pending = Data(pending[(pending.startIndex + start)...]) + more
-                start = 0
-                finished = more.isEmpty
+            if !finished, filled - start < maximum {
+                if start > 0 {
+                    memmove(buffer.baseAddress!, buffer.baseAddress! + start, filled - start)
+                    filled -= start
+                    start = 0
+                }
+                guard let count = file.read(into: UnsafeMutableRawBufferPointer(rebasing: buffer[filled..<capacity]), at: position) else { throw .notFound }
+                position += UInt64(count)
+                filled += count
+                finished = count == 0
                 continue
             }
-            guard start < pending.count else { break }
-            pending.withUnsafeBytes { buffer in
-                let rest = UnsafeRawBufferPointer(rebasing: buffer[start...])
-                let length = cut(rest)
-                result.append(ChunkInfo(hash: Suite.one.contentDigest(UnsafeRawBufferPointer(rebasing: rest[..<length])), size: UInt32(length)))
-                start += length
-            }
+            guard start < filled else { break }
+            let rest = UnsafeRawBufferPointer(rebasing: buffer[start..<filled])
+            let length = cut(rest)
+            result.append(ChunkInfo(hash: Suite.one.contentDigest(UnsafeRawBufferPointer(rebasing: rest[..<length])), size: UInt32(length)))
+            start += length
         }
         return result
     }

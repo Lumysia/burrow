@@ -18,23 +18,24 @@ package final class ReadableFile: Sendable {
         close(descriptor)
     }
 
+    package func read(into buffer: UnsafeMutableRawBufferPointer, at offset: UInt64) -> Int? {
+        guard let base = buffer.baseAddress else { return 0 }
+        var done = 0
+        while done < buffer.count {
+            let step = pread(descriptor, base + done, buffer.count - done, off_t(offset) + off_t(done))
+            if step < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            if step == 0 { break }
+            done += step
+        }
+        return done
+    }
+
     package func read(at offset: UInt64, upTo size: Int) -> Data? {
         var data = Data(count: size)
-        let count = data.withUnsafeMutableBytes { buffer -> Int in
-            guard let base = buffer.baseAddress else { return 0 }
-            var done = 0
-            while done < size {
-                let step = pread(descriptor, base + done, size - done, off_t(offset) + off_t(done))
-                if step < 0 {
-                    if errno == EINTR { continue }
-                    return -1
-                }
-                if step == 0 { break }
-                done += step
-            }
-            return done
-        }
-        guard count >= 0 else { return nil }
+        guard let count = data.withUnsafeMutableBytes({ read(into: $0, at: offset) }) else { return nil }
         return count == size ? data : Data(data.prefix(count))
     }
 
