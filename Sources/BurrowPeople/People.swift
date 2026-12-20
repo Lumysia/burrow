@@ -20,6 +20,7 @@ package actor People {
     var pendingLinks: [Data: [CheckedContinuation<Bool, Never>]] = [:]
     var asked: [Data: DeviceID] = [:]
     var linkPeers: [PeerDevice: Digest] = [:]
+    private(set) var leaveWait: Duration = .seconds(10)
     var presented: [PersonID: Digest] = [:]
     var reportedForks: Set<DeviceID> = []
 
@@ -250,6 +251,10 @@ package actor People {
     func payload(_ kind: KindDescriptor, _ value: some Encodable) throws(BurrowError) -> AppPayload {
         guard case .message(let version) = kind.category else { throw .invalid }
         return AppPayload(kind: kind.name, version: version, bytes: try encoded(value))
+    }
+
+    package func waitForKeeperOnLeaving(for limit: Duration) {
+        leaveWait = limit
     }
 
     package func showDevices() async {

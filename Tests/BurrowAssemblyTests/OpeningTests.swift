@@ -289,7 +289,7 @@ struct OpeningTests {
         let phone = try await place.link("Ana-phone", to: mac)
         let before = phone.identity.thisDevice
         try await mac.identity.removeDevice(before)
-        try await phone.identity.forgetThisDevice()
+        _ = try await phone.identity.forgetThisDevice()
         await phone.close()
         try await until { await MainActor.run { mac.identity.devices.all.count } == 1 }
         let invite = try await mac.friends.makeInvite(uses: 1, validFor: .seconds(600))

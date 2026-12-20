@@ -67,13 +67,23 @@ extension People {
         return new.phrase
     }
 
-    package func forgetThisDevice() async throws(BurrowError) {
-        if root != nil, (try book.listing(of: me.person)?.devices.count ?? 1) > 1 { throw .notAllowed }
+    package func forgetThisDevice() async throws(BurrowError) -> Bool {
+        let listing = try book.listing(of: me.person)
+        if root != nil, (listing?.devices.count ?? 1) > 1 { throw .notAllowed }
+        let removed = await tellKeeperThisDeviceLeft(listing)
         try opening.forgetAll()
         try secrets.deleting(LocalPerson.rootSecret)
         try secrets.deleting(LocalPerson.deviceSecret)
         root = nil
         close()
+        return removed
+    }
+
+    private func tellKeeperThisDeviceLeft(_ listing: DeviceListing?) async -> Bool {
+        guard root == nil, let listing, listing.keeper != me.device, listing.device(me.device) != nil else { return true }
+        let scope = LogScope.own(me.person)
+        guard let dot = try? await engine.append(payload(PeopleKinds.deviceRequest, DeviceRequestNote.left), to: scope) else { return false }
+        return await engine.handedOver(to: listing.keeper, through: dot.sequence, in: scope, within: leaveWait)
     }
 
     package func learn(_ signed: SignedRootChange) async {

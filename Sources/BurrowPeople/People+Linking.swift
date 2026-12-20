@@ -83,6 +83,9 @@ extension People {
         case .denied(let id):
             guard let device = asked.removeValue(forKey: id) else { return }
             stopWaiting(for: device)
+        case .left:
+            guard isKeeper else { return }
+            try? await remove(message.dot.device)
         }
     }
 

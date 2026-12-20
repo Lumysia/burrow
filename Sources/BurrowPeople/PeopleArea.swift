@@ -79,7 +79,7 @@ package final class PeopleArea: Identity {
         try await people.confirm(person)
     }
 
-    package func forgetThisDevice() async throws(BurrowError) {
+    package func forgetThisDevice() async throws(BurrowError) -> Bool {
         try await people.forgetThisDevice()
     }
 }

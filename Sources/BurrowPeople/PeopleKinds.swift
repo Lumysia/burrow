@@ -36,6 +36,7 @@ package struct DeviceEnd: Hashable, Sendable, Codable {
 package enum DeviceRequestNote: Hashable, Sendable, Codable {
     case asked(id: Data, key: VerifyingKey, name: String, via: DeviceID)
     case denied(id: Data)
+    case left
 }
 
 package enum HandoverNote: Hashable, Sendable, Codable {
