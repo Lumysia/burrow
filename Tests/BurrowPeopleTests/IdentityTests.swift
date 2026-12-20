@@ -127,4 +127,16 @@ struct IdentityTests {
         let mac = try await world.founder(named: "Mac")
         #expect(try await area(mac).forgetThisDevice())
     }
+
+    @Test func aLeavingDeviceAndANewDeviceAddedAtOnceDoNotForkTheKeepersList() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let phone = try await world.joining(mac, named: "Phone")
+        let newcomer = LocalPerson(person: mac.peer.person, signer: .generate(), root: nil)
+        async let left = area(phone).forgetThisDevice()
+        async let added: Void = mac.people.add(newcomer.listed)
+        _ = try await (left, added)
+        #expect(try await eventually { try await mac.list().listing?.device(phone.peer.device) == nil })
+        #expect(try mac.people.book.isConflicting(mac.peer.person) == false)
+        #expect(try await mac.list().listing?.device(newcomer.listed.id) != nil)
+    }
 }

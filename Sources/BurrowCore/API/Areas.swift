@@ -57,11 +57,6 @@ public protocol Identity: Sendable {
     func replaceRootKey() async throws(BurrowError) -> RecoveryPhrase
     func safetyCode(with person: PersonID) async throws(BurrowError) -> SafetyCode
     func confirmIdentity(of person: PersonID) async throws(BurrowError)
-    /// Signs this device out of the person's identity and forgets it here. A device other than
-    /// the main one first tells the main device, which removes it from the person's devices; the
-    /// result says whether the main device took the news within a few seconds. When it didn't, the
-    /// device stays in the person's list until the main device removes it. Refused (`notAllowed`)
-    /// for the main device while the person has other devices.
     func forgetThisDevice() async throws(BurrowError) -> Bool
 }
 

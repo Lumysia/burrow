@@ -20,6 +20,8 @@ package actor People {
     var pendingLinks: [Data: [CheckedContinuation<Bool, Never>]] = [:]
     var asked: [Data: DeviceID] = [:]
     var linkPeers: [PeerDevice: Digest] = [:]
+    var listChanging = false
+    var listTurns: [CheckedContinuation<Void, Never>] = []
     private(set) var leaveWait: Duration = .seconds(10)
     var presented: [PersonID: Digest] = [:]
     var reportedForks: Set<DeviceID> = []
@@ -131,23 +133,39 @@ package actor People {
     }
 
     package func add(_ device: ListedDevice) async throws(BurrowError) {
-        let current = try keeperList()
-        guard current.listing.device(device.id) == nil else { return }
-        guard current.listing.devices.count < Limits.devices else { throw .full }
-        try await sign(keeper: current.listing.keeper, devices: current.listing.devices + [device], after: current.signed)
+        try await changingList { () async throws(BurrowError) -> Void in
+            let current = try keeperList()
+            guard current.listing.device(device.id) == nil else { return }
+            guard current.listing.devices.count < Limits.devices else { throw .full }
+            try await sign(keeper: current.listing.keeper, devices: current.listing.devices + [device], after: current.signed)
+        }
     }
 
     package func remove(_ device: DeviceID) async throws(BurrowError) {
-        let current = try keeperList()
-        guard current.listing.device(device) != nil else { throw .notFound }
-        guard device != current.listing.keeper else { throw .notAllowed }
-        try await sign(keeper: current.listing.keeper, devices: current.listing.devices.filter { $0.id != device }, after: current.signed)
+        try await changingList { () async throws(BurrowError) -> Void in
+            let current = try keeperList()
+            guard current.listing.device(device) != nil else { throw .notFound }
+            guard device != current.listing.keeper else { throw .notAllowed }
+            try await sign(keeper: current.listing.keeper, devices: current.listing.devices.filter { $0.id != device }, after: current.signed)
+        }
     }
 
     package func rename(_ device: DeviceID, to name: String, color: String?) async throws(BurrowError) {
         guard try book.listing(of: me.person)?.device(device) != nil else { throw .notFound }
         try await engine.apply(.set(key: device.bytes, value: try encoded(DeviceLabel(name: name, color: color))), to: PeopleKinds.deviceLabel.name)
         await showDevices()
+    }
+
+    func changingList<T>(_ body: () async throws(BurrowError) -> T) async throws(BurrowError) -> T {
+        if listChanging {
+            await withCheckedContinuation { listTurns.append($0) }
+        } else {
+            listChanging = true
+        }
+        defer {
+            if listTurns.isEmpty { listChanging = false } else { listTurns.removeFirst().resume() }
+        }
+        return try await body()
     }
 
     func keeperList() throws(BurrowError) -> (signed: SignedDeviceList, listing: DeviceListing) {

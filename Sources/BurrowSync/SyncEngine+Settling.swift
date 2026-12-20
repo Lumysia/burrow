@@ -12,15 +12,10 @@ struct Settling {
 }
 
 extension SyncEngine {
-    /// Waits until this device holds every entry of its person's own scope that one of the
-    /// person's other devices says it holds, on a live sync session with it, and returns whether
-    /// that happened within `limit`.
     package func settledWithOwnDevices(within limit: Duration) async -> Bool {
         await settle(.syncedFromOwnDevices, within: limit)
     }
 
-    /// Waits until `device` reports holding this device's entries of `scope` through `sequence`,
-    /// asking every device to sync meanwhile, and returns whether that happened within `limit`.
     package func handedOver(to device: DeviceID, through sequence: UInt64, in scope: LogScope, within limit: Duration) async -> Bool {
         catchUpSoon()
         return await settle(.held(by: device, author: me.peer.device, through: sequence, in: scope), within: limit)

@@ -24,11 +24,13 @@ extension People {
     }
 
     package func add(_ device: ListedDevice, with phrase: RecoveryPhrase) async throws(BurrowError) {
-        let root = RootKey(phrase)
-        guard root.person == me.person, let current = try book.current(of: me.person), let listing = current.listing else { throw .notAllowed }
-        guard listing.device(device.id) == nil else { return }
-        guard listing.devices.count < Limits.devices else { throw .full }
-        try await sign(keeper: listing.keeper, devices: listing.devices + [device], after: current, by: root)
+        try await changingList { () async throws(BurrowError) -> Void in
+            let root = RootKey(phrase)
+            guard root.person == me.person, let current = try book.current(of: me.person), let listing = current.listing else { throw .notAllowed }
+            guard listing.device(device.id) == nil else { return }
+            guard listing.devices.count < Limits.devices else { throw .full }
+            try await sign(keeper: listing.keeper, devices: listing.devices + [device], after: current, by: root)
+        }
     }
 
     func expectLink(from peer: PeerDevice, key: Digest) {
