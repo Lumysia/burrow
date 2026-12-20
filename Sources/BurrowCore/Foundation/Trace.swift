@@ -24,6 +24,7 @@ package struct Trace: Sendable {
         case relays
         case delivery
         case sync
+        case link
     }
 
     let area: Area

@@ -10,6 +10,8 @@ package enum LinkProtocol {
     static let handshakeLimit = 256 << 10
     static let bindingLength: UInt32 = 32
     static let handshakeDeadline: Duration = .seconds(15)
+    package static let dialLimit: Duration = .seconds(60)
+    package static let boardLimit: Duration = .seconds(10)
 }
 
 enum HandshakeError: Error, Equatable {

@@ -12,17 +12,19 @@ package final class IrohNetwork: Network, AddressSource {
     private let addresses: any AddressBook
     private let table = LinkTable()
     private let bridge: ProxyBridge?
+    private let dialLimit: Duration
     private let closed = Mutex(false)
 
     static let keepAlive: Duration = .seconds(5)
     static let idleTimeout: Duration = .seconds(30)
 
-    private init(device: LocalDevice, endpoint: Endpoint, bridge: ProxyBridge?, directory: any DeviceDirectory, addresses: any AddressBook) {
+    private init(device: LocalDevice, endpoint: Endpoint, bridge: ProxyBridge?, directory: any DeviceDirectory, addresses: any AddressBook, dialLimit: Duration) {
         self.device = device
         self.endpoint = endpoint
         self.bridge = bridge
         self.directory = directory
         self.addresses = addresses
+        self.dialLimit = dialLimit
         (links, announce) = AsyncStream.makeStream()
     }
 
@@ -48,7 +50,7 @@ package final class IrohNetwork: Network, AddressSource {
         } catch {
             throw .unreachable
         }
-        let network = IrohNetwork(device: device, endpoint: endpoint, bridge: bridge, directory: directory, addresses: addresses)
+        let network = IrohNetwork(device: device, endpoint: endpoint, bridge: bridge, directory: directory, addresses: addresses, dialLimit: settings.dialLimit)
         Task { await network.acceptLinks() }
         return network
     }
@@ -65,7 +67,7 @@ package final class IrohNetwork: Network, AddressSource {
 
     package func link(to peer: PeerDevice) async throws(ChannelError) -> any Link {
         if let link = await table.live(peer) { return link }
-        let attempt = await table.dial(peer) { [self] in try await dial(peer) }
+        let attempt = await table.dial(peer) { [self] in try await timed(peer) }
         do {
             return try await joined(attempt)
         } catch HandshakeError.superseded {
@@ -84,6 +86,24 @@ package final class IrohNetwork: Network, AddressSource {
         for link in await table.closeAll() { await link.close() }
         bridge?.stop()
         announce.finish()
+    }
+
+    private func timed(_ peer: PeerDevice) async throws -> IrohLink {
+        let trace = Trace(.link)
+        let start = ContinuousClock.now
+        do {
+            guard let link = try await within(dialLimit, { [self] in try await dial(peer) }) else {
+                trace.problem("dial \(peer.logCode): no answer in \(start.millisecondsSince) ms")
+                throw HandshakeError.timedOut
+            }
+            trace.note("dial \(peer.logCode): linked in \(start.millisecondsSince) ms")
+            return link
+        } catch {
+            if !(error is CancellationError), (error as? HandshakeError) != .timedOut {
+                trace.note("dial \(peer.logCode): failed in \(start.millisecondsSince) ms")
+            }
+            throw error
+        }
     }
 
     private func dial(_ peer: PeerDevice) async throws -> IrohLink {
@@ -107,8 +127,13 @@ package final class IrohNetwork: Network, AddressSource {
         let table = table
         let handshake = Handshake(device: device, directory: directory, connection: connection)
         guard let outcome = try? await handshake.listen(keeping: { peer in
-            await table.keepsIncoming(from: peer, me: me)
-        }) else { return }
+            let keeps = await table.keepsIncoming(from: peer, me: me)
+            if !keeps { Trace(.link).note("incoming \(peer.logCode): refused, this device is dialing it") }
+            return keeps
+        }) else {
+            Trace(.link).note("incoming: handshake did not finish")
+            return
+        }
         let link = IrohLink(peer: outcome.peer, role: .listener, version: outcome.version, connection: connection)
         await finish(outcome.stream)
         await adopt(link)
@@ -120,7 +145,12 @@ package final class IrohNetwork: Network, AddressSource {
 
     private func adopt(_ link: IrohLink) async {
         let table = table
-        link.start { link in await table.remove(link) }
+        let since = ContinuousClock.now
+        Trace(.link).note("link \(link.peer.logCode): up as \(link.role == .dialer ? "dialer" : "listener")")
+        link.start { link in
+            Trace(.link).note("link \(link.peer.logCode): down after \(since.millisecondsSince) ms")
+            await table.remove(link)
+        }
         if let replaced = await table.register(link) {
             replaced.close(.superseded)
         }

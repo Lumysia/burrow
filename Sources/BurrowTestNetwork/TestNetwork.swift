@@ -33,8 +33,14 @@ package final class TestNetwork: Sendable {
         return try await start(local, direct: direct, proxy: proxy)
     }
 
-    package func device(_ local: LocalDevice, directory: any DeviceDirectory, addresses: (any AddressBook)? = nil) async throws(TestNetworkError) -> TestDevice {
-        try await start(local, direct: true, directory: directory, addresses: addresses)
+    package func device(of person: PersonID = .random(), addresses: any AddressBook, dialLimit: Duration) async throws(TestNetworkError) -> TestDevice {
+        let local = LocalDevice(peer: PeerDevice(person: person, device: .random()), signer: .generate())
+        await registry.enroll(local.peer, signer: local.signer.verifyingKey)
+        return try await start(local, direct: true, addresses: addresses, dialLimit: dialLimit)
+    }
+
+    package func device(_ local: LocalDevice, directory: any DeviceDirectory, addresses: (any AddressBook)? = nil, dialLimit: Duration = LinkProtocol.dialLimit) async throws(TestNetworkError) -> TestDevice {
+        try await start(local, direct: true, directory: directory, addresses: addresses, dialLimit: dialLimit)
     }
 
     package func impostor(claiming peer: PeerDevice) async throws(TestNetworkError) -> TestDevice {
@@ -62,8 +68,8 @@ package final class TestNetwork: Sendable {
         await relay.stop()
     }
 
-    private func start(_ local: LocalDevice, direct: Bool, proxy: URL? = nil, directory: (any DeviceDirectory)? = nil, addresses: (any AddressBook)? = nil) async throws(TestNetworkError) -> TestDevice {
-        let settings = EndpointSettings(relays: [RelayServer(url: relayURL)], proxy: proxy, direct: direct)
+    private func start(_ local: LocalDevice, direct: Bool, proxy: URL? = nil, directory: (any DeviceDirectory)? = nil, addresses: (any AddressBook)? = nil, dialLimit: Duration = LinkProtocol.dialLimit) async throws(TestNetworkError) -> TestDevice {
+        let settings = EndpointSettings(relays: [RelayServer(url: relayURL)], proxy: proxy, direct: direct, dialLimit: dialLimit)
         let network: IrohNetwork
         do {
             network = try await IrohNetwork.start(device: local, directory: directory ?? TestDirectory(registry: registry), addresses: addresses ?? TestAddressBook(registry: registry), settings: settings)

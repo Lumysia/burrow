@@ -21,4 +21,23 @@ struct DialTests {
         #expect(ContinuousClock.now - started < .seconds(5))
         await net.stop()
     }
+
+    @Test func aDialThatNeverGetsAnAddressEndsAtItsLimitAndLeavesTheOtherSideFree() async throws {
+        let net = try await TestNetwork.start()
+        let alice = try await net.device(addresses: StalledAddresses(), dialLimit: .seconds(2))
+        let bob = try await net.device()
+        let started = ContinuousClock.now
+        await #expect(throws: ChannelError.self) { try await alice.network.link(to: bob.peer) }
+        #expect(ContinuousClock.now - started < .seconds(10))
+        let link = try await bob.network.link(to: alice.peer)
+        #expect(link.peer == alice.peer)
+        await net.stop()
+    }
+}
+
+private struct StalledAddresses: AddressBook {
+    func address(of peer: PeerDevice) async -> DeviceAddress? {
+        await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
+        return nil
+    }
 }

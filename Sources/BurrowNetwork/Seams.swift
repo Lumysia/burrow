@@ -57,10 +57,12 @@ package struct EndpointSettings: Hashable, Sendable {
     package var relays: [RelayServer]
     package var proxy: URL?
     package var direct: Bool
+    package var dialLimit: Duration
 
-    package init(relays: [RelayServer], proxy: URL? = nil, direct: Bool = true) {
+    package init(relays: [RelayServer], proxy: URL? = nil, direct: Bool = true, dialLimit: Duration = LinkProtocol.dialLimit) {
         self.relays = relays
         self.proxy = proxy
         self.direct = direct
+        self.dialLimit = dialLimit
     }
 }
