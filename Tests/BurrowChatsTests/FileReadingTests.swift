@@ -19,7 +19,7 @@ struct FileReadingTests {
     }
 
     #if canImport(Darwin)
-    @Test func checkingEverySpotOfABigFileDoesNotHoldWhatItRead() throws {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BURROW_ALONE"] != nil, "measures the whole process: run alone with BURROW_ALONE=1")) func checkingEverySpotOfABigFileDoesNotHoldWhatItRead() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "burrow-spots-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -101,6 +101,7 @@ jobs:
           path: .build
           key: apple-${{ hashFiles('Package.resolved') }}
       - run: swift test
+      - run: BURROW_ALONE=1 swift test --filter 'ReadableFileTests/(reading|chunking)ABigFile|FileReadingTests/checkingEverySpot'
       - run: xcodebuild build -scheme Burrow-Package -destination 'generic/platform=iOS Simulator' -quiet
 
   wire:

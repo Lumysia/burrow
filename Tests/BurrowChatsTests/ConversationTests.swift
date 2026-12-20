@@ -145,6 +145,7 @@ struct ConversationTests {
         world.advance(seconds: 3600)
         let tablet = try await world.device(of: ben)
         #expect(try await eventually { try await tablet.messages(.pair(ana.peer.person)).first?.arrival == .backfill })
+        #expect(try await eventually { await tablet.item(.pair(ana.peer.person)) != nil })
         #expect(await tablet.item(.pair(ana.peer.person))?.unread == 0)
     }
 

@@ -75,7 +75,7 @@ struct ReadableFileTests {
     }
 
     #if canImport(Darwin)
-    @Test func readingABigFileDoesNotHoldWhatItRead() throws {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BURROW_ALONE"] != nil, "measures the whole process: run alone with BURROW_ALONE=1")) func readingABigFileDoesNotHoldWhatItRead() throws {
         let url = try Self.scratch("big")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         try Self.sparse(url, bytes: 1 << 30)
@@ -87,7 +87,7 @@ struct ReadableFileTests {
         #expect(Self.footprint() - before < 128 << 20)
     }
 
-    @Test func chunkingABigFileDoesNotHoldWhatItRead() throws {
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BURROW_ALONE"] != nil, "measures the whole process: run alone with BURROW_ALONE=1")) func chunkingABigFileDoesNotHoldWhatItRead() throws {
         let url = try Self.scratch("big")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         try Self.sparse(url, bytes: 512 << 20)
