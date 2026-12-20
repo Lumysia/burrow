@@ -146,8 +146,10 @@ struct DhtBoard: Board {
     var kind: BoardKind { .mainlineDHT }
 
     func put(_ value: Data, sequence: Int64, at slot: BoardSlot) async throws(BoardError) {
+        let dht = dht
+        let seed = slot.key(.boardDHTKey)
         do {
-            try await dht.put(seed: slot.key(.boardDHTKey), salt: nil, seq: sequence, value: value)
+            guard try await within(LinkProtocol.boardLimit, { try await dht.put(seed: seed, salt: nil, seq: sequence, value: value) }) != nil else { throw BoardError.unreachable }
         } catch {
             throw .unreachable
         }
@@ -155,7 +157,9 @@ struct DhtBoard: Board {
 
     func get(_ slot: BoardSlot) async -> [BoardRecord] {
         guard let key = try? ed25519PublicKey(seed: slot.key(.boardDHTKey)) else { return [] }
-        return await dht.get(public: key, salt: nil).map { BoardRecord(sequence: $0.seq, value: $0.value) }
+        let dht = dht
+        let found = (try? await within(LinkProtocol.boardLimit) { await dht.get(public: key, salt: nil).map { BoardRecord(sequence: $0.seq, value: $0.value) } }) ?? nil
+        return found ?? []
     }
 
     func probe() async -> [NetworkReport.Item] {

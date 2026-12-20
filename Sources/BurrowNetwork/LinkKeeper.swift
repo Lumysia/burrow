@@ -42,6 +42,7 @@ package actor LinkKeeper {
 
     package func retry(_ peer: PeerDevice) async {
         guard wanted.contains(peer) else { return }
+        Trace(.link).note("keeper \(peer.logCode): dialing again")
         failures[peer] = nil
         record(peer, linked: (try? await network.link(to: peer)) != nil)
     }
@@ -61,6 +62,8 @@ package actor LinkKeeper {
     private func sweep() async {
         let now = ContinuousClock.now
         let due = wanted.filter { failures[$0].map { $0.next <= now } ?? true }
+        let start = ContinuousClock.now
+        Trace(.link).note("sweep: \(due.count) of \(wanted.count) devices due")
         await withTaskGroup(of: (PeerDevice, Bool).self) { group in
             for peer in due {
                 group.addTask { [network] in
@@ -71,6 +74,7 @@ package actor LinkKeeper {
                 record(peer, linked: linked)
             }
         }
+        Trace(.link).note("sweep: done in \(start.millisecondsSince) ms")
     }
 
     private func record(_ peer: PeerDevice, linked: Bool) {
@@ -79,6 +83,8 @@ package actor LinkKeeper {
             return
         }
         let count = (failures[peer]?.count ?? 0) + 1
-        failures[peer] = (count, .now + pace.wait(afterFailures: count))
+        let wait = pace.wait(afterFailures: count)
+        failures[peer] = (count, .now + wait)
+        Trace(.link).note("keeper \(peer.logCode): not linked, failure \(count), next try in \(wait.components.seconds) s")
     }
 }

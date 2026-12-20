@@ -158,8 +158,12 @@ final class Node: Lifecycle {
     }
 
     func catchUp() async {
-        await keeper.tryAllNow()
-        await Self.catchUp(engine: engine, talk: talk, courier: courier, notes: notes)
+        let start = ContinuousClock.now
+        Trace(.link).note("catch-up: started")
+        async let dialed: Void = keeper.tryAllNow()
+        async let caught: Void = Self.catchUp(engine: engine, talk: talk, courier: courier, notes: notes)
+        _ = await (dialed, caught)
+        Trace(.link).note("catch-up: finished in \(start.millisecondsSince) ms")
     }
 
     private static func catchUp(engine: SyncEngine, talk: FriendTalk, courier: Courier, notes: Notes) async {
