@@ -59,4 +59,15 @@ struct FileFeedTests {
         #expect(done.heldFromStart == ref.size)
         #expect(try Data(contentsOf: ben.folder.appending(path: "game.img")) == bytes)
     }
+
+    @Test
+    func aFedFileWithOtherBytesIsNotTakenAndTheSourcesServeTheFile() async throws {
+        let bytes = FileTests.noise(900_000, seed: 63)
+        let (_, ben, ref) = try await offered(bytes)
+        try FileTests.noise(bytes.count, seed: 64).write(to: ben.folder.appending(path: "cable"))
+        let fetch = ben.files.fetch(ref, to: FileLocation(root: "app", path: "game.img"), route: .any)
+        await fetch.feed(from: FileLocation(root: "app", path: "cable"))
+        #expect(try await finished(fetch)?.state == .done)
+        #expect(try Data(contentsOf: ben.folder.appending(path: "game.img")) == bytes)
+    }
 }

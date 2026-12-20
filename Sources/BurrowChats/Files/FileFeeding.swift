@@ -19,11 +19,17 @@ extension FileService {
     func takeWholeFeed(of job: FileFetchJob, to url: URL) throws(BurrowError) -> Bool {
         for location in job.feeds {
             guard let feed = try? resolve(location),
-                  (try? FileManager.default.attributesOfItem(atPath: feed.path))?[.size] as? UInt64 == job.file.size,
-                  let chunks = try? Chunker.chunks(of: feed)
+                  let attributes = try? FileManager.default.attributesOfItem(atPath: feed.path),
+                  attributes[.size] as? UInt64 == job.file.size,
+                  ReadableFile(feed)?.hasNoHole(below: job.file.size) == true
             else { continue }
+            let stamp = FedFile(location: location, modified: attributes[.modificationDate] as? Date)
+            guard job.mayCheckWhole(stamp), let chunks = try? Chunker.chunks(of: feed) else { continue }
             let (root, blocks) = Chunker.blocks(for: chunks)
-            guard root == job.file.id.bytes else { continue }
+            guard root == job.file.id.bytes else {
+                job.failedWholeCheck(stamp)
+                continue
+            }
             do {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 if !FileManager.default.fileExists(atPath: url.path) { try FileManager.default.copyItem(at: feed, to: url) }
@@ -39,6 +45,11 @@ extension FileService {
         }
         return false
     }
+}
+
+struct FedFile: Hashable, Sendable {
+    let location: FileLocation
+    let modified: Date?
 }
 
 final class HeldPrefix: Sendable {

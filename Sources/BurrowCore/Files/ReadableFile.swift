@@ -2,8 +2,10 @@ import Foundation
 
 #if os(Linux)
 private let seekData: Int32 = 3
+private let seekHole: Int32 = 4
 #else
 private let seekData = SEEK_DATA
+private let seekHole = SEEK_HOLE
 #endif
 
 package final class ReadableFile: Sendable {
@@ -42,6 +44,11 @@ package final class ReadableFile: Sendable {
     package func read(at offset: UInt64, size: Int) -> Data? {
         guard let data = read(at: offset, upTo: size), data.count == size else { return nil }
         return data
+    }
+
+    package func hasNoHole(below size: UInt64) -> Bool {
+        let hole = lseek(descriptor, 0, seekHole)
+        return hole < 0 || UInt64(hole) >= size
     }
 
     package func hasData(at offset: UInt64, size: Int) -> Bool {

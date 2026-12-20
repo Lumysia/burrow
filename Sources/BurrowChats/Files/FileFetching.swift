@@ -26,6 +26,7 @@ package final class FileFetchJob: FileFetch {
         var relayed: Set<PeerDevice> = []
         var watching = false
         var feeds: [FileLocation] = []
+        var notWhole: Set<FedFile> = []
     }
 
     init(file: FileRef, destination: FileLocation, route: FetchRoute, service: FileService, kept: Bool = false) {
@@ -99,6 +100,14 @@ package final class FileFetchJob: FileFetch {
     }
 
     var feeds: [FileLocation] { state.withLock { $0.feeds } }
+
+    func mayCheckWhole(_ file: FedFile) -> Bool {
+        state.withLock { !$0.notWhole.contains(file) }
+    }
+
+    func failedWholeCheck(_ file: FedFile) {
+        state.withLock { _ = $0.notWhole.insert(file) }
+    }
 
     func mayUse(_ route: NetworkPath.Route?, of source: PeerDevice) -> Bool {
         state.withLock { state in
@@ -399,12 +408,11 @@ extension FileService {
                 return finished(job)
             }
         }
+        if try takeWholeFeed(of: job, to: url) { return finished(job) }
         let sources = await sources(for: job)
         job.asks(sources)
         if job.kept, sources.isEmpty { return true }
-        guard let list = try await chunkList(of: file, from: sources, job: job) else {
-            return try takeWholeFeed(of: job, to: url) ? finished(job) : true
-        }
+        guard let list = try await chunkList(of: file, from: sources, job: job) else { return true }
         guard list.bytes == job.file.size else { throw .invalid }
         let spots = Self.spots(of: list, in: url)
         if Self.holds(spots) { return try finish(job, list) }
