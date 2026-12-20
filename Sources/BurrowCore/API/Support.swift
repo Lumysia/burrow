@@ -31,12 +31,14 @@ public struct FileProgress: Hashable, Sendable {
     public let total: UInt64
     public var reusedLocally: UInt64
     public var downloaded: UInt64
+    public var heldFromStart: UInt64
     public var state: State
 
-    public init(total: UInt64, reusedLocally: UInt64, downloaded: UInt64, state: State) {
+    public init(total: UInt64, reusedLocally: UInt64, downloaded: UInt64, heldFromStart: UInt64 = 0, state: State) {
         self.total = total
         self.reusedLocally = reusedLocally
         self.downloaded = downloaded
+        self.heldFromStart = heldFromStart
         self.state = state
     }
 
@@ -77,6 +79,7 @@ public protocol FileFetch: Sendable {
     func cancel() async
     /// Lets a `.directOnly` fetch use relayed paths from now on.
     func allowRelay() async
+    func feed(from location: FileLocation) async
 }
 
 public enum MissingReason: Hashable, Sendable {

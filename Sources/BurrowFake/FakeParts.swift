@@ -354,7 +354,7 @@ final class FakeFetch: FileFetch {
                 for step in 1...steps {
                     while self?.isPaused == true { try? await Task.sleep(for: .milliseconds(100)) }
                     try? await Task.sleep(for: .milliseconds(150))
-                    updates.yield(FileProgress(total: file.size, reusedLocally: 0, downloaded: file.size * step / steps, state: .running(sources: 1)))
+                    updates.yield(FileProgress(total: file.size, reusedLocally: 0, downloaded: file.size * step / steps, heldFromStart: file.size * step / steps, state: .running(sources: 1)))
                 }
                 let copied = await copy()
                 updates.yield(FileProgress(total: file.size, reusedLocally: 0, downloaded: copied ? file.size : 0, state: copied ? .done : .failed(.notFound)))
@@ -368,6 +368,8 @@ final class FakeFetch: FileFetch {
     private var isRelayOnly: Bool { relayOnly.withLock { $0 } }
 
     func allowRelay() async { relayOnly.withLock { $0 = false } }
+
+    func feed(from location: FileLocation) async {}
 
     func pause() async { paused.withLock { $0 = true } }
 

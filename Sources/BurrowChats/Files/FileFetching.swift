@@ -25,6 +25,7 @@ package final class FileFetchJob: FileFetch {
         var relayAllowed: Bool
         var relayed: Set<PeerDevice> = []
         var watching = false
+        var feeds: [FileLocation] = []
     }
 
     init(file: FileRef, destination: FileLocation, route: FetchRoute, service: FileService, kept: Bool = false) {
@@ -85,6 +86,19 @@ package final class FileFetchJob: FileFetch {
         await task?.value
         start()
     }
+
+    package func feed(from location: FileLocation) async {
+        let task = state.withLock { state -> Task<Void, Never>? in
+            if !state.feeds.contains(location) { state.feeds.append(location) }
+            defer { state.task = nil }
+            return state.task
+        }
+        task?.cancel()
+        await task?.value
+        start()
+    }
+
+    var feeds: [FileLocation] { state.withLock { $0.feeds } }
 
     func mayUse(_ route: NetworkPath.Route?, of source: PeerDevice) -> Bool {
         state.withLock { state in
@@ -388,7 +402,9 @@ extension FileService {
         let sources = await sources(for: job)
         job.asks(sources)
         if job.kept, sources.isEmpty { return true }
-        guard let list = try await chunkList(of: file, from: sources, job: job) else { return true }
+        guard let list = try await chunkList(of: file, from: sources, job: job) else {
+            return try takeWholeFeed(of: job, to: url) ? finished(job) : true
+        }
         guard list.bytes == job.file.size else { throw .invalid }
         let spots = Self.spots(of: list, in: url)
         if Self.holds(spots) { return try finish(job, list) }
@@ -408,14 +424,19 @@ extension FileService {
         var sizes: [Data: Int] = [:]
         var downloaded: UInt64 = 0
         var reused: UInt64 = 0
+        let parts = Self.spots(of: list, in: partial)
+        let feeds = feeds(of: job)
         do {
             let written = ReadableFile(partial)
-            for (hash, spot) in Self.spots(of: list, in: partial) {
+            for (hash, spot) in parts {
                 if let written, written.hasData(at: spot.offset, size: spot.size), Self.verified(hash, at: spot, in: written) {
                     downloaded += UInt64(spot.size)
                 } else if let data = local(hash) {
                     try writer.place(data, at: [spot.offset])
                     reused += UInt64(spot.size)
+                } else if let data = Self.fed(hash, at: spot, from: feeds) {
+                    try writer.place(data, at: [spot.offset])
+                    downloaded += UInt64(spot.size)
                 } else {
                     if offsets[hash] == nil { order.append(hash) }
                     offsets[hash, default: []].append(spot.offset)
@@ -423,9 +444,11 @@ extension FileService {
                 }
             }
         }
+        let prefix = HeldPrefix(parts, missing: Set(order))
         job.update { progress in
             progress.reusedLocally = reused
             progress.downloaded = downloaded
+            progress.heldFromStart = prefix.value
             progress.state = .running(sources: sources.count)
         }
         let pending = Pending(order)
@@ -437,7 +460,11 @@ extension FileService {
             } catch {
                 return .failed(error)
             }
-            job.update { $0.downloaded += UInt64(data.count) * UInt64(places.count) }
+            let held = prefix.held(hash)
+            job.update { progress in
+                progress.downloaded += UInt64(data.count) * UInt64(places.count)
+                progress.heldFromStart = held
+            }
             return .kept
         }
         if let failure = pending.failure { throw failure }
