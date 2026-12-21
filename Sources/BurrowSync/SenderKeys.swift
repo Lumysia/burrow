@@ -123,6 +123,23 @@ extension SyncEngine {
         growthWatchers[id] = nil
     }
 
+    package func written() -> AsyncStream<LogScope> {
+        let (stream, continuation) = AsyncStream<LogScope>.makeStream()
+        let id = UUID()
+        writeWatchers[id] = continuation
+        continuation.onTermination = { _ in Task { await self.unwatchWrites(id) } }
+        return stream
+    }
+
+    private func unwatchWrites(_ id: UUID) {
+        writeWatchers[id] = nil
+    }
+
+    func wrote(_ scope: LogScope) async {
+        await spread(scope)
+        for watcher in writeWatchers.values { watcher.yield(scope) }
+    }
+
     package func taken(_ draft: ParcelDraft) {
         owedReceipts.remove(draft.recipient.device)
         for (scope, authors) in draft.through {

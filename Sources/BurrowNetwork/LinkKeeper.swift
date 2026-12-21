@@ -48,6 +48,18 @@ package actor LinkKeeper {
         await attempt(peer)
     }
 
+    package func wake(_ peers: Set<PeerDevice>) async {
+        let due = peers.filter { wanted.contains($0) && failures[$0] != nil }
+        guard !due.isEmpty else { return }
+        await withTaskGroup { group in
+            for peer in due {
+                Trace(.link).note("keeper \(peer.logCode): something new for it, dialing now")
+                failures[peer] = nil
+                group.addTask { await self.attempt(peer) }
+            }
+        }
+    }
+
     package func stop() {
         sweeper?.cancel()
         sweeper = nil

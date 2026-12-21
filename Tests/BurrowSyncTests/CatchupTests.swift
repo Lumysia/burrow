@@ -61,6 +61,24 @@ import Testing
         watcher.cancel()
     }
 
+    @Test func aDeviceTellsWhatItWritesButNotWhatItReceives() async throws {
+        let (_, devices) = try await person(devices: 2)
+        let (phone, tablet) = (devices[0], devices[1])
+        let wrote = Writes()
+        let phoneWrites = await phone.engine.written()
+        let tabletWrites = await tablet.engine.written()
+        let watchers = [
+            Task { for await scope in phoneWrites { wrote.add(scope, by: "phone") } },
+            Task { for await scope in tabletWrites { wrote.add(scope, by: "tablet") } },
+        ]
+        try await write("one", on: phone)
+        await tablet.engine.catchUp()
+        #expect(try await eventually { (try? await tablet.engine.database { db in try db.entries(.own(phone.peer.person), phone.peer.device, after: 0, through: .max) })?.count == 1 })
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(wrote.scopes == ["phone": [.own(phone.peer.person)]])
+        for watcher in watchers { watcher.cancel() }
+    }
+
     @Test func aLaterEntryWaitsForTheEarlierOnesAndTheGapIsWaitingThenFetchedThenGone() async throws {
         let (_, devices) = try await person(devices: 2)
         let (phone, laptop) = (devices[0], devices[1])
@@ -325,5 +343,15 @@ import Testing
         world.remove(phone, pinned: [scope: 3])
         await laptop.engine.membershipChanged()
         #expect(try await eventually { try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 3 })
+    }
+}
+
+private final class Writes: Sendable {
+    private let state = Mutex<[String: [LogScope]]>([:])
+
+    var scopes: [String: [LogScope]] { state.withLock { $0 } }
+
+    func add(_ scope: LogScope, by device: String) {
+        state.withLock { $0[device, default: []].append(scope) }
     }
 }

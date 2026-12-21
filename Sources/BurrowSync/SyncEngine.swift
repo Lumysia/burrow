@@ -50,6 +50,7 @@ package actor SyncEngine {
     var publishedGaps: [HistoryGap] = []
     var handed: [CarrierRoute: [DeviceID: [LogScope: [DeviceID: UInt64]]]] = [:]
     var growthWatchers: [UUID: AsyncStream<LogScope>.Continuation] = [:]
+    var writeWatchers: [UUID: AsyncStream<LogScope>.Continuation] = [:]
     var owedReceipts: Set<DeviceID> = []
     var pendingAdvances: Set<LogKey> = []
     var catching: Task<Void, Never>?
@@ -95,6 +96,8 @@ package actor SyncEngine {
         membershipWatchers = [:]
         for watcher in growthWatchers.values { watcher.finish() }
         growthWatchers = [:]
+        for watcher in writeWatchers.values { watcher.finish() }
+        writeWatchers = [:]
         for watchers in peopleWatchers.values { for watcher in watchers.values { watcher.finish() } }
         peopleWatchers = [:]
         recordWatchers = [:]
@@ -134,7 +137,7 @@ package actor SyncEngine {
             return bodies
         }
         var spread: Set<LogScope> = []
-        for post in posts where spread.insert(post.scope).inserted { await self.spread(post.scope) }
+        for post in posts where spread.insert(post.scope).inserted { await wrote(post.scope) }
         return bodies.map(\.dot)
     }
 
