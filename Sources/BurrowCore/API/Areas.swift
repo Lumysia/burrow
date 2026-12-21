@@ -99,7 +99,7 @@ public protocol Conversations: Sendable {
     func deleteForMe(_ message: MessageID) async throws(BurrowError)
     func clear(_ scope: Scope) async throws(BurrowError)
     func hide(_ scope: Scope) async throws(BurrowError)
-    func markRead(_ messages: [MessageID]) async throws(BurrowError)
+    func markRead(in scope: Scope) async throws(BurrowError)
     func search(_ text: String, in scope: Scope?) async throws(BurrowError) -> [Message]
     func setReadReceipts(_ enabled: Bool) async throws(BurrowError)
 }

@@ -49,6 +49,8 @@ package final class ChatProjection: LogProjection {
         "CREATE TABLE chat_noted (scope BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, sender BLOB NOT NULL, time INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY (scope, author, sequence)) WITHOUT ROWID",
     ])
 
+    static let unread = "mine = 0 AND read = 0 AND deleted = 0 AND cleared = 0"
+
     package var owner: String { Self.schema.owner }
 
     let me: PersonID

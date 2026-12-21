@@ -201,7 +201,7 @@ package actor Chats {
         guard let (last, unread, hidden) = try? read({ db -> (StoredMessage?, Int, Bool) in
             let last = try Row.fetchOne(db, sql: "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND deleted = 0 AND cleared = 0 ORDER BY time DESC, author DESC, sequence DESC LIMIT 1", arguments: [scope.key])
                 .flatMap { try StoredMessage(row: $0, db) }
-            let unread = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM chat_messages WHERE scope = ? AND deleted = 0 AND read = 0 AND cleared = 0", arguments: [scope.key]) ?? 0
+            let unread = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM chat_messages WHERE scope = ? AND \(ChatProjection.unread)", arguments: [scope.key]) ?? 0
             let shown = try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM chat_messages WHERE scope = ? AND deleted = 0 AND cleared = 0 AND hidden = 0)", arguments: [scope.key]) ?? false
             return (last, unread, try Cut.fetch(.hidden, in: scope, db) != nil && !shown)
         }) else { return }

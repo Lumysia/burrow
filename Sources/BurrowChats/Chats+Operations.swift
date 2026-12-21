@@ -76,23 +76,23 @@ extension Chats {
         try await applyMark(.set(key: logScope.key, value: try Self.encoded(cutoff)), kind)
     }
 
-    package func markRead(_ ids: [MessageID]) async throws(BurrowError) {
-        let marks = ids.map { MessageMark(scope: LogScope($0.scope, me: me.person), dot: Self.dot($0)) }
+    package func markRead(in scope: Scope) async throws(BurrowError) {
+        let logScope = LogScope(scope, me: me.person)
         let positions = try write { db -> [LogKey: (through: UInt64, raised: Bool, beyond: [Dot])] in
-            var keys = Set<LogKey>()
-            for mark in marks {
-                try db.execute(sql: "UPDATE chat_messages SET read = 1 WHERE scope = ? AND author = ? AND sequence = ? AND mine = 0", arguments: [mark.scope.key, mark.dot.device.bytes, Int64(mark.dot.sequence)])
-                if db.changesCount > 0 { keys.insert(LogKey(scope: mark.scope, author: mark.dot.device)) }
+            let arguments: StatementArguments = [logScope.key]
+            let marks = try Row.fetchAll(db, sql: "SELECT author, sequence FROM chat_messages WHERE scope = ? AND \(ChatProjection.unread)", arguments: arguments).compactMap { row in
+                (try? DeviceID(bytes: row["author"])).map { Dot(device: $0, sequence: UInt64(row["sequence"] as Int64)) }
             }
+            try db.execute(sql: "UPDATE chat_messages SET read = 1 WHERE scope = ? AND \(ChatProjection.unread)", arguments: arguments)
             var positions: [LogKey: (through: UInt64, raised: Bool, beyond: [Dot])] = [:]
-            for key in keys {
+            for author in Set(marks.map(\.device)) {
+                let key = LogKey(scope: logScope, author: author)
                 let arguments: StatementArguments = [key.scope.key, key.author.bytes]
                 let firstUnread = try Int64.fetchOne(db, sql: "SELECT MIN(sequence) FROM chat_messages WHERE scope = ? AND author = ? AND read = 0 AND deleted = 0", arguments: arguments)
                 let last = try Int64.fetchOne(db, sql: "SELECT MAX(sequence) FROM chat_messages WHERE scope = ? AND author = ? AND note != \(NoteState.note.rawValue)", arguments: arguments) ?? 0
                 let known = try Int64.fetchOne(db, sql: "SELECT through FROM chat_read WHERE scope = ? AND author = ?", arguments: arguments) ?? 0
                 let through = UInt64(max(known, min(firstUnread.map { $0 - 1 } ?? last, last)))
-                let beyond = marks.filter { $0.scope == key.scope && $0.dot.device == key.author && $0.dot.sequence > through }.map(\.dot)
-                positions[key] = (through, Int64(through) > known, beyond)
+                positions[key] = (through, Int64(through) > known, marks.filter { $0.device == author && $0.sequence > through })
             }
             return positions
         }

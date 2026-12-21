@@ -62,13 +62,13 @@ struct RebuildTests {
         world.advance(seconds: 1)
         let hello = try await ana.conversations.send(Draft(.text("hello")), to: pair)
         world.advance(seconds: 1)
-        let one = try await ben.conversations.send(Draft(.text("one")), to: .pair(ana.peer.person))
+        _ = try await ben.conversations.send(Draft(.text("one")), to: .pair(ana.peer.person))
         world.advance(seconds: 1)
         _ = try await ben.conversations.send(Draft(.text("two")), to: .pair(ana.peer.person))
         try await until { try await ana.messages(pair).count == 3 }
-        try await ana.conversations.markRead([MessageID(scope: pair, author: one.author, sequence: one.sequence)])
+        try await ana.conversations.markRead(in: pair)
         try await until { try await ben.messages(.pair(ana.peer.person)).count == 3 }
-        try await ben.conversations.markRead([MessageID(scope: .pair(ana.peer.person), author: hello.author, sequence: hello.sequence)])
+        try await ben.conversations.markRead(in: .pair(ana.peer.person))
         try await until { try await ana.message(hello)?.status == .read }
 
         let group = try await ana.groups.create(name: "Crew", members: [GroupMember(person: ben.peer.person, role: .member), GroupMember(person: cy.peer.person, role: .member)])

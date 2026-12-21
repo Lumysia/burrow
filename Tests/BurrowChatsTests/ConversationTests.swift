@@ -80,19 +80,18 @@ struct ConversationTests {
         #expect(try await eventually { await ben.item(scope)?.unread == 2 })
         #expect(try await eventually { await benTablet.item(scope)?.unread == 2 })
 
-        try await ben.conversations.markRead([MessageID(scope: scope, author: second.author, sequence: second.sequence)])
-        #expect(await ben.item(scope)?.unread == 1)
-        try await ben.conversations.markRead([MessageID(scope: scope, author: first.author, sequence: first.sequence)])
+        try await ben.conversations.markRead(in: scope)
         #expect(await ben.item(scope)?.unread == 0)
         #expect(try await eventually { await benTablet.item(scope)?.unread == 0 })
         #expect(try await eventually { try await ana.message(second)?.status == .read })
+        #expect(try await ana.message(first)?.status == .read)
         #expect(try await ana.message(second)?.readBy == [ben.peer.person])
 
         try await ben.conversations.setReadReceipts(false)
         #expect(try await eventually { await benTablet.chats.readReceipts == false })
         let third = try await ana.conversations.send(Draft(.text("three")), to: .pair(ben.peer.person))
         #expect(try await eventually { await ben.item(scope)?.unread == 1 })
-        try await ben.conversations.markRead([MessageID(scope: scope, author: third.author, sequence: third.sequence)])
+        try await ben.conversations.markRead(in: scope)
         #expect(try await eventually { try await ana.message(third)?.status == .delivered })
         try await Task.sleep(for: .milliseconds(300))
         #expect(try await ana.message(third)?.status == .delivered)
@@ -199,7 +198,7 @@ struct ConversationTests {
         #expect(await ben.chats.receiveNote(in: scope, dot: Dot(device: two.author, sequence: two.sequence), time: entry.time, payload: payload))
         try await until { try await ben.messages(theirs).map(\.content) == [.text("two")] }
         #expect(await ben.item(theirs)?.unread == 1)
-        try await ben.conversations.markRead([MessageID(scope: theirs, author: two.author, sequence: two.sequence)])
+        try await ben.conversations.markRead(in: theirs)
 
         await ben.setOnline(true)
         try await until { try await ben.messages(theirs).map(\.content) == [.text("one"), .text("two")] }
@@ -279,7 +278,7 @@ struct ConversationTests {
         world.advance(seconds: 10)
         let next = try await ana.conversations.send(Draft(.text("new")), to: .pair(ben.peer.person))
         try await until { await ben.item(scope)?.unread == 1 }
-        try await ben.conversations.markRead([MessageID(scope: scope, author: next.author, sequence: next.sequence)])
+        try await ben.conversations.markRead(in: scope)
         #expect(await ben.item(scope)?.unread == 0)
         try await until { try await ana.message(next)?.status == .read }
         #expect(try await ana.message(old)?.status != .read)

@@ -116,7 +116,7 @@ struct NetworkChatTests {
         try await until(.seconds(30)) { await ana.item(scope)?.unread == 1 }
         try await until(.seconds(30)) { try await ben.message(id)?.status == .delivered }
         let theirs = MessageID(scope: scope, author: id.author, sequence: id.sequence)
-        try await ana.conversations.markRead([theirs])
+        try await ana.conversations.markRead(in: scope)
         try await until(.seconds(30)) { try await ben.message(id)?.status == .read }
 
         let attachment = try #require(try await ana.message(theirs)?.attachments.first)
