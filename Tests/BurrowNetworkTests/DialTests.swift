@@ -33,6 +33,23 @@ struct DialTests {
         #expect(link.peer == alice.peer)
         await net.stop()
     }
+
+    @Test func aDialThatHasNotReachedThePeerGivesWayToTheirs() async throws {
+        let net = try await TestNetwork.start()
+        let alice = try await net.device(addresses: StalledAddresses(), dialLimit: .seconds(90))
+        var bob = try await net.device()
+        while bob.peer.device < alice.peer.device { bob = try await net.device() }
+        let network = alice.network
+        let peer = bob.peer
+        let stalled = Task { try await network.link(to: peer) }
+        try await Task.sleep(for: .milliseconds(500))
+        let started = ContinuousClock.now
+        let link = try await bob.network.link(to: alice.peer)
+        #expect(link.peer == alice.peer)
+        #expect(try await stalled.value.peer == bob.peer)
+        #expect(ContinuousClock.now - started < .seconds(10))
+        await net.stop()
+    }
 }
 
 private struct StalledAddresses: AddressBook {

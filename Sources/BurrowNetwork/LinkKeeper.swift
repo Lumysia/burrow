@@ -20,6 +20,7 @@ package actor LinkKeeper {
     private let pace: Pace
     private var wanted: Set<PeerDevice> = []
     private var failures: [PeerDevice: (count: Int, next: ContinuousClock.Instant)] = [:]
+    private var attempts: [PeerDevice: Task<Void, Never>] = [:]
     private var sweeper: Task<Void, Never>?
 
     package init(network: any Network, pace: Pace = Pace()) {
@@ -44,12 +45,13 @@ package actor LinkKeeper {
         guard wanted.contains(peer) else { return }
         Trace(.link).note("keeper \(peer.logCode): dialing again")
         failures[peer] = nil
-        record(peer, linked: (try? await network.link(to: peer)) != nil)
+        await attempt(peer)
     }
 
     package func stop() {
         sweeper?.cancel()
         sweeper = nil
+        for attempt in attempts.values { attempt.cancel() }
     }
 
     private func run() async {
@@ -64,17 +66,27 @@ package actor LinkKeeper {
         let due = wanted.filter { failures[$0].map { $0.next <= now } ?? true }
         let start = ContinuousClock.now
         Trace(.link).note("sweep: \(due.count) of \(wanted.count) devices due")
-        await withTaskGroup(of: (PeerDevice, Bool).self) { group in
+        await withTaskGroup { group in
             for peer in due {
-                group.addTask { [network] in
-                    (peer, (try? await network.link(to: peer)) != nil)
-                }
-            }
-            for await (peer, linked) in group {
-                record(peer, linked: linked)
+                group.addTask { await self.attempt(peer) }
             }
         }
         Trace(.link).note("sweep: done in \(start.millisecondsSince) ms")
+    }
+
+    private func attempt(_ peer: PeerDevice) async {
+        if let running = attempts[peer] { return await running.value }
+        let task = Task { [network] in
+            let linked = (try? await network.link(to: peer)) != nil
+            self.finished(peer, linked: linked)
+        }
+        attempts[peer] = task
+        await task.value
+    }
+
+    private func finished(_ peer: PeerDevice, linked: Bool) {
+        attempts[peer] = nil
+        record(peer, linked: linked)
     }
 
     private func record(_ peer: PeerDevice, linked: Bool) {
