@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- A group's picture (`Groups.setAvatar`) is now fetched by every member, not only by the friends of whoever set it: each member's device ties the file to the group, so members found through the group serve it to each other. Add the file with `.messageReaders` before setting it, as for a profile picture. Nothing else to do.
 - **Breaking** `ConversationView.unread` is gone: it listed the unread messages of the loaded page only, which is not what the chat list counts. Read the count from `ChatList` and call `markRead(in:)`.
 - **Breaking** `Conversations.markRead(_:)` is now `markRead(in:)`: it reads every message from others that the chat holds, the same set the chat list counts as unread, so a chat read on screen no longer keeps a count for messages outside the page the view loaded (a group with more than a page unread, a message that arrives older than the first page). Call it with the chat's scope when the chat is on screen, in place of the ids of `view.unread`.
 - A dial now ends after 60 s and a Mainline DHT read or write after 10 s, so a device whose network calls froze while the app was suspended links again after it wakes instead of staying apart until a restart. The app's catch-up runs the keeper's dials and the sync side by side, and a new `burrow.link` log area names dials, links, sweeps and refused incoming dials (device codes and times only).
