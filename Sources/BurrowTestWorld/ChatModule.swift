@@ -30,7 +30,7 @@ package struct ChatModule: ChatHolder {
         let book = try GroupBook(me: parts.local.peer.person, store: parts.store)
         parts.membership.roster.attach(book)
         await parts.engine.project(into: book)
-        groupService = GroupService(me: parts.local.peer, engine: parts.engine, people: parts.people, book: book, membership: parts.membership, hub: parts.hub, directory: parts.directory)
+        groupService = GroupService(me: parts.local.peer, engine: parts.engine, people: parts.people, files: fileService, book: book, membership: parts.membership, hub: parts.hub, directory: parts.directory)
         await parts.addresses.attach(groups: groupService)
         chats = Chats(me: parts.local.peer, engine: parts.engine, store: parts.store, membership: parts.membership, files: fileService, groups: groupService, hub: parts.hub, list: list, history: history, now: parts.now)
         await parts.engine.project(into: chats.projection)

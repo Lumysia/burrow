@@ -10,6 +10,7 @@ package actor GroupService: GroupFinding {
     let me: PeerDevice
     let engine: SyncEngine
     let people: People
+    let files: FileService
     package nonisolated let book: GroupBook
     let membership: any Membership
     let hub: EventHub
@@ -18,10 +19,11 @@ package actor GroupService: GroupFinding {
     private var rotations: [GroupID: Task<Void, Never>] = [:]
     private var watching: [UUID: AsyncStream<Void>.Continuation] = [:]
 
-    package init(me: PeerDevice, engine: SyncEngine, people: People, book: GroupBook, membership: any Membership, hub: EventHub, directory: FriendDirectory) {
+    package init(me: PeerDevice, engine: SyncEngine, people: People, files: FileService, book: GroupBook, membership: any Membership, hub: EventHub, directory: FriendDirectory) {
         self.me = me
         self.engine = engine
         self.people = people
+        self.files = files
         self.book = book
         self.membership = membership
         self.hub = hub
@@ -144,6 +146,7 @@ package actor GroupService: GroupFinding {
 
     private func show(_ group: GroupID) async {
         let state = book.current(group)
+        if let avatar = state.avatar, state.members[me.person] != nil { try? await files.carry(avatar, in: .group(group)) }
         let muted: Bool
         if case .set(let elements) = try? await engine.state(of: GroupBook.muted.name) { muted = elements.contains(group.bytes) } else { muted = false }
         let row = ChatGroup(

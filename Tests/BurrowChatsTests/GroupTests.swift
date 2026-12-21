@@ -236,6 +236,21 @@ struct GroupTests {
     }
 
     @Test
+    func aGroupPictureReachesMembersWhoAreNotFriendsOfTheAdmin() async throws {
+        let (ana, _, cy, id) = try await threeInAGroup()
+        try await ana.area.remove(cy.peer.person)
+        try await until { await MainActor.run { ana.directory.person(cy.peer.person)?.relation != .friend } }
+        let bytes = FileTests.noise(40_000, seed: 3)
+        try bytes.write(to: ana.folder.appending(path: "hike.jpg"))
+        let picture = try await ana.files.add(.inPlace(FileLocation(root: "app", path: "hike.jpg")), readers: .messageReaders)
+        try await ana.groups.setAvatar(picture, of: id)
+        try await until { await group(cy, id)?.avatar == picture }
+        let fetch = cy.files.fetch(picture, to: FileLocation(root: "app", path: "hike.jpg"))
+        #expect(try await finished(fetch)?.state == .done)
+        #expect(try Data(contentsOf: cy.folder.appending(path: "hike.jpg")) == bytes)
+    }
+
+    @Test
     func aGroupCreateThatFailsLeavesNoInvitationBehind() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

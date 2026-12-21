@@ -26,6 +26,11 @@ package final class FileScopes: Sendable {
         (changes, changed) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
+    func link(_ file: FileID, to scope: LogScope, _ db: Database) throws {
+        try db.execute(sql: "INSERT OR IGNORE INTO file_scopes (file, scope) VALUES (?, ?)", arguments: [file.bytes, scope.key])
+        if db.changesCount > 0 { db.afterNextTransaction { [changed] _ in changed.yield() } }
+    }
+
     func offer(_ attachment: Attachment, in scope: LogScope, at time: HybridTime, listedIn list: FileList, _ db: Database) throws {
         var files = [(attachment.file, attachment.mediaType, false)]
         if let original = attachment.original { files.append((original.file, original.mediaType, true)) }
@@ -194,6 +199,10 @@ package actor FileService {
         let base = location.root == Self.storedRoot ? storage : roots[location.root]
         guard let base, !location.path.isEmpty, !location.path.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }) else { throw .notFound }
         return base.appending(path: location.path)
+    }
+
+    package func carry(_ file: FileRef, in scope: LogScope) throws(BurrowError) {
+        try write { db in try scopes.link(file.id, to: scope, db) }
     }
 
     package func add(_ source: FileSource, readers: FileReaders) throws(BurrowError) -> FileRef {

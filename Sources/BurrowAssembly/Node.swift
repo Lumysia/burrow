@@ -76,7 +76,7 @@ final class Node: Lifecycle {
         let groupBook = try GroupBook(me: peer.person, store: store)
         membership.roster.attach(groupBook)
         await engine.project(into: groupBook)
-        let groups = GroupService(me: peer, engine: engine, people: people, book: groupBook, membership: membership, hub: hub, directory: directory)
+        let groups = GroupService(me: peer, engine: engine, people: people, files: files, book: groupBook, membership: membership, hub: hub, directory: directory)
         await addresses.attach(groups: groups)
         let chats = Chats(me: peer, engine: engine, store: store, membership: membership, files: files, groups: groups, hub: hub, list: list, history: history, now: now)
         await engine.project(into: chats.projection)
