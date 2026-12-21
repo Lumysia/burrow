@@ -72,6 +72,7 @@ Known gaps, most likely to matter first.
 - A room host forwards a guest's messages in order, so one guest whose channel holds 16 MiB unacknowledged stalls that sender's messages to everyone; a per-recipient queue would isolate it.
 - Network settings changed through `NetworkControl` apply only when Burrow next opens (mail on or off applies at once); applying them live means rebuilding the endpoint, boards and stranger networks under running modules.
 - `BurrowTestWorld` composes the modules its tests need on its own rather than through `Node.open`, so a wiring mistake that only `Node.open` makes is caught only by `BurrowAssemblyTests`.
+- `BurrowTestWorld` makes every node learn every other node's device list when it is created, so no test can see whether an invite's creator list is what lets an inviter who isn't a friend of the group's creator add someone; a world where people only know their friends' lists, with group create working in it, would.
 - Opening fails with `.unreachable` when the boards or the endpoint can't start (a bad proxy); a device that is merely offline opens fine.
 - The doorbell doesn't go through the proxy yet: with a proxy set it stays silent instead of leaking the device's address. It needs the proxy bridge from the network module.
 - The doorbell's address check and the request resolve the name separately, so a name that changes its answer in between (DNS rebinding) could reach a private address.
