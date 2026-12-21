@@ -9,6 +9,7 @@ Known gaps, most likely to matter first.
 - What a device handed to a carrier is remembered in memory only, per route; after a restart the next parcel on each route starts from the last report, so some entries travel twice.
 - A keeper's copy expires after 7 days; if the recipient hasn't reported by then, the sender doesn't hand those entries to a keeper again (the Rust code re-handed at half the life). Mail still covers it.
 - A keeper that isn't the recipient's friend keeps its copy until it expires: nothing tells keepers that a parcel was delivered another way.
+- After a clear with unread messages inside, `markRead(in:)` records every later message above the held-back position one by one (`readBeyond`), and each record change rereads the whole set; a chat with hundreds of unread messages after such a clear reads slowly.
 - Every record change is its own signed entry (about 3.4 KB of signature); batching changes made together into one entry would cut that for read positions and delivery marks.
 - `AppData.of(_:)` reads a friend's records from the pair scope only; a group member who isn't a friend shares `ownFriendsAndGroups` records through the roster scope, which it doesn't read.
 - A forked log (one author, one number, two entries) stops that log and is recorded, but nothing tells the person yet; B4 decides how.

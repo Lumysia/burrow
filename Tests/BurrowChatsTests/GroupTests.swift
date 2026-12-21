@@ -80,6 +80,33 @@ struct GroupTests {
     }
 
     @Test
+    func readingAGroupLeavesNothingUnreadWhateverPartOfItWasLoaded() async throws {
+        let (ana, ben, cy, id) = try await threeInAGroup()
+        let scope = Scope.group(id)
+        await cy.setOnline(false)
+        _ = try await cy.conversations.send(Draft(.text("late")), to: scope)
+        world.advance(seconds: 60)
+        for number in 0..<60 {
+            _ = try await ana.conversations.send(Draft(.text("m\(number)")), to: scope)
+        }
+        try await until { await ben.item(scope)?.unread == 60 }
+        let view = await ben.conversations.open(scope)
+        try await view.loadOlder()
+        try #require(await MainActor.run { view.unread.count } == 50)
+
+        try await ben.conversations.markRead(in: scope)
+        #expect(await ben.item(scope)?.unread == 0)
+        #expect(await MainActor.run { view.unread.isEmpty })
+
+        await cy.setOnline(true)
+        await cy.engine.catchUp()
+        try await until { await ben.item(scope)?.unread == 1 }
+        #expect(await MainActor.run { view.unread.isEmpty })
+        try await ben.conversations.markRead(in: scope)
+        #expect(await ben.item(scope)?.unread == 0)
+    }
+
+    @Test
     func aNewcomerGetsNothingFromBeforeItsAddAndARemovedMemberNothingAfter() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

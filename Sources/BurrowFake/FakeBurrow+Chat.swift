@@ -63,9 +63,9 @@ extension FakeBurrow: Conversations {
         refresh(scope)
     }
 
-    public func markRead(_ ids: [MessageID]) async throws(BurrowError) {
-        for id in ids where message(id)?.isRead == false {
-            try change(id) { $0.isRead = true }
+    public func markRead(in scope: Scope) async throws(BurrowError) {
+        for message in messages[scope, default: []] where !message.isRead && message.sender != me {
+            try change(message.id) { $0.isRead = true }
         }
     }
 
