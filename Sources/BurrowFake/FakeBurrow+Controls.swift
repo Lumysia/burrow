@@ -142,6 +142,15 @@ extension FakeBurrow {
         for watcher in sharedWatchers[kind.descriptor.name, default: [:]].values { watcher.yield(person) }
     }
 
+    public func share<Element>(_ elements: Set<Element>, in kind: GrowingSet<Element>, from person: PersonID) throws {
+        sharedRecords[kind.descriptor.name, default: [:]][person] = .set(Set(try elements.map { try Wire.identity($0) }))
+        for watcher in sharedWatchers[kind.descriptor.name, default: [:]].values { watcher.yield(person) }
+    }
+
+    public func setStatus<Value>(_ value: Value?, key: String = "", in kind: StatusKind<Value>, from peer: PeerDevice) throws {
+        setStatus(try value.map { try Wire.encode($0) }, key: key, of: kind.descriptor.name, from: peer)
+    }
+
     public func setStatus(_ value: Data?, key: String = "", of kind: KindName, from peer: PeerDevice) {
         statuses[kind, default: [:]]["\(peer.device)/\(key)"] = value.map { StatusEntry(peer: peer, key: key, value: $0, updated: Date()) }
         let entries = Array(statuses[kind, default: [:]].values)

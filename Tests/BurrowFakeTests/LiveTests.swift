@@ -24,6 +24,19 @@ struct LiveTests {
         #expect(try await fake.burrow.data.of(fake.me).values(in: scores) == ["rank": "900"])
     }
 
+    @Test func aFriendsSetAndStatusAreReadTyped() async throws {
+        let played = GrowingSet<String>("played", readers: .ownAndFriends, maximumBytes: 64)
+        let playing = StatusKind<String>("playing", readers: .ownAndFriends, expiry: .seconds(60), maximumBytes: 64)
+        try await fake.burrow.data.register([played, playing])
+        let friend = guest()
+        try fake.share(["kart", "island"], in: played, from: friend.person)
+        #expect(try await fake.burrow.data.of(friend.person).elements(in: played) == ["kart", "island"])
+        var entries = fake.burrow.data.entries(of: playing).makeAsyncIterator()
+        #expect(await entries.next()?.isEmpty == true)
+        try fake.setStatus("kart", in: playing, from: friend)
+        #expect(await entries.next()?.map(\.value) == ["kart"])
+    }
+
     @Test func aFriendRoomLetsAValidTicketInWithoutTheHost() async throws {
         let room = try await fake.burrow.live.openRoom(access: .allFriends, guestLimit: 2)
         var members = room.members.makeAsyncIterator()
