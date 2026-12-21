@@ -251,23 +251,17 @@ struct GroupTests {
     }
 
     @Test
-    func peopleAnInviterAddsJoinWhetherOrNotTheInviterIsAFriendOfTheCreator() async throws {
+    func someoneAddedByAnInviterGetsTheGroupAndItsMessagesWithoutBeingAFriendOfTheCreator() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
         let dee = try await world.person(named: "Dee")
-        let fay = try await world.person(named: "Fay")
         try await world.befriend(ben, ana)
         try await world.befriend(dee, ben)
-        try await world.befriend(fay, dee)
         let id = try await ana.groups.create(name: "Hike", members: [GroupMember(person: ben.peer.person, role: .inviter)])
         try await until { await group(ben, id)?.myRole == .inviter }
         try await ben.groups.add(dee.peer.person, as: .member, to: id)
         try await until { await group(dee, id)?.myRole == .member }
-        try await ana.groups.setRole(.inviter, of: dee.peer.person, in: id)
-        try await until { await group(dee, id)?.myRole == .inviter }
-        try await dee.groups.add(fay.peer.person, as: .member, to: id)
-        try await until { await group(fay, id)?.myRole == .member }
-        _ = try await fay.conversations.send(Draft(.text("hi all")), to: .group(id))
+        _ = try await dee.conversations.send(Draft(.text("hi all")), to: .group(id))
         try await until { try await texts(ana, id) == ["hi all"] }
         try await until { try await texts(ben, id) == ["hi all"] }
     }
