@@ -20,9 +20,12 @@ package final class MemoryBoards: FindingBoards {
 
     private let records = Mutex<[Data: BoardRecord]>([:])
     private let reachable = Mutex(true)
+    private let readDelay = Mutex<Duration?>(nil)
     private let holding = Mutex<(on: Bool, held: [CheckedContinuation<Void, Never>])>((false, []))
 
     package func setReachable(_ on: Bool) { reachable.withLock { $0 = on } }
+
+    package func delayReads(_ delay: Duration?) { readDelay.withLock { $0 = delay } }
 
     package func holdPuts(_ on: Bool) { holding.withLock { $0.on = on } }
 
@@ -46,6 +49,7 @@ package final class MemoryBoards: FindingBoards {
     }
 
     package func get(_ slot: BoardSlot) async -> [BoardRecord] {
+        if let delay = readDelay.withLock({ $0 }) { try? await Task.sleep(for: delay) }
         guard reachable.withLock({ $0 }) else { return [] }
         return records.withLock { $0[slot.secret] }.map { [$0] } ?? []
     }
