@@ -106,7 +106,8 @@ public protocol Conversations: Sendable {
 
 public protocol Moments: Sendable {
     var feed: MomentFeed { get }
-    func post(_ text: String, attachments: [AttachmentDraft], to audience: MomentAudience) async throws(BurrowError) -> MomentID
+    /// Posts a moment; `payload` is the app's own data for it, at most `Limits.momentPayloadBytes`.
+    func post(_ text: String, attachments: [AttachmentDraft], payload: AppPayload?, to audience: MomentAudience) async throws(BurrowError) -> MomentID
     func delete(_ moment: MomentID) async throws(BurrowError)
     func comment(_ text: String, attachments: [AttachmentDraft], replyTo: CommentID?, on moment: MomentID) async throws(BurrowError)
     func deleteComment(_ comment: CommentID, on moment: MomentID) async throws(BurrowError)
@@ -114,6 +115,10 @@ public protocol Moments: Sendable {
 }
 
 extension Moments {
+    public func post(_ text: String, attachments: [AttachmentDraft], to audience: MomentAudience) async throws(BurrowError) -> MomentID {
+        try await post(text, attachments: attachments, payload: nil, to: audience)
+    }
+
     public func comment(_ text: String, on moment: MomentID) async throws(BurrowError) {
         try await comment(text, attachments: [], replyTo: nil, on: moment)
     }

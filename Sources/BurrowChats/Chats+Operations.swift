@@ -149,6 +149,10 @@ extension Chats {
         if case .text(let text) = content, text.utf8.count > Limits.textBytes { throw .tooLarge(limit: Limits.textBytes) }
     }
 
+    static func check(_ payload: AppPayload?) throws(BurrowError) {
+        if let payload, payload.bytes.count > Limits.momentPayloadBytes { throw .tooLarge(limit: Limits.momentPayloadBytes) }
+    }
+
     static func encoded(_ value: some Encodable) throws(BurrowError) -> Data {
         guard let bytes = try? Wire.encode(value) else { throw .invalid }
         return bytes

@@ -127,8 +127,8 @@ extension FakeBurrow {
         hub.publish(.groupChanged(id))
     }
 
-    public func postMoment(_ text: String, from person: PersonID) -> Moment {
-        let moment = Moment(id: .random(), author: person, postedAt: Date(), text: text)
+    public func postMoment(_ text: String, payload: AppPayload? = nil, from person: PersonID) -> Moment {
+        let moment = Moment(id: .random(), author: person, postedAt: Date(), text: text, payload: payload)
         moments[moment.id] = moment
         feed.apply(moment)
         hub.publish(.momentPosted(moment))

@@ -17,8 +17,9 @@ extension Chats {
         return feed
     }
 
-    package func post(_ text: String, attachments: [AttachmentDraft], to audience: MomentAudience) async throws(BurrowError) -> MomentID {
+    package func post(_ text: String, attachments: [AttachmentDraft], payload app: AppPayload?, to audience: MomentAudience) async throws(BurrowError) -> MomentID {
         try Self.check(.text(text))
+        try Self.check(app)
         let scopes: [LogScope]
         switch audience {
         case .friends(let people):
@@ -31,7 +32,7 @@ extension Chats {
         }
         let salt = MomentKinds.salt()
         guard let id = MomentKinds.id(author: me.person, salt: salt) else { throw .invalid }
-        let payload = try ChatKinds.payload(MomentKinds.post, MomentPost(salt: salt, text: text, attachments: try await attach(attachments)))
+        let payload = try ChatKinds.payload(MomentKinds.post, MomentPost(salt: salt, text: text, attachments: try await attach(attachments), payload: app))
         _ = try await engine.commit(scopes.sorted { $0.key.lexicographicallyPrecedes($1.key) }.map { Post(payload, to: $0) })
         return id
     }
@@ -207,6 +208,7 @@ extension Chats {
                     postedAt: Date(milliseconds: UInt64(row["time"] as Int64)),
                     text: post.text,
                     attachments: post.attachments,
+                    payload: post.payload,
                     audience: Self.audience(scopes, author: author, me: me),
                     comments: comments,
                     likes: Set(likes.filter(\.value).keys)

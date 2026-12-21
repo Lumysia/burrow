@@ -7,6 +7,7 @@ package struct MomentPost: Hashable, Sendable, Codable {
     package let salt: Data
     package let text: String
     package let attachments: [Attachment]
+    package let payload: AppPayload?
 }
 
 package enum MomentAction: Hashable, Sendable, Codable {

@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- A moment can carry the app's own data: `Moments.post(_:attachments:payload:to:)` takes an optional `AppPayload` (at most 4 KiB, `Limits.momentPayloadBytes`) and `Moment.payload` hands it to every reader, so an app can attach what it posts about, such as a game played together. `post(_:attachments:to:)` stays for posts without one. **Breaking** for `Moments` conformers outside Burrow: implement the new requirement.
 - A group's picture (`Groups.setAvatar`) is now fetched by every member, not only by the friends of whoever set it: each member's device ties the file to the group, so members found through the group serve it to each other. Add the file with `.messageReaders` before setting it, as for a profile picture. Nothing else to do.
 - **Breaking** `ConversationView.unread` is gone: it listed the unread messages of the loaded page only, which is not what the chat list counts. Read the count from `ChatList` and call `markRead(in:)`.
 - **Breaking** `Conversations.markRead(_:)` is now `markRead(in:)`: it reads every message from others that the chat holds, the same set the chat list counts as unread, so a chat read on screen no longer keeps a count for messages outside the page the view loaded (a group with more than a page unread, a message that arrives older than the first page). Call it with the chat's scope when the chat is on screen, in place of the ids of `view.unread`.

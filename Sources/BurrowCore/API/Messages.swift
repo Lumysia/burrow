@@ -5,6 +5,7 @@ public enum Limits {
     public static let attachments = 16
     public static let commentAttachments = 4
     public static let activityBytes = 1024
+    public static let momentPayloadBytes = 4 * 1024
     public static let kindBytes = 120 * 1024
     public static let roomDetailsBytes = 1024
     public static let devices = 12
@@ -261,6 +262,8 @@ public struct Moment: Identifiable, Hashable, Sendable {
     public let postedAt: Date
     public var text: String
     public var attachments: [Attachment]
+    /// What the app attached to the post, stored and delivered without Burrow reading it.
+    public var payload: AppPayload?
     public var audience: MomentAudience?
     public var comments: [MomentComment]
     public var likes: Set<PersonID>
@@ -271,6 +274,7 @@ public struct Moment: Identifiable, Hashable, Sendable {
         postedAt: Date,
         text: String,
         attachments: [Attachment] = [],
+        payload: AppPayload? = nil,
         audience: MomentAudience? = nil,
         comments: [MomentComment] = [],
         likes: Set<PersonID> = []
@@ -280,6 +284,7 @@ public struct Moment: Identifiable, Hashable, Sendable {
         self.postedAt = postedAt
         self.text = text
         self.attachments = attachments
+        self.payload = payload
         self.audience = audience
         self.comments = comments
         self.likes = likes
