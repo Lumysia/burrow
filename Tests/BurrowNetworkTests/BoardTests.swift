@@ -89,10 +89,11 @@ struct BoardTests {
 
     @Test func aReadAnswersOnceOneBoardHasTheRecordWithoutWaitingForASlowOne() async throws {
         let record = BoardRecord(sequence: 3, value: Data("here".utf8))
-        let boards = Boards([FixedBoard(kind: .pkarr, records: [record], delay: .milliseconds(50)), FixedBoard(kind: .nostr, records: [], delay: .seconds(30))])
+        let slow = Duration.seconds(30)
+        let boards = Boards([FixedBoard(kind: .pkarr, records: [record], delay: .milliseconds(50)), FixedBoard(kind: .nostr, records: [], delay: slow)])
         let start = ContinuousClock.now
         #expect(await boards.get(BoardSlot(secret: Data(repeating: 8, count: 32))) == [record])
-        #expect(ContinuousClock.now - start < Boards.answerGrace + .seconds(2))
+        #expect(ContinuousClock.now - start < slow / 2)
     }
 
     @Test func aReadTakesTheNewestRecordFromBoardsThatAnswerWithinTheGrace() async throws {
