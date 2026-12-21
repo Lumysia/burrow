@@ -110,7 +110,7 @@ package actor GroupService: GroupFinding {
         case _ where message.payload.kind == PeopleKinds.rootChange.name: return
         default:
             guard let invite = ChatKinds.decoded(GroupInvite.self, message.payload, GroupBook.invite) else { return }
-            _ = try? await people.learn(invite.creator)
+            if let creator = invite.creator { _ = try? await people.learn(creator) }
             group = invite.group
         }
         await settled(group)
@@ -256,8 +256,10 @@ package actor GroupService: GroupFinding {
 
     private func invites(to group: GroupID, for invited: [PersonID]) throws(BurrowError) -> [Post] {
         guard !invited.isEmpty else { return [] }
-        guard let creator = try people.book.current(of: book.graph(group)?.creator ?? me.person) else { throw .notAllowed }
-        let invite = try ChatKinds.payload(GroupBook.invite, GroupInvite(group: group, creator: creator))
+        let creator = book.graph(group)?.creator ?? me.person
+        let list = creator == me.person ? nil : try people.book.current(of: creator)
+        guard creator == me.person || list != nil else { throw .notAllowed }
+        let invite = try ChatKinds.payload(GroupBook.invite, GroupInvite(group: group, creator: list))
         return invited.map { Post(invite, to: $0 == me.person ? .own(me.person) : LogScope(.pair($0), me: me.person)) }
     }
 }

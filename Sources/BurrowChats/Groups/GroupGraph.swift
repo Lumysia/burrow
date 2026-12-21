@@ -26,7 +26,7 @@ package struct GroupChange: Hashable, Sendable, Codable {
 
 package struct GroupInvite: Hashable, Sendable, Codable {
     package let group: GroupID
-    package let creator: SignedDeviceList
+    package let creator: SignedDeviceList?
 }
 
 enum GroupStep: Hashable, Sendable, Codable {

@@ -8,7 +8,7 @@ import Synchronization
 package final class GroupBook: LogProjection, GroupRoster {
     package static let schema = Schema(owner: "groups", statements: [
         "CREATE TABLE group_changes (grp BLOB NOT NULL, id BLOB NOT NULL, author BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, change BLOB NOT NULL, PRIMARY KEY (grp, id)) WITHOUT ROWID",
-        "CREATE TABLE group_invites (grp BLOB PRIMARY KEY NOT NULL, inviter BLOB NOT NULL, creator BLOB NOT NULL) WITHOUT ROWID",
+        "CREATE TABLE group_invites (grp BLOB PRIMARY KEY NOT NULL, inviter BLOB NOT NULL, creator BLOB) WITHOUT ROWID",
         "CREATE TABLE group_secrets (grp BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, author BLOB NOT NULL, basis BLOB, time BLOB NOT NULL, secret BLOB NOT NULL, PRIMARY KEY (grp, device, sequence)) WITHOUT ROWID",
     ], derived: true)
 
@@ -40,7 +40,8 @@ package final class GroupBook: LogProjection, GroupRoster {
             remember(logged, in: group)
         }
         for row in rows.1 {
-            guard let group = try? GroupID(bytes: row["grp"]), let inviter = try? PersonID(bytes: row["inviter"]), let creator = try? PersonID(bytes: row["creator"]) else { continue }
+            guard let group = try? GroupID(bytes: row["grp"]), let inviter = try? PersonID(bytes: row["inviter"]) else { continue }
+            let creator = (row["creator"] as Data?).flatMap { try? PersonID(bytes: $0) }
             state.withLock { $0.invited[group] = Invitation(inviter: inviter, creator: creator) }
         }
         for row in rows.2 {
@@ -83,7 +84,9 @@ package final class GroupBook: LogProjection, GroupRoster {
             ])
             state.withLock { $0.secrets[group, default: []].append(secret) }
         case (Self.invite.name, .own), (Self.invite.name, .pair):
-            guard let invite = ChatKinds.decoded(GroupInvite.self, message.payload, Self.invite), let creator = invite.creator.verified()?.person else { return }
+            guard let invite = ChatKinds.decoded(GroupInvite.self, message.payload, Self.invite) else { return }
+            let creator = invite.creator?.verified()?.person
+            guard invite.creator == nil || creator != nil else { return }
             try invited(invite.group, Invitation(inviter: message.author, creator: creator), db)
         default:
             break
@@ -99,7 +102,7 @@ package final class GroupBook: LogProjection, GroupRoster {
     }
 
     func invited(_ group: GroupID, _ invitation: Invitation, _ db: Database) throws {
-        try db.execute(sql: "INSERT OR IGNORE INTO group_invites (grp, inviter, creator) VALUES (?, ?, ?)", arguments: [group.bytes, invitation.inviter.bytes, invitation.creator.bytes])
+        try db.execute(sql: "INSERT OR IGNORE INTO group_invites (grp, inviter, creator) VALUES (?, ?, ?)", arguments: [group.bytes, invitation.inviter.bytes, invitation.creator?.bytes])
         state.withLock { state in
             if state.invited[group] == nil { state.invited[group] = invitation }
         }
@@ -133,7 +136,7 @@ package final class GroupBook: LogProjection, GroupRoster {
 
     package func members(of group: GroupID) -> [PersonID] {
         let state = current(group)
-        guard state.created else { return Set([me] + (self.state.withLock { $0.invited[group] }.map { [$0.inviter, $0.creator] } ?? [])).sorted() }
+        guard state.created else { return Set([me] + (self.state.withLock { $0.invited[group] }.map { [$0.inviter, $0.creator].compactMap { $0 } } ?? [])).sorted() }
         return state.members.keys.sorted()
     }
 
@@ -175,7 +178,7 @@ package final class GroupBook: LogProjection, GroupRoster {
 
 struct Invitation: Sendable {
     let inviter: PersonID
-    let creator: PersonID
+    let creator: PersonID?
 }
 
 struct GroupSecret: Sendable {

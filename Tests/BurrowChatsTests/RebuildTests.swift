@@ -79,6 +79,11 @@ struct RebuildTests {
         world.advance(seconds: 1)
         _ = try await cy.conversations.send(Draft(.text("aye")), to: .group(group))
         try await until { try await ana.messages(.group(group)).count == 2 }
+        let ferry = try await ben.groups.create(name: "Ferry", members: [GroupMember(person: ana.peer.person, role: .member)])
+        world.advance(seconds: 1)
+        _ = try await ben.conversations.send(Draft(.text("aboard")), to: .group(ferry))
+        try await until { try await ana.messages(.group(ferry)).count == 1 }
+        try await until { await MainActor.run { ana.directory.groups[ferry]?.myRole } == .member }
 
         await ana.setOnline(false)
         world.advance(seconds: 1)
@@ -92,7 +97,7 @@ struct RebuildTests {
 
         try await until { await ana.item(pair)?.last?.content == .text("noted") }
         try await until { await ana.item(.group(group))?.last?.content == .text("aye") }
-        let scopes = [pair, Scope.group(group)]
+        let scopes = [pair, Scope.group(group), Scope.group(ferry)]
         let before = try await snapshot(ana, scopes)
         let items = await ana.items()
         await ben.setOnline(false)
@@ -108,6 +113,7 @@ struct RebuildTests {
         #expect(try await second.store.database.read { try $0.pendingRebuilds() } == ["chats", "groups", "moments"])
         let reopened = try await world.node(try #require(try LocalPerson.load(from: second.store, secrets: secrets)), list: nil, wiring: second)
         #expect(try await snapshot(reopened, scopes) == before)
+        #expect(await MainActor.run { reopened.directory.groups[ferry]?.myRole } == .member)
         #expect(try await eventually { await reopened.items() == items })
         #expect(try await second.store.database.read { try $0.pendingRebuilds() }.isEmpty)
     }
