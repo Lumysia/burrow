@@ -92,16 +92,16 @@ struct GroupTests {
         try await until { await ben.item(scope)?.unread == 60 }
         let view = await ben.conversations.open(scope)
         try await view.loadOlder()
-        try #require(await MainActor.run { view.unread.count } == 50)
+        try #require(await MainActor.run { view.messages.filter { !$0.isRead }.count } == 50)
 
         try await ben.conversations.markRead(in: scope)
         #expect(await ben.item(scope)?.unread == 0)
-        #expect(await MainActor.run { view.unread.isEmpty })
+        #expect(await MainActor.run { view.messages.allSatisfy(\.isRead) })
 
         await cy.setOnline(true)
         await cy.engine.catchUp()
         try await until { await ben.item(scope)?.unread == 1 }
-        #expect(await MainActor.run { view.unread.isEmpty })
+        #expect(await MainActor.run { view.messages.allSatisfy(\.isRead) })
         try await ben.conversations.markRead(in: scope)
         #expect(await ben.item(scope)?.unread == 0)
     }
