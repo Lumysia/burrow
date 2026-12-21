@@ -67,15 +67,21 @@ package final class IrohNetwork: Network, AddressSource {
 
     package func link(to peer: PeerDevice) async throws(ChannelError) -> any Link {
         if let link = await table.live(peer) { return link }
-        let attempt = await table.dial(peer) { [self] in try await timed(peer) }
+        let attempt = await table.dial(peer) { [self] attempt in try await timed(peer, attempt) }
         do {
             return try await joined(attempt)
         } catch HandshakeError.superseded {
-            guard let link = await table.awaitLink(peer, for: LinkProtocol.handshakeDeadline) else { throw .unreachable }
-            return link
+            return try await incoming(from: peer)
+        } catch is CancellationError where !Task.isCancelled {
+            return try await incoming(from: peer)
         } catch {
             throw .unreachable
         }
+    }
+
+    private func incoming(from peer: PeerDevice) async throws(ChannelError) -> any Link {
+        guard let link = await table.awaitLink(peer, for: LinkProtocol.handshakeDeadline) else { throw .unreachable }
+        return link
     }
 
     package var isClosed: Bool { closed.withLock { $0 } }
@@ -88,11 +94,11 @@ package final class IrohNetwork: Network, AddressSource {
         announce.finish()
     }
 
-    private func timed(_ peer: PeerDevice) async throws -> IrohLink {
+    private func timed(_ peer: PeerDevice, _ attempt: UUID) async throws -> IrohLink {
         let trace = Trace(.link)
         let start = ContinuousClock.now
         do {
-            guard let link = try await within(dialLimit, { [self] in try await dial(peer) }) else {
+            guard let link = try await within(dialLimit, { [self] in try await dial(peer, attempt) }) else {
                 trace.problem("dial \(peer.logCode): no answer in \(start.millisecondsSince) ms")
                 throw HandshakeError.timedOut
             }
@@ -106,9 +112,13 @@ package final class IrohNetwork: Network, AddressSource {
         }
     }
 
-    private func dial(_ peer: PeerDevice) async throws -> IrohLink {
+    private func dial(_ peer: PeerDevice, _ attempt: UUID) async throws -> IrohLink {
         guard let address = await addresses.address(of: peer) else { throw HandshakeError.refused }
         let connection = try await endpoint.connect(to: address.shim)
+        guard await table.reached(peer, attempt) else {
+            connection.close(code: LinkClose.superseded.rawValue, reason: Data())
+            throw CancellationError()
+        }
         let outcome = try await Handshake(device: device, directory: directory, connection: connection).dial(expecting: peer)
         let link = IrohLink(peer: outcome.peer, role: .dialer, version: outcome.version, connection: connection)
         await finish(outcome.stream)
@@ -160,7 +170,7 @@ package final class IrohNetwork: Network, AddressSource {
 
 actor LinkTable {
     private var links: [PeerDevice: IrohLink] = [:]
-    private var dials: [PeerDevice: Task<IrohLink, any Error>] = [:]
+    private var dials: [PeerDevice: (id: UUID, task: Task<IrohLink, any Error>, reached: Bool)] = [:]
     private var waiters: [PeerDevice: [UUID: CheckedContinuation<IrohLink?, Never>]] = [:]
     private var closed = false
 
@@ -172,18 +182,33 @@ actor LinkTable {
         links.values.filter { !$0.isClosed }
     }
 
-    func dial(_ peer: PeerDevice, _ start: @escaping @Sendable () async throws -> IrohLink) -> Task<IrohLink, any Error> {
-        if let running = dials[peer] { return running }
-        let task = Task {
-            defer { Task { self.dialEnded(peer) } }
-            return try await start()
+    func dial(_ peer: PeerDevice, _ start: @escaping @Sendable (UUID) async throws -> IrohLink) -> Task<IrohLink, any Error> {
+        if let running = dials[peer] { return running.task }
+        let id = UUID()
+        let task = Task { try await start(id) }
+        dials[peer] = (id, task, false)
+        Task {
+            _ = await task.result
+            self.dialEnded(peer, id)
         }
-        dials[peer] = task
         return task
     }
 
+    func reached(_ peer: PeerDevice, _ attempt: UUID) -> Bool {
+        guard dials[peer]?.id == attempt else { return false }
+        dials[peer]?.reached = true
+        return true
+    }
+
     func keepsIncoming(from peer: PeerDevice, me: DeviceID) -> Bool {
-        !(dials[peer] != nil && me < peer.device)
+        guard let dial = dials.removeValue(forKey: peer) else { return true }
+        guard dial.reached else {
+            Trace(.link).note("incoming \(peer.logCode): kept, this device's dial had not reached it")
+            dial.task.cancel()
+            return true
+        }
+        dials[peer] = dial
+        return peer.device < me
     }
 
     func register(_ link: IrohLink) -> IrohLink? {
@@ -222,8 +247,8 @@ actor LinkTable {
         waiters[peer]?.removeValue(forKey: id)?.resume(returning: nil)
     }
 
-    private func dialEnded(_ peer: PeerDevice) {
-        dials[peer] = nil
+    private func dialEnded(_ peer: PeerDevice, _ attempt: UUID) {
+        if dials[peer]?.id == attempt { dials[peer] = nil }
     }
 }
 

@@ -57,6 +57,22 @@ struct LinkKeeperTests {
         await keeper.stop()
     }
 
+    @Test func overlappingSweepsMakeOneAttemptAndCountItsFailureOnce() async throws {
+        let bob = PeerDevice(person: .random(), device: .random())
+        let network = HeldNetwork()
+        let keeper = LinkKeeper(network: network, pace: .init(sweep: .seconds(600), longest: .seconds(600)))
+        await keeper.keep([bob])
+        while await network.dials == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        let again = Task { await keeper.tryAllNow() }
+        let retried = Task { await keeper.retry(bob) }
+        try await Task.sleep(for: .milliseconds(200))
+        await network.fail()
+        await again.value
+        await retried.value
+        #expect(await network.dials == 1)
+        await keeper.stop()
+    }
+
     @Test func leavesAnUnwantedPeerAlone() async throws {
         let memory = MemoryNetwork()
         let alice = PeerDevice(person: .random(), device: .random())
@@ -66,5 +82,26 @@ struct LinkKeeperTests {
         await keeper.retry(bob)
         #expect(await first(bobNode.links, within: .milliseconds(200)) == nil)
         await keeper.stop()
+    }
+}
+
+private actor HeldNetwork: Network {
+    nonisolated let links = AsyncStream<any Link> { _ in }
+    private(set) var dials = 0
+    private var held: [CheckedContinuation<Void, Never>] = []
+
+    nonisolated func link(to peer: PeerDevice) async throws(ChannelError) -> any Link {
+        await hold()
+        throw .unreachable
+    }
+
+    func fail() {
+        for waiter in held { waiter.resume() }
+        held = []
+    }
+
+    private func hold() async {
+        dials += 1
+        await withCheckedContinuation { held.append($0) }
     }
 }
