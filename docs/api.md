@@ -62,7 +62,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 
 ## Moments
 
-- `post` to `.friends` needs each person to be a friend, to `.group` a role of member or above; at most 16 KiB of text and 16 attachments (4 on a comment, which may have no text when it has an attachment); a moment is kept 30 days. Each friend in the audience learns only that they can see it; `audience` is filled for your own moments and group moments.
+- `post` to `.friends` needs each person to be a friend, to `.group` a role of member or above; at most 16 KiB of text and 16 attachments (4 on a comment, which may have no text when it has an attachment); a moment is kept 30 days. A post can carry the app's own `payload` (an `AppPayload`, at most 4 KiB, `Limits.momentPayloadBytes`), which Burrow delivers with the moment without reading it, as it does an app message. Each friend in the audience learns only that they can see it; `audience` is filled for your own moments and group moments.
 - Comments and likes are seen by everyone who can see the moment, including people who aren't your friends, so screens say so where people post, comment and like. Commenting and liking a group moment needs member or above. Only the author deletes a moment.
 
 ## Message status

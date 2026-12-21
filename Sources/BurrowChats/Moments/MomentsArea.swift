@@ -10,7 +10,7 @@ package final class MomentsArea: Moments {
         self.feed = feed
     }
 
-    package func post(_ text: String, attachments: [AttachmentDraft], to audience: MomentAudience) async throws(BurrowError) -> MomentID { try await chats.post(text, attachments: attachments, to: audience) }
+    package func post(_ text: String, attachments: [AttachmentDraft], payload: AppPayload?, to audience: MomentAudience) async throws(BurrowError) -> MomentID { try await chats.post(text, attachments: attachments, payload: payload, to: audience) }
     package func delete(_ moment: MomentID) async throws(BurrowError) { try await chats.deleteMoment(moment) }
     package func comment(_ text: String, attachments: [AttachmentDraft], replyTo: CommentID?, on moment: MomentID) async throws(BurrowError) { try await chats.comment(text, attachments: attachments, replyTo: replyTo, on: moment) }
     package func deleteComment(_ comment: CommentID, on moment: MomentID) async throws(BurrowError) { try await chats.deleteComment(comment, on: moment) }

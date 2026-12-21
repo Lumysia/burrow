@@ -11,6 +11,23 @@ struct MomentTests {
     let world = chatsWorld()
 
     @Test
+    func theAppsPayloadTravelsWithAMomentAndIsLimited() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ben, ana)
+
+        let game = AppPayload(kind: "example.game", version: 2, bytes: Data("kart".utf8))
+        let id = try await ana.moments.post("Three laps", attachments: [], payload: game, to: .friends([ben.peer.person]))
+        try await until { try await ben.moment(id)?.payload == game }
+        #expect(try await ana.moment(id)?.payload == game)
+
+        let large = AppPayload(kind: "example.game", version: 1, bytes: Data(count: Limits.momentPayloadBytes + 1))
+        await #expect(throws: BurrowError.tooLarge(limit: Limits.momentPayloadBytes)) {
+            _ = try await ana.moments.post("", attachments: [], payload: large, to: .friends([ben.peer.person]))
+        }
+    }
+
+    @Test
     func aMomentReachesOnlyItsAudienceAndEveryReaderSeesEveryCommentAndLike() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
