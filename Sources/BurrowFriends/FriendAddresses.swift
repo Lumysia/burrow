@@ -127,14 +127,25 @@ package actor FriendAddresses: AddressBook {
         if known[peer] == nil, let address = reach.addresses[peer.device] { learn(address, for: peer, sequence: 0) }
         let today = FindingSlot.day(at: now())
         let groupSlots = (await groups?.lookups(for: peer.person) ?? []).flatMap { secret in [today, today - 1].map { FindingSlot.group(secret, device: peer.device, day: $0) } }
-        for slot in slots(for: peer, reach) + groupSlots {
-            for record in await boards.get(slot.board) {
+        for (slot, records) in await read(slots(for: peer, reach) + groupSlots) {
+            for record in records {
                 guard let card = slot.open(record.value), card.device.person == peer.person else { continue }
                 learn(card.address, for: card.device, sequence: record.sequence)
-                if card.device == peer { break }
             }
         }
         return known[peer]?.address
+    }
+
+    private func read(_ slots: [FindingSlot]) async -> [(FindingSlot, [BoardRecord])] {
+        let boards = boards
+        return await withTaskGroup(of: (Int, [BoardRecord]).self) { group in
+            for (index, slot) in slots.enumerated() {
+                group.addTask { (index, await boards.get(slot.board)) }
+            }
+            var found = [[BoardRecord]](repeating: [], count: slots.count)
+            for await (index, records) in group { found[index] = records }
+            return Array(zip(slots, found))
+        }
     }
 
     package func cachedAddress(of peer: PeerDevice) -> DeviceAddress? {

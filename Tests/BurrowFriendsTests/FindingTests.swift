@@ -111,6 +111,20 @@ struct FindingTests {
         #expect(try await eventually { await fresh.address(of: ana.peer)?.endpoint == ana.peer.device.bytes })
     }
 
+    @Test func aLookupReadsAllItsSlotsAtOnce() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        #expect(try await eventually { await ben.circle.finding(of: ana.peer.person) != nil })
+        await ana.addresses.publishAgain()
+        let fresh = FriendAddresses(me: ben.peer, boards: world.boards) { [world] in world.now }
+        await fresh.attach(ben.circle)
+        world.boards.delayReads(.milliseconds(800))
+        let start = ContinuousClock.now
+        #expect(await fresh.address(of: ana.peer)?.endpoint == ana.peer.device.bytes)
+        #expect(ContinuousClock.now - start < .milliseconds(1500))
+    }
+
     @Test func theBoardsGetTheNewestAddressThatCanBeDialedWithoutWaitingForOlderPuts() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

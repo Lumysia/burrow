@@ -86,4 +86,34 @@ struct BoardTests {
         await first.stop()
         await second.stop()
     }
+
+    @Test func aReadAnswersOnceOneBoardHasTheRecordWithoutWaitingForASlowOne() async throws {
+        let record = BoardRecord(sequence: 3, value: Data("here".utf8))
+        let boards = Boards([FixedBoard(kind: .pkarr, records: [record], delay: .milliseconds(50)), FixedBoard(kind: .nostr, records: [], delay: .seconds(30))])
+        let start = ContinuousClock.now
+        #expect(await boards.get(BoardSlot(secret: Data(repeating: 8, count: 32))) == [record])
+        #expect(ContinuousClock.now - start < Boards.answerGrace + .seconds(2))
+    }
+
+    @Test func aReadTakesTheNewestRecordFromBoardsThatAnswerWithinTheGrace() async throws {
+        let old = BoardRecord(sequence: 3, value: Data("old".utf8))
+        let new = BoardRecord(sequence: 4, value: Data("new".utf8))
+        let boards = Boards([FixedBoard(kind: .pkarr, records: [old], delay: .zero), FixedBoard(kind: .nostr, records: [new], delay: .milliseconds(200))])
+        #expect(await boards.get(BoardSlot(secret: Data(repeating: 9, count: 32))) == [new, old])
+    }
+}
+
+struct FixedBoard: Board {
+    let kind: BoardKind
+    let records: [BoardRecord]
+    let delay: Duration
+
+    func put(_ value: Data, sequence: Int64, at slot: BoardSlot) async throws(BoardError) {}
+
+    func get(_ slot: BoardSlot) async -> [BoardRecord] {
+        try? await Task.sleep(for: delay)
+        return records
+    }
+
+    func probe() async -> [NetworkReport.Item] { [] }
 }

@@ -64,9 +64,15 @@ package final class Boards: Sendable {
     package let boards: [any Board]
     private let bridge: ProxyBridge?
 
+    package static let answerGrace: Duration = .seconds(1)
+
     init(_ boards: [any Board], bridge: ProxyBridge?) {
         self.boards = boards
         self.bridge = bridge
+    }
+
+    package convenience init(_ boards: [any Board]) {
+        self.init(boards, bridge: nil)
     }
 
     package static func start(_ settings: BoardSettings) async throws(BoardError) -> Boards {
@@ -106,19 +112,15 @@ package final class Boards: Sendable {
     }
 
     package func get(_ slot: BoardSlot) async -> [BoardRecord] {
-        let results = await withTaskGroup(of: (BoardKind, [BoardRecord], Int64).self) { group in
-            for board in boards {
-                group.addTask {
-                    let start = ContinuousClock.now
-                    let records = await board.get(slot)
-                    return (board.kind, records, start.millisecondsSince)
-                }
+        let gathering = Gathering(asking: boards.map(\.kind), grace: Self.answerGrace)
+        for board in boards {
+            Task {
+                let start = ContinuousClock.now
+                let records = await board.get(slot)
+                await gathering.add(board.kind, records, millis: start.millisecondsSince)
             }
-            return await group.reduce(into: []) { $0.append($1) }
         }
-        let found = results.reduce(into: Set<BoardRecord>()) { $0.formUnion($1.1) }
-        Self.trace.note("get \(found.count) records: \(results.map { "\($0.0.rawValue) \($0.1.count) in \($0.2) ms" }.sorted().joined(separator: ", "))")
-        return found.sorted { $0.sequence != $1.sequence ? $0.sequence > $1.sequence : $0.value.lexicographicallyPrecedes($1.value) }
+        return await gathering.settled()
     }
 
     package func probe() async -> [NetworkReport.Item] {
@@ -128,6 +130,62 @@ package final class Boards: Sendable {
             }
             return await group.reduce(into: []) { $0 += $1 }.sorted { $0.name < $1.name }
         }
+    }
+}
+
+private actor Gathering {
+    private let asking: [BoardKind]
+    private let grace: Duration
+    private let start = ContinuousClock.now
+    private var answers: [(kind: BoardKind, records: [BoardRecord], millis: Int64)] = []
+    private var result: [BoardRecord]?
+    private var waiters: [CheckedContinuation<[BoardRecord], Never>] = []
+    private var timing = false
+
+    init(asking: [BoardKind], grace: Duration) {
+        self.asking = asking
+        self.grace = grace
+        if asking.isEmpty { result = [] }
+    }
+
+    func add(_ kind: BoardKind, _ records: [BoardRecord], millis: Int64) {
+        answers.append((kind, records, millis))
+        if let result {
+            let newest = result.first?.sequence ?? .min
+            if let late = records.map(\.sequence).max(), late > newest {
+                Boards.trace.problem("get: \(kind.rawValue) answered in \(millis) ms with sequence \(late), newer than the \(newest) already returned")
+            }
+            return
+        }
+        if answers.count == asking.count {
+            settle()
+        } else if !records.isEmpty, !timing {
+            timing = true
+            let grace = grace
+            Task {
+                try? await Task.sleep(for: grace)
+                self.settle()
+            }
+        }
+    }
+
+    func settled() async -> [BoardRecord] {
+        if let result { return result }
+        return await withCheckedContinuation { waiters.append($0) }
+    }
+
+    private func settle() {
+        guard result == nil else { return }
+        let found = answers.reduce(into: Set<BoardRecord>()) { $0.formUnion($1.records) }
+        let sorted = found.sorted { $0.sequence != $1.sequence ? $0.sequence > $1.sequence : $0.value.lexicographicallyPrecedes($1.value) }
+        result = sorted
+        var pending = asking
+        for answer in answers {
+            if let index = pending.firstIndex(of: answer.kind) { pending.remove(at: index) }
+        }
+        Boards.trace.note("get \(found.count) records in \(start.millisecondsSince) ms: \(answers.map { "\($0.kind.rawValue) \($0.records.count) in \($0.millis) ms" }.sorted().joined(separator: ", "))\(pending.map { ", \($0.rawValue) still asking" }.joined())")
+        for waiter in waiters { waiter.resume(returning: sorted) }
+        waiters = []
     }
 }
 
