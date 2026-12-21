@@ -136,8 +136,6 @@ public final class ConversationView {
 
     public var backfill: BackfillState { history.state(of: scope) }
 
-    public var unread: [Message] { messages.filter { !$0.isRead } }
-
     public func senderName(of message: Message) -> PersonName {
         list.directory.name(of: message.sender)
     }
