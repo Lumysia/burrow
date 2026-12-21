@@ -94,7 +94,7 @@ final class Node: Lifecycle {
         let node = Node(
             network: network, boards: boards, lan: lan, keeper: keeper, engine: engine, people: people, circle: circle, talk: talk, addresses: addresses,
             groups: groups, chats: chats, files: files, live: live, courier: courier, keeping: keeping, notes: notes,
-            reach: Reach(membership: membership, keeper: keeper, events: hub.subscribe(), learned: addresses.learned, lost: router.lost, source: network) {
+            reach: Reach(membership: membership, keeper: keeper, events: hub.subscribe(), learned: addresses.learned, lost: router.lost, written: await engine.written(), source: network) {
                 await Node.catchUp(engine: engine, talk: talk, courier: courier, notes: notes)
             }
         )

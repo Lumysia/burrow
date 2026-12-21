@@ -25,7 +25,7 @@ extension SyncEngine: RecordEngine {
                 try write(.record(kind: kind, rule: rule, change: change, origin: origin), to: scope, basis: basis, db)
             }
         }
-        for scope in bases.keys { await spread(scope) }
+        for scope in bases.keys { await wrote(scope) }
         publishRecordChanges()
     }
 
@@ -63,7 +63,7 @@ extension SyncEngine: RecordEngine {
                 }
             }
         }
-        await spread(scope)
+        await wrote(scope)
     }
 
     static func operation(_ operation: RecordOperation, fits rule: MergeRule) -> Bool {

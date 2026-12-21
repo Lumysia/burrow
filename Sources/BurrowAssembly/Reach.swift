@@ -1,6 +1,7 @@
 import BurrowCore
 import BurrowNetwork
 import BurrowPeople
+import BurrowSync
 import Synchronization
 
 final class Reach: Sendable {
@@ -9,16 +10,18 @@ final class Reach: Sendable {
     private let events: AsyncStream<BurrowEvent>
     private let learned: AsyncStream<PeerDevice>
     private let lost: AsyncStream<PeerDevice>
+    private let written: AsyncStream<LogScope>
     private let source: any AddressSource
     private let first: @Sendable () async -> Void
     private let tasks = Mutex<[Task<Void, Never>]>([])
 
-    init(membership: PeopleMembership, keeper: LinkKeeper, events: AsyncStream<BurrowEvent>, learned: AsyncStream<PeerDevice>, lost: AsyncStream<PeerDevice>, source: any AddressSource, first: @escaping @Sendable () async -> Void) {
+    init(membership: PeopleMembership, keeper: LinkKeeper, events: AsyncStream<BurrowEvent>, learned: AsyncStream<PeerDevice>, lost: AsyncStream<PeerDevice>, written: AsyncStream<LogScope>, source: any AddressSource, first: @escaping @Sendable () async -> Void) {
         self.membership = membership
         self.keeper = keeper
         self.events = events
         self.learned = learned
         self.lost = lost
+        self.written = written
         self.source = source
         self.first = first
     }
@@ -43,6 +46,12 @@ final class Reach: Sendable {
                 },
                 Task { [keeper, lost] in
                     for await peer in lost { Task { await keeper.retry(peer) } }
+                },
+                Task { [membership, keeper, written] in
+                    for await scope in written {
+                        let peers = Set(await membership.devices(in: scope).filter { $0.isActive && $0.peer != membership.me }.map(\.peer))
+                        Task { await keeper.wake(peers) }
+                    }
                 },
                 Task { [keeper, source] in
                     var known = source.address
