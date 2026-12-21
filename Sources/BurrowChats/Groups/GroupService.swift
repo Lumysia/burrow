@@ -110,6 +110,7 @@ package actor GroupService: GroupFinding {
         case _ where message.payload.kind == PeopleKinds.rootChange.name: return
         default:
             guard let invite = ChatKinds.decoded(GroupInvite.self, message.payload, GroupBook.invite) else { return }
+            _ = try? await people.learn(invite.creator)
             group = invite.group
         }
         await settled(group)
@@ -245,12 +246,18 @@ package actor GroupService: GroupFinding {
         }
         var roster: [Post] = []
         for change in changes { roster.append(Post(try ChatKinds.payload(GroupBook.change, change), to: .roster(group))) }
-        let invite = try ChatKinds.payload(GroupBook.invite, GroupInvite(group: group))
-        let invitations = people.map { Post(invite, to: $0 == me.person ? .own(me.person) : LogScope(.pair($0), me: me.person)) }
+        let invitations = try invites(to: group, for: people)
         let own = invitations.filter { $0.scope == .own(me.person) }
         _ = try await engine.commit(own + roster + invitations.filter { $0.scope != .own(me.person) })
         await settled(group)
         await engine.membershipChanged()
         hub.publish(.groupChanged(group))
+    }
+
+    private func invites(to group: GroupID, for invited: [PersonID]) throws(BurrowError) -> [Post] {
+        guard !invited.isEmpty else { return [] }
+        guard let creator = try people.book.current(of: book.graph(group)?.creator ?? me.person) else { throw .notAllowed }
+        let invite = try ChatKinds.payload(GroupBook.invite, GroupInvite(group: group, creator: creator))
+        return invited.map { Post(invite, to: $0 == me.person ? .own(me.person) : LogScope(.pair($0), me: me.person)) }
     }
 }

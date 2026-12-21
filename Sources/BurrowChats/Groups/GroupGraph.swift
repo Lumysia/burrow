@@ -26,6 +26,7 @@ package struct GroupChange: Hashable, Sendable, Codable {
 
 package struct GroupInvite: Hashable, Sendable, Codable {
     package let group: GroupID
+    package let creator: SignedDeviceList
 }
 
 enum GroupStep: Hashable, Sendable, Codable {
@@ -84,6 +85,13 @@ struct GroupGraph: Sendable {
 
     static func groupID(creator: PersonID, salt: Data) -> GroupID? {
         try? GroupID(bytes: Suite.one.digest(.groupID, creator.bytes, salt).bytes)
+    }
+
+    var creator: PersonID? {
+        changes.values.first { change in
+            guard change.node.parents.isEmpty, case .create(let salt, _, _) = change.operation else { return false }
+            return Self.groupID(creator: change.author, salt: salt) == group
+        }?.author
     }
 
     mutating func insert(_ change: LoggedChange) {

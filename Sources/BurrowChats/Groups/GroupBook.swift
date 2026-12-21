@@ -8,28 +8,28 @@ import Synchronization
 package final class GroupBook: LogProjection, GroupRoster {
     package static let schema = Schema(owner: "groups", statements: [
         "CREATE TABLE group_changes (grp BLOB NOT NULL, id BLOB NOT NULL, author BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, change BLOB NOT NULL, PRIMARY KEY (grp, id)) WITHOUT ROWID",
-        "CREATE TABLE group_invites (grp BLOB PRIMARY KEY NOT NULL, inviter BLOB NOT NULL) WITHOUT ROWID",
+        "CREATE TABLE group_invites (grp BLOB PRIMARY KEY NOT NULL, inviter BLOB NOT NULL, creator BLOB NOT NULL) WITHOUT ROWID",
         "CREATE TABLE group_secrets (grp BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, author BLOB NOT NULL, basis BLOB, time BLOB NOT NULL, secret BLOB NOT NULL, PRIMARY KEY (grp, device, sequence)) WITHOUT ROWID",
     ], derived: true)
 
     package var owner: String { Self.schema.owner }
 
     static let change = KindDescriptor(name: "burrow.group-change", category: .message(version: 1), maximumBytes: 120 * 1024, retention: .forever)
-    static let invite = KindDescriptor(name: "burrow.group-invite", category: .message(version: 1), maximumBytes: 256, retention: .forever)
+    static let invite = KindDescriptor(name: "burrow.group-invite", category: .message(version: 1), maximumBytes: SignedDeviceList.maximumBytes + 1024, retention: .forever)
     static let muted = KindDescriptor(name: "burrow.group-muted", category: .record(.addRemoveSet, .own), maximumBytes: 64, retention: .forever)
     static let secret = KindDescriptor(name: "burrow.group-secret", category: .message(version: 1), maximumBytes: 32, retention: .forever)
     static let kinds = [change, invite, muted, secret]
     static let nodeBytes = max(change.maximumBytes, PeopleKinds.rootChange.maximumBytes) + 1024
 
     let me: PersonID
-    private let state = Mutex<(graphs: [GroupID: GroupGraph], invited: [GroupID: PersonID], secrets: [GroupID: [GroupSecret]])>(([:], [:], [:]))
+    private let state = Mutex<(graphs: [GroupID: GroupGraph], invited: [GroupID: Invitation], secrets: [GroupID: [GroupSecret]])>(([:], [:], [:]))
 
     package init(me: PersonID, store: Store) throws(BurrowError) {
         self.me = me
         let rows: ([Row], [Row], [Row])
         do {
             rows = try store.database.read { db in
-                (try Row.fetchAll(db, sql: "SELECT grp, id, author, device, sequence, change FROM group_changes"), try Row.fetchAll(db, sql: "SELECT grp, inviter FROM group_invites"),
+                (try Row.fetchAll(db, sql: "SELECT grp, id, author, device, sequence, change FROM group_changes"), try Row.fetchAll(db, sql: "SELECT grp, inviter, creator FROM group_invites"),
                  try Row.fetchAll(db, sql: "SELECT grp, device, sequence, author, basis, time, secret FROM group_secrets"))
             }
         } catch {
@@ -40,8 +40,8 @@ package final class GroupBook: LogProjection, GroupRoster {
             remember(logged, in: group)
         }
         for row in rows.1 {
-            guard let group = try? GroupID(bytes: row["grp"]), let inviter = try? PersonID(bytes: row["inviter"]) else { continue }
-            state.withLock { $0.invited[group] = inviter }
+            guard let group = try? GroupID(bytes: row["grp"]), let inviter = try? PersonID(bytes: row["inviter"]), let creator = try? PersonID(bytes: row["creator"]) else { continue }
+            state.withLock { $0.invited[group] = Invitation(inviter: inviter, creator: creator) }
         }
         for row in rows.2 {
             guard let group = try? GroupID(bytes: row["grp"]), let secret = GroupSecret(row) else { continue }
@@ -83,8 +83,8 @@ package final class GroupBook: LogProjection, GroupRoster {
             ])
             state.withLock { $0.secrets[group, default: []].append(secret) }
         case (Self.invite.name, .own), (Self.invite.name, .pair):
-            guard let invite = ChatKinds.decoded(GroupInvite.self, message.payload, Self.invite) else { return }
-            try invited(invite.group, by: message.author, db)
+            guard let invite = ChatKinds.decoded(GroupInvite.self, message.payload, Self.invite), let creator = invite.creator.verified()?.person else { return }
+            try invited(invite.group, Invitation(inviter: message.author, creator: creator), db)
         default:
             break
         }
@@ -98,10 +98,10 @@ package final class GroupBook: LogProjection, GroupRoster {
         remember(LoggedChange(id: id, author: message.author, dot: message.dot, node: node), in: group)
     }
 
-    func invited(_ group: GroupID, by inviter: PersonID, _ db: Database) throws {
-        try db.execute(sql: "INSERT OR IGNORE INTO group_invites (grp, inviter) VALUES (?, ?)", arguments: [group.bytes, inviter.bytes])
+    func invited(_ group: GroupID, _ invitation: Invitation, _ db: Database) throws {
+        try db.execute(sql: "INSERT OR IGNORE INTO group_invites (grp, inviter, creator) VALUES (?, ?, ?)", arguments: [group.bytes, invitation.inviter.bytes, invitation.creator.bytes])
         state.withLock { state in
-            if state.invited[group] == nil { state.invited[group] = inviter }
+            if state.invited[group] == nil { state.invited[group] = invitation }
         }
     }
 
@@ -133,7 +133,7 @@ package final class GroupBook: LogProjection, GroupRoster {
 
     package func members(of group: GroupID) -> [PersonID] {
         let state = current(group)
-        guard state.created else { return [me] + (self.state.withLock { $0.invited[group] }.map { [$0] } ?? []) }
+        guard state.created else { return Set([me] + (self.state.withLock { $0.invited[group] }.map { [$0.inviter, $0.creator] } ?? [])).sorted() }
         return state.members.keys.sorted()
     }
 
@@ -171,6 +171,11 @@ package final class GroupBook: LogProjection, GroupRoster {
         guard let basis, let state = graph.state(at: basis) else { return true }
         return (state.members[person] ?? .reader) >= .member
     }
+}
+
+struct Invitation: Sendable {
+    let inviter: PersonID
+    let creator: PersonID
 }
 
 struct GroupSecret: Sendable {

@@ -53,7 +53,6 @@ Known gaps, most likely to matter first.
 - A file attached to a comment by someone who isn't a friend of the other readers reaches them only through the moment's author, once the author's device holds the file (an app fetches it); until then the others see its preview, and their fetch waits and goes on by itself when the author has it.
 - A source that never answers a want keeps those chunks until its link ends; a fetch could hand them to another source after a while.
 - A fetch never redials a source whose link dropped; it waits for whatever keeps links (sync catch-up, the friend keeper) to bring one up.
-- A person added by an inviter who isn't a friend of the group's admin never gets the group (`myRole` stays nil); seen in a test with Ana admin, Ben inviter, Dee a friend of Ben only.
 - A member's device can show a group's messages before its copy of the roster arrives; posting in that moment fails with `.notAllowed`.
 - Files are served only once complete; serving chunks of a partial fetch would spread a big file faster in a group.
 - File reads, writes and digests run on the file service's actor; a many-GB fetch should move them off it.
