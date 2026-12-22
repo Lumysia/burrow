@@ -21,6 +21,7 @@ env:
 jobs:
   shim-linux:
     name: shim (Linux)
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     container: swift:6.4-noble
     steps:
@@ -47,6 +48,7 @@ jobs:
 
   shim-apple:
     name: shim (Apple)
+    timeout-minutes: 45
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
@@ -69,6 +71,7 @@ jobs:
 
   linux:
     name: swift test (Linux)
+    timeout-minutes: 45
     needs: shim-linux
     runs-on: ubuntu-latest
     container: swift:6.4-noble
@@ -84,10 +87,12 @@ jobs:
           path: .build
           key: linux-${{ hashFiles('Package.resolved') }}
       - run: swift build --build-tests
-      - run: swift test --skip-build
+      - run: SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$(getconf _NPROCESSORS_ONLN) swift test --skip-build
+        timeout-minutes: 25
 
   apple:
     name: swift test (macOS) and iOS build
+    timeout-minutes: 45
     needs: shim-apple
     runs-on: macos-26
     steps:
@@ -100,12 +105,18 @@ jobs:
         with:
           path: .build
           key: apple-${{ hashFiles('Package.resolved') }}
-      - run: swift test
+      - run: SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$(getconf _NPROCESSORS_ONLN) swift test
+        timeout-minutes: 25
+      - name: stacks of a test run that hung
+        if: failure()
+        run: for pid in $(pgrep -f swiftpm-testing); do sudo sample "$pid" 5 -mayDie; done
       - run: BURROW_ALONE=1 swift test --filter 'ReadableFileTests/(reading|chunking)ABigFile|FileReadingTests/checkingEverySpot'
       - run: xcodebuild build -scheme Burrow-Package -destination 'generic/platform=iOS Simulator' -quiet
+        if: ${{ !cancelled() }}
 
   wire:
     name: wire schema and fuzzing (Linux)
+    timeout-minutes: 30
     needs: shim-linux
     runs-on: ubuntu-latest
     container: swift:6.4-noble
