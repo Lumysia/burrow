@@ -13,7 +13,8 @@ struct MailingTests {
         let ben = try await world.person(named: "Ben")
         for node in [ana, ben] { try await node.engine.register([note]) }
         try await world.befriend(ana, ben)
-        try await until { ana.carriers.mailing?.address != nil && ben.carriers.mailing?.address != nil }
+        try await until { await ana.knows(mailOf: ben) }
+        try await until { await ben.knows(mailOf: ana) }
         return (ana, ben)
     }
 
@@ -67,6 +68,11 @@ struct MailingTests {
 }
 
 extension World.Node {
+    func knows(mailOf other: World.Node) async -> Bool {
+        guard let address = other.carriers.mailing?.address else { return false }
+        return await knownMail(of: other) == address
+    }
+
     func knownMail(of other: World.Node) async -> String? {
         let scope = LogScope(.pair(other.peer.person), me: peer.person)
         guard case .perDevice(let values) = try? await engine.records(of: MailAddress.kind.name, rule: .perDevice, in: scope, of: other.peer.person),

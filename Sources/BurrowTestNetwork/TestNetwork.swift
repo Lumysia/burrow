@@ -27,14 +27,14 @@ package final class TestNetwork: Sendable {
         return TestNetwork(relay: relay, relayURL: url)
     }
 
-    package func device(of person: PersonID = .random(), direct: Bool = true, proxy: URL? = nil) async throws(TestNetworkError) -> TestDevice {
-        let local = LocalDevice(peer: PeerDevice(person: person, device: .random()), signer: .generate())
+    package func device(of person: PersonID = .random(), id: DeviceID = .random(), direct: Bool = true, proxy: URL? = nil) async throws(TestNetworkError) -> TestDevice {
+        let local = LocalDevice(peer: PeerDevice(person: person, device: id), signer: .generate())
         await registry.enroll(local.peer, signer: local.signer.verifyingKey)
         return try await start(local, direct: direct, proxy: proxy)
     }
 
-    package func device(of person: PersonID = .random(), addresses: any AddressBook, dialLimit: Duration) async throws(TestNetworkError) -> TestDevice {
-        let local = LocalDevice(peer: PeerDevice(person: person, device: .random()), signer: .generate())
+    package func device(of person: PersonID = .random(), id: DeviceID = .random(), addresses: any AddressBook, dialLimit: Duration) async throws(TestNetworkError) -> TestDevice {
+        let local = LocalDevice(peer: PeerDevice(person: person, device: id), signer: .generate())
         await registry.enroll(local.peer, signer: local.signer.verifyingKey)
         return try await start(local, direct: true, addresses: addresses, dialLimit: dialLimit)
     }

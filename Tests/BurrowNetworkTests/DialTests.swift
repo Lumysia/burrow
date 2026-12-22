@@ -36,13 +36,15 @@ struct DialTests {
 
     @Test func aDialThatHasNotReachedThePeerGivesWayToTheirs() async throws {
         let net = try await TestNetwork.start()
-        let alice = try await net.device(addresses: StalledAddresses(), dialLimit: .seconds(90))
-        var bob = try await net.device()
-        while bob.peer.device < alice.peer.device { bob = try await net.device() }
+        let ids = [DeviceID.random(), .random()].sorted()
+        let (asked, ask) = AsyncStream<Void>.makeStream()
+        let alice = try await net.device(id: ids[0], addresses: StalledAddresses(asked: ask), dialLimit: .seconds(90))
+        let bob = try await net.device(id: ids[1])
         let network = alice.network
         let peer = bob.peer
         let stalled = Task { try await network.link(to: peer) }
-        try await Task.sleep(for: .milliseconds(500))
+        var lookups = asked.makeAsyncIterator()
+        _ = await lookups.next()
         let started = ContinuousClock.now
         let link = try await bob.network.link(to: alice.peer)
         #expect(link.peer == alice.peer)
@@ -53,7 +55,10 @@ struct DialTests {
 }
 
 private struct StalledAddresses: AddressBook {
+    var asked: AsyncStream<Void>.Continuation?
+
     func address(of peer: PeerDevice) async -> DeviceAddress? {
+        asked?.yield()
         await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
         return nil
     }
