@@ -8,7 +8,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 - Everything lives under `folder/identityName`, and secrets go to `secrets` under the identity name; one identity is open at a time, and `identityName` keeps several apart in one folder. The folder is excluded from iCloud backup: restored data can't be opened without this device's keys. Use `.keychain` on Apple platforms.
 - `network` seeds this device's network options on its first open; after that `NetworkControl` owns them. Network changes take effect the next time Burrow opens, except switching mail, which applies at once.
 - `fileRoots` names the folders files may be added in place from and fetched into (`FileLocation`).
-- `Burrow.forget(_:)` removes a closed identity from this device without opening it or going online: its folder and every secret under its name. It refuses (`notAllowed`) on a keeper that still has other devices, like `forgetThisDevice`; an app with several identities uses it to drop one that isn't open.
+- `Burrow.forget(_:)` removes a closed identity from this device without opening it or going online: its folder and every secret under its name. It refuses (`notAllowed`) on a keeper that still has other devices, like `forgetThisDevice`; an app with several identities uses it to drop one that isn't open. The result is `false` when the main device still lists this device, which then has to be removed there.
 - `close()` stops everything; open again to continue. `catchUp()` retries every friend and device now, for when the app comes to the foreground.
 - `FakeBurrow.open(needsSetup:)` gives the same shapes in memory, for previews and tests.
 
