@@ -58,8 +58,7 @@ extension Chats {
         }
         let removes = kind.name == ChatKinds.deleted.name || kind.name == ChatKinds.cleared.name
         for scope in touched {
-            if removes { await forgetGone(in: scope) }
-            await refresh(scope)
+            if removes { await showGone(in: scope) } else { await refresh(scope) }
         }
     }
 
@@ -71,7 +70,12 @@ extension Chats {
         return marks
     }
 
-    func forgetGone(in scope: LogScope) async {
+    func showGone(in scope: LogScope) async {
+        await forgetGone(in: scope)
+        await refresh(scope)
+    }
+
+    private func forgetGone(in scope: LogScope) async {
         guard let visible = visible(scope), let view = views[visible] else { return }
         let gone = (try? read { db in
             try Row.fetchAll(db, sql: "SELECT author, sequence FROM chat_messages WHERE scope = ? AND NOT (\(ChatProjection.shown))", arguments: [scope.key])

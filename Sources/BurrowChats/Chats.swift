@@ -17,7 +17,7 @@ package actor Chats {
     let history: HistoryStatus
     let now: @Sendable () -> UInt64
     var views: [Scope: ConversationView] = [:]
-    private var summaryTurns: [LogScope: UInt64] = [:]
+    private var summaries: [LogScope: (last: Task<Void, Never>, isWaiting: Bool)] = [:]
     var feed: MomentFeed?
     var readReceipts = true
     var held: [HeldMark: UInt64] = [:]
@@ -76,10 +76,7 @@ package actor Chats {
     }
 
     private func regroup() async {
-        for scope in storedScopes() {
-            await forgetGone(in: scope)
-            await refresh(scope)
-        }
+        for scope in storedScopes() { await showGone(in: scope) }
     }
 
     package func close() {
@@ -210,9 +207,19 @@ package actor Chats {
     }
 
     func summarize(_ scope: LogScope) async {
+        if let summary = summaries[scope], summary.isWaiting { return await summary.last.value }
+        let running = summaries[scope]?.last
+        let next = Task {
+            await running?.value
+            summaries[scope]?.isWaiting = false
+            await publishSummary(of: scope)
+        }
+        summaries[scope] = (next, true)
+        await next.value
+    }
+
+    private func publishSummary(of scope: LogScope) async {
         guard let visible = visible(scope) else { return }
-        let turn = summaryTurns[scope, default: 0] + 1
-        summaryTurns[scope] = turn
         guard let (last, unread, hidden) = try? read({ db -> (StoredMessage?, Int, Bool) in
             let last = try Row.fetchOne(db, sql: "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND \(ChatProjection.shown) ORDER BY time DESC, author DESC, sequence DESC LIMIT 1", arguments: [scope.key])
                 .flatMap { try StoredMessage(row: $0, db) }
@@ -221,7 +228,6 @@ package actor Chats {
             return (last, unread, try Cut.fetch(.hidden, in: scope, db) != nil && !shown)
         }) else { return }
         let message = if let last { await built([last]).first } else { Message?.none }
-        guard summaryTurns[scope] == turn else { return }
         let summary = ConversationSummary(scope: visible, last: message, unread: unread, isHidden: hidden)
         let list = list
         await MainActor.run { list.update(summary) }

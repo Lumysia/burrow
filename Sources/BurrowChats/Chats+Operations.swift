@@ -49,6 +49,7 @@ extension Chats {
         let mark = MessageMark(scope: LogScope(id.scope, me: me.person), dot: Self.dot(id))
         guard try read({ db in try StoredMessage.fetch(mark.scope, mark.dot, db) }) != nil else { throw .notFound }
         try await applyMark(.insert(try Self.encoded(mark)), ChatKinds.deleted)
+        await showGone(in: mark.scope)
     }
 
     package func clear(_ scope: Scope) async throws(BurrowError) {
@@ -74,6 +75,7 @@ extension Chats {
             return ChatCutoff(through: through, notes: notes).merged(with: try Cut.fetch(cut, in: logScope, db))
         }
         try await applyMark(.set(key: logScope.key, value: try Self.encoded(cutoff)), kind)
+        await showGone(in: logScope)
     }
 
     package func markRead(in scope: Scope) async throws(BurrowError) {
