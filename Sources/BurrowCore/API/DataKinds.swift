@@ -19,10 +19,15 @@ public enum Retention: Hashable, Sendable, Codable {
     case days(Int)
 }
 
+public enum MessageReader: String, Hashable, Sendable, Codable {
+    case person
+    case app
+}
+
 public struct KindDescriptor: Hashable, Sendable, Codable {
     public enum Category: Hashable, Sendable, Codable {
         case record(MergeRule, Readers)
-        case message(version: UInt32)
+        case message(version: UInt32, reader: MessageReader = .person)
         case status(Readers, expiry: Duration)
     }
 
@@ -36,6 +41,10 @@ public struct KindDescriptor: Hashable, Sendable, Codable {
         self.category = category
         self.maximumBytes = maximumBytes
         self.retention = retention
+    }
+
+    package var isReadByApp: Bool {
+        if case .message(_, .app) = category { true } else { false }
     }
 }
 
@@ -103,12 +112,12 @@ public enum DecodedPayload<Payload: Sendable>: Sendable {
 public struct MessageKind<Payload: Storable>: DataKind {
     public let descriptor: KindDescriptor
 
-    public init(_ name: KindName, version: UInt32, maximumBytes: Int, retention: Retention = .forever) {
-        descriptor = KindDescriptor(name: name, category: .message(version: version), maximumBytes: maximumBytes, retention: retention)
+    public init(_ name: KindName, version: UInt32, reader: MessageReader = .person, maximumBytes: Int, retention: Retention = .forever) {
+        descriptor = KindDescriptor(name: name, category: .message(version: version, reader: reader), maximumBytes: maximumBytes, retention: retention)
     }
 
     public var version: UInt32 {
-        guard case .message(let version) = descriptor.category else { preconditionFailure("message kinds carry a version") }
+        guard case .message(let version, _) = descriptor.category else { preconditionFailure("message kinds carry a version") }
         return version
     }
 

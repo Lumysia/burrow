@@ -34,6 +34,26 @@ struct ReadModelTests {
         #expect(fake.list.items.contains { $0.id == .pair(tomas.id) })
     }
 
+    @Test func messagesTheAppReadsStayOutOfTheChat() async throws {
+        let order = MessageKind<String>("test.order", version: 1, reader: .app, maximumBytes: 1024)
+        let content = MessageContent.app(try order.payload("start"))
+        let before = try #require(fake.list.items.first { $0.id == .pair(mira.id) })
+        fake.receive(content, from: mira.id)
+        #expect(fake.list.items.first { $0.id == .pair(mira.id) }?.unread == before.unread + 1)
+        try await fake.burrow.data.register([order])
+        #expect(fake.list.items.first { $0.id == .pair(mira.id) } == before)
+        let events = fake.burrow.events()
+        let second = fake.receive(content, from: mira.id)
+        #expect(fake.list.items.first { $0.id == .pair(mira.id) } == before)
+        try await fake.burrow.conversations.clear(.pair(mira.id))
+        #expect(try await fake.burrow.conversations.appMessages(in: .pair(mira.id)).count == 2)
+        for await event in events {
+            guard case .appMessageReceived(let message, let isFromMe) = event else { continue }
+            #expect(message == second && !isFromMe)
+            break
+        }
+    }
+
     @Test func mutedChatsStayOutOfTheUnreadTotal() async throws {
         let before = fake.list.unreadTotal
         let juno = try #require(fake.directory.people.values.first { $0.profile.name == "Juno" })

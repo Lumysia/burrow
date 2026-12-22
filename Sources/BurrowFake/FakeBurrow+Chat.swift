@@ -12,6 +12,10 @@ extension FakeBurrow: Conversations {
         return view
     }
 
+    public func appMessages(in scope: Scope) async throws(BurrowError) -> [Message] {
+        messages[scope, default: []].filter(isReadByApp)
+    }
+
     public func send(_ draft: Draft, to scope: Scope) async throws(BurrowError) -> MessageID {
         try check(draft)
         if case .pair(let person) = scope, try self.person(person).relation == .blocked { throw .notAllowed }
@@ -53,8 +57,8 @@ extension FakeBurrow: Conversations {
     }
 
     public func clear(_ scope: Scope) async throws(BurrowError) {
-        for message in messages[scope, default: []] { views[scope]?.forget(message.id) }
-        messages[scope] = []
+        for message in shownMessages(in: scope) { views[scope]?.forget(message.id) }
+        messages[scope]?.removeAll { !isReadByApp($0) }
         refresh(scope)
     }
 
@@ -64,7 +68,7 @@ extension FakeBurrow: Conversations {
     }
 
     public func markRead(in scope: Scope) async throws(BurrowError) {
-        for message in messages[scope, default: []] where !message.isRead && message.sender != me {
+        for message in shownMessages(in: scope) where !message.isRead && message.sender != me {
             try change(message.id) { $0.isRead = true }
         }
     }

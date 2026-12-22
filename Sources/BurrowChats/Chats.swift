@@ -47,12 +47,16 @@ package actor Chats {
         }
         let messages = await engine.messages()
         let holdings = projection.holdings
+        let regroupings = projection.regroupings
         var tasks = [
             Task { [weak self] in
                 for await message in messages { await self?.take(message) }
             },
             Task { [weak self] in
                 for await scope in holdings { await self?.refresh(scope) }
+            },
+            Task { [weak self] in
+                for await _ in regroupings { await self?.regroup() }
             },
         ]
         for kind in ChatKinds.marks {
@@ -62,11 +66,20 @@ package actor Chats {
             })
         }
         watchers = tasks
-        for scope in (try? read { db in try Data.fetchAll(db, sql: "SELECT DISTINCT scope FROM chat_messages UNION SELECT scope FROM chat_cutoffs") }) ?? [] {
-            guard let scope = try? Wire.decode(LogScope.self, from: scope, limit: 1024) else { continue }
+        for scope in storedScopes() { await refresh(scope) }
+        await copyAllOwed()
+    }
+
+    private func storedScopes() -> [LogScope] {
+        let keys = (try? read { db in try Data.fetchAll(db, sql: "SELECT DISTINCT scope FROM chat_messages UNION SELECT scope FROM chat_cutoffs") }) ?? []
+        return keys.compactMap { try? Wire.decode(LogScope.self, from: $0, limit: 1024) }
+    }
+
+    private func regroup() async {
+        for scope in storedScopes() {
+            await forgetGone(in: scope)
             await refresh(scope)
         }
-        await copyAllOwed()
     }
 
     package func close() {
@@ -117,7 +130,9 @@ package actor Chats {
     func announce(_ dot: Dot, in scope: LogScope, live: Bool) async {
         guard let visible = visible(scope), let stored = try? read({ db in try StoredMessage.fetch(scope, dot, db) }) else { return }
         let message = await show([stored], in: scope)[0]
-        guard dot.device != me.device, live, !stored.deleted else { return }
+        guard dot.device != me.device, !stored.deleted else { return }
+        if stored.forApp { return hub.publish(.appMessageReceived(message, isFromMe: stored.mine)) }
+        guard live else { return }
         if stored.note == .replacedNote { return hub.publish(.messageChanged(message)) }
         let muted = await MainActor.run { list.directory.isMuted(visible) }
         hub.publish(.messageReceived(message, isMuted: muted, isFromMe: stored.mine))
@@ -169,7 +184,7 @@ package actor Chats {
     func show(_ rows: [StoredMessage], in scope: LogScope) async -> [Message] {
         let messages = await built(rows)
         if let visible = visible(scope), let view = views[visible] {
-            let gone = Set(zip(rows, messages).filter { row, _ in row.deleted || row.cleared }.map(\.1.id))
+            let gone = Set(zip(rows, messages).filter { row, _ in row.deleted || row.cleared || row.forApp }.map(\.1.id))
             await MainActor.run {
                 for message in messages {
                     if gone.contains(message.id) { view.forget(message.id) } else { view.apply(message) }
@@ -199,10 +214,10 @@ package actor Chats {
         let turn = summaryTurns[scope, default: 0] + 1
         summaryTurns[scope] = turn
         guard let (last, unread, hidden) = try? read({ db -> (StoredMessage?, Int, Bool) in
-            let last = try Row.fetchOne(db, sql: "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND deleted = 0 AND cleared = 0 ORDER BY time DESC, author DESC, sequence DESC LIMIT 1", arguments: [scope.key])
+            let last = try Row.fetchOne(db, sql: "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND \(ChatProjection.shown) ORDER BY time DESC, author DESC, sequence DESC LIMIT 1", arguments: [scope.key])
                 .flatMap { try StoredMessage(row: $0, db) }
             let unread = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM chat_messages WHERE scope = ? AND \(ChatProjection.unread)", arguments: [scope.key]) ?? 0
-            let shown = try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM chat_messages WHERE scope = ? AND deleted = 0 AND cleared = 0 AND hidden = 0)", arguments: [scope.key]) ?? false
+            let shown = try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM chat_messages WHERE scope = ? AND \(ChatProjection.shown) AND hidden = 0)", arguments: [scope.key]) ?? false
             return (last, unread, try Cut.fetch(.hidden, in: scope, db) != nil && !shown)
         }) else { return }
         let message = if let last { await built([last]).first } else { Message?.none }
@@ -280,9 +295,16 @@ package actor Chats {
         return view
     }
 
+    package func appMessages(in scope: Scope) async throws(BurrowError) -> [Message] {
+        await built(try read { db in
+            try Row.fetchAll(db, sql: "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND deleted = 0 AND \(ChatProjection.forApp) ORDER BY time, author, sequence", arguments: [LogScope(scope, me: me.person).key])
+                .compactMap { try StoredMessage(row: $0, db) }
+        })
+    }
+
     func page(in scope: LogScope, before: Message?, limit: Int) async throws(BurrowError) -> MessagePage {
         let rows = try read { db -> [StoredMessage] in
-            var sql = "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND deleted = 0 AND cleared = 0"
+            var sql = "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND \(ChatProjection.shown)"
             var arguments: StatementArguments = [scope.key]
             if let before {
                 sql += " AND (time, author, sequence) < (?, ?, ?)"

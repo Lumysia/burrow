@@ -43,6 +43,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 ## Events
 
 - `Burrow.events()` gives each caller its own ordered stream. A message is stored before its event is sent.
+- A message whose kind is registered with `reader: .app` arrives as `appMessageReceived`, never as `messageReceived`; it also arrives when it is backfilled history (`Message.arrival` tells). Its edits and unsends come as `messageChanged` like any other's.
 - `messageReceived` carries `isMuted` (the app decides whether to notify) and `isFromMe` (sent from another of my devices). Backfilled history never arrives as `messageReceived` and never changes read state; it shows in `HistoryStatus` and in `Message.arrival`.
 
 ## Read models
@@ -57,6 +58,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 
 - `send` to `.pair` needs a friend, to `.group` a role of member or above; a reply must be in the same conversation. Only the sender edits or unsends; unsending is a request: someone who already got the message, or a changed app, may keep it, so screens say so.
 - `deleteForMe`, `clear` and `hide` follow the person to every device. `clear` and `hide` cover only messages the device held when they were used; a message that arrives later, even one sent earlier, shows, and brings a hidden chat back. `markRead(in:)` reads everything from others the conversation holds, not only what a view has loaded; it is shared with your devices, and with the conversation while read receipts are on (`setReadReceipts`, on by default, a setting of the person).
+- Messages of a kind registered with `reader: .app` are between apps: no chat, count, last message or `clear` touches them, and `appMessages(in:)` gives all of them, oldest first. The receiving device's own registration decides, so register kinds right after opening; a kind it hasn't registered is shown to the person. Which kinds are the app's is remembered between runs.
 - `search` matches any part of the text in any script, ignoring case.
 - Groups: you can add your friends; members need not be friends with each other. A new member reads from the moment of their add, a removed member nothing after the removal; what a removed member wrote before others heard of the removal may be lost. Changes made at the same time settle the same way everywhere: a removal wins over what the removed person did meanwhile, and two admins removing each other both leave.
 
@@ -74,7 +76,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 - Register every kind at startup with `burrow.data.register(_:)`, before use; using an unregistered kind throws `.unregisteredKind`. Registering the same name with a different descriptor throws `.invalid`.
 - A kind's merge rule and readers are its identity on this device for good: registering a stored name with another rule or readers throws `.invalid` on every later run, so an update that changes them uses a new name. `maximumBytes` (up to `Limits.kindBytes`, 120 KiB, so a key and its value fit one entry; more throws `.tooLarge`, in `FakeBurrow` too), a `MessageKind` version and retention may change in an update. Burrow stores and passes on every value whatever its size or version; each device reads only what fits its own descriptor (bigger values are skipped, newer versions decode as `.newerVersion`) until it updates.
 - Concurrent changes to one key from devices that hadn't seen each other settle by hybrid time on every device alike; a change made after seeing another always wins. A remove takes away only what the removing device had seen, so an add made elsewhere at the same time stays.
-- A message kind with `.days(n)` retention is removed by its author's device n days after writing and then by everyone holding a copy; records keep their history.
+- A message kind with `.days(n)` retention (not yet an app's own kind, see `queue.md`) is removed by its author's device n days after writing and then by everyone holding a copy; records keep their history.
 - Records merge by the rule their type names; statuses expire after their `expiry` and reach only `readers`. Values a newer app wrote that this one can't decode are skipped, not thrown.
 - `data.of(person)` reads what that person shares with this one: their records of kinds whose readers include friends, as this device holds them now. A stranger, or a kind for own devices only, reads as empty; `of(me)` is the own state. `data.others(changing:)` yields a person each time their shared records of that kind change here; it starts with no element, so read once after subscribing.
 - Record keys and set elements are compared by an identity encoding: strings in Unicode NFC, -0.0 as 0.0, NaN as one NaN. A custom key type must encode equal values to equal bytes.

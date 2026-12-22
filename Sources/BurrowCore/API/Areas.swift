@@ -93,6 +93,7 @@ public protocol Groups: Sendable {
 public protocol Conversations: Sendable {
     var list: ChatList { get }
     func open(_ scope: Scope) async -> ConversationView
+    func appMessages(in scope: Scope) async throws(BurrowError) -> [Message]
     func send(_ draft: Draft, to scope: Scope) async throws(BurrowError) -> MessageID
     func edit(_ message: MessageID, to content: MessageContent) async throws(BurrowError)
     func retract(_ message: MessageID) async throws(BurrowError)

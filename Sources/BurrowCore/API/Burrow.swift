@@ -4,6 +4,7 @@ import Synchronization
 public enum BurrowEvent: Sendable {
     case messageReceived(Message, isMuted: Bool, isFromMe: Bool)
     case messageChanged(Message)
+    case appMessageReceived(Message, isFromMe: Bool)
     case historyChanged
     case friendRequestReceived(Introduction)
     case friendAccepted(PersonID)

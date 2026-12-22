@@ -5,7 +5,13 @@ import GRDB
 extension SyncEngine: RecordEngine {
     package func register(_ kinds: [KindDescriptor]) async throws(BurrowError) {
         var registry = registry
-        try database { db in try registry.register(kinds, db) }.get()
+        try database { db in
+            let registered = try registry.register(kinds, db)
+            if case .success = registered {
+                for projection in projections { try projection.registered(kinds, db) }
+            }
+            return registered
+        }.get()
         self.registry = registry
     }
 

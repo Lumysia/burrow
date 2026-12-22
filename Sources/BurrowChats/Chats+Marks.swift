@@ -71,10 +71,10 @@ extension Chats {
         return marks
     }
 
-    private func forgetGone(in scope: LogScope) async {
+    func forgetGone(in scope: LogScope) async {
         guard let visible = visible(scope), let view = views[visible] else { return }
         let gone = (try? read { db in
-            try Row.fetchAll(db, sql: "SELECT author, sequence FROM chat_messages WHERE scope = ? AND (deleted = 1 OR cleared = 1)", arguments: [scope.key])
+            try Row.fetchAll(db, sql: "SELECT author, sequence FROM chat_messages WHERE scope = ? AND NOT (\(ChatProjection.shown))", arguments: [scope.key])
                 .compactMap { row in (try? DeviceID(bytes: row["author"])).map { MessageID(scope: visible, author: $0, sequence: UInt64(row["sequence"] as Int64)) } }
         }) ?? []
         await MainActor.run { for id in gone { view.forget(id) } }

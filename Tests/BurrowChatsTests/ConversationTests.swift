@@ -123,6 +123,43 @@ struct ConversationTests {
     }
 
     @Test
+    func messagesTheAppReadsStayOutOfTheChatAndReachTheApp() async throws {
+        let (ana, ben) = try await friends()
+        let order = MessageKind<String>("test.order", version: 1, reader: .app, maximumBytes: 1024)
+        let card = MessageKind<String>("test.card", version: 1, maximumBytes: 1024)
+        let theirs = Scope.pair(ana.peer.person)
+        let early = try await ana.conversations.send(Draft(.app(try order.payload("early"))), to: .pair(ben.peer.person))
+        #expect(try await eventually { await ben.item(theirs)?.unread == 1 })
+        #expect(try await ben.messages(theirs).count == 1)
+        for node in [ana, ben] { try await node.engine.register([order.descriptor, card.descriptor]) }
+        #expect(try await eventually { await ben.item(theirs) == nil })
+        #expect(try await ben.messages(theirs).isEmpty)
+
+        world.advance(seconds: 1)
+        _ = try await ana.conversations.send(Draft(.app(try card.payload("look"))), to: .pair(ben.peer.person))
+        world.advance(seconds: 1)
+        let late = try await ana.conversations.send(Draft(.app(try order.payload("late"))), to: .pair(ben.peer.person))
+        #expect(try await eventually { try await ben.conversations.appMessages(in: theirs).map(\.id.sequence) == [early.sequence, late.sequence] })
+        #expect(await ben.item(theirs)?.unread == 1)
+        #expect(await ben.item(theirs)?.last?.content == .app(try card.payload("look")))
+        #expect(try await ben.messages(theirs).map(\.content) == [.app(try card.payload("look"))])
+        for await event in ben.events {
+            if case .messageReceived(let message, _, _) = event { #expect(message.id.sequence != late.sequence) }
+            if case .appMessageReceived(let message, let isFromMe) = event {
+                #expect(message.id.sequence == late.sequence && !isFromMe)
+                break
+            }
+        }
+
+        try await ben.conversations.markRead(in: theirs)
+        #expect(await ben.item(theirs)?.unread == 0)
+        try await ben.conversations.clear(theirs)
+        #expect(try await ben.messages(theirs).isEmpty)
+        #expect(try await ben.conversations.appMessages(in: theirs).count == 2)
+        #expect(await ben.item(theirs) == nil)
+    }
+
+    @Test
     func savedMessagesStayOnMyDevicesAndSearchFindsAnyScript() async throws {
         let ana = try await world.person(named: "Ana")
         let laptop = try await world.device(of: ana)
