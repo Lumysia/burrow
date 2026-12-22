@@ -109,7 +109,7 @@ package actor SyncEngine {
 
     func database<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
         do {
-            let result = try store.database.write(body)
+            let result = try store.write(body)
             let messages = pendingMessages
             pendingMessages = []
             for message in messages { for watcher in messageWatchers.values { watcher.yield(message) } }

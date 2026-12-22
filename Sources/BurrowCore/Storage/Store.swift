@@ -1,6 +1,7 @@
 import Crypto
 import Foundation
 import GRDB
+import Synchronization
 
 package struct Schema: Sendable {
     package let owner: String
@@ -26,7 +27,9 @@ public enum StoreError: Error, Hashable, Sendable {
 package final class Store: Sendable {
     static let fileName = "burrow.sqlite"
 
-    package let database: any DatabaseWriter
+    private let database: any DatabaseWriter
+    private let accesses = DispatchGroup()
+    private let isClosed = Mutex(false)
 
     package convenience init(folder: URL, schemas: [Schema]) throws(StoreError) {
         do {
@@ -55,8 +58,27 @@ package final class Store: Sendable {
         try database.write { db in try Self.open(schemas, db) }
     }
 
+    package func read<T>(_ body: (Database) throws -> T) throws -> T {
+        try access { try database.read(body) }
+    }
+
+    package func write<T>(_ body: (Database) throws -> T) throws -> T {
+        try access { try database.write(body) }
+    }
+
     package func close() {
+        isClosed.withLock { $0 = true }
+        accesses.wait()
         try? database.close()
+    }
+
+    private func access<T>(_ body: () throws -> T) throws -> T {
+        try isClosed.withLock { isClosed in
+            guard !isClosed else { throw StoreError.unreadable("closed") }
+            accesses.enter()
+        }
+        defer { accesses.leave() }
+        return try body()
     }
 
     private static func open(_ schemas: [Schema], _ db: Database) throws {

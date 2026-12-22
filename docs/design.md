@@ -196,6 +196,7 @@ What others do with edits, unsending and group membership, and what we take:
 
 | Choice | Why |
 |---|---|
+| Every read and write goes through `Store.read` and `Store.write`; closing refuses new ones, waits for those under way and only then closes the database | GRDB hands a read that waits behind `close()` a connection that has just been closed, which crashes in SQLite. |
 | Chats keep their own tables (`ChatProjection`), written inside the sync transaction that applies each message (`LogProjection`) | A crash can't leave a stored entry without its chat row, and paging, unread counts and search are plain SQL. Events and read models follow from the messages stream after the commit. |
 | Message kinds: `burrow.chat` (the message), `burrow.chat-change` (edit or unsend, naming the target's position), `burrow.receipt` (read positions told to the conversation, plus single messages read above a position that an unread or cleared message holds back, 30 days) | Each is a plain message in the conversation's log, so every carrier and backfill path handles them; a change that arrives before its target waits in the table. |
 | A message kind says who reads it (`reader`: the person or the app), and the receiver decides by the kinds it registered, in the query, not per stored row | Nothing changes on the wire, messages stored before the kind was marked move too, and an unknown kind from a newer app still shows |

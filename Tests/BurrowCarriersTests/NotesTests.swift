@@ -59,7 +59,7 @@ extension World.Node {
     }
 
     func allNoteKeys() throws -> [Data] {
-        try notes.book.store.database.read { db in try Data.fetchAll(db, sql: "SELECT secret FROM carriers_note_keys") }
+        try notes.book.store.read { db in try Data.fetchAll(db, sql: "SELECT secret FROM carriers_note_keys") }
     }
 
     func sheet(to reader: World.Node) async -> NoteSheet? {
@@ -171,7 +171,7 @@ struct NotesTests {
         await ben.setOnline(false)
         let id = try await ana.send("Meet at four", to: ben)
         try await until { await ana.sheet(to: ben)?.notes.count == 1 }
-        try await ben.notes.book.store.database.write { db in
+        try await ben.notes.book.store.write { db in
             try db.execute(sql: "CREATE TRIGGER failing BEFORE INSERT ON chat_messages WHEN NEW.note = 1 BEGIN SELECT RAISE(ABORT, 'disk full'); END")
         }
         await ben.notes.catchUp()

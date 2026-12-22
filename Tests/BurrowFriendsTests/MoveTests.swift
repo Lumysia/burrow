@@ -85,11 +85,11 @@ struct MoveTests {
     @Test func aFailedRootReplacementKeepsTheKeeperRootAcrossAReopen() async throws {
         let (ana, wiring) = try await keeper()
         _ = try await ana.people.keeperList()
-        try await wiring.store.database.write { db in
+        try await wiring.store.write { db in
             try db.execute(sql: "CREATE TRIGGER failing BEFORE INSERT ON sync_entries BEGIN SELECT RAISE(ABORT, 'disk full'); END")
         }
         await #expect(throws: BurrowError.self) { _ = try await ana.people.replaceRoot() }
-        try await wiring.store.database.write { db in try db.execute(sql: "DROP TRIGGER failing") }
+        try await wiring.store.write { db in try db.execute(sql: "DROP TRIGGER failing") }
         await ana.close()
         let reopened = try reopened(wiring)
         #expect(reopened.peer == ana.peer)

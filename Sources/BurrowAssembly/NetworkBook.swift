@@ -89,10 +89,10 @@ struct NetworkBook: Sendable {
     }
 
     private func read<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
-        do { return try store.database.read(body) } catch { throw .store(.unreadable(String(describing: error))) }
+        do { return try store.read(body) } catch { throw .store(.unreadable(String(describing: error))) }
     }
 
     private func write(_ body: (Database) throws -> Void) throws(BurrowError) {
-        do { try store.database.write(body) } catch { throw .store(.unreadable(String(describing: error))) }
+        do { try store.write(body) } catch { throw .store(.unreadable(String(describing: error))) }
     }
 }
