@@ -57,7 +57,7 @@ package actor FriendAddresses: AddressBook {
             for await _ in changes { await self?.publishAgain() }
         }
         findingWatcher = Task { [weak self] in
-            for await _ in findings { await self?.takeKept() }
+            for await _ in findings { await self?.readKept() }
         }
         if let found = lan?.found() {
             listener = Task { [weak self] in
@@ -249,24 +249,24 @@ package actor FriendAddresses: AddressBook {
     }
 
     package func take(_ pointers: [BoardPointer], from sender: PersonID?) async {
-        let unread = await read(pointers)
-        kept[sender] = Array(((sender == nil ? kept[sender] ?? [] : []) + unread).suffix(Self.pointersPerLink))
+        kept[sender] = Array(((sender == nil ? kept[sender] ?? [] : []) + pointers.prefix(Self.pointersPerLink)).suffix(Self.pointersPerLink))
+        await readKept()
     }
 
-    private func takeKept() async {
+    private func readKept() async {
         guard let circle else { return }
+        let wanted = await wantedSlots(circle)
         let friends = circle.state.friends.union([me.person])
         for (sender, pointers) in kept {
             if let sender, !friends.contains(sender) {
                 kept[sender] = nil
             } else {
-                kept[sender] = await read(pointers)
+                kept[sender] = unread(pointers, wanted)
             }
         }
     }
 
-    private func read(_ pointers: [BoardPointer]) async -> [BoardPointer] {
-        guard let circle else { return [] }
+    private func wantedSlots(_ circle: Circle) async -> [Data: (FindingSlot, PeerDevice)] {
         let today = FindingSlot.day(at: now())
         var wanted: [Data: (FindingSlot, PeerDevice)] = [:]
         for person in circle.state.friends.union([me.person]) {
@@ -278,16 +278,16 @@ package actor FriendAddresses: AddressBook {
                 }
             }
         }
-        var unread: [BoardPointer] = []
-        for pointer in pointers.prefix(Self.pointersPerLink) {
-            guard let (slot, peer) = wanted[pointer.locator] else {
-                unread.append(pointer)
-                continue
-            }
-            guard let card = slot.open(pointer.value), card.device == peer else { continue }
+        return wanted
+    }
+
+    private func unread(_ pointers: [BoardPointer], _ wanted: [Data: (FindingSlot, PeerDevice)]) -> [BoardPointer] {
+        pointers.filter { pointer in
+            guard let (slot, peer) = wanted[pointer.locator] else { return true }
+            guard let card = slot.open(pointer.value), card.device == peer else { return false }
             learn(card.address, for: peer, sequence: pointer.sequence)
             if (held[pointer.locator]?.sequence ?? .min) < pointer.sequence { held[pointer.locator] = pointer }
+            return false
         }
-        return unread
     }
 }

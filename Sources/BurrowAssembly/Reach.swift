@@ -11,11 +11,11 @@ final class Reach: Sendable {
     private let learned: AsyncStream<PeerDevice>
     private let lost: AsyncStream<PeerDevice>
     private let written: AsyncStream<LogScope>
-    private let source: any AddressSource
+    private let source: IrohNetwork
     private let first: @Sendable () async -> Void
     private let tasks = Mutex<[Task<Void, Never>]>([])
 
-    init(membership: PeopleMembership, keeper: LinkKeeper, events: AsyncStream<BurrowEvent>, learned: AsyncStream<PeerDevice>, lost: AsyncStream<PeerDevice>, written: AsyncStream<LogScope>, source: any AddressSource, first: @escaping @Sendable () async -> Void) {
+    init(membership: PeopleMembership, keeper: LinkKeeper, events: AsyncStream<BurrowEvent>, learned: AsyncStream<PeerDevice>, lost: AsyncStream<PeerDevice>, written: AsyncStream<LogScope>, source: IrohNetwork, first: @escaping @Sendable () async -> Void) {
         self.membership = membership
         self.keeper = keeper
         self.events = events
@@ -41,8 +41,11 @@ final class Reach: Sendable {
                         }
                     }
                 },
-                Task { [keeper, learned] in
-                    for await peer in learned { Task { await keeper.retry(peer) } }
+                Task { [keeper, learned, source] in
+                    for await peer in learned {
+                        await source.dialAgain(peer)
+                        Task { await keeper.retry(peer) }
+                    }
                 },
                 Task { [keeper, lost] in
                     for await peer in lost { Task { await keeper.retry(peer) } }
@@ -59,6 +62,7 @@ final class Reach: Sendable {
                         let next = await source.addressChanged(from: known, within: .seconds(3600))
                         guard next != known else { continue }
                         known = next
+                        await source.dialAgain()
                         await keeper.tryAllNow()
                     }
                 },

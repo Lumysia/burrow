@@ -38,6 +38,7 @@ struct RebuildTests {
         let harbour = try await ben.moments.post("Harbour lights", attachments: [], to: .friends([ana.peer.person]))
         try await until { try await ana.moment(harbour) != nil }
         await ana.close()
+        first.store.close()
 
         let second = try wiring(folder)
         let reopened = try await world.node(try #require(try LocalPerson.load(from: second.store, secrets: secrets)), list: nil, wiring: second)

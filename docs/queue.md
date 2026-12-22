@@ -19,7 +19,6 @@ Known gaps, most likely to matter first.
 - Hiding and last seen don't follow a root move (`FriendKinds.moved`).
 - A removed device learns it was removed but keeps its data and keeps writing locally; peers refuse what it writes.
 - A hostile peer can report a huge `highest` in its holdings and keep a gap "waiting" forever.
-- A dial started after an incoming handshake was accepted but before its link is registered doesn't give way to it, so that one `link(to:)` can fail although a link is up.
 - Devices other than the author keep entries past retention until the author's prune note reaches them.
 - The `fetching` state isn't covered by a test: the in-memory network delivers before it can be seen. B2's test network can slow a link down.
 - A handshake that fails on versions reports `ChannelError.unreachable`; apps need to tell "peer needs an update" from "this app needs one". Needs a `ChannelError` case from B1.
@@ -41,7 +40,7 @@ Known gaps, most likely to matter first.
 - `BonjourNetwork` has no automated test (Linux CI has no Network.framework, and macOS runners may block multicast); check it in the first signed app build on two devices on one Wi-Fi. Linux has no LAN discovery.
 - Two devices of a person writing a door or code card in the same millisecond leave one of them on the boards at random; a finder that reaches an offline device tries again later.
 - The address book's cache and the held pointers are in memory; after a restart the first dials read the boards.
-- On iOS, the first dial after the app wakes from a long suspension (an hour or more) often takes about 48 s or fails, while dials after a short one link in under 100 ms. It starts before the woken endpoint has its relay back, and later sweeps and the own-address-change retry join it instead of dialing afresh. The peer's dial now gets through meanwhile, so this only costs time when the peer isn't dialing; restarting dials that haven't reached their peer when this device's own address changes, or telling the endpoint about the wake, would fix it.
+- On iOS, the first dial after the app wakes from a long suspension (an hour or more) often took about 48 s or failed: it started before the woken endpoint had its relay back, and later tries joined it. Later tries now start a fresh dial beside it (`dialAgain`), tested only with a stuck address lookup; whether it is enough on a real phone shows in the `burrow.link` trace (`trying again beside the first try`).
 - A request's reply slot is published until the other side confirms how it ended; a request nobody answers keeps it for as long as the asker keeps the request.
 - An asker who was offline when their request was accepted learns it only when the acceptor's device next catches up or links to them: once the request was seen the asker owes no frame, so its own catch-up dials nobody.
 - A request received before the asker replaced their root shows under their old identity until we confirm the new one.

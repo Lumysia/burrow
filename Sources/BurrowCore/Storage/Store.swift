@@ -55,6 +55,10 @@ package final class Store: Sendable {
         try database.write { db in try Self.open(schemas, db) }
     }
 
+    package func close() {
+        try? database.close()
+    }
+
     private static func open(_ schemas: [Schema], _ db: Database) throws {
         if try db.tableExists("burrow_schema") {
             guard try db.columns(in: "burrow_schema").contains(where: { $0.name == "owner" }) else { throw StoreError.differentSchema }

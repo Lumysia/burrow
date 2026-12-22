@@ -52,14 +52,73 @@ struct DialTests {
         #expect(ContinuousClock.now - started < .seconds(10))
         await net.stop()
     }
+
+    @Test func devicesDialingEachOtherAtAnyMomentShareOneLink() async throws {
+        let net = try await TestNetwork.start()
+        let counts = try await withThrowingTaskGroup(of: [Int].self) { group in
+            for round in 0..<24 {
+                group.addTask {
+                    let alice = try await net.device()
+                    let bob = try await net.device()
+                    let counts = [alice, bob].map { device in Task { await device.network.links.reduce(0) { count, _ in count + 1 } } }
+                    async let mine = alice.network.link(to: bob.peer)
+                    try await Task.sleep(for: .milliseconds(round))
+                    let theirs = try await bob.network.link(to: alice.peer)
+                    #expect(try await mine.peer == bob.peer)
+                    #expect(theirs.peer == alice.peer)
+                    try await Task.sleep(for: .milliseconds(500))
+                    #expect(await alice.network.linkedPaths().count == 1)
+                    await alice.network.close()
+                    await bob.network.close()
+                    return [await counts[0].value, await counts[1].value]
+                }
+            }
+            return try await group.reduce(into: []) { $0 += $1 }
+        }
+        #expect(counts == Array(repeating: 1, count: 48))
+        await net.stop()
+    }
+
+    @Test func aStuckDialIsTriedAgainBesideItselfWhenAsked() async throws {
+        let net = try await TestNetwork.start()
+        let bob = try await net.device()
+        let (asked, ask) = AsyncStream<Void>.makeStream()
+        let there = try #require(await net.address(of: bob.peer))
+        let alice = try await net.device(addresses: StalledAddresses(asked: ask, then: there), dialLimit: .seconds(90))
+        let started = ContinuousClock.now
+        async let link = alice.network.link(to: bob.peer)
+        var lookups = asked.makeAsyncIterator()
+        _ = await lookups.next()
+        await alice.network.dialAgain()
+        #expect(try await link.peer == bob.peer)
+        #expect(ContinuousClock.now - started < .seconds(10))
+        await net.stop()
+    }
 }
 
 private struct StalledAddresses: AddressBook {
     var asked: AsyncStream<Void>.Continuation?
+    var then: DeviceAddress?
+    private let lookups = Lookups()
+
+    init(asked: AsyncStream<Void>.Continuation? = nil, then: DeviceAddress? = nil) {
+        self.asked = asked
+        self.then = then
+    }
 
     func address(of peer: PeerDevice) async -> DeviceAddress? {
+        if let then, await lookups.next() > 1 { return then }
         asked?.yield()
         await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
         return nil
+    }
+}
+
+private actor Lookups {
+    private var count = 0
+
+    func next() -> Int {
+        count += 1
+        return count
     }
 }

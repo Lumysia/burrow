@@ -102,7 +102,10 @@ struct Handshake {
             let agreement = try Agreement(mine.value, theirs.value)
             try await prove(.listener, dialer: theirs.bytes, listener: mine.bytes, agreement, on: stream)
             try await check(.dialer, by: theirs.value, dialer: theirs.bytes, listener: mine.bytes, agreement, on: stream)
-            guard await keep(theirs.value.device) else { throw HandshakeError.superseded }
+            guard await keep(theirs.value.device) else {
+                withExtendedLifetime(stream) { connection.close(code: LinkClose.superseded.rawValue, reason: Data()) }
+                throw HandshakeError.superseded
+            }
             _ = try await receive(Ready.self, on: stream)
             try await send(Ready(version: agreement.version), on: stream)
             return Outcome(peer: theirs.value.device, version: agreement.version, stream: stream)
@@ -171,13 +174,11 @@ struct Handshake {
                 }
                 return outcome
             }
-        } catch let error as HandshakeError {
-            connection.close(code: (error == .superseded ? LinkClose.superseded : LinkClose.handshakeFailed).rawValue, reason: Data())
-            throw error
         } catch {
             let superseded = connection.closeCode() == LinkClose.superseded.rawValue
-            connection.close(code: LinkClose.handshakeFailed.rawValue, reason: Data())
-            throw superseded ? .superseded : .refused
+            let reason = superseded ? .superseded : error as? HandshakeError ?? .refused
+            connection.close(code: (reason == .superseded ? LinkClose.superseded : LinkClose.handshakeFailed).rawValue, reason: Data())
+            throw reason
         }
     }
 }
