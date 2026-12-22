@@ -4,14 +4,9 @@ import GRDB
 
 extension SyncEngine {
     package func membershipChanged() async {
+        membershipVersion += 1
         for watcher in membershipWatchers.values { watcher.yield() }
-        for (id, state) in sessions {
-            let peer = state.session.peer
-            if await sharedScopes(with: peer) != state.session.scopes {
-                sessions[id] = nil
-                await state.session.close()
-            }
-        }
+        for id in Array(sessions.keys) { await rescope(id) }
         for readers in [Readers.ownAndFriends, .ownFriendsAndGroups] {
             for scope in await membership.scopes(for: readers) where scope != .own(me.peer.person) {
                 try? await seed(scope, for: readers)
@@ -21,11 +16,10 @@ extension SyncEngine {
         pendingAdvances.formUnion(waiting)
         await drainAdvances()
         for state in sessions.values {
-            for scope in state.session.scopes.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
+            for scope in state.scopes.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
                 if let holdings = try? database({ db in try db.holdings(scope) }) { state.session.send(.want(scope, holdings)) }
             }
         }
-        await reattach()
         for id in Array(sessions.keys) { await forwardLists(through: id) }
         await refreshHistory()
         catchUpSoon()
@@ -71,8 +65,8 @@ extension SyncEngine {
         }) ?? false
         guard skipped else { return }
         await drainAdvances()
-        for state in sessions.values where state.session.scopes.contains(scope) {
-            if let holdings = try? database({ db in try db.holdings(scope) }) { state.session.send(.holdings(scope, holdings)) }
+        for state in sessions.values where state.scopes.contains(scope) {
+            sendHoldings(of: scope, through: state.session)
         }
         await refreshHistory()
     }

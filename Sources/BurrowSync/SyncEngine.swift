@@ -45,6 +45,7 @@ package actor SyncEngine {
     let history: HistoryStatus
     var registry = Registry()
     var sessions: [UUID: SessionState] = [:]
+    var membershipVersion = 0
     var links: [PeerDevice: any Link] = [:]
     var fetching: [LogScope: [DeviceID: UInt64]] = [:]
     var publishedGaps: [HistoryGap] = []

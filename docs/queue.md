@@ -19,6 +19,7 @@ Known gaps, most likely to matter first.
 - Hiding and last seen don't follow a root move (`FriendKinds.moved`).
 - A removed device learns it was removed but keeps its data and keeps writing locally; peers refuse what it writes.
 - A hostile peer can report a huge `highest` in its holdings and keep a gap "waiting" forever.
+- A dial started after an incoming handshake was accepted but before its link is registered doesn't give way to it, so that one `link(to:)` can fail although a link is up.
 - Devices other than the author keep entries past retention until the author's prune note reaches them.
 - The `fetching` state isn't covered by a test: the in-memory network delivers before it can be seen. B2's test network can slow a link down.
 - A handshake that fails on versions reports `ChannelError.unreachable`; apps need to tell "peer needs an update" from "this app needs one". Needs a `ChannelError` case from B1.

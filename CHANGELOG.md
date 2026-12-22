@@ -4,6 +4,8 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- Two linked devices no longer stop syncing after their link drops and comes back, or when they become friends while linked: the new sync channel could be refused while the old one had not ended yet, leaving neither side with one until the link was lost again. Nothing to do.
+- A public room's `update(details:)`, `setGuestLimit` and `close` now return once the public listing carries the change, also while another listing post is still going out. Nothing to do.
 - A message, post, comment, like or record now dials at once the devices it is for whose last dial failed, so it reaches a device that has come back as soon as it is written. Before, it waited for the keeper's next try, 3 minutes after one failure and up to 30 after more, unless the other side dialed first. Devices already linked get it over the link as before. Nothing to do.
 - A board read now answers 1 s after the first board that holds the slot (`Boards.answerGrace`) instead of waiting for every board, and an address lookup reads all its slots at once. Nostr always waited out its 8 s query timeout, and a lookup read two to six slots one after another, so a dial to a device whose address wasn't fresh started 16 s or more late. Two devices now link that much sooner after either opens, and everything sent between them arrives that much sooner. The `burrow.relays` log names the boards still asking when a read answers, and a board that answers later with a newer record. Nothing to do.
 - A group someone else created no longer disappears when Burrow rebuilds its group tables after an update, and devices that lost such groups get them back on the next open. Nothing to do.

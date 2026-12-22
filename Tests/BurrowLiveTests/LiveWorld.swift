@@ -48,9 +48,9 @@ extension Presence {
 }
 
 extension Strangers {
-    static func memory() -> Strangers {
+    static func memory(board: MemoryRoomBoard = MemoryRoomBoard()) -> Strangers {
         let network = MemoryNetwork()
-        return Strangers(board: MemoryRoomBoard()) { local, _, _ in
+        return Strangers(board: board) { local, _, _ in
             OneTimeNetwork(network: network.node(for: local.peer), address: nil) { await network.setOnline(false, local.peer) }
         }
     }
@@ -58,8 +58,24 @@ extension Strangers {
 
 final class MemoryRoomBoard: RoomBoard {
     private let posted = Mutex<[(announcement: Announcement, topics: [Data])]>([])
+    private let holding = Mutex<(on: Bool, held: [CheckedContinuation<Void, Never>])>((false, []))
+
+    var held: Int { holding.withLock { $0.held.count } }
+
+    func hold() { holding.withLock { $0.on = true } }
+
+    func release() {
+        for post in holding.withLock({ state in defer { state = (false, []) }; return state.held }) { post.resume() }
+    }
 
     func announce(_ content: Data, room: String, topics: [Data], author secret: Data, until expires: Date) async throws(BoardError) {
+        await withCheckedContinuation { post in
+            let held = holding.withLock { state in
+                if state.on { state.held.append(post) }
+                return state.on
+            }
+            if !held { post.resume() }
+        }
         let announcement = Announcement(id: UUID().uuidString, author: secret, room: room, content: content, published: .now, expires: expires)
         posted.withLock { posted in
             posted.removeAll { $0.announcement.author == secret && $0.announcement.room == room }

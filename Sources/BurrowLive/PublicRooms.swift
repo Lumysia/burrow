@@ -26,7 +26,7 @@ actor RoomAnnouncer {
     private let author = Randomness.bytes(32)
     private var details: Data
     private var wanted: (notice: RoomNotice, expires: Date)?
-    private var posting = false
+    private var posting: Task<Void, Never>?
 
     init(board: any RoomBoard, room: RoomID, topics: [RoomTopic], details: Data) {
         self.board = board
@@ -43,14 +43,18 @@ actor RoomAnnouncer {
     func post(for core: RoomHost) async {
         let notice = RoomNotice(ticket: core.ticket.bytes, details: details, guests: UInt32(core.guestCount), limit: core.guestLimit.map(UInt32.init))
         wanted = (notice, core.isOpen ? Date.now.addingTimeInterval(Self.lifetime) : .now)
-        guard !posting else { return }
-        posting = true
+        let drain = posting ?? Task { await self.announceWanted() }
+        posting = drain
+        await drain.value
+    }
+
+    private func announceWanted() async {
         while let next = wanted {
             wanted = nil
             guard let content = try? Wire.encode(next.notice) else { continue }
             try? await board.announce(content, room: room, topics: topics, author: author, until: next.expires)
         }
-        posting = false
+        posting = nil
     }
 }
 

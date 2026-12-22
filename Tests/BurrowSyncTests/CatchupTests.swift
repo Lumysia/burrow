@@ -285,6 +285,22 @@ import Testing
         #expect(try await eventually(.seconds(5)) { try await restarted.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 2 })
     }
 
+    @Test func aNewLinkSyncsThoughTheSessionOfTheOldOneHasNotEndedYet() async throws {
+        let (world, devices) = try await person(devices: 2)
+        let (phone, laptop) = (devices[0], devices[1])
+        let scope = LogScope.own(phone.peer.person)
+        try await write("before", on: phone)
+        await laptop.engine.catchUp()
+        #expect(try await eventually { try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 1 })
+        let session = await laptop.engine.sessions.keys.first
+        let old = world.network.replaceLink(between: phone.peer, and: laptop.peer)
+        await laptop.engine.catchUp()
+        _ = try await eventually(.seconds(1)) { await laptop.engine.sessions.keys.first != session }
+        await old?.close()
+        try await write("after", on: phone)
+        #expect(try await eventually { try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 2 })
+    }
+
     @Test func messagesMissedWhileOfflineArriveAsLiveOnReturn() async throws {
         let (world, devices) = try await person(devices: 2)
         let (phone, laptop) = (devices[0], devices[1])

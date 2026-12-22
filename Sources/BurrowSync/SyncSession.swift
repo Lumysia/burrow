@@ -18,13 +18,11 @@ package enum SyncFrame: Hashable, Sendable, Codable {
 final class SyncSession: Sendable {
     let id = UUID()
     let channel: any Channel
-    let scopes: Set<LogScope>
     private let outbox: AsyncStream<Data>.Continuation
     private let sender: Task<Void, Never>
 
-    init(channel: any Channel, scopes: Set<LogScope>) {
+    init(channel: any Channel) {
         self.channel = channel
-        self.scopes = scopes
         let (stream, outbox) = AsyncStream<Data>.makeStream()
         self.outbox = outbox
         sender = Task {
@@ -50,7 +48,7 @@ final class SyncSession: Sendable {
 
 struct SessionState: Sendable {
     let session: SyncSession
-    let lowerOpened: Bool
+    var scopes: Set<LogScope> = []
     var known: [LogScope: [DeviceID: UInt64]] = [:]
     var forwarded: Set<Digest> = []
 }
@@ -81,21 +79,24 @@ extension SyncEngine {
     func adopt(_ link: any Link) async {
         links[link.peer] = link
         let channels = link.incoming
-        let lowerOpens = link.peer.device < me.peer.device
         Task { [weak self] in
             for await channel in channels where channel.name == SyncFrame.channel {
-                await self?.attach(channel, lowerOpened: lowerOpens)
+                await self?.attach(channel, on: link)
             }
         }
-        if !lowerOpens { await open(on: link) }
+        if me.peer.device < link.peer.device { await open(on: link) }
     }
 
     private func open(on link: any Link) async {
         guard let channel = try? await link.open(SyncFrame.channel) else {
-            if let current = links[link.peer], current as AnyObject === link as AnyObject { links[link.peer] = nil }
+            if isCurrent(link) { links[link.peer] = nil }
             return
         }
-        await attach(channel, lowerOpened: me.peer.device < link.peer.device)
+        await attach(channel, on: link)
+    }
+
+    private func isCurrent(_ link: any Link) -> Bool {
+        links[link.peer].map { $0 as AnyObject === link as AnyObject } ?? false
     }
 
     func sharedScopes(with peer: PeerDevice) async -> Set<LogScope> {
@@ -106,33 +107,31 @@ extension SyncEngine {
         return scopes
     }
 
-    func reattach() async {
-        for (peer, link) in links where !isAttached(peer) {
-            guard !(await sharedScopes(with: peer)).isEmpty, !isAttached(peer) else { continue }
-            await open(on: link)
-        }
+    func rescope(_ id: UUID) async {
+        guard let peer = sessions[id]?.session.peer else { return }
+        var version: Int
+        var scopes: Set<LogScope>
+        repeat {
+            version = membershipVersion
+            scopes = await sharedScopes(with: peer)
+        } while version != membershipVersion
+        guard var state = sessions[id] else { return }
+        state.scopes = scopes
+        state.known = state.known.filter { scopes.contains($0.key) }
+        sessions[id] = state
     }
 
-    private func isAttached(_ peer: PeerDevice) -> Bool {
-        sessions.values.contains { $0.session.peer == peer }
-    }
-
-    func attach(_ channel: any Channel, lowerOpened: Bool) async {
-        let peer = channel.peer
-        let scopes = await sharedScopes(with: peer)
-        guard !scopes.isEmpty else { return await channel.close() }
-        if let (id, existing) = sessions.first(where: { $0.value.session.peer == peer }) {
-            guard lowerOpened, !existing.lowerOpened else { return await channel.close() }
-            sessions[id] = nil
-            await existing.session.close()
-        }
-        let session = SyncSession(channel: channel, scopes: scopes)
-        sessions[session.id] = SessionState(session: session, lowerOpened: lowerOpened)
+    func attach(_ channel: any Channel, on link: any Link) async {
+        let old = sessions.first { $0.value.session.peer == channel.peer }
+        guard old == nil || isCurrent(link) else { return await channel.close() }
+        let session = SyncSession(channel: channel)
+        if let old { sessions[old.key] = nil }
+        sessions[session.id] = SessionState(session: session)
+        await old?.value.session.close()
+        await rescope(session.id)
         await forwardLists(through: session.id)
-        for scope in scopes.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
-            if let holdings = try? database({ db in try db.holdings(scope) }) {
-                session.send(.holdings(scope, holdings))
-            }
+        for scope in (sessions[session.id]?.scopes ?? []).sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
+            sendHoldings(of: scope, through: session)
         }
         let frames = channel.messages
         Task { [weak self] in
@@ -161,32 +160,35 @@ extension SyncEngine {
     }
 
     private func handle(_ frame: SyncFrame, from session: SyncSession) async {
-        guard sessions[session.id] != nil else { return }
+        guard let scopes = sessions[session.id]?.scopes, !scopes.isEmpty else { return }
         switch frame {
         case .holdings(let scope, let holdings):
-            guard session.scopes.contains(scope) else { return }
+            guard scopes.contains(scope) else { return }
             record(holdings, in: scope, from: session.peer.device)
             sessions[session.id]?.known[scope, default: [:]].merge(holdings.map { ($0.author, $0.contiguous) }, uniquingKeysWith: max)
             await send(scope, to: session.id)
         case .want(let scope, let holdings):
-            guard session.scopes.contains(scope) else { return }
+            guard scopes.contains(scope) else { return }
             record(holdings, in: scope, from: session.peer.device)
             sessions[session.id]?.known[scope] = Dictionary(holdings.map { ($0.author, $0.contiguous) }, uniquingKeysWith: max)
+            sendHoldings(of: scope, through: session)
             await send(scope, to: session.id)
         case .list(let bytes):
             guard session.peer.person == me.peer.person, bytes.count <= SyncFrame.listBytes else { return }
             await membership.take(list: bytes)
         case .entries(let entries):
-            let touched = await receive(entries, in: session.scopes)
+            let touched = await receive(entries, in: scopes)
             for scope in touched.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
-                if let holdings = try? database({ db in try db.holdings(scope) }) {
-                    session.send(.holdings(scope, holdings))
-                }
+                sendHoldings(of: scope, through: session)
                 await spread(scope)
             }
         }
         await refreshHistory()
         resumeSettled()
+    }
+
+    func sendHoldings(of scope: LogScope, through session: SyncSession) {
+        if let holdings = try? database({ db in try db.holdings(scope) }) { session.send(.holdings(scope, holdings)) }
     }
 
     func record(_ holdings: [Holding], in scope: LogScope, from reporter: DeviceID) {
@@ -203,7 +205,7 @@ extension SyncEngine {
 
     func spread(_ scope: LogScope) async {
         for watcher in growthWatchers.values { watcher.yield(scope) }
-        for (id, state) in sessions where state.session.scopes.contains(scope) {
+        for (id, state) in sessions where state.scopes.contains(scope) {
             await send(scope, to: id)
         }
     }

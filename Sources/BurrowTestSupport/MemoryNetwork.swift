@@ -16,6 +16,10 @@ package final class MemoryNetwork: Sendable {
         open.withLock { $0[pair] }?.carry(route)
     }
 
+    package func replaceLink(between first: PeerDevice, and second: PeerDevice) -> (any Link)? {
+        open.withLock { $0.removeValue(forKey: [first, second]) }
+    }
+
     package func setStalled(_ stalled: Bool, _ peer: PeerDevice) {
         self.stalled.withLock { set in
             if stalled { set.insert(peer) } else { set.remove(peer) }
