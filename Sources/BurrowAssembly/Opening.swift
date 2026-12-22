@@ -17,23 +17,29 @@ extension Burrow {
     /// Removes an identity from this device without opening it or going online: its stored data
     /// and every secret under its name. Like `forgetThisDevice`, it refuses (`notAllowed`) when
     /// this device is the keeper and the person has other devices; hand the keeper role over
-    /// first. Call it while that identity isn't open.
-    public static func forget(_ configuration: BurrowConfiguration) throws(BurrowError) {
+    /// first. Call it while that identity isn't open. Returns whether no device list names this
+    /// device any more; `false` means the main device still lists it, since it wasn't told.
+    @discardableResult
+    public static func forget(_ configuration: BurrowConfiguration) throws(BurrowError) -> Bool {
         let folder = configuration.folder.appending(path: configuration.identityName)
         let secrets = configuration.secrets.store(namespace: configuration.identityName, folder: folder)
-        if FileManager.default.fileExists(atPath: folder.path) {
-            try refuseKeeperWithOtherDevices(in: folder, secrets: secrets)
-        }
+        let exists = FileManager.default.fileExists(atPath: folder.path)
+        let staysListed = exists ? try refusingKeeperWithOtherDevices(in: folder, secrets: secrets) : false
         do { try secrets.deleteAll() } catch { throw .store(.unreadable(String(describing: error))) }
-        guard FileManager.default.fileExists(atPath: folder.path) else { return }
+        guard exists else { return true }
         do { try FileManager.default.removeItem(at: folder) } catch { throw .store(.unreadable(String(describing: error))) }
+        return !staysListed
     }
 
-    private static func refuseKeeperWithOtherDevices(in folder: URL, secrets: any SecretStore) throws(BurrowError) {
+    /// Whether the person's device list, kept by another device, names this one.
+    private static func refusingKeeperWithOtherDevices(in folder: URL, secrets: any SecretStore) throws(BurrowError) -> Bool {
         let store: Store
         do { store = try Store(folder: folder, schemas: Place.schemas) } catch { throw .store(error) }
-        guard let person = try LocalPerson.load(from: store, secrets: secrets), person.root != nil else { return }
-        if (try DeviceBook(store: store).listing(of: person.peer.person)?.devices.count ?? 1) > 1 { throw .notAllowed }
+        guard let person = try LocalPerson.load(from: store, secrets: secrets) else { return false }
+        let listing = try DeviceBook(store: store).listing(of: person.peer.person)
+        guard person.root != nil else { return listing?.device(person.peer.device) != nil }
+        if (listing?.devices.count ?? 1) > 1 { throw .notAllowed }
+        return false
     }
 }
 

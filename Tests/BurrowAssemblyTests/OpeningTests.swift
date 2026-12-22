@@ -108,11 +108,11 @@ struct OpeningTests {
         let ana = try await place.create("Ana")
         await ana.close()
         let configuration = BurrowConfiguration(folder: place.root.appending(path: "Ana"), secrets: .files, identityName: "player")
-        try Burrow.forget(configuration)
+        #expect(try Burrow.forget(configuration))
         #expect(!FileManager.default.fileExists(atPath: place.root.appending(path: "Ana/player").path))
         #expect(!FileManager.default.fileExists(atPath: place.root.appending(path: "Ana/player/secrets").path))
         guard case .needsSetup = try await place.open("Ana") else { Issue.record("a forgotten identity should need setup"); return }
-        try Burrow.forget(configuration)
+        #expect(try Burrow.forget(configuration))
         await place.stop()
     }
 
@@ -139,7 +139,7 @@ struct OpeningTests {
         let keeper = BurrowConfiguration(folder: place.root.appending(path: "Ana"), secrets: .files, identityName: "player")
         #expect(throws: BurrowError.notAllowed) { try Burrow.forget(keeper) }
         #expect(FileManager.default.fileExists(atPath: place.root.appending(path: "Ana/player").path))
-        try Burrow.forget(BurrowConfiguration(folder: place.root.appending(path: "Ana-phone"), secrets: .files, identityName: "player"))
+        #expect(try !Burrow.forget(BurrowConfiguration(folder: place.root.appending(path: "Ana-phone"), secrets: .files, identityName: "player")))
         #expect(!FileManager.default.fileExists(atPath: place.root.appending(path: "Ana-phone/player").path))
         await place.stop()
     }
