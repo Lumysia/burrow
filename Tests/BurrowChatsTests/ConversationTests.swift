@@ -152,11 +152,11 @@ struct ConversationTests {
         }
 
         try await ben.conversations.markRead(in: theirs)
-        #expect(try await eventually { await ben.item(theirs)?.unread == 0 })
+        #expect(await ben.item(theirs)?.unread == 0)
         try await ben.conversations.clear(theirs)
         #expect(try await ben.messages(theirs).isEmpty)
         #expect(try await ben.conversations.appMessages(in: theirs).count == 2)
-        #expect(try await eventually { await ben.item(theirs) == nil })
+        #expect(await ben.item(theirs) == nil)
     }
 
     @Test
