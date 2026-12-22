@@ -28,7 +28,7 @@ package final class GroupBook: LogProjection, GroupRoster {
         self.me = me
         let rows: ([Row], [Row], [Row])
         do {
-            rows = try store.database.read { db in
+            rows = try store.read { db in
                 (try Row.fetchAll(db, sql: "SELECT grp, id, author, device, sequence, change FROM group_changes"), try Row.fetchAll(db, sql: "SELECT grp, inviter, creator FROM group_invites"),
                  try Row.fetchAll(db, sql: "SELECT grp, device, sequence, author, basis, time, secret FROM group_secrets"))
             }

@@ -106,16 +106,16 @@ struct RebuildTests {
         await ana.close()
         try FileManager.default.createDirectory(at: upgraded, withIntermediateDirectories: true)
         let copy = try DatabaseQueue(path: upgraded.appending(path: "burrow.sqlite").path)
-        try first.store.database.backup(to: copy)
+        try await copy.writeWithoutTransaction { copied in try first.store.read { try $0.backup(to: copied) } }
         try await copy.write { db in try db.execute(sql: "UPDATE burrow_schema SET fingerprint = 'older' WHERE derived = 1") }
         try copy.close()
 
         let second = try wiring(upgraded)
-        #expect(try await second.store.database.read { try $0.pendingRebuilds() } == ["chats", "groups", "moments"])
+        #expect(try await second.store.read { try $0.pendingRebuilds() } == ["chats", "groups", "moments"])
         let reopened = try await world.node(try #require(try LocalPerson.load(from: second.store, secrets: secrets)), list: nil, wiring: second)
         #expect(try await snapshot(reopened, scopes) == before)
         #expect(await MainActor.run { reopened.directory.groups[ferry]?.myRole } == .member)
         #expect(try await eventually { await reopened.items() == items })
-        #expect(try await second.store.database.read { try $0.pendingRebuilds() }.isEmpty)
+        #expect(try await second.store.read { try $0.pendingRebuilds() }.isEmpty)
     }
 }

@@ -11,9 +11,9 @@ struct StorageTests {
     @Test func aStoreReopensWithTheSameSchemaAndRefusesAnother() throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let store = try Store(folder: folder, schemas: [schema])
-        try store.database.write { try $0.execute(sql: "INSERT INTO notes (body) VALUES ('kept')") }
+        try store.write { try $0.execute(sql: "INSERT INTO notes (body) VALUES ('kept')") }
         let reopened = try Store(folder: folder, schemas: [schema])
-        #expect(try reopened.database.read { try String.fetchOne($0, sql: "SELECT body FROM notes") } == "kept")
+        #expect(try reopened.read { try String.fetchOne($0, sql: "SELECT body FROM notes") } == "kept")
         let changed = Schema(owner: "test", statements: schema.statements + ["CREATE INDEX notes_body ON notes (body)"])
         #expect(throws: StoreError.differentSchema) { try Store(folder: folder, schemas: [changed]) }
         #expect(throws: StoreError.differentSchema) { try Store(folder: folder, schemas: []) }
@@ -23,33 +23,49 @@ struct StorageTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let derived = Schema(owner: "view", statements: ["CREATE TABLE shown (id INTEGER PRIMARY KEY)", "CREATE VIRTUAL TABLE found USING fts5(text)"], derived: true)
         let store = try Store(folder: folder, schemas: [schema, derived])
-        #expect(try store.database.read { try $0.pendingRebuilds() } == ["view"])
-        try store.database.write { db in
+        #expect(try store.read { try $0.pendingRebuilds() } == ["view"])
+        try store.write { db in
             try db.execute(sql: "INSERT INTO notes (body) VALUES ('kept')")
             try db.execute(sql: "INSERT INTO shown (id) VALUES (1)")
         }
         let unsettled = try Store(folder: folder, schemas: [derived, schema])
-        #expect(try unsettled.database.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM shown") } == 0)
-        try unsettled.database.write { db in
+        #expect(try unsettled.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM shown") } == 0)
+        try unsettled.write { db in
             try db.execute(sql: "INSERT INTO shown (id) VALUES (1)")
             try db.settleRebuilds(["view"])
         }
         let settled = try Store(folder: folder, schemas: [derived, schema])
-        #expect(try settled.database.read { try $0.pendingRebuilds() }.isEmpty)
-        #expect(try settled.database.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM shown") } == 1)
+        #expect(try settled.read { try $0.pendingRebuilds() }.isEmpty)
+        #expect(try settled.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM shown") } == 1)
         let changed = Schema(owner: "view", statements: ["CREATE TABLE shown (id INTEGER PRIMARY KEY, extra INTEGER)", "CREATE INDEX shown_extra ON shown (extra)"], derived: true)
         let reopened = try Store(folder: folder, schemas: [schema, changed])
-        #expect(try reopened.database.read { try $0.pendingRebuilds() } == ["view"])
-        let (kept, shown, found) = try reopened.database.read { db in
+        #expect(try reopened.read { try $0.pendingRebuilds() } == ["view"])
+        let (kept, shown, found) = try reopened.read { db in
             (try String.fetchOne(db, sql: "SELECT body FROM notes"), try Int.fetchOne(db, sql: "SELECT count(*) FROM shown"), try db.tableExists("found"))
         }
         #expect(kept == "kept")
         #expect(shown == 0)
         #expect(!found)
         let dropped = try Store(folder: folder, schemas: [schema])
-        let stillShown = try dropped.database.read { db in try db.tableExists("shown") }
+        let stillShown = try dropped.read { db in try db.tableExists("shown") }
         #expect(!stillShown)
         #expect(throws: StoreError.differentSchema) { try Store(folder: folder, schemas: [Schema(owner: "test", statements: schema.statements, derived: true)]) }
+    }
+
+    @Test func closingWaitsForReadsUnderWayAndRefusesLaterOnes() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for _ in 0..<50 {
+            let store = try Store(folder: folder, schemas: [schema])
+            DispatchQueue.concurrentPerform(iterations: 9) { index in
+                if index == 0 {
+                    Thread.sleep(forTimeInterval: 0.005)
+                    store.close()
+                } else {
+                    while (try? store.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM notes") }) != nil {}
+                }
+            }
+            #expect(throws: (any Error).self) { try store.write { try $0.execute(sql: "INSERT INTO notes (body) VALUES ('late')") } }
+        }
     }
 
     @Test func aStoreFromBeforeOwnersIsRefused() throws {

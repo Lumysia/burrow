@@ -46,14 +46,14 @@ struct Carriers: WorldModule {
 
 extension KeptParcels {
     func count(from sender: PersonID? = nil) throws -> Int {
-        try store.database.read { db in
+        try store.read { db in
             if let sender { return try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM carriers_kept WHERE sender = ?", arguments: [sender.bytes]) ?? 0 }
             return try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM carriers_kept") ?? 0
         }
     }
 
     func everything() throws -> Data {
-        try store.database.read { db in try Data.fetchAll(db, sql: "SELECT recipient_key || parcel FROM carriers_kept").reduce(Data(), +) }
+        try store.read { db in try Data.fetchAll(db, sql: "SELECT recipient_key || parcel FROM carriers_kept").reduce(Data(), +) }
     }
 }
 

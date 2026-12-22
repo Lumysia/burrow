@@ -4,11 +4,11 @@ import GRDB
 
 extension Store {
     func reading<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
-        do { return try database.read(body) } catch { throw Self.failure(error) }
+        do { return try read(body) } catch { throw Self.failure(error) }
     }
 
     func writing<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
-        do { return try database.write(body) } catch { throw Self.failure(error) }
+        do { return try write(body) } catch { throw Self.failure(error) }
     }
 
     private static func failure(_ error: any Error) -> BurrowError {

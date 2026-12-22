@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- `close()` waits for reads and writes already under way before it closes the database; a read running at that moment could crash the app.
 - `Burrow.forget(_:)` now returns whether no device list names this device any more, as `forgetThisDevice()` does. It works offline, so on a device other than the main one it gives `false`: the main device still lists this one until it is removed there. The result can be ignored, so nothing to do.
 - Two devices that dial each other at the same moment now always end up on one link. Before, each could keep a different connection and close the other's, so both dropped, or a dial failed although a link was up.
 - A dial that is stuck because it started before the app woke up, the network changed or the other device moved is now tried again at once beside the first try, instead of holding up every later dial to that device for up to 60 s.

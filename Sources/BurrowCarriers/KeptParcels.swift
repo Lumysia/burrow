@@ -77,6 +77,6 @@ package final class KeptParcels: Sendable {
     }
 
     private func write<T>(_ body: (Database) throws -> T) throws -> T {
-        try store.database.write(body)
+        try store.write(body)
     }
 }

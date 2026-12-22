@@ -80,7 +80,7 @@ package final class NoteBook: LogProjection {
     }
 
     func keys(of author: DeviceID, in scope: LogScope, now: UInt64) -> [NoteKey] {
-        (try? store.database.write { db in
+        (try? store.write { db in
             try db.execute(sql: "DELETE FROM carriers_note_keys WHERE time < ?", arguments: [Self.before(Self.keyLife, now)])
             return try Row.fetchAll(db, sql: "SELECT sequence, time, secret FROM carriers_note_keys WHERE scope = ? AND author = ? ORDER BY sequence DESC LIMIT 2", arguments: [scope.key, author.bytes]).map { row in
                 NoteKey(sequence: UInt64(row["sequence"] as Int64), time: UInt64(row["time"] as Int64), secret: row["secret"])
@@ -89,7 +89,7 @@ package final class NoteBook: LogProjection {
     }
 
     func sheet(in scope: LogScope, above floor: [DeviceID: UInt64], holding: [DeviceID: UInt64], now: UInt64) -> NoteSheet {
-        (try? store.database.write { db in
+        (try? store.write { db in
             try db.execute(sql: "DELETE FROM carriers_notes WHERE time < ?", arguments: [Self.before(Self.keyLife, now)])
             try db.execute(sql: "DELETE FROM carriers_note_acks WHERE time < ?", arguments: [Self.before(Self.noteLife, now)])
             for (author, through) in floor {
@@ -113,7 +113,7 @@ package final class NoteBook: LogProjection {
     }
 
     func through(_ author: DeviceID, in scope: LogScope, above floor: UInt64, acked: UInt64, now: UInt64) -> UInt64 {
-        (try? store.database.read { db in
+        (try? store.read { db in
             var through = floor
             for row in try Row.fetchAll(db, sql: "SELECT author, sequence, time, counter FROM carriers_notes WHERE scope = ? AND author = ? AND sequence > ? AND sequence <= ? ORDER BY sequence", arguments: [scope.key, author.bytes, Int64(clamping: floor), Int64(clamping: acked)]) {
                 guard row["time"] as Int64 >= Self.before(Self.noteLife, now), try Self.note(row, in: scope, db) != nil else { break }
@@ -128,7 +128,7 @@ package final class NoteBook: LogProjection {
     }
 
     func acknowledge(_ dots: [Dot], in scope: LogScope, at now: UInt64) {
-        try? store.database.write { db in
+        try? store.write { db in
             for dot in dots {
                 try db.execute(sql: "INSERT INTO carriers_note_acks (scope, author, sequence, time) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET sequence = max(sequence, excluded.sequence), time = excluded.time", arguments: [scope.key, dot.device.bytes, Int64(clamping: dot.sequence), Int64(clamping: now)])
             }
