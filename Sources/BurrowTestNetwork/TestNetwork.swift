@@ -174,6 +174,8 @@ package final class TestProxy: Sendable {
 
     package var tunnels: UInt32 { proxy.tunnels() }
 
+    package func freeze() { proxy.freeze() }
+
     package func stop() {
         proxy.stop()
     }

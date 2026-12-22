@@ -51,7 +51,7 @@ struct ProxyTests {
         let slot = BoardSlot(secret: Data(repeating: 3, count: 32))
         try await proxied.put(Data("hidden".utf8), sequence: 1, at: slot)
         #expect(await proxied.get(slot).first?.value == Data("hidden".utf8))
-        #expect(proxy.tunnels >= 4)
+        #expect(proxy.tunnels == 3)
         proxy.stop()
         let cut = try await Boards.start(boards.settings(proxy: proxy.url))
         await #expect(throws: BoardError.unreachable) { try await cut.put(Data("x".utf8), sequence: 2, at: slot) }

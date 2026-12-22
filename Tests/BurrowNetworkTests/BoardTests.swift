@@ -41,6 +41,52 @@ struct BoardTests {
         }
     }
 
+    @Test func aRelayThatNeverAnswersHoldsUpNeitherAPutNorARead() async throws {
+        let net = try await TestBoards.start()
+        let boards = try await Boards.start(net.settings(only: [.nostr], withMuteRelay: true))
+        let slot = BoardSlot(secret: Data(repeating: 11, count: 32))
+        let start = ContinuousClock.now
+        try await boards.put(Data("here".utf8), sequence: 1, at: slot)
+        #expect(await boards.get(slot).map(\.sequence) == [1])
+        #expect(ContinuousClock.now - start < .seconds(4))
+        await net.stop()
+    }
+
+    @Test func aRelayKeepsOneConnectionForAllReadsAndWrites() async throws {
+        let net = try await TestBoards.start()
+        let proxy = try await TestProxy.start()
+        let boards = try await Boards.start(net.settings(only: [.nostr], proxy: proxy.url))
+        let slots = (1...20).map { BoardSlot(secret: Data(repeating: $0, count: 32)) }
+        try await boards.put(Data("first".utf8), sequence: 1, at: slots[0])
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for slot in slots { group.addTask { try await boards.put(Data("there".utf8), sequence: 2, at: slot) } }
+            try await group.waitForAll()
+        }
+        let found = await withTaskGroup(of: [Int64].self) { group in
+            for slot in slots { group.addTask { await boards.get(slot).map(\.sequence) } }
+            return await group.reduce(into: []) { $0 += $1 }
+        }
+        #expect(found == Array(repeating: 2, count: slots.count))
+        #expect(proxy.tunnels == 1)
+        proxy.stop()
+        await net.stop()
+    }
+
+    @Test func aKeptConnectionThatWentSilentIsReplaced() async throws {
+        let net = try await TestBoards.start()
+        let proxy = try await TestProxy.start()
+        let boards = try await Boards.start(net.settings(only: [.nostr], proxy: proxy.url))
+        let slot = BoardSlot(secret: Data(repeating: 12, count: 32))
+        try await boards.put(Data("here".utf8), sequence: 1, at: slot)
+        proxy.freeze()
+        let start = ContinuousClock.now
+        #expect(await boards.get(slot).map(\.sequence) == [1])
+        #expect(ContinuousClock.now - start < .seconds(5))
+        #expect(proxy.tunnels == 2)
+        proxy.stop()
+        await net.stop()
+    }
+
     @Test func stoppingTheBoardServersClosesTheConnectionsTheyHaveOpen() async throws {
         let net = try await TestBoards.start()
         let nostr = try #require(TCPProbe(net.nostrRelay))

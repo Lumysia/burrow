@@ -159,9 +159,34 @@ impl Mailbox {
         Ok(())
     }
 
-    pub async fn fetch(&self, limit: u32) -> Result<MailPage, ShimError> {
+    pub async fn open(&self) -> Result<Arc<Inbox>, ShimError> {
         let mut session = self.imap().await?;
         timed(session.select("INBOX")).await?;
+        Ok(Arc::new(Inbox { session: tokio::sync::Mutex::new(session) }))
+    }
+
+    pub async fn probe(&self) -> Probe {
+        let started = Instant::now();
+        let reached = match self.imap().await {
+            Ok(mut session) => {
+                let _ = tokio::time::timeout(TIME, session.logout()).await;
+                true
+            }
+            Err(_) => false,
+        };
+        Probe { target: self.account.address.clone(), reached, millis: started.elapsed().as_millis() as u64 }
+    }
+}
+
+#[derive(uniffi::Object)]
+pub struct Inbox {
+    session: tokio::sync::Mutex<async_imap::Session<Link>>,
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl Inbox {
+    pub async fn fetch(&self, limit: u32) -> Result<MailPage, ShimError> {
+        let mut session = self.session.lock().await;
         let mut page = MailPage { mails: Vec::new(), skipped: Vec::new() };
         let sizes: Vec<_> = timed(async { session.uid_fetch("1:*", "(UID RFC822.SIZE)").await?.try_collect::<Vec<_>>().await }).await?;
         let mut wanted = Vec::new();
@@ -187,7 +212,6 @@ impl Mailbox {
             }
         }
         page.skipped.sort_unstable();
-        let _ = tokio::time::timeout(TIME, session.logout()).await;
         Ok(page)
     }
 
@@ -195,25 +219,15 @@ impl Mailbox {
         if uids.is_empty() {
             return Ok(());
         }
-        let mut session = self.imap().await?;
-        timed(session.select("INBOX")).await?;
+        let mut session = self.session.lock().await;
         let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
         timed(async { session.uid_store(&set, "+FLAGS.SILENT (\\Deleted)").await?.try_collect::<Vec<_>>().await }).await?;
         timed(async { session.expunge().await?.try_collect::<Vec<_>>().await }).await?;
-        let _ = tokio::time::timeout(TIME, session.logout()).await;
         Ok(())
     }
 
-    pub async fn probe(&self) -> Probe {
-        let started = Instant::now();
-        let reached = match self.imap().await {
-            Ok(mut session) => {
-                let _ = tokio::time::timeout(TIME, session.logout()).await;
-                true
-            }
-            Err(_) => false,
-        };
-        Probe { target: self.account.address.clone(), reached, millis: started.elapsed().as_millis() as u64 }
+    pub async fn close(&self) {
+        let _ = tokio::time::timeout(TIME, self.session.lock().await.logout()).await;
     }
 }
 

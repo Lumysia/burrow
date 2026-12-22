@@ -172,6 +172,13 @@ impl LocalBoardServer {
     }
 
     #[uniffi::constructor]
+    pub async fn mute_nostr() -> Result<Arc<Self>, ShimError> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(ShimError::failed)?;
+        let url = format!("ws://{}", listener.local_addr().map_err(ShimError::failed)?);
+        Ok(Self::serve(listener, url, async |_stream| std::future::pending().await))
+    }
+
+    #[uniffi::constructor]
     pub async fn pkarr() -> Result<Arc<Self>, ShimError> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(ShimError::failed)?;
         let url = format!("http://{}/", listener.local_addr().map_err(ShimError::failed)?);
@@ -281,6 +288,7 @@ pub enum ProxyKind {
 pub struct LocalProxy {
     url: String,
     tunnels: Arc<AtomicU32>,
+    frozen: Arc<tokio::sync::Notify>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -298,9 +306,11 @@ impl LocalProxy {
         let tunnels = Arc::new(AtomicU32::new(0));
         let asked = Arc::new(AtomicU32::new(0));
         let counted = tunnels.clone();
+        let frozen = Arc::new(tokio::sync::Notify::new());
+        let freezing = frozen.clone();
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                let (counted, asked) = (counted.clone(), asked.clone());
+                let (counted, asked, freezing) = (counted.clone(), asked.clone(), freezing.clone());
                 tokio::spawn(async move {
                     let open = async |host: String, port: u16| {
                         tokio::time::sleep(opening).await;
@@ -315,13 +325,17 @@ impl LocalProxy {
                         ProxyKind::Socks5 => socks_tunnel(stream, open).await,
                     };
                     if let Ok(Some((mut client, mut server))) = opened {
+                        let frozen = freezing.notified();
                         counted.fetch_add(1, Ordering::Relaxed);
-                        let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                        tokio::select! {
+                            _ = tokio::io::copy_bidirectional(&mut client, &mut server) => {}
+                            () = frozen => std::future::pending().await,
+                        }
                     }
                 });
             }
         });
-        Ok(Arc::new(Self { url, tunnels, task }))
+        Ok(Arc::new(Self { url, tunnels, frozen, task }))
     }
 
     pub fn url(&self) -> String {
@@ -330,6 +344,10 @@ impl LocalProxy {
 
     pub fn tunnels(&self) -> u32 {
         self.tunnels.load(Ordering::Relaxed)
+    }
+
+    pub fn freeze(&self) {
+        self.frozen.notify_waiters();
     }
 
     pub fn stop(&self) {

@@ -239,8 +239,9 @@ struct ConversationTests {
 
         await ben.setOnline(true)
         try await until { try await ben.messages(theirs).map(\.content) == [.text("one"), .text("two")] }
-        #expect(await ben.item(theirs)?.unread == 1)
+        #expect(try await eventually { await ben.item(theirs)?.unread == 1 })
         try await Task.sleep(for: .milliseconds(200))
+        #expect(await ben.item(theirs)?.unread == 1)
         #expect(received.withLock { $0 } == [.text("two"), .text("one")])
     }
 

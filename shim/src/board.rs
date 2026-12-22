@@ -4,24 +4,28 @@ use std::{
     time::{Duration, Instant},
 };
 
-use data_encoding::{Encoding, HEXLOWER, Specification};
+use data_encoding::{Encoding, Specification};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
-use futures_util::{SinkExt, StreamExt, future::join_all};
-use n0_future::time::timeout;
+use futures_util::{
+    StreamExt,
+    future::join_all,
+    stream::FuturesUnordered,
+};
 use nostr::prelude::{
-    ClientMessage, Event, EventBuilder, FinalizeEvent, FinalizeUnsignedEvent, Filter, Keys, Kind, RelayMessage, SingleLetterTag,
-    SingleThreadPow, SubscriptionId, Tag, Timestamp,
+    EventBuilder, FinalizeEvent, FinalizeUnsignedEvent, Filter, Keys, Kind, SingleLetterTag, SingleThreadPow, Tag, Timestamp,
 };
 use simple_dns::{CLASS, Name, Packet, ResourceRecord, rdata::RData};
-use tokio_websockets::{ClientBuilder, Message};
+use tokio::sync::mpsc;
 use url::Url;
 
 use crate::{
     ShimError,
-    proxy::{self, Proxy, Stream},
+    proxy::Proxy,
+    relay_line::RelayLine,
 };
 
-const WAIT: Duration = Duration::from_secs(8);
+pub(crate) const WAIT: Duration = Duration::from_secs(8);
+const GRACE: Duration = Duration::from_secs(1);
 const MAX_PACKET: usize = 1000;
 const SIGNATURE: usize = 64;
 const STAMP: usize = 8;
@@ -261,9 +265,7 @@ pub struct NostrTagFilter {
 
 #[derive(uniffi::Object)]
 pub struct Nostr {
-    relays: Vec<Server>,
-    proxy: Option<Proxy>,
-    tls: tokio_rustls::TlsConnector,
+    relays: Vec<Arc<RelayLine>>,
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -271,10 +273,12 @@ impl Nostr {
     #[uniffi::constructor]
     pub fn new(relays: Vec<String>, proxy: Option<String>) -> Result<Arc<Self>, ShimError> {
         let proxy = proxy.as_deref().map(Proxy::parse).transpose()?;
-        Ok(Arc::new(Self { relays: servers(&relays, &["ws", "wss"])?, proxy, tls: Arc::new(web_tls()).into() }))
+        let tls = tokio_rustls::TlsConnector::from(Arc::new(web_tls()));
+        let relays = servers(&relays, &["ws", "wss"])?;
+        Ok(Arc::new(Self { relays: relays.into_iter().map(|relay| Arc::new(RelayLine::new(relay.text, relay.url, proxy.clone(), tls.clone()))).collect() }))
     }
 
-    pub async fn publish(&self, secret: Vec<u8>, kind: u16, tags: Vec<Vec<String>>, content: String, created_at: u64, work: u8) -> Result<u32, ShimError> {
+    pub async fn publish(&self, secret: Vec<u8>, kind: u16, tags: Vec<Vec<String>>, content: String, created_at: u64, work: u8) -> Result<(), ShimError> {
         let keys = nostr_keys(&secret)?;
         let tags = tags.into_iter().map(Tag::parse).collect::<Result<Vec<_>, _>>().map_err(ShimError::invalid)?;
         let builder = EventBuilder::new(Kind::Custom(kind), content).tags(tags).custom_created_at(Timestamp::from(created_at));
@@ -289,18 +293,37 @@ impl Nostr {
             }
         }
         .map_err(ShimError::failed)?;
-        let accepted = join_all(self.relays.iter().map(|relay| self.publish_to(&relay.url, &event))).await.iter().filter(|ok| **ok).count() as u32;
-        if accepted > 0 { Ok(accepted) } else { Err(ShimError::unreachable("no Nostr relay took the event")) }
+        let (stored, mut answers) = mpsc::unbounded_channel();
+        for relay in &self.relays {
+            let (relay, event, stored) = (relay.clone(), event.clone(), stored.clone());
+            tokio::spawn(async move { stored.send(relay.publish(&event).await) });
+        }
+        drop(stored);
+        while let Some(stored) = answers.recv().await {
+            if stored {
+                return Ok(());
+            }
+        }
+        Err(ShimError::unreachable("no Nostr relay took the event"))
     }
 
     pub async fn query(&self, filter: NostrFilter) -> Result<Vec<NostrEvent>, ShimError> {
         let filter = nostr_filter(&filter)?;
-        let answers = join_all(self.relays.iter().map(|relay| self.query_one(&relay.url, &filter))).await;
+        let mut answers = self.relays.iter().map(|relay| relay.query(&filter)).collect::<FuturesUnordered<_>>();
         let mut seen = std::collections::HashSet::new();
-        Ok(answers
+        let mut events = Vec::new();
+        let mut settled = None;
+        while let Some(answer) = match settled {
+            None => answers.next().await,
+            Some(at) => tokio::time::timeout_at(at, answers.next()).await.ok().flatten(),
+        } {
+            events.extend(answer.into_iter().filter(|event| event.verify().is_ok() && event.content.len() <= MAX_CONTENT && seen.insert(event.id)));
+            if settled.is_none() && !events.is_empty() {
+                settled = Some(tokio::time::Instant::now() + GRACE);
+            }
+        }
+        Ok(events
             .into_iter()
-            .flatten()
-            .filter(|event| event.verify().is_ok() && event.content.len() <= MAX_CONTENT && seen.insert(event.id))
             .map(|event| NostrEvent {
                 id: event.id.to_hex(),
                 author: event.pubkey.to_bytes().to_vec(),
@@ -315,8 +338,8 @@ impl Nostr {
     pub async fn probe(&self) -> Vec<Probe> {
         join_all(self.relays.iter().map(|relay| async move {
             let started = Instant::now();
-            let opened = timeout(WAIT, self.open(&relay.url)).await.ok().flatten().is_some();
-            Probe { target: relay.text.clone(), reached: opened, millis: started.elapsed().as_millis() as u64 }
+            let reached = relay.is_reachable().await;
+            Probe { target: relay.name.clone(), reached, millis: started.elapsed().as_millis() as u64 }
         }))
         .await
     }
@@ -336,69 +359,4 @@ fn nostr_filter(filter: &NostrFilter) -> Result<Filter, ShimError> {
         built = built.since(Timestamp::from(since));
     }
     Ok(built)
-}
-
-type Socket = tokio_websockets::WebSocketStream<Box<dyn Stream>>;
-
-impl Nostr {
-    async fn open(&self, url: &Url) -> Option<Socket> {
-        let host = url.host_str()?.trim_start_matches('[').trim_end_matches(']');
-        let port = url.port_or_known_default()?;
-        let stream = proxy::connect(self.proxy.as_ref(), host, port).await.ok()?;
-        let stream: Box<dyn Stream> = if url.scheme() == "wss" {
-            let name = rustls::pki_types::ServerName::try_from(host.to_owned()).ok()?;
-            Box::new(self.tls.connect(name, stream).await.ok()?)
-        } else {
-            Box::new(stream)
-        };
-        let (socket, _) = ClientBuilder::from_uri(url.as_str().parse().ok()?).connect_on(stream).await.ok()?;
-        Some(socket)
-    }
-
-    async fn publish_to(&self, url: &Url, event: &Event) -> bool {
-        let attempt = async {
-            let mut socket = self.open(url).await?;
-            socket.send(Message::text(ClientMessage::event(event.clone()).as_json())).await.ok()?;
-            while let Some(Ok(message)) = socket.next().await {
-                if let Some(Ok(RelayMessage::Ok { event_id, status, .. })) = message.as_text().map(RelayMessage::from_json)
-                    && event_id == event.id
-                {
-                    let _ = socket.close().await;
-                    return Some(status);
-                }
-            }
-            None
-        };
-        timeout(WAIT, attempt).await.ok().flatten().unwrap_or(false)
-    }
-
-    async fn query_one(&self, url: &Url, filter: &Filter) -> Vec<Event> {
-        let attempt = async {
-            let mut events = Vec::new();
-            let Some(mut socket) = self.open(url).await else { return events };
-            let id = SubscriptionId::new(HEXLOWER.encode(&rand_bytes()));
-            if socket.send(Message::text(ClientMessage::req(id.clone(), vec![filter.clone()]).as_json())).await.is_err() {
-                return events;
-            }
-            while let Some(Ok(message)) = socket.next().await {
-                match message.as_text().map(RelayMessage::from_json) {
-                    Some(Ok(RelayMessage::Event { subscription_id, event })) if *subscription_id == id && events.len() < MAX_EVENTS => {
-                        events.push(event.into_owned())
-                    }
-                    Some(Ok(RelayMessage::EndOfStoredEvents(ended) | RelayMessage::Closed { subscription_id: ended, .. })) if *ended == id => break,
-                    _ => {}
-                }
-            }
-            let _ = socket.send(Message::text(ClientMessage::close(id).as_json())).await;
-            let _ = socket.close().await;
-            events
-        };
-        timeout(WAIT, attempt).await.unwrap_or_default()
-    }
-}
-
-fn rand_bytes() -> [u8; 8] {
-    let mut bytes = [0; 8];
-    getrandom::fill(&mut bytes).expect("the system has randomness");
-    bytes
 }
