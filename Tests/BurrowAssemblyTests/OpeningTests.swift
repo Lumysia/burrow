@@ -84,6 +84,7 @@ struct OpeningTests {
         #expect(again.identity.me == person)
         #expect(await MainActor.run { again.identity.devices.all.map(\.name) } == ["Ana's Mac"])
         await again.close()
+        await #expect(throws: BurrowError.self) { try await again.conversations.appMessages(in: .own) }
         await place.stop()
     }
 

@@ -25,6 +25,7 @@ struct Place: Sendable {
 }
 
 final class Node: Lifecycle {
+    let store: Store
     let network: IrohNetwork
     let boards: Boards
     let lan: (any LocalNetwork)?
@@ -92,7 +93,7 @@ final class Node: Lifecycle {
         try await engine.rebuild()
         let keeper = LinkKeeper(network: network)
         let node = Node(
-            network: network, boards: boards, lan: lan, keeper: keeper, engine: engine, people: people, circle: circle, talk: talk, addresses: addresses,
+            store: place.store, network: network, boards: boards, lan: lan, keeper: keeper, engine: engine, people: people, circle: circle, talk: talk, addresses: addresses,
             groups: groups, chats: chats, files: files, live: live, courier: courier, keeping: keeping, notes: notes,
             reach: Reach(membership: membership, keeper: keeper, events: hub.subscribe(), learned: addresses.learned, lost: router.lost, written: await engine.written(), source: network) {
                 await Node.catchUp(engine: engine, talk: talk, courier: courier, notes: notes)
@@ -131,9 +132,10 @@ final class Node: Lifecycle {
     }
 
     private init(
-        network: IrohNetwork, boards: Boards, lan: (any LocalNetwork)?, keeper: LinkKeeper, engine: SyncEngine, people: People, circle: Circle, talk: FriendTalk, addresses: FriendAddresses,
+        store: Store, network: IrohNetwork, boards: Boards, lan: (any LocalNetwork)?, keeper: LinkKeeper, engine: SyncEngine, people: People, circle: Circle, talk: FriendTalk, addresses: FriendAddresses,
         groups: GroupService, chats: Chats, files: FileService, live: LiveArea, courier: Courier, keeping: Keeping, notes: Notes, reach: Reach
     ) {
+        self.store = store
         self.network = network
         self.boards = boards
         self.lan = lan
@@ -160,6 +162,7 @@ final class Node: Lifecycle {
     func catchUp() async {
         let start = ContinuousClock.now
         Trace(.link).note("catch-up: started")
+        await network.dialAgain()
         async let dialed: Void = keeper.tryAllNow()
         async let caught: Void = Self.catchUp(engine: engine, talk: talk, courier: courier, notes: notes)
         _ = await (dialed, caught)
@@ -196,5 +199,6 @@ final class Node: Lifecycle {
         await engine.close()
         await network.close()
         await lan?.stop()
+        store.close()
     }
 }
