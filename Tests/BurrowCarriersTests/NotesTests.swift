@@ -81,6 +81,21 @@ struct NotesTests {
         try await until { !one.noteKeys(of: other, with: other).isEmpty && !other.noteKeys(of: one, with: one).isEmpty }
     }
 
+    @Test func aNoteShowsWithoutWaitingForSlotsThatHoldNothing() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await friends(ana, ben)
+        await ben.setOnline(false)
+        let hi = try await ana.send("hi", to: ben)
+        try await until { await ana.sheet(to: ben)?.notes.map(\.dot.sequence) == [hi.sequence] }
+        world.boards.delayMisses(.seconds(30))
+        let start = ContinuousClock.now
+        let catching = Task { await ben.notes.catchUp() }
+        try await until { try await ben.received(hi, from: ana) != nil }
+        #expect(ContinuousClock.now - start < .seconds(5))
+        catching.cancel()
+    }
+
     @Test func aShortMessageReachesAnOfflineFriendThroughTheBoardsAndTicksOnlyAsFarAsItsSheetWent() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

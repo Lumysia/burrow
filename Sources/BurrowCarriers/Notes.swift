@@ -56,11 +56,12 @@ package actor Notes {
             await renewKey(in: scope)
             wanted += await slots(in: scope)
         }
-        let found = await fetch(wanted)
-        for scope in scopes {
+        var found: [LogScope: [(sequence: Int64, sheet: NoteSheet)]] = [:]
+        for await (scope, sheets) in fetch(wanted) where !sheets.isEmpty {
+            found[scope, default: []] += sheets
             await take(found[scope] ?? [], in: scope)
-            await publish(scope)
         }
+        await publish(scopes)
         Trace(.delivery).note("notes catch-up: \(scopes.count) pairs, \(wanted.count) slots read, \(found.values.reduce(0) { $0 + $1.count }) sheets found in \(start.millisecondsSince) ms")
     }
 
@@ -91,7 +92,13 @@ package actor Notes {
     }
 
     private func publishEverywhere() async {
-        for scope in await pairs() { await publish(scope) }
+        await publish(await pairs())
+    }
+
+    private func publish(_ scopes: [LogScope]) async {
+        await withTaskGroup { group in
+            for scope in scopes { group.addTask { await self.publish(scope) } }
+        }
     }
 
     private func renewKey(in scope: LogScope) async {
@@ -139,10 +146,12 @@ package actor Notes {
         let day = FindingSlot.day(at: now())
         let sequence = max(Int64(clamping: now()), (sequences[scope] ?? 0) + 1)
         sequences[scope] = sequence
-        for key in everyoneHasNewest ? [newest] : keys {
-            let slot = FindingSlot.note(key.secret, day: day)
-            guard let sealed = slot.seal(bytes) else { continue }
-            try? await boards.put(sealed, sequence: sequence, at: slot.board)
+        await withTaskGroup { [boards] group in
+            for key in everyoneHasNewest ? [newest] : keys {
+                let slot = FindingSlot.note(key.secret, day: day)
+                guard let sealed = slot.seal(bytes) else { continue }
+                group.addTask { try? await boards.put(sealed, sequence: sequence, at: slot.board) }
+            }
         }
     }
 
@@ -153,19 +162,23 @@ package actor Notes {
         }
     }
 
-    private func fetch(_ wanted: [(LogScope, FindingSlot)]) async -> [LogScope: [(sequence: Int64, sheet: NoteSheet)]] {
-        await withTaskGroup(of: (LogScope, [(sequence: Int64, sheet: NoteSheet)]).self) { [boards] group in
-            for (scope, slot) in wanted {
-                group.addTask {
-                    (scope, await boards.get(slot.board).compactMap { record in
-                        slot.opened(record.value).flatMap { try? Wire.decode(NoteSheet.self, from: $0, limit: FindingSlot.capacity) }.map { (record.sequence, $0) }
-                    })
+    private func fetch(_ wanted: [(LogScope, FindingSlot)]) -> AsyncStream<(LogScope, [(sequence: Int64, sheet: NoteSheet)])> {
+        let (found, tell) = AsyncStream<(LogScope, [(sequence: Int64, sheet: NoteSheet)])>.makeStream()
+        Task { [boards] in
+            await withTaskGroup { group in
+                for (scope, slot) in wanted {
+                    group.addTask {
+                        for await records in boards.answers(slot.board) {
+                            tell.yield((scope, records.compactMap { record in
+                                slot.opened(record.value).flatMap { try? Wire.decode(NoteSheet.self, from: $0, limit: FindingSlot.capacity) }.map { (record.sequence, $0) }
+                            }))
+                        }
+                    }
                 }
             }
-            var found: [LogScope: [(sequence: Int64, sheet: NoteSheet)]] = [:]
-            for await (scope, sheets) in group { found[scope, default: []] += sheets }
-            return found
+            tell.finish()
         }
+        return found
     }
 
     private func take(_ found: [(sequence: Int64, sheet: NoteSheet)], in scope: LogScope) async {

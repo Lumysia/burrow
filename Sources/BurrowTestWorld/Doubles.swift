@@ -21,11 +21,14 @@ package final class MemoryBoards: FindingBoards {
     private let records = Mutex<[Data: BoardRecord]>([:])
     private let reachable = Mutex(true)
     private let readDelay = Mutex<Duration?>(nil)
+    private let missDelay = Mutex<Duration?>(nil)
     private let holding = Mutex<(on: Bool, held: [CheckedContinuation<Void, Never>])>((false, []))
 
     package func setReachable(_ on: Bool) { reachable.withLock { $0 = on } }
 
     package func delayReads(_ delay: Duration?) { readDelay.withLock { $0 = delay } }
+
+    package func delayMisses(_ delay: Duration?) { missDelay.withLock { $0 = delay } }
 
     package func holdPuts(_ on: Bool) { holding.withLock { $0.on = on } }
 
@@ -50,8 +53,24 @@ package final class MemoryBoards: FindingBoards {
 
     package func get(_ slot: BoardSlot) async -> [BoardRecord] {
         if let delay = readDelay.withLock({ $0 }) { try? await Task.sleep(for: delay) }
-        guard reachable.withLock({ $0 }) else { return [] }
-        return records.withLock { $0[slot.secret] }.map { [$0] } ?? []
+        if reachable.withLock({ $0 }), let record = records.withLock({ $0[slot.secret] }) { return [record] }
+        if let delay = missDelay.withLock({ $0 }) { try? await Task.sleep(for: delay) }
+        return []
+    }
+
+    package func answers(_ slot: BoardSlot) -> AsyncStream<[BoardRecord]> {
+        AsyncStream { answer in
+            Task {
+                answer.yield(await get(slot))
+                answer.finish()
+            }
+        }
+    }
+}
+
+extension AddressBook {
+    package func address(of peer: PeerDevice) async -> DeviceAddress? {
+        await addresses(of: peer).reduce(nil) { $1 }
     }
 }
 

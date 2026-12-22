@@ -38,7 +38,7 @@ extension AddressSource {
 }
 
 package protocol AddressBook: Sendable {
-    func address(of peer: PeerDevice) async -> DeviceAddress?
+    func addresses(of peer: PeerDevice) -> AsyncStream<DeviceAddress>
 }
 
 package struct RelayServer: Hashable, Sendable {

@@ -4,6 +4,8 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- Two devices link much sooner when one of the boards doesn't answer: a dial goes out at each address as soon as it is found, starting with the last known one, instead of after every board and slot was read (about 8 s on a network that blocks one Nostr relay). The last address of each device is also kept across restarts, for 30 days. Nothing to do.
+- Messages waiting on the boards and in the mail now arrive as each is read: the carriers are asked side by side, and one that is slow or unreachable no longer holds up the others. Nothing to do.
 - `close()` waits for reads and writes already under way before it closes the database; a read running at that moment could crash the app.
 - `clear`, `hide`, `deleteForMe` and `markRead(in:)` now return only once `ChatList` and an open `ConversationView` show the change; sometimes they returned a moment before.
 - `Burrow.forget(_:)` now returns whether no device list names this device any more, as `forgetThisDevice()` does. It works offline, so on a device other than the main one it gives `false`: the main device still lists this one until it is removed there. The result can be ignored, so nothing to do.

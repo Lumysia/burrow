@@ -50,8 +50,11 @@ final class TicketAddresses: AddressBook {
         known.withLock { $0[peer] = address }
     }
 
-    func address(of peer: PeerDevice) async -> DeviceAddress? {
-        known.withLock { $0[peer] }
+    func addresses(of peer: PeerDevice) -> AsyncStream<DeviceAddress> {
+        AsyncStream { found in
+            if let address = known.withLock({ $0[peer] }) { found.yield(address) }
+            found.finish()
+        }
     }
 }
 
