@@ -61,6 +61,26 @@ struct PublicRoomTests {
         #expect(await PublicRooms.current([kart], on: cleo.live).isEmpty)
     }
 
+    @Test func anUpdateReturnsOnlyOnceTheListShowsItThoughAPostWasStillGoingOut() async throws {
+        let board = MemoryRoomBoard()
+        let world = World.live(strangers: .memory(board: board))
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let room = try await ana.live.openPublicRoom(topics: [kart], details: Data(), guestLimit: 1)
+        board.hold()
+        let first = Task { try await room.update(details: Data(text: "one")) }
+        try await until { board.held == 1 }
+        let second = Task {
+            try await room.update(details: Data(text: "two"))
+            return await PublicRooms.current([kart], on: ben.live).first?.details
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        board.release()
+        #expect(try await second.value == Data(text: "two"))
+        try await first.value
+        await room.close()
+    }
+
     @Test func theListFollowsTheRoomAndApprovalStopsAtTheLimit() async throws {
         let world = World.live(timing: LiveTiming(listing: .milliseconds(50)))
         let ana = try await world.person(named: "Ana")
