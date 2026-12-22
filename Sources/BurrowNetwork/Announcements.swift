@@ -47,7 +47,7 @@ package struct AnnouncementBoard: Sendable {
         guard content.count <= Self.contentLimit else { throw .tooLarge(limit: Self.contentLimit) }
         let tags = [["d", room], ["expiration", String(Int(expires.timeIntervalSince1970))]] + topics.map { ["t", Self.tag($0)] }
         do {
-            _ = try await nostr.publish(secret: secret, kind: Self.kind, tags: tags, content: content.base64EncodedString(), createdAt: UInt64(Date.now.timeIntervalSince1970), work: work)
+            try await nostr.publish(secret: secret, kind: Self.kind, tags: tags, content: content.base64EncodedString(), createdAt: UInt64(Date.now.timeIntervalSince1970), work: work)
         } catch {
             throw .unreachable
         }

@@ -119,10 +119,10 @@ struct FindingTests {
         await ana.addresses.publishAgain()
         let fresh = FriendAddresses(me: ben.peer, boards: world.boards) { [world] in world.now }
         await fresh.attach(ben.circle)
-        world.boards.delayReads(.milliseconds(800))
+        world.boards.delayReads(.seconds(3))
         let start = ContinuousClock.now
         #expect(await fresh.address(of: ana.peer)?.endpoint == ana.peer.device.bytes)
-        #expect(ContinuousClock.now - start < .milliseconds(1500))
+        #expect(ContinuousClock.now - start < .seconds(5))
     }
 
     @Test func aLookupTellsAnAddressWithoutWaitingForSlotsThatHoldNothing() async throws {

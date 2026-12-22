@@ -13,14 +13,16 @@ struct MailTests {
         let alice = try await MailTransport(login: server.login(for: "alice@test.example"))
         let bob = try await MailTransport(login: server.login(for: "bob@test.example"))
         try await alice.send(Data("entries for bob".utf8), to: "bob@test.example", key: Self.key)
-        let mails = try await bob.fetch().mails
+        let inbox = try await bob.inbox()
+        let mails = try await inbox.fetch().mails
         #expect(mails.map(\.from) == ["alice@test.example"])
         let mail = try #require(mails.first)
         #expect(!mail.raw.contains(Data("entries for bob".utf8)))
         #expect(MailTransport.open(mail, key: Self.key) == Data("entries for bob".utf8))
         #expect(MailTransport.open(mail, key: Data(repeating: 22, count: 32)) == nil)
-        try await bob.delete(mails.map(\.uid))
-        #expect(try await bob.fetch().mails.isEmpty)
+        try await inbox.delete(mails.map(\.uid))
+        #expect(try await inbox.fetch().mails.isEmpty)
+        await inbox.close()
         #expect(server.held(for: "bob@test.example") == 0)
         server.stop()
     }
@@ -29,7 +31,7 @@ struct MailTests {
         let server = try await TestMail.start()
         let real = server.login(for: "carol@test.example")
         let wrong = MailLogin(address: real.address, login: real.login, password: "not it", imap: real.imap, smtp: real.smtp)
-        await #expect(throws: MailError.unreachable) { try await MailTransport(login: wrong).fetch().mails }
+        await #expect(throws: MailError.unreachable) { try await MailTransport(login: wrong).inbox() }
         #expect(try await MailTransport(login: real).probe().health == .working)
         server.stop()
     }
@@ -62,10 +64,12 @@ struct MailTests {
         let frank = try await MailTransport(login: server.login(for: "frank@test.example"))
         server.deliver(Data(count: MailTransport.mailLimit + 1), to: "frank@test.example")
         try await alice.send(Data("small".utf8), to: "frank@test.example", key: Self.key)
-        let page = try await frank.fetch(limit: 1)
+        let inbox = try await frank.inbox()
+        let page = try await inbox.fetch(limit: 1)
         #expect(page.mails.map(\.from) == ["alice@test.example"])
         #expect(page.skipped.count == 1)
-        try await frank.delete(page.skipped + page.mails.map(\.uid))
+        try await inbox.delete(page.skipped + page.mails.map(\.uid))
+        await inbox.close()
         #expect(server.held(for: "frank@test.example") == 0)
         server.stop()
     }

@@ -95,10 +95,9 @@ package final class MailTransport: Sendable {
         }
     }
 
-    package func fetch(limit: Int = 64) async throws(MailError) -> MailPage {
+    package func inbox() async throws(MailError) -> MailInbox {
         do {
-            let page = try await mailbox.fetch(limit: UInt32(clamping: limit))
-            return MailPage(mails: page.mails.map { ReceivedMail(uid: $0.uid, from: $0.from, raw: $0.raw) }, skipped: page.skipped)
+            return MailInbox(try await mailbox.open())
         } catch {
             throw .unreachable
         }
@@ -108,17 +107,38 @@ package final class MailTransport: Sendable {
         openMail(raw: mail.raw, key: key)
     }
 
-    package func delete(_ uids: [UInt32]) async throws(MailError) {
+    package func probe() async -> NetworkReport.Item {
+        let probe = await mailbox.probe()
+        return NetworkReport.Item(name: "Mail \(login.address)", health: probe.reached ? .working : .failing("no login"), detail: "\(probe.millis) ms")
+    }
+}
+
+package final class MailInbox: Sendable {
+    private let inbox: Inbox
+
+    init(_ inbox: Inbox) {
+        self.inbox = inbox
+    }
+
+    package func fetch(limit: Int = 64) async throws(MailError) -> MailPage {
         do {
-            try await mailbox.delete(uids: uids)
+            let page = try await inbox.fetch(limit: UInt32(clamping: limit))
+            return MailPage(mails: page.mails.map { ReceivedMail(uid: $0.uid, from: $0.from, raw: $0.raw) }, skipped: page.skipped)
         } catch {
             throw .unreachable
         }
     }
 
-    package func probe() async -> NetworkReport.Item {
-        let probe = await mailbox.probe()
-        return NetworkReport.Item(name: "Mail \(login.address)", health: probe.reached ? .working : .failing("no login"), detail: "\(probe.millis) ms")
+    package func delete(_ uids: [UInt32]) async throws(MailError) {
+        do {
+            try await inbox.delete(uids: uids)
+        } catch {
+            throw .unreachable
+        }
+    }
+
+    package func close() async {
+        await inbox.close()
     }
 }
 

@@ -1528,6 +1528,167 @@ public func FfiConverterTypeEndpoint_lift(_ handle: UInt64) throws -> Endpoint {
 
 
 
+public protocol InboxProtocol: AnyObject, Sendable {
+    
+    func close() async 
+    
+    func delete(uids: [UInt32]) async throws 
+    
+    func fetch(limit: UInt32) async throws  -> MailPage
+    
+}
+open class Inbox: InboxProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_burrow_shim_fn_clone_inbox(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_burrow_shim_fn_free_inbox(handle, $0) }
+    }
+
+    
+
+    
+open func close()async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_inbox_close(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_void,
+            completeFunc: ffi_burrow_shim_rust_future_complete_void,
+            freeFunc: ffi_burrow_shim_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
+        )
+}
+    
+open func delete(uids: [UInt32])async throws   {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_inbox_delete(
+                        self.uniffiCloneHandle(),FfiConverterSequenceUInt32.lower(uids)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_void,
+            completeFunc: ffi_burrow_shim_rust_future_complete_void,
+            freeFunc: ffi_burrow_shim_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: FfiConverterTypeShimError_lift
+        )
+}
+    
+open func fetch(limit: UInt32)async throws  -> MailPage  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_inbox_fetch(
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(limit)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
+            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
+            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterTypeMailPage_lift,
+            errorHandler: FfiConverterTypeShimError_lift
+        )
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeInbox: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = Inbox
+
+    public static func lift(_ handle: UInt64) throws -> Inbox {
+        return Inbox(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: Inbox) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Inbox {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: Inbox, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeInbox_lift(_ handle: UInt64) throws -> Inbox {
+    return try FfiConverterTypeInbox.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeInbox_lower(_ value: Inbox) -> UInt64 {
+    return FfiConverterTypeInbox.lower(value)
+}
+
+
+
+
+
+
 public protocol LocalBoardServerProtocol: AnyObject, Sendable {
     
     func stop() async 
@@ -1585,6 +1746,21 @@ open class LocalBoardServer: LocalBoardServerProtocol, @unchecked Sendable {
         try! rustCall { uniffi_burrow_shim_fn_free_localboardserver(handle, $0) }
     }
 
+    
+public static func muteNostr()async throws  -> LocalBoardServer  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_constructor_localboardserver_mute_nostr(
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_u64,
+            completeFunc: ffi_burrow_shim_rust_future_complete_u64,
+            freeFunc: ffi_burrow_shim_rust_future_free_u64,
+            liftFunc: FfiConverterTypeLocalBoardServer_lift,
+            errorHandler: FfiConverterTypeShimError_lift
+        )
+}
     
 public static func nostr()async throws  -> LocalBoardServer  {
     return
@@ -2014,6 +2190,8 @@ public func FfiConverterTypeLocalMailServer_lift(_ handle: UInt64) throws -> Loc
 
 public protocol LocalProxyProtocol: AnyObject, Sendable {
     
+    func freeze() 
+    
     func stop() 
     
     func tunnels()  -> UInt32
@@ -2088,6 +2266,14 @@ public static func start(kind: ProxyKind, openingMs: UInt64, refuseEvery: UInt32
 }
     
 
+    
+open func freeze()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_localproxy_freeze(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
     
 open func stop()  {try! rustCall() {
         uniffiCallStatus in
@@ -2318,9 +2504,7 @@ public func FfiConverterTypeLocalRelay_lift(_ handle: UInt64) throws -> LocalRel
 
 public protocol MailboxProtocol: AnyObject, Sendable {
     
-    func delete(uids: [UInt32]) async throws 
-    
-    func fetch(limit: UInt32) async throws  -> MailPage
+    func `open`() async throws  -> Inbox
     
     func probe() async  -> Probe
     
@@ -2390,34 +2574,18 @@ public convenience init(account: MailAccount, proxy: String?)throws  {
     
 
     
-open func delete(uids: [UInt32])async throws   {
+open func `open`()async throws  -> Inbox  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
-                uniffi_burrow_shim_fn_method_mailbox_delete(
-                        self.uniffiCloneHandle(),FfiConverterSequenceUInt32.lower(uids)
+                uniffi_burrow_shim_fn_method_mailbox_open(
+                        self.uniffiCloneHandle()
                 )
             },
-            pollFunc: ffi_burrow_shim_rust_future_poll_void,
-            completeFunc: ffi_burrow_shim_rust_future_complete_void,
-            freeFunc: ffi_burrow_shim_rust_future_free_void,
-            liftFunc: { $0 },
-            errorHandler: FfiConverterTypeShimError_lift
-        )
-}
-    
-open func fetch(limit: UInt32)async throws  -> MailPage  {
-    return
-        try  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_burrow_shim_fn_method_mailbox_fetch(
-                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(limit)
-                )
-            },
-            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
-            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
-            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterTypeMailPage_lift,
+            pollFunc: ffi_burrow_shim_rust_future_poll_u64,
+            completeFunc: ffi_burrow_shim_rust_future_complete_u64,
+            freeFunc: ffi_burrow_shim_rust_future_free_u64,
+            liftFunc: FfiConverterTypeInbox_lift,
             errorHandler: FfiConverterTypeShimError_lift
         )
 }
@@ -2670,7 +2838,7 @@ public protocol NostrProtocol: AnyObject, Sendable {
     
     func probe() async  -> [Probe]
     
-    func publish(secret: Data, kind: UInt16, tags: [[String]], content: String, createdAt: UInt64, work: UInt8) async throws  -> UInt32
+    func publish(secret: Data, kind: UInt16, tags: [[String]], content: String, createdAt: UInt64, work: UInt8) async throws 
     
     func query(filter: NostrFilter) async throws  -> [NostrEvent]
     
@@ -2755,7 +2923,7 @@ open func probe()async  -> [Probe]  {
         )
 }
     
-open func publish(secret: Data, kind: UInt16, tags: [[String]], content: String, createdAt: UInt64, work: UInt8)async throws  -> UInt32  {
+open func publish(secret: Data, kind: UInt16, tags: [[String]], content: String, createdAt: UInt64, work: UInt8)async throws   {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
@@ -2763,10 +2931,10 @@ open func publish(secret: Data, kind: UInt16, tags: [[String]], content: String,
                         self.uniffiCloneHandle(),FfiConverterData.lower(secret),FfiConverterUInt16.lower(kind),FfiConverterSequenceSequenceString.lower(tags),FfiConverterString.lower(content),FfiConverterUInt64.lower(createdAt),FfiConverterUInt8.lower(work)
                 )
             },
-            pollFunc: ffi_burrow_shim_rust_future_poll_u32,
-            completeFunc: ffi_burrow_shim_rust_future_complete_u32,
-            freeFunc: ffi_burrow_shim_rust_future_free_u32,
-            liftFunc: FfiConverterUInt32.lift,
+            pollFunc: ffi_burrow_shim_rust_future_poll_void,
+            completeFunc: ffi_burrow_shim_rust_future_complete_void,
+            freeFunc: ffi_burrow_shim_rust_future_free_void,
+            liftFunc: { $0 },
             errorHandler: FfiConverterTypeShimError_lift
         )
 }
@@ -4834,7 +5002,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_nostr_probe() != 50841) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_nostr_publish() != 65034) {
+    if (uniffi_burrow_shim_checksum_method_nostr_publish() != 21182) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_nostr_query() != 31750) {
@@ -4912,10 +5080,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_endpoint_id() != 43540) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_mailbox_delete() != 35431) {
+    if (uniffi_burrow_shim_checksum_method_inbox_close() != 6572) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_mailbox_fetch() != 12301) {
+    if (uniffi_burrow_shim_checksum_method_inbox_delete() != 1318) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_inbox_fetch() != 24703) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_mailbox_open() != 4) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_mailbox_probe() != 17121) {
@@ -4966,6 +5140,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_localdht_stop() != 6878) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_burrow_shim_checksum_method_localproxy_freeze() != 5872) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_burrow_shim_checksum_method_localproxy_stop() != 56984) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -5003,6 +5180,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_constructor_classicalpeer_start() != 31282) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_constructor_localboardserver_mute_nostr() != 32580) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_constructor_localboardserver_nostr() != 15300) {

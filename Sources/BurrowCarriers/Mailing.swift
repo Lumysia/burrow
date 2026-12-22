@@ -157,15 +157,21 @@ package final class Mailing: Carrier {
         guard let (transport, key, receive) = state.withLock({ state in
             state.transport.flatMap { transport in state.account.flatMap { account in state.receive.map { (transport, account.key, $0) } } }
         }) else { return }
+        guard let inbox = try? await transport.inbox() else { return }
+        await take(from: inbox, key: key, receive)
+        await inbox.close()
+    }
+
+    private func take(from inbox: MailInbox, key: Data, _ receive: @Sendable (SealedParcel) async -> Bool) async {
         for _ in 0..<Self.pagesPerCollect {
-            guard let page = try? await transport.fetch(), !(page.mails.isEmpty && page.skipped.isEmpty) else { return }
+            guard let page = try? await inbox.fetch(), !(page.mails.isEmpty && page.skipped.isEmpty) else { return }
             for mail in page.mails {
                 guard let bytes = MailTransport.open(mail, key: key),
                       let parcel = try? Wire.decode(SealedParcel.self, from: bytes, limit: SealedParcel.maximumBytes)
                 else { continue }
                 _ = await receive(parcel)
             }
-            guard (try? await transport.delete(page.mails.map(\.uid) + page.skipped)) != nil else { return }
+            guard (try? await inbox.delete(page.mails.map(\.uid) + page.skipped)) != nil else { return }
         }
     }
 

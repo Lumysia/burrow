@@ -231,7 +231,7 @@ struct NostrBoard: Board {
         var content = withUnsafeBytes(of: sequence.bigEndian) { Data($0) }
         content.append(value)
         do {
-            _ = try await nostr.publish(
+            try await nostr.publish(
                 secret: slot.key(.boardNostrKey),
                 kind: Self.recordKind,
                 tags: [["d", Self.tag(slot)]],
