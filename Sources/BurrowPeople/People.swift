@@ -267,7 +267,7 @@ package actor People {
     }
 
     func payload(_ kind: KindDescriptor, _ value: some Encodable) throws(BurrowError) -> AppPayload {
-        guard case .message(let version) = kind.category else { throw .invalid }
+        guard case .message(let version, _) = kind.category else { throw .invalid }
         return AppPayload(kind: kind.name, version: version, bytes: try encoded(value))
     }
 

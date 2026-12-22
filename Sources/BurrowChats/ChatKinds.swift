@@ -21,6 +21,11 @@ package enum ChatContent: Hashable, Sendable, Codable {
         }
     }
 
+    var appKind: String {
+        guard case .app(let payload) = self else { return "" }
+        return payload.kind.rawValue
+    }
+
     var searchable: String {
         guard case .text(let text) = self else { return "" }
         return text
@@ -87,13 +92,13 @@ package enum ChatKinds {
     static let readReceipts = Data("read-receipts".utf8)
 
     static func payload(_ kind: KindDescriptor, _ value: some Encodable) throws(BurrowError) -> AppPayload {
-        guard case .message(let version) = kind.category, let bytes = try? Wire.encode(value) else { throw .invalid }
+        guard case .message(let version, _) = kind.category, let bytes = try? Wire.encode(value) else { throw .invalid }
         guard bytes.count <= kind.maximumBytes else { throw .tooLarge(limit: kind.maximumBytes) }
         return AppPayload(kind: kind.name, version: version, bytes: bytes)
     }
 
     package static func decoded<Value: Decodable>(_ type: Value.Type, _ payload: AppPayload, _ kind: KindDescriptor) -> Value? {
-        guard payload.kind == kind.name, case .message(let version) = kind.category, payload.version == version else { return nil }
+        guard payload.kind == kind.name, case .message(let version, _) = kind.category, payload.version == version else { return nil }
         return try? Wire.decode(type, from: payload.bytes, limit: kind.maximumBytes)
     }
 }

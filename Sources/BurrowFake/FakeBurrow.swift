@@ -115,12 +115,21 @@ public final class FakeBurrow: Sendable {
             stored.sort { ($0.sentAt, $0.id.sequence) < ($1.sentAt, $1.id.sequence) }
         }
         messages[message.id.scope] = stored
-        views[message.id.scope]?.apply(message)
+        if !isReadByApp(message) { views[message.id.scope]?.apply(message) }
         refresh(message.id.scope)
     }
 
+    func isReadByApp(_ message: Message) -> Bool {
+        guard case .app(let payload) = message.content else { return false }
+        return kinds[payload.kind]?.isReadByApp ?? false
+    }
+
+    func shownMessages(in scope: Scope) -> [Message] {
+        messages[scope, default: []].filter { !isReadByApp($0) }
+    }
+
     func refresh(_ scope: Scope) {
-        let stored = messages[scope, default: []]
+        let stored = shownMessages(in: scope)
         list.update(ConversationSummary(
             scope: scope,
             last: stored.last,
@@ -156,7 +165,7 @@ public final class FakeBurrow: Sendable {
     }
 
     func pageOfMessages(in scope: Scope, before: Message?, limit: Int) -> MessagePage {
-        let stored = messages[scope, default: []]
+        let stored = shownMessages(in: scope)
         let end = before.flatMap { anchor in stored.firstIndex { $0.id == anchor.id } } ?? stored.endIndex
         let start = max(stored.startIndex, end - limit)
         return MessagePage(messages: Array(stored[start..<end]), hasOlder: start > stored.startIndex)

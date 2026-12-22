@@ -16,7 +16,7 @@ extension FakeBurrow {
             isRead: fromMe
         )
         store(message)
-        hub.publish(.messageReceived(message, isMuted: directory.isMuted(scope), isFromMe: fromMe))
+        hub.publish(isReadByApp(message) ? .appMessageReceived(message, isFromMe: fromMe) : .messageReceived(message, isMuted: directory.isMuted(scope), isFromMe: fromMe))
         return message
     }
 

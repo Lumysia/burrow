@@ -154,6 +154,10 @@ extension FakeBurrow: RecordEngine {
             guard kind.maximumBytes <= Limits.kindBytes else { throw .tooLarge(limit: Limits.kindBytes) }
         }
         for kind in kinds { self.kinds[kind.name] = kind }
+        for (scope, stored) in messages {
+            for message in stored where isReadByApp(message) { views[scope]?.forget(message.id) }
+            refresh(scope)
+        }
     }
 
     package func apply(_ operation: RecordOperation, to kind: KindName) async throws(BurrowError) {
