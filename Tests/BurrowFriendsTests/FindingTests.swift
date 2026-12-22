@@ -125,6 +125,66 @@ struct FindingTests {
         #expect(ContinuousClock.now - start < .milliseconds(1500))
     }
 
+    @Test func aLookupTellsAnAddressWithoutWaitingForSlotsThatHoldNothing() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        #expect(try await eventually { await ben.circle.finding(of: ana.peer.person) != nil })
+        await ana.addresses.publishAgain()
+        let fresh = FriendAddresses(me: ben.peer, boards: world.boards) { [world] in world.now }
+        await fresh.attach(ben.circle)
+        world.boards.delayMisses(.seconds(30))
+        let start = ContinuousClock.now
+        #expect(await fresh.addresses(of: ana.peer).first { _ in true }?.endpoint == ana.peer.device.bytes)
+        #expect(ContinuousClock.now - start < .seconds(5))
+    }
+
+    @Test func aLookupTellsTheLastKnownAddressFirstAndThenTheNewOne() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        #expect(try await eventually { await ben.circle.finding(of: ana.peer.person) != nil })
+        let fresh = FriendAddresses(me: ben.peer, boards: world.boards, trusted: .zero) { [world] in world.now }
+        await fresh.attach(ben.circle)
+        let old = DeviceAddress(endpoint: ana.peer.device.bytes, relays: ["https://old.example.org/"], direct: [])
+        let new = DeviceAddress(endpoint: ana.peer.device.bytes, relays: ["https://new.example.org/"], direct: [])
+        await fresh.learn(old, for: ana.peer, sequence: 0)
+        world.advance(seconds: 1)
+        await ana.addresses.publish(from: FixedAddress(address: new))
+        try await until { await ana.addresses.thisAddress == new }
+        await ana.addresses.publishAgain()
+        #expect(await fresh.addresses(of: ana.peer).reduce(into: []) { $0.append($1) } == [old, new])
+    }
+
+    @Test func everyLookupOfOneDeviceAtOnceTellsItsAddress() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        #expect(try await eventually { await ben.circle.finding(of: ana.peer.person) != nil })
+        await ana.addresses.publishAgain()
+        let fresh = FriendAddresses(me: ben.peer, boards: world.boards) { [world] in world.now }
+        await fresh.attach(ben.circle)
+        world.boards.delayReads(.milliseconds(300))
+        async let first = fresh.address(of: ana.peer)
+        async let second = fresh.address(of: ana.peer)
+        #expect(await [first, second].map { $0?.endpoint } == [ana.peer.device.bytes, ana.peer.device.bytes])
+    }
+
+    @Test func theLastAddressOfADeviceSurvivesARestart() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let ana = PeerDevice(person: .random(), device: .random())
+        let me = PeerDevice(person: .random(), device: .random())
+        let address = DeviceAddress(endpoint: ana.device.bytes, relays: ["https://relay.example.org/"], direct: [])
+        for learning in [true, false] {
+            let store = try Store(folder: folder, schemas: [KeptAddresses.schema])
+            let addresses = FriendAddresses(me: me, boards: world.boards, keeping: KeptAddresses(store: store) { [world] in world.now }) { [world] in world.now }
+            if learning { await addresses.learn(address, for: ana, sequence: 7) }
+            #expect(await addresses.address(of: ana) == address)
+            store.close()
+        }
+    }
+
     @Test func theBoardsGetTheNewestAddressThatCanBeDialedWithoutWaitingForOlderPuts() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

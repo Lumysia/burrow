@@ -94,6 +94,26 @@ struct DialTests {
         #expect(ContinuousClock.now - started < .seconds(10))
         await net.stop()
     }
+
+    @Test func aDialGoesOutAtEachAddressAsItIsFoundWhileTheLookupGoesOn() async throws {
+        let net = try await TestNetwork.start()
+        let bob = try await net.device()
+        let there = try #require(await net.address(of: bob.peer))
+        let gone = DeviceAddress(endpoint: there.endpoint, relays: [], direct: ["127.0.0.1:9"])
+        let alice = try await net.device(addresses: OpenLookup(found: [gone, there]), dialLimit: .seconds(90))
+        let started = ContinuousClock.now
+        #expect(try await alice.network.link(to: bob.peer).peer == bob.peer)
+        #expect(ContinuousClock.now - started < .seconds(10))
+        await net.stop()
+    }
+}
+
+private struct OpenLookup: AddressBook {
+    let found: [DeviceAddress]
+
+    func addresses(of peer: PeerDevice) -> AsyncStream<DeviceAddress> {
+        AsyncStream { tell in for address in found { tell.yield(address) } }
+    }
 }
 
 private struct StalledAddresses: AddressBook {
@@ -106,11 +126,17 @@ private struct StalledAddresses: AddressBook {
         self.then = then
     }
 
-    func address(of peer: PeerDevice) async -> DeviceAddress? {
-        if let then, await lookups.next() > 1 { return then }
-        asked?.yield()
-        await withUnsafeContinuation { (_: UnsafeContinuation<Void, Never>) in }
-        return nil
+    func addresses(of peer: PeerDevice) -> AsyncStream<DeviceAddress> {
+        AsyncStream { found in
+            Task {
+                if let then, await lookups.next() > 1 {
+                    found.yield(then)
+                    found.finish()
+                } else {
+                    asked?.yield()
+                }
+            }
+        }
     }
 }
 

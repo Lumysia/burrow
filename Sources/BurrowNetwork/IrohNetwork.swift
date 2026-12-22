@@ -138,37 +138,55 @@ package final class IrohNetwork: Network, AddressSource {
         return link
     }
 
+    private enum DialStep: Sendable {
+        case lookUp
+        case address(DeviceAddress)
+        case lookedUp
+        case connected(Connection)
+        case failed(any Error)
+    }
+
     private func connect(to peer: PeerDevice, again: AsyncStream<Void>) async throws -> Connection {
-        let (tries, deliver) = AsyncStream<Result<Connection, any Error>?>.makeStream()
-        let asking = Task { for await _ in again { deliver.yield(nil) } }
+        let (steps, deliver) = AsyncStream<DialStep>.makeStream()
+        deliver.yield(.lookUp)
+        let asking = Task {
+            for await _ in again {
+                Trace(.link).note("dial \(peer.logCode): trying again beside the first try")
+                deliver.yield(.lookUp)
+            }
+        }
         defer {
             asking.cancel()
             deliver.finish()
         }
         var running = 0
-        let start = { [addresses, endpoint] in
-            running += 1
-            Task {
-                do {
-                    guard let address = await addresses.address(of: peer) else { throw HandshakeError.refused }
-                    let connection = try await endpoint.connect(to: address.shim)
-                    if case .terminated = deliver.yield(.success(connection)) { connection.close(code: LinkClose.superseded.rawValue, reason: Data()) }
-                } catch {
-                    deliver.yield(.failure(error))
+        var failure: any Error = HandshakeError.refused
+        for await step in steps {
+            switch step {
+            case .lookUp:
+                running += 1
+                let found = addresses.addresses(of: peer)
+                Task {
+                    for await address in found { deliver.yield(.address(address)) }
+                    deliver.yield(.lookedUp)
                 }
-            }
-        }
-        start()
-        for await result in tries {
-            switch result {
-            case nil:
-                Trace(.link).note("dial \(peer.logCode): trying again beside the first try")
-                start()
-            case .success(let connection): return connection
-            case .failure(let error):
+            case .address(let address):
+                running += 1
+                Task { [endpoint] in
+                    do {
+                        let connection = try await endpoint.connect(to: address.shim)
+                        if case .terminated = deliver.yield(.connected(connection)) { connection.close(code: LinkClose.superseded.rawValue, reason: Data()) }
+                    } catch {
+                        deliver.yield(.failed(error))
+                    }
+                }
+            case .connected(let connection): return connection
+            case .lookedUp: running -= 1
+            case .failed(let error):
                 running -= 1
-                if running == 0 { throw error }
+                failure = error
             }
+            if running == 0 { throw failure }
         }
         throw CancellationError()
     }

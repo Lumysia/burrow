@@ -19,7 +19,7 @@ struct Place: Sendable {
     static let schemas = [
         SyncTables.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema,
         ChatProjection.schema, ChatProjection.keptSchema, MomentProjection.schema, FileService.schema, GroupBook.schema,
-        KeptParcels.schema, NoteBook.schema,
+        KeptParcels.schema, NoteBook.schema, KeptAddresses.schema,
         NetworkBook.schema,
     ]
 }
@@ -62,7 +62,7 @@ final class Node: Lifecycle {
         let boards: Boards
         do { boards = try await Boards.start(choice.boards) } catch { throw .unreachable }
         let lan = choice.options.localDiscovery ? LocalDiscovery.start() : nil
-        let addresses = FriendAddresses(me: peer, boards: boards, lan: lan, now: now)
+        let addresses = FriendAddresses(me: peer, boards: boards, lan: lan, keeping: KeptAddresses(store: store, now: now), now: now)
         for (device, address) in known { await addresses.learn(address, for: device, sequence: 0) }
         let deviceDirectory = PeopleDirectory(book: book, me: peer.person)
         let network: IrohNetwork

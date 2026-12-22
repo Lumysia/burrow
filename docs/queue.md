@@ -40,7 +40,7 @@ Known gaps, most likely to matter first.
 
 - `BonjourNetwork` has no automated test (Linux CI has no Network.framework, and macOS runners may block multicast); check it in the first signed app build on two devices on one Wi-Fi. Linux has no LAN discovery.
 - Two devices of a person writing a door or code card in the same millisecond leave one of them on the boards at random; a finder that reaches an offline device tries again later.
-- The address book's cache and the held pointers are in memory; after a restart the first dials read the boards.
+- The held pointers are in memory; after a restart a device passes on only its own until links bring it others'.
 - On iOS, the first dial after the app wakes from a long suspension (an hour or more) often took about 48 s or failed: it started before the woken endpoint had its relay back, and later tries joined it. Later tries now start a fresh dial beside it (`dialAgain`), tested only with a stuck address lookup; whether it is enough on a real phone shows in the `burrow.link` trace (`trying again beside the first try`).
 - A request's reply slot is published until the other side confirms how it ended; a request nobody answers keeps it for as long as the asker keeps the request.
 - An asker who was offline when their request was accepted learns it only when the acceptor's device next catches up or links to them: once the request was seen the asker owes no frame, so its own catch-up dials nobody.

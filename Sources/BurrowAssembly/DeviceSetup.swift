@@ -101,5 +101,5 @@ final class JoiningLink: Linking {
 }
 
 struct NoAddresses: AddressBook {
-    func address(of peer: PeerDevice) async -> DeviceAddress? { nil }
+    func addresses(of peer: PeerDevice) -> AsyncStream<DeviceAddress> { AsyncStream { $0.finish() } }
 }

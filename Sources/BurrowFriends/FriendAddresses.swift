@@ -10,7 +10,6 @@ package protocol GroupFinding: Sendable {
 }
 
 package actor FriendAddresses: AddressBook {
-    static let trusted: Duration = .seconds(300)
     static let republish: Duration = .seconds(45 * 60)
     static let pointerAge: UInt64 = 2 * 86_400_000
     static let pointersPerLink = 24
@@ -18,7 +17,9 @@ package actor FriendAddresses: AddressBook {
     let me: PeerDevice
     let boards: any FindingBoards
     let now: @Sendable () -> UInt64
+    let trusted: Duration
     let lan: (any LocalNetwork)?
+    private let keptAddresses: KeptAddresses?
     private var circle: Circle?
     private var groups: (any GroupFinding)?
     private var groupWatcher: Task<Void, Never>?
@@ -38,13 +39,16 @@ package actor FriendAddresses: AddressBook {
     struct Known {
         let address: DeviceAddress
         let sequence: Int64
-        let learned: ContinuousClock.Instant
+        let learned: ContinuousClock.Instant?
     }
 
-    package init(me: PeerDevice, boards: any FindingBoards, lan: (any LocalNetwork)? = nil, now: @escaping @Sendable () -> UInt64) {
+    package init(me: PeerDevice, boards: any FindingBoards, lan: (any LocalNetwork)? = nil, keeping keptAddresses: KeptAddresses? = nil, trusted: Duration = .seconds(300), now: @escaping @Sendable () -> UInt64) {
         self.me = me
         self.boards = boards
         self.lan = lan
+        self.trusted = trusted
+        self.keptAddresses = keptAddresses
+        known = keptAddresses?.all().mapValues { Known(address: $0.address, sequence: $0.sequence, learned: nil) } ?? [:]
         self.now = now
         (learned, announceLearned) = AsyncStream.makeStream()
     }
@@ -120,31 +124,55 @@ package actor FriendAddresses: AddressBook {
         await source?.reachable()
     }
 
-    package func address(of peer: PeerDevice) async -> DeviceAddress? {
-        if let entry = known[peer], ContinuousClock.now - entry.learned < Self.trusted { return entry.address }
-        guard let circle else { return known[peer]?.address }
-        let reach = await circle.reach(peer.person)
-        if known[peer] == nil, let address = reach.addresses[peer.device] { learn(address, for: peer, sequence: 0) }
-        let today = FindingSlot.day(at: now())
-        let groupSlots = (await groups?.lookups(for: peer.person) ?? []).flatMap { secret in [today, today - 1].map { FindingSlot.group(secret, device: peer.device, day: $0) } }
-        for (slot, records) in await read(slots(for: peer, reach) + groupSlots) {
-            for record in records {
-                guard let card = slot.open(record.value), card.device.person == peer.person else { continue }
-                learn(card.address, for: card.device, sequence: record.sequence)
-            }
+    package nonisolated func addresses(of peer: PeerDevice) -> AsyncStream<DeviceAddress> {
+        let (found, tell) = AsyncStream<DeviceAddress>.makeStream()
+        Task {
+            await lookUp(peer, telling: tell)
+            tell.finish()
         }
-        return known[peer]?.address
+        return found
     }
 
-    private func read(_ slots: [FindingSlot]) async -> [(FindingSlot, [BoardRecord])] {
-        let boards = boards
-        return await withTaskGroup(of: (Int, [BoardRecord]).self) { group in
-            for (index, slot) in slots.enumerated() {
-                group.addTask { (index, await boards.get(slot.board)) }
+    private func lookUp(_ peer: PeerDevice, telling tell: AsyncStream<DeviceAddress>.Continuation) async {
+        var told: DeviceAddress?
+        func tellNewest() {
+            guard let address = known[peer]?.address, address != told else { return }
+            told = address
+            tell.yield(address)
+        }
+        tellNewest()
+        if let learned = known[peer]?.learned, ContinuousClock.now - learned < trusted { return }
+        guard let circle else { return }
+        let reach = await circle.reach(peer.person)
+        if known[peer] == nil, let address = reach.addresses[peer.device] { learn(address, for: peer, sequence: 0, asked: peer) }
+        tellNewest()
+        let today = FindingSlot.day(at: now())
+        let groupSlots = (await groups?.lookups(for: peer.person) ?? []).flatMap { secret in [today, today - 1].map { FindingSlot.group(secret, device: peer.device, day: $0) } }
+        for await _ in read(slots(for: peer, reach) + groupSlots, for: peer) { tellNewest() }
+    }
+
+    private func read(_ slots: [FindingSlot], for peer: PeerDevice) -> AsyncStream<Void> {
+        let (answers, answered) = AsyncStream<Void>.makeStream()
+        Task { [boards] in
+            await withTaskGroup(of: Void.self) { group in
+                for slot in slots {
+                    group.addTask {
+                        for await records in boards.answers(slot.board) {
+                            await self.take(records, at: slot, for: peer)
+                            answered.yield()
+                        }
+                    }
+                }
             }
-            var found = [[BoardRecord]](repeating: [], count: slots.count)
-            for await (index, records) in group { found[index] = records }
-            return Array(zip(slots, found))
+            answered.finish()
+        }
+        return answers
+    }
+
+    private func take(_ records: [BoardRecord], at slot: FindingSlot, for peer: PeerDevice) {
+        for record in records {
+            guard let card = slot.open(record.value), card.device.person == peer.person else { continue }
+            learn(card.address, for: card.device, sequence: record.sequence, asked: peer)
         }
     }
 
@@ -152,11 +180,12 @@ package actor FriendAddresses: AddressBook {
         known[peer]?.address
     }
 
-    package func learn(_ address: DeviceAddress, for peer: PeerDevice, sequence: Int64) {
+    package func learn(_ address: DeviceAddress, for peer: PeerDevice, sequence: Int64, asked: PeerDevice? = nil) {
         if let entry = known[peer], entry.sequence > sequence { return }
         let changed = known[peer]?.address != address
         known[peer] = Known(address: address, sequence: sequence, learned: .now)
-        if changed { announceLearned.yield(peer) }
+        keptAddresses?.keep(address, of: peer, sequence: sequence)
+        if changed, peer != asked { announceLearned.yield(peer) }
     }
 
     package func card(at slots: [FindingSlot]) async -> AddressCard? {

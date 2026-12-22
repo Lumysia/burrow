@@ -148,8 +148,13 @@ struct TestDirectory: DeviceDirectory {
 struct TestAddressBook: AddressBook {
     let registry: Registry
 
-    func address(of peer: PeerDevice) async -> DeviceAddress? {
-        await registry.address(of: peer)
+    func addresses(of peer: PeerDevice) -> AsyncStream<DeviceAddress> {
+        AsyncStream { found in
+            Task {
+                if let address = await registry.address(of: peer) { found.yield(address) }
+                found.finish()
+            }
+        }
     }
 }
 
