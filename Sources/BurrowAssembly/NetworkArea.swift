@@ -29,14 +29,14 @@ final class NetworkArea: NetworkControl {
     }
 
     func update(_ options: NetworkOptions) async throws(BurrowError) {
-        guard SystemProxy.url(for: options.proxy)?.isProxyAddress ?? true else { throw .invalid }
+        guard await SystemProxy.route(for: options.proxy, reaching: book.defaults.servers[.relays]?.first).url?.isProxyAddress ?? true else { throw .invalid }
         try await doorbell.setTarget(options.pushURL)
         try book.setOptions(options)
         try await mailing.setEnabled(options.mail)
     }
 
     func probe(_ url: URL, for list: ServerList, token: String?) async -> ProbeResult {
-        await ServerProbe.probe(url, for: list, proxy: SystemProxy.url(for: ((try? book.options()) ?? book.initial).proxy))
+        await ServerProbe.probe(url, for: list, proxy: SystemProxy.route(for: ((try? book.options()) ?? book.initial).proxy, reaching: url).url)
     }
 
     func add(_ url: URL, to list: ServerList, token: String?) async throws(BurrowError) {
@@ -63,7 +63,7 @@ final class NetworkArea: NetworkControl {
     }
 
     func check() async -> NetworkReport {
-        let choice = try? book.choice()
-        return await NetworkCheck.report(relays: choice?.relays ?? [], proxy: choice?.proxy, network: network, boards: boards, refused: choice?.refused ?? [:])
+        let choice = try? await book.choice()
+        return await NetworkCheck.report(relays: choice?.relays ?? [], proxy: choice?.proxy, network: network, boards: boards, refused: choice?.refused ?? [:], isProxyScriptUnread: choice?.isProxyScriptUnread ?? false)
     }
 }

@@ -58,6 +58,25 @@ struct BadNetworkTests {
         await place.stop()
     }
 
+    @Test func aProxysPasswordIsKeptWithTheSecretsNotInTheDatabase() async throws {
+        let place = try await Place.start()
+        let ana = try await place.create("Ana")
+        let book = try #require(ana.network as? NetworkArea).book
+        let options = NetworkOptions(proxy: .http(try #require(URL(string: "http://ana:correct-horse@127.0.0.1:9"))), localDiscovery: false, mail: false)
+        let bytes = try JSONEncoder().encode(options)
+        try book.secrets.delete(NetworkBook.optionsSecret)
+        try book.store.write { try $0.execute(sql: "INSERT INTO assembly_options (options) VALUES (?)", arguments: [bytes]) }
+        #expect(try book.options() == options)
+        #expect(try book.store.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM assembly_options") } == 0)
+        #expect(try book.options() == options)
+        await ana.close()
+        let folder = place.configuration("Ana").identityFolder
+        for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) where file.lastPathComponent.hasPrefix("burrow.sqlite") {
+            #expect(try Data(contentsOf: file).range(of: Data("correct-horse".utf8)) == nil, "\(file.lastPathComponent)")
+        }
+        await place.stop()
+    }
+
     @Test func anIdentityWhoseCreationFailedIsNotKeptWithoutItsPhrase() async throws {
         let place = try await Place.start()
         let notAProxy = Proxy.http(try #require(URL(string: "ftp://nowhere")))
