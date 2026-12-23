@@ -25,15 +25,18 @@ struct OpeningTests {
             root.appending(path: "\(name)-files")
         }
 
-        func open(_ name: String, proxy: Proxy = .none) async throws -> Opened {
-            let configuration = BurrowConfiguration(
+        func configuration(_ name: String, proxy: Proxy = .none) -> BurrowConfiguration {
+            BurrowConfiguration(
                 folder: root.appending(path: name),
                 secrets: .files,
                 identityName: "player",
                 network: NetworkOptions(proxy: proxy, localDiscovery: false, mail: false),
                 fileRoots: ["app": files(of: name)]
             )
-            return try await Burrow.open(configuration, defaults: defaults)
+        }
+
+        func open(_ name: String, proxy: Proxy = .none) async throws -> Opened {
+            try await Burrow.open(configuration(name, proxy: proxy), defaults: defaults)
         }
 
         func create(_ name: String, proxy: Proxy = .none) async throws -> Burrow {

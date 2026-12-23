@@ -4,6 +4,8 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- A wrong server address no longer locks an identity out: `NetworkControl.add` and `update` throw `.invalid` for an address or proxy that opening couldn't use, a stored one is skipped at open and listed in `check()`, and the new `Burrow.resetNetwork(_:)` puts a closed identity's network settings back. Show the error next to the field, and offer the reset when `Burrow.open` throws.
+- `Setup.create` and `Setup.recover` keep nothing when they fail, so the next open asks for setup again; before, a network error while creating left an identity whose recovery phrase was never shown. Setup in a folder that already holds an identity throws `.notAllowed`. An open that fails now stops everything it started. Nothing to do.
 - `Conversations.messages(of:in:newest:)` gives the messages of the kinds asked for, oldest first, and with `newest:` only that many of the last, without reading the rest of the chat; it also finds app messages people see in a chat. **Breaking** it replaces `appMessages(in:)`: name the kinds you read.
 - A friend or group member could crash the app with one message, comment or record holding a number of 2^63 or more, in some cases again at every reconnect. Such numbers are now refused when a frame is read, wherever they stand, and `raise(_:to:in:)` answers one with `.invalid`. Nothing to do.
 - Two devices that restart at the same moment link again at once: each keeps its UDP port, so the address the other remembers still works. With a slow relay this took 6 s or more, now well under 0.1 s. An address the boards didn't take is put again after 5 s instead of 45 minutes.

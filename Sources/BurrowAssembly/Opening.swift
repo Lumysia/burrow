@@ -10,8 +10,18 @@ extension Burrow {
 
     package static func open(_ configuration: BurrowConfiguration, defaults: ServerDefaults) async throws(BurrowError) -> Opened {
         let place = try Place(configuration, defaults: defaults)
-        guard let person = try LocalPerson.load(from: place.store, secrets: place.secrets) else { return .needsSetup(DeviceSetup(place: place)) }
+        guard let person = try place.person() else {
+            place.store.close()
+            return .needsSetup(DeviceSetup(configuration: configuration, defaults: defaults))
+        }
         return .ready(try await Node.open(person, at: place))
+    }
+
+    public static func resetNetwork(_ configuration: BurrowConfiguration) throws(BurrowError) {
+        guard FileManager.default.fileExists(atPath: configuration.identityFolder.path) else { return }
+        let place = try Place(configuration, defaults: .standard)
+        defer { place.store.close() }
+        try place.book.reset()
     }
 
     /// Removes an identity from this device without opening it or going online: its stored data
@@ -21,13 +31,10 @@ extension Burrow {
     /// device any more; `false` means the main device still lists it, since it wasn't told.
     @discardableResult
     public static func forget(_ configuration: BurrowConfiguration) throws(BurrowError) -> Bool {
-        let folder = configuration.folder.appending(path: configuration.identityName)
-        let secrets = configuration.secrets.store(namespace: configuration.identityName, folder: folder)
+        let folder = configuration.identityFolder
         let exists = FileManager.default.fileExists(atPath: folder.path)
-        let staysListed = exists ? try refusingKeeperWithOtherDevices(in: folder, secrets: secrets) : false
-        do { try secrets.deleteAll() } catch { throw .store(.unreadable(String(describing: error))) }
-        guard exists else { return true }
-        do { try FileManager.default.removeItem(at: folder) } catch { throw .store(.unreadable(String(describing: error))) }
+        let staysListed = exists ? try refusingKeeperWithOtherDevices(in: folder, secrets: configuration.identitySecrets) : false
+        try configuration.erase()
         return !staysListed
     }
 
@@ -45,12 +52,37 @@ extension Burrow {
 
 extension Place {
     init(_ configuration: BurrowConfiguration, defaults: ServerDefaults) throws(BurrowError) {
-        folder = configuration.folder.appending(path: configuration.identityName)
+        folder = configuration.identityFolder
         do { store = try Store(folder: folder, schemas: Self.schemas) } catch { throw .store(error) }
-        secrets = configuration.secrets.store(namespace: configuration.identityName, folder: folder)
+        secrets = configuration.identitySecrets
         book = NetworkBook(store: store, secrets: secrets, defaults: defaults, initial: configuration.network)
         fileRoots = configuration.fileRoots
         now = { UInt64(Date().timeIntervalSince1970 * 1000) }
+    }
+
+    static func forSetup(_ configuration: BurrowConfiguration, defaults: ServerDefaults) throws(BurrowError) -> Place {
+        let place = try Place(configuration, defaults: defaults)
+        let (held, unfinished) = (try place.person() != nil, try place.isUnfinished())
+        guard held || unfinished else { return place }
+        place.store.close()
+        guard unfinished else { throw .notAllowed }
+        try configuration.erase()
+        return try Place(configuration, defaults: defaults)
+    }
+}
+
+extension BurrowConfiguration {
+    var identityFolder: URL { folder.appending(path: identityName) }
+
+    var identitySecrets: any SecretStore { secrets.store(namespace: identityName, folder: identityFolder) }
+
+    func erase() throws(BurrowError) {
+        do {
+            try identitySecrets.deleteAll()
+            if FileManager.default.fileExists(atPath: identityFolder.path) { try FileManager.default.removeItem(at: identityFolder) }
+        } catch {
+            throw .store(.unreadable(String(describing: error)))
+        }
     }
 }
 

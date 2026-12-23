@@ -20,31 +20,32 @@ struct Place: Sendable {
         SyncTables.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema,
         ChatProjection.schema, ChatProjection.keptSchema, MomentProjection.schema, FileService.schema, GroupBook.schema,
         KeptParcels.schema, NoteBook.schema, KeptAddresses.schema,
-        NetworkBook.schema,
+        NetworkBook.schema, setupSchema,
     ]
 }
 
 final class Node: Lifecycle {
-    let store: Store
-    let network: IrohNetwork
-    let boards: Boards
-    let lan: (any LocalNetwork)?
-    let keeper: LinkKeeper
-    let engine: SyncEngine
-    let people: People
-    let circle: Circle
-    let talk: FriendTalk
-    let addresses: FriendAddresses
-    let groups: GroupService
-    let chats: Chats
-    let files: FileService
-    let live: LiveArea
-    let courier: Courier
-    let keeping: Keeping
-    let notes: Notes
-    let reach: Reach
+    private let network: IrohNetwork
+    private let keeper: LinkKeeper
+    private let engine: SyncEngine
+    private let circle: Circle
+    private let talk: FriendTalk
+    private let courier: Courier
+    private let notes: Notes
+    private let shutdown: Shutdown
 
     static func open(_ person: LocalPerson, at place: Place, knowing known: [PeerDevice: DeviceAddress] = [:]) async throws(BurrowError) -> Burrow {
+        let shutdown = Shutdown()
+        do {
+            return try await open(person, at: place, knowing: known, closing: shutdown)
+        } catch {
+            await shutdown.run()
+            throw error
+        }
+    }
+
+    private static func open(_ person: LocalPerson, at place: Place, knowing known: [PeerDevice: DeviceAddress], closing shutdown: Shutdown) async throws(BurrowError) -> Burrow {
+        shutdown.add { place.store.close() }
         let choice = try place.book.choice()
         let peer = person.peer
         let now = place.now
@@ -62,43 +63,55 @@ final class Node: Lifecycle {
         let boards: Boards
         do { boards = try await Boards.start(choice.boards) } catch { throw .unreachable }
         let lan = choice.options.localDiscovery ? LocalDiscovery.start() : nil
+        shutdown.add { await lan?.stop() }
         let addresses = FriendAddresses(me: peer, boards: boards, lan: lan, keeping: KeptAddresses(store: store, now: now), now: now)
         for (device, address) in known { await addresses.learn(address, for: device, sequence: 0) }
         let deviceDirectory = PeopleDirectory(book: book, me: peer.person)
         let network: IrohNetwork
         do { network = try await IrohNetwork.start(device: local, directory: deviceDirectory, addresses: addresses, settings: choice.endpoint) } catch { throw .unreachable }
+        shutdown.add { await network.close() }
         let router = ChannelRouter(network)
         let engine = SyncEngine(me: local, store: store, membership: membership, network: router.network(for: [SyncFrame.channel]), clock: HybridClock(device: peer.device, wall: now), hub: hub, history: history)
+        shutdown.add { await engine.close() }
         let people = People(person: person, secrets: place.secrets, book: book, ends: ends, opening: opening, engine: engine, membership: membership, hub: hub, devices: devices, now: now)
+        shutdown.add { await people.close() }
         membership.learner.attach { list in _ = try? await people.learn(list) }
         let circle = Circle(people: people, engine: engine, membership: membership, hub: hub, directory: directory, now: now)
+        shutdown.add { await circle.close() }
+        shutdown.add { await addresses.close() }
         let talk = FriendTalk(circle: circle, people: people, network: router.network(for: [FriendFrame.channel]), addresses: addresses)
+        shutdown.add { await talk.close() }
         let files = FileService(me: peer, store: store, membership: membership, network: router.network(for: [FileFrame.channel]), roots: place.fileRoots, storage: place.folder.appending(path: "files"), now: now)
+        shutdown.add { await files.close() }
         let groupBook = try GroupBook(me: peer.person, store: store)
         membership.roster.attach(groupBook)
         await engine.project(into: groupBook)
         let groups = GroupService(me: peer, engine: engine, people: people, files: files, book: groupBook, membership: membership, hub: hub, directory: directory)
+        shutdown.add { await groups.close() }
         await addresses.attach(groups: groups)
         let chats = Chats(me: peer, engine: engine, store: store, membership: membership, files: files, groups: groups, hub: hub, list: list, history: history, now: now)
+        shutdown.add { await chats.close() }
         await engine.project(into: chats.projection)
         await engine.project(into: chats.momentProjection)
         let strangers = Strangers.relayOnly(choice.relays, proxy: choice.proxy, board: try await announcements(choice))
         let live = LiveArea(me: peer, router: router, engine: engine, circle: circle, hub: hub, directory: directory, addresses: addresses, strangers: strangers, now: now)
+        shutdown.add { await live.close() }
         let keeping = Keeping(me: peer, network: router.network(for: [KeepFrame.channel]), circle: membership.circle, keys: opening, kept: KeptParcels(store: store, now: now), delay: .seconds(3))
+        shutdown.add { keeping.close() }
         let mailing = Mailing(me: peer, engine: engine, membership: membership, secrets: place.secrets, enabled: choice.options.mail, proxy: choice.proxy)
         let doorbell = Doorbell(me: peer, engine: engine, membership: membership, proxied: choice.proxy != nil, now: now)
         let courier = Courier(me: peer, engine: engine, membership: membership, carriers: [keeping, mailing], doorbell: doorbell)
+        shutdown.add { await courier.close() }
         let notes = Notes(me: peer, engine: engine, store: store, membership: membership, chats: chats, boards: boards, now: now)
+        shutdown.add { await notes.close() }
         await engine.project(into: notes.book)
         try await engine.rebuild()
         let keeper = LinkKeeper(network: network)
-        let node = Node(
-            store: place.store, network: network, boards: boards, lan: lan, keeper: keeper, engine: engine, people: people, circle: circle, talk: talk, addresses: addresses,
-            groups: groups, chats: chats, files: files, live: live, courier: courier, keeping: keeping, notes: notes,
-            reach: Reach(membership: membership, keeper: keeper, events: hub.subscribe(), learned: addresses.learned, lost: router.lost, written: await engine.written(), source: network) {
-                await Node.catchUp(engine: engine, talk: talk, courier: courier, notes: notes)
-            }
-        )
+        let reach = Reach(membership: membership, keeper: keeper, events: hub.subscribe(), learned: addresses.learned, lost: router.lost, written: await engine.written(), source: network) {
+            await Node.catchUp(engine: engine, talk: talk, courier: courier, notes: notes)
+        }
+        shutdown.add { await reach.stop() }
+        let node = Node(network: network, keeper: keeper, engine: engine, circle: circle, talk: talk, courier: courier, notes: notes, shutdown: shutdown)
         router.start()
         await engine.start()
         try await people.start()
@@ -114,7 +127,7 @@ final class Node: Lifecycle {
         try await courier.start()
         try await notes.start()
         try await doorbell.setTarget(choice.options.pushURL)
-        node.reach.start()
+        reach.start()
         return Burrow(
             identity: PeopleArea(people: people, network: network, address: { await addresses.reachableAddress() }) { peer, address in await addresses.learn(address, for: peer, sequence: 0) },
             friends: FriendsArea(circle: circle, talk: talk, addresses: addresses),
@@ -131,28 +144,15 @@ final class Node: Lifecycle {
         )
     }
 
-    private init(
-        store: Store, network: IrohNetwork, boards: Boards, lan: (any LocalNetwork)?, keeper: LinkKeeper, engine: SyncEngine, people: People, circle: Circle, talk: FriendTalk, addresses: FriendAddresses,
-        groups: GroupService, chats: Chats, files: FileService, live: LiveArea, courier: Courier, keeping: Keeping, notes: Notes, reach: Reach
-    ) {
-        self.store = store
+    private init(network: IrohNetwork, keeper: LinkKeeper, engine: SyncEngine, circle: Circle, talk: FriendTalk, courier: Courier, notes: Notes, shutdown: Shutdown) {
         self.network = network
-        self.boards = boards
-        self.lan = lan
         self.keeper = keeper
         self.engine = engine
-        self.people = people
         self.circle = circle
         self.talk = talk
-        self.addresses = addresses
-        self.groups = groups
-        self.chats = chats
-        self.files = files
-        self.live = live
         self.courier = courier
-        self.keeping = keeping
         self.notes = notes
-        self.reach = reach
+        self.shutdown = shutdown
     }
 
     private static func announcements(_ choice: NetworkChoice) async throws(BurrowError) -> AnnouncementBoard {
@@ -183,22 +183,5 @@ final class Node: Lifecycle {
         return settled
     }
 
-    func close() async {
-        await reach.stop()
-        await courier.close()
-        await notes.close()
-        keeping.close()
-        await live.close()
-        await chats.close()
-        await files.close()
-        await groups.close()
-        await talk.close()
-        await addresses.close()
-        await circle.close()
-        await people.close()
-        await engine.close()
-        await network.close()
-        await lan?.stop()
-        store.close()
-    }
+    func close() async { await shutdown.run() }
 }
