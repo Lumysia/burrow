@@ -3,7 +3,7 @@ import BurrowShim
 import Foundation
 
 package enum NetworkCheck {
-    package static func report(relays: [RelayServer], proxy: URL?, network: IrohNetwork, boards: Boards, refused: [ServerList: [URL]] = [:]) async -> NetworkReport {
+    package static func report(relays: [RelayServer], proxy: URL?, network: IrohNetwork, boards: Boards, refused: [ServerList: [URL]] = [:], isProxyScriptUnread: Bool = false) async -> NetworkReport {
         let bridge = try? await ProxyBridge.started(for: proxy)
         async let relayItems = withTaskGroup(of: NetworkReport.Item.self) { group in
             for relay in relays {
@@ -24,7 +24,8 @@ package enum NetworkCheck {
         let refusedItems = ServerList.allCases.flatMap { list in
             refused[list, default: []].map { NetworkReport.Item(name: $0.absoluteString, health: .failing("not a server address"), detail: "skipped in \(list.rawValue)") }
         }
-        let report = NetworkReport(items: [device] + (await relayItems) + (await boardItems) + refusedItems, peers: await peers)
+        let proxyItems = isProxyScriptUnread ? [NetworkReport.Item(name: "System proxy", health: .failing("proxy script not readable"), detail: "going without a proxy")] : []
+        let report = NetworkReport(items: [device] + proxyItems + (await relayItems) + (await boardItems) + refusedItems, peers: await peers)
         bridge?.stop()
         return report
     }

@@ -125,7 +125,7 @@ final class JoiningLink: Linking {
     static let firstSync: Duration = .seconds(30)
 
     private func join(place: Place, deviceName: String, output: AsyncThrowingStream<LinkingStep, any Error>.Continuation) async throws(BurrowError) -> Burrow {
-        let choice = try place.book.choice()
+        let choice = try await place.book.choice()
         let signer = SigningKey.generate()
         let waiting = LocalDevice(peer: PeerDevice(person: .random(), device: .random()), signer: signer)
         let network: IrohNetwork

@@ -10,6 +10,7 @@ struct NetworkChoice: Sendable {
     let proxy: URL?
     let dhtBootstrap: [String]
     let refused: [ServerList: [URL]]
+    let isProxyScriptUnread: Bool
 
     var endpoint: EndpointSettings {
         EndpointSettings(relays: relays, proxy: proxy)
@@ -30,16 +31,15 @@ struct NetworkBook: Sendable {
         "CREATE TABLE assembly_servers (list TEXT PRIMARY KEY, urls BLOB NOT NULL)",
     ])
     static let tokensSecret = "server-tokens"
+    static let optionsSecret = "network-options"
 
     let store: Store
     let secrets: any SecretStore
     let defaults: ServerDefaults
     let initial: NetworkOptions
 
-    func choice() throws(BurrowError) -> NetworkChoice {
+    func choice() async throws(BurrowError) -> NetworkChoice {
         let options = try options()
-        let proxy = SystemProxy.url(for: options.proxy)
-        guard proxy?.isProxyAddress ?? true else { throw .invalid }
         var servers: [ServerList: [URL]] = [:]
         var refused: [ServerList: [URL]] = [:]
         for list in ServerList.allCases {
@@ -48,28 +48,34 @@ struct NetworkBook: Sendable {
             refused[list] = urls[false]
         }
         if servers[.relays] == nil { servers[.relays] = defaults.servers[.relays] }
+        let route = await SystemProxy.route(for: options.proxy, reaching: servers[.relays]?.first)
+        guard route.url?.isProxyAddress ?? true else { throw .invalid }
         for (list, urls) in refused { Trace(.relays).problem("\(list.rawValue): \(urls.count) skipped, not a server address") }
-        return NetworkChoice(options: options, servers: servers, tokens: try tokens(), proxy: proxy, dhtBootstrap: defaults.dhtBootstrap, refused: refused)
+        return NetworkChoice(options: options, servers: servers, tokens: try tokens(), proxy: route.url, dhtBootstrap: defaults.dhtBootstrap, refused: refused, isProxyScriptUnread: route.isScriptUnread)
     }
 
     func reset() throws(BurrowError) {
-        try write { db in
+        try erase { db in
             try db.execute(sql: "DELETE FROM assembly_options")
             try db.execute(sql: "DELETE FROM assembly_servers")
         }
-        do { try secrets.delete(Self.tokensSecret) } catch { throw .store(.unreadable("secrets")) }
+        do {
+            try secrets.delete(Self.tokensSecret)
+            try secrets.delete(Self.optionsSecret)
+        } catch { throw .store(.unreadable("secrets")) }
     }
 
     func options() throws(BurrowError) -> NetworkOptions {
-        try read { db in try Data.fetchOne(db, sql: "SELECT options FROM assembly_options") }.flatMap { try? JSONDecoder().decode(NetworkOptions.self, from: $0) } ?? initial
+        if let kept = try secret(Self.optionsSecret) { return try decoded(kept) }
+        guard let old = try read({ db in try Data.fetchOne(db, sql: "SELECT options FROM assembly_options") }) else { return initial }
+        let options = try decoded(old)
+        try setOptions(options)
+        return options
     }
 
     func setOptions(_ options: NetworkOptions) throws(BurrowError) {
-        let bytes = try encoded(options)
-        try write { db in
-            try db.execute(sql: "DELETE FROM assembly_options")
-            try db.execute(sql: "INSERT INTO assembly_options (options) VALUES (?)", arguments: [bytes])
-        }
+        try keep(encoded(options), as: Self.optionsSecret)
+        try erase { db in try db.execute(sql: "DELETE FROM assembly_options") }
     }
 
     func servers(_ list: ServerList) throws(BurrowError) -> [URL] {
@@ -87,15 +93,25 @@ struct NetworkBook: Sendable {
     }
 
     func tokens() throws(BurrowError) -> [String: String] {
-        let stored: Data?
-        do { stored = try secrets.read(Self.tokensSecret) } catch { throw .store(.unreadable("secrets")) }
-        return stored.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+        try secret(Self.tokensSecret).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
     }
 
     func setToken(_ token: String?, for url: URL) throws(BurrowError) {
         var tokens = try tokens()
         tokens[url.absoluteString] = token
-        do { try secrets.write(try encoded(tokens), as: Self.tokensSecret) } catch { throw .store(.unreadable("secrets")) }
+        try keep(encoded(tokens), as: Self.tokensSecret)
+    }
+
+    private func secret(_ name: String) throws(BurrowError) -> Data? {
+        do { return try secrets.read(name) } catch { throw .store(.unreadable("secrets")) }
+    }
+
+    private func keep(_ secret: Data, as name: String) throws(BurrowError) {
+        do { try secrets.write(secret, as: name) } catch { throw .store(.unreadable("secrets")) }
+    }
+
+    private func decoded(_ options: Data) throws(BurrowError) -> NetworkOptions {
+        do { return try JSONDecoder().decode(NetworkOptions.self, from: options) } catch { throw .invalid }
     }
 
     private func encoded(_ value: some Encodable) throws(BurrowError) -> Data {
@@ -108,5 +124,9 @@ struct NetworkBook: Sendable {
 
     private func write(_ body: (Database) throws -> Void) throws(BurrowError) {
         do { try store.write(body) } catch { throw .store(.unreadable(String(describing: error))) }
+    }
+
+    private func erase(_ body: (Database) throws -> Void) throws(BurrowError) {
+        do { try store.erase(body) } catch { throw .store(.unreadable(String(describing: error))) }
     }
 }
