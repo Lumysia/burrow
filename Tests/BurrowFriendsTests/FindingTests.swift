@@ -85,13 +85,13 @@ struct FindingTests {
         let invite = try await ana.area.makeInvite(uses: nil, validFor: .seconds(3600))
         let ticket = try #require(InviteLink(invite.link)).ticket
         let door = [FindingSlot.door(ticket, day: FindingSlot.day(at: world.now))]
-        #expect(try await eventually { await ben.addresses.card(at: door)?.device == ana.peer })
+        #expect(try await eventually { await ben.addresses.cards(at: door).first?.device == ana.peer })
         let tablet = try await world.device(of: ana)
         await ana.engine.catchUp()
         #expect(try await eventually { !(await tablet.area.invites()).isEmpty })
         world.advance(seconds: 1)
         await tablet.addresses.publishAgain()
-        #expect(await ben.addresses.card(at: door)?.device == tablet.peer)
+        #expect(await ben.addresses.cards(at: door).first?.device == tablet.peer)
         await ana.setOnline(false)
         #expect(try await eventually { (try? await ben.area.lookUp(invite: invite.link))?.person == ana.peer.person })
         let introduction = try await ben.area.lookUp(invite: invite.link)
@@ -156,6 +156,56 @@ struct FindingTests {
         #expect(await fresh.addresses(of: ana.peer).reduce(into: []) { $0.append($1) } == [old, new])
     }
 
+    @Test func aLookupTellsTheRealAddressBesideAnInventedNewerOne() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        #expect(try await eventually { await ben.circle.finding(of: ana.peer.person) != nil })
+        await ana.addresses.publishAgain()
+        let real = try #require(await ana.addresses.thisAddress)
+        let invented = DeviceAddress(endpoint: Data(repeating: 9, count: 32), relays: ["https://elsewhere.example.org/"], direct: [])
+        let fresh = FriendAddresses(me: ben.peer, boards: world.boards, headStart: .zero) { [world] in world.now }
+        await fresh.attach(ben.circle)
+        await fresh.learn(invented, for: ana.peer, sequence: Int64(world.now) + 60_000)
+        #expect(await fresh.addresses(of: ana.peer).reduce(into: []) { $0.append($1) } == [invented, real])
+    }
+
+    @Test func aCardFromTheFarFutureOrOfSomeoneElseIsNotLearned() async throws {
+        let ben = try await world.person(named: "Ben")
+        let mal = try await world.person(named: "Mal")
+        let ana = PeerDevice(person: .random(), device: .random())
+        let slot = FindingSlot.code(try await mal.area.friendCode(), day: FindingSlot.day(at: world.now) + 9)
+        let address = DeviceAddress(endpoint: Data(repeating: 9, count: 32), relays: ["https://elsewhere.example.org/"], direct: [])
+        let card = try #require(slot.seal(AddressCard(device: ana, address: address)))
+        try await world.boards.put(card, sequence: Int64(world.now), at: slot.board)
+        #expect(await ben.addresses.cards(at: [slot]) { $0.device.person == mal.peer.person }.isEmpty)
+        #expect(await ben.addresses.cachedAddress(of: ana) == nil)
+        try await world.boards.put(card, sequence: .max, at: slot.board)
+        #expect(await ben.addresses.cards(at: [slot]).isEmpty)
+        #expect(await ben.addresses.cachedAddress(of: ana) == nil)
+    }
+
+    @Test func anInventedDeviceAtAnInvitesDoorDoesNotHideTheRealOne() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let invite = try await ana.area.makeInvite(uses: nil, validFor: .seconds(3600))
+        let ticket = try #require(InviteLink(invite.link)).ticket
+        let day = FindingSlot.day(at: world.now)
+        let tablet = try await world.device(of: ana)
+        await ana.engine.catchUp()
+        #expect(try await eventually { !(await tablet.area.invites()).isEmpty })
+        world.advance(seconds: 1)
+        await tablet.addresses.publishAgain()
+        await ana.setOnline(false)
+        let older = FindingSlot.door(ticket, day: day - 1)
+        let real = AddressCard(device: tablet.peer, address: try #require(await tablet.addresses.thisAddress))
+        try await world.boards.put(try #require(older.seal(real)), sequence: Int64(world.now), at: older.board)
+        let today = FindingSlot.door(ticket, day: day)
+        let invented = AddressCard(device: PeerDevice(person: ana.peer.person, device: .random()), address: DeviceAddress(endpoint: Data(repeating: 9, count: 32), relays: [], direct: ["192.0.2.9:4433"]))
+        try await world.boards.put(try #require(today.seal(invented)), sequence: Int64(world.now) + 60_000, at: today.board)
+        #expect(try await ben.area.lookUp(invite: invite.link).person == ana.peer.person)
+    }
+
     @Test func everyLookupOfOneDeviceAtOnceTellsItsAddress() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
@@ -199,12 +249,12 @@ struct FindingTests {
         world.boards.holdPuts(false)
         world.advance(seconds: 1)
         source.move(to: relayed)
-        #expect(try await eventually { await ben.addresses.card(at: slots)?.address == relayed })
+        #expect(try await eventually { await ben.addresses.cards(at: slots).first?.address == relayed })
         world.boards.releaseHeldPuts()
         world.advance(seconds: 1)
         source.move(to: DeviceAddress(endpoint: ana.peer.device.bytes, relays: [], direct: []))
         try await Task.sleep(for: .milliseconds(100))
-        #expect(await ben.addresses.card(at: slots)?.address == relayed)
+        #expect(await ben.addresses.cards(at: slots).first?.address == relayed)
     }
 
     @Test func anAddressTheBoardsDidNotTakeIsPutAgainUntilTheyDo() async throws {
@@ -212,15 +262,15 @@ struct FindingTests {
         let ben = try await world.person(named: "Ben")
         let slots = [FindingSlot.code(try await ana.area.friendCode(), day: FindingSlot.day(at: world.now))]
         let address = DeviceAddress(endpoint: ana.peer.device.bytes, relays: ["https://moved.example.org/"], direct: [])
-        try await until { await ben.addresses.card(at: slots) != nil }
+        try await until { await !ben.addresses.cards(at: slots).isEmpty }
         world.boards.setReachable(false)
         world.advance(seconds: 1)
         await ana.addresses.publish(from: FixedAddress(address: address))
         try await until { await ana.addresses.thisAddress == address }
         try await Task.sleep(for: .milliseconds(200))
         world.boards.setReachable(true)
-        #expect(await ben.addresses.card(at: slots)?.address != address)
-        #expect(try await eventually { await ben.addresses.card(at: slots)?.address == address })
+        #expect(await ben.addresses.cards(at: slots).first?.address != address)
+        #expect(try await eventually { await ben.addresses.cards(at: slots).first?.address == address })
     }
 }
 

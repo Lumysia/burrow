@@ -43,19 +43,41 @@ package final class FriendsArea: Friends {
             return try await talk.lookUp(invite)
         } catch .unreachable {
             let day = FindingSlot.day(at: circle.now())
-            guard let door = await addresses.card(at: [.door(invite.ticket, day: day), .door(invite.ticket, day: day - 1)]),
-                  door.device.person == invite.person
-            else { throw .unreachable }
-            return try await talk.lookUp(door.device, way: .invite(invite.ticket))
+            let doors = await addresses.cards(at: [.door(invite.ticket, day: day), .door(invite.ticket, day: day - 1)]) { $0.device.person == invite.person }
+            guard !doors.isEmpty else { throw .unreachable }
+            return try await firstIntroduction(doors.map { ($0.device, .invite(invite.ticket)) })
         }
     }
 
     package func lookUp(code: FriendCode) async throws(BurrowError) -> Introduction {
         let day = FindingSlot.day(at: circle.now())
-        guard let card = await addresses.card(at: [.code(code, day: day), .code(code, day: day - 1)]),
-              let salt = card.salt, code.matches(card.device.person, salt: salt)
-        else { throw .notFound }
-        return try await talk.lookUp(card.device, way: .code(salt: salt))
+        let cards = await addresses.cards(at: [.code(code, day: day), .code(code, day: day - 1)]) { card in
+            card.salt.map { code.matches(card.device.person, salt: $0) } ?? false
+        }
+        guard !cards.isEmpty else { throw .notFound }
+        return try await firstIntroduction(cards.map { ($0.device, .code(salt: $0.salt ?? Data())) })
+    }
+
+    private func firstIntroduction(_ claims: [(device: PeerDevice, way: Way)]) async throws(BurrowError) -> Introduction {
+        let answer = await withTaskGroup(of: Result<Introduction, BurrowError>.self) { [talk] group in
+            for claim in claims {
+                group.addTask {
+                    do throws(BurrowError) { return .success(try await talk.lookUp(claim.device, way: claim.way)) } catch { return .failure(error) }
+                }
+            }
+            var answer = Result<Introduction, BurrowError>.failure(.unreachable)
+            for await next in group {
+                switch next {
+                case .success:
+                    group.cancelAll()
+                    return next
+                case .failure(.unreachable): continue
+                case .failure: answer = next
+                }
+            }
+            return answer
+        }
+        return try answer.get()
     }
 
     package func sendRequest(to introduction: Introduction) async throws(BurrowError) {

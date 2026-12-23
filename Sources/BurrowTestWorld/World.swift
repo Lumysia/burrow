@@ -78,7 +78,7 @@ package final class World: Sendable {
     }
 
     package func resolver(for node: Node) async -> FriendAddresses {
-        let fresh = FriendAddresses(me: node.peer, boards: boards) { [self] in now }
+        let fresh = FriendAddresses(me: node.peer, boards: boards, headStart: .zero) { [self] in now }
         await fresh.attach(node.circle)
         return fresh
     }
@@ -166,7 +166,7 @@ package final class World: Sendable {
         let clock = HybridClock(device: peer.device, wall: now)
         let local = LocalDevice(peer: peer, signer: person.signer)
         let boards = wiring?.boards ?? self.boards
-        let addresses = FriendAddresses(me: peer, boards: boards, lan: wiring == nil ? MemoryLan.Node(lan) : nil, now: now)
+        let addresses = FriendAddresses(me: peer, boards: boards, lan: wiring == nil ? MemoryLan.Node(lan) : nil, headStart: .zero, now: now)
         let peopleDirectory = PeopleDirectory(book: book, me: peer.person)
         let base: any Network = try await wiring?.network(local, peopleDirectory, addresses) ?? network.node(for: peer)
         let router = ChannelRouter(base)

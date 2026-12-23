@@ -82,8 +82,7 @@ package final class IrohNetwork: Network, AddressSource {
         do {
             return try await joined(attempt)
         } catch {
-            let gaveWay = attempt.isCancelled || error as? HandshakeError == .superseded
-            guard gaveWay, !Task.isCancelled else { throw .unreachable }
+            guard attempt.isCancelled || (error as? HandshakeError)?.gaveWay == true, !Task.isCancelled else { throw .unreachable }
             return try await incoming(from: peer)
         }
     }
@@ -126,70 +125,9 @@ package final class IrohNetwork: Network, AddressSource {
     }
 
     private func dial(_ peer: PeerDevice, _ attempt: UUID, again: AsyncStream<Void>) async throws -> IrohLink {
-        let connection = try await connect(to: peer, again: again)
-        guard await table.reached(peer, attempt) else {
-            connection.close(code: LinkClose.superseded.rawValue, reason: Data())
-            throw CancellationError()
-        }
-        let outcome = try await Handshake(device: device, directory: directory, connection: connection).dial(expecting: peer)
-        let link = IrohLink(peer: outcome.peer, role: .dialer, version: outcome.version, connection: connection)
-        await outcome.stream.finish()
-        guard await table.registerDialed(link, attempt) else { throw CancellationError() }
+        let link = try await PeerDial(peer: peer, attempt: attempt, again: again, device: device, endpoint: endpoint, directory: directory, addresses: addresses, table: table).link()
         start(link)
         return link
-    }
-
-    private enum DialStep: Sendable {
-        case lookUp
-        case address(DeviceAddress)
-        case lookedUp
-        case connected(Connection)
-        case failed(any Error)
-    }
-
-    private func connect(to peer: PeerDevice, again: AsyncStream<Void>) async throws -> Connection {
-        let (steps, deliver) = AsyncStream<DialStep>.makeStream()
-        deliver.yield(.lookUp)
-        let asking = Task {
-            for await _ in again {
-                Trace(.link).note("dial \(peer.logCode): trying again beside the first try")
-                deliver.yield(.lookUp)
-            }
-        }
-        defer {
-            asking.cancel()
-            deliver.finish()
-        }
-        var running = 0
-        var failure: any Error = HandshakeError.refused
-        for await step in steps {
-            switch step {
-            case .lookUp:
-                running += 1
-                let found = addresses.addresses(of: peer)
-                Task {
-                    for await address in found { deliver.yield(.address(address)) }
-                    deliver.yield(.lookedUp)
-                }
-            case .address(let address):
-                running += 1
-                Task { [endpoint] in
-                    do {
-                        let connection = try await endpoint.connect(to: address.shim)
-                        if case .terminated = deliver.yield(.connected(connection)) { connection.close(code: LinkClose.superseded.rawValue, reason: Data()) }
-                    } catch {
-                        deliver.yield(.failed(error))
-                    }
-                }
-            case .connected(let connection): return connection
-            case .lookedUp: running -= 1
-            case .failed(let error):
-                running -= 1
-                failure = error
-            }
-            if running == 0 { throw failure }
-        }
-        throw CancellationError()
     }
 
     private func acceptLinks() async {
@@ -210,7 +148,7 @@ package final class IrohNetwork: Network, AddressSource {
         let kept = Mutex<PeerDevice?>(nil)
         let handshake = Handshake(device: device, directory: directory, connection: connection)
         let outcome = try? await handshake.listen(keeping: { peer in
-            let keeps = await table.keepsIncoming(arrival, from: peer, since: since, me: me)
+            let keeps = await table.keepsIncoming(arrival, from: peer, at: connection.remoteId(), since: since, me: me)
             if keeps { kept.withLock { $0 = peer } } else { Trace(.link).note("incoming \(peer.logCode): refused, this device's own dial wins") }
             return keeps
         })
