@@ -37,6 +37,37 @@ struct KeepingTests {
         #expect(try await eventually { cai.kept(for: ben) == 0 })
     }
 
+    @Test func aKeeperHandsAParcelOnlyToTheDeviceThatCanOpenIt() async throws {
+        let world = World(schemas: [KeptParcels.schema]) { Carriers($0) }
+        let (ana, ben, cai) = try await circleOfThree(world)
+        let mal = try await world.person(named: "Mal")
+        try await mal.engine.register([note])
+        try await world.befriend(mal, ben)
+        try await world.befriend(mal, cai)
+        #expect(try await eventually { await mal.carriers.membership.sealingKey(of: ben.peer) != nil })
+        let bens = try #require(await mal.carriers.membership.sealingKey(of: ben.peer))
+        await ben.setOnline(false)
+        let before = await ben.heard(from: ana)
+        try await ana.say("while you were away", to: ben)
+        #expect(try await eventually { cai.kept(for: ben) == 1 })
+
+        var talk = FrameTalk(try await mal.router.network(for: []).link(to: cai.peer).open(KeepFrame.channel), within: .seconds(5))
+        await talk.send(.ask([bens]))
+        guard case .prove(let challenges) = await talk.next(), let challenge = challenges.first else { Issue.record("no challenge"); return }
+        let relayed = try KeyProof.answer(challenge, with: #require(ben.carriers.keys.held().first), from: mal.peer, to: ben.peer)
+        #expect(relayed.isEmpty)
+        await talk.send(.proof([relayed]))
+        #expect(await talk.next() == .end)
+        await talk.send(.took(Array(0...10)))
+        #expect(await talk.next() == .end)
+        talk.end()
+        #expect(cai.kept(for: ben) == 1)
+
+        await ana.setOnline(false)
+        await ben.setOnline(true)
+        #expect(try await eventually { await ben.heard(from: ana) > before })
+    }
+
     @Test func nothingIsKeptWhenTheFriendIsOnline() async throws {
         let world = World(schemas: [KeptParcels.schema]) { Carriers($0) }
         let (ana, ben, cai) = try await circleOfThree(world)

@@ -72,7 +72,7 @@ extension World.Node {
     }
 
     func kept(for other: World.Node) -> Int {
-        carriers.kept.waiting(for: (try? other.carriers.keys.ids()) ?? []).count
+        carriers.kept.waiting(for: ((try? other.carriers.keys.held()) ?? []).map(\.sealingKey.digest)).count
     }
 
     func keptCount() -> Int {

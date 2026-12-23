@@ -8,7 +8,9 @@ package enum KeepFrame: Hashable, Sendable, Codable {
     case hold(SealedParcel)
     case held(until: UInt64)
     case refused
-    case ask([Digest])
+    case ask([SealingKey])
+    case prove([Sealed])
+    case proof([Data])
     case kept(id: Int64, parcel: SealedParcel)
     case end
     case took([Int64])
@@ -16,6 +18,23 @@ package enum KeepFrame: Hashable, Sendable, Codable {
     package static let channel: ChannelName = "keep"
     static let maximumBytes = SealedParcel.maximumBytes + 1024
     static let askedKeys = 64
+}
+
+package enum KeyProof {
+    static let nonceBytes = 32
+
+    static func challenge(_ key: SealingKey, from keeper: PeerDevice, to asker: PeerDevice) -> (nonce: Data, sealed: Sealed)? {
+        let nonce = Randomness.bytes(nonceBytes)
+        return (try? key.seal(nonce, for: .keptParcels, authenticating: talk(between: keeper, asker))).map { (nonce, $0) }
+    }
+
+    static func answer(_ challenge: Sealed, with key: OpeningKey, from keeper: PeerDevice, to asker: PeerDevice) -> Data {
+        (try? key.open(challenge, for: .keptParcels, authenticating: talk(between: keeper, asker))) ?? Data()
+    }
+
+    private static func talk(between keeper: PeerDevice, _ asker: PeerDevice) throws -> Data {
+        try Wire.encode([keeper.device, asker.device])
+    }
 }
 
 package final class Keeping: Carrier {
@@ -122,12 +141,14 @@ package final class Keeping: Carrier {
 
     private func ask(_ link: any Link) async {
         guard let receive = state.withLock({ $0.receive }),
-              let keys = try? keys.ids(), !keys.isEmpty,
+              let keys = try? keys.held().prefix(KeepFrame.askedKeys), !keys.isEmpty,
               let channel = try? await link.open(KeepFrame.channel)
         else { return }
         var talk = FrameTalk(channel, within: Self.handOverWithin)
         defer { talk.end() }
-        await talk.send(.ask(Array(keys.prefix(KeepFrame.askedKeys))))
+        await talk.send(.ask(keys.map(\.sealingKey)))
+        guard case .prove(let challenges) = await talk.next(), challenges.count == keys.count else { return }
+        await talk.send(.proof(zip(challenges, keys).map { KeyProof.answer($0, with: $1, from: link.peer, to: me) }))
         var took: [Int64] = []
         while case .kept(let id, let parcel) = await talk.next() {
             _ = await receive(parcel)
@@ -145,7 +166,8 @@ package final class Keeping: Carrier {
         case .hold(let parcel):
             await talk.send(kept.keep(parcel, from: channel.peer.person).map { .held(until: $0) } ?? .refused)
         case .ask(let keys):
-            let waiting = kept.waiting(for: Array(keys.prefix(KeepFrame.askedKeys)))
+            guard let proven = await provenKeys(among: keys, by: channel.peer, &talk) else { return }
+            let waiting = kept.waiting(for: proven)
             for parcel in waiting { await talk.send(.kept(id: parcel.id, parcel: parcel.parcel)) }
             await talk.send(.end)
             guard case .took(let ids) = await talk.next() else { return }
@@ -155,6 +177,14 @@ package final class Keeping: Carrier {
             return
         }
         _ = await talk.next()
+    }
+
+    private func provenKeys(among keys: [SealingKey], by asker: PeerDevice, _ talk: inout FrameTalk) async -> [Digest]? {
+        let challenges = keys.prefix(KeepFrame.askedKeys).compactMap { KeyProof.challenge($0, from: me, to: asker) }
+        guard challenges.count == keys.count else { return nil }
+        await talk.send(.prove(challenges.map(\.sealed)))
+        guard case .proof(let answers) = await talk.next(), answers.count == keys.count else { return nil }
+        return zip(keys, zip(challenges, answers)).filter { $1.0.nonce == $1.1 }.map(\.0.digest)
     }
 }
 
