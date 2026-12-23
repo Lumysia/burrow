@@ -20,10 +20,32 @@ package enum ParcelItem: Hashable, Sendable, Codable {
 }
 
 package struct Parcel: Hashable, Sendable, Codable {
+    package let sender: DeviceID
+    package let recipientKey: Digest
     package let keys: [SealedSenderKey]
     package let envelopes: [Envelope]
 
     package static let maximumBytes = 16 * SignedEntry.maximumBytes
+}
+
+package struct SignedParcel: Hashable, Sendable, Codable {
+    package let body: Data
+    package let signature: Signature
+
+    package static let maximumBytes = Parcel.maximumBytes + 8 * 1024
+
+    init(_ parcel: Parcel, signedBy key: SigningKey) throws {
+        body = try Wire.encode(parcel)
+        signature = key.sign(body, for: .signedParcel)
+    }
+
+    func decoded() -> Parcel? {
+        try? Wire.decode(Parcel.self, from: body, limit: Parcel.maximumBytes)
+    }
+
+    func isSigned(by key: VerifyingKey) -> Bool {
+        key.isValidSignature(signature, for: body, purpose: .signedParcel)
+    }
 }
 
 package struct SealedParcel: Hashable, Sendable, Codable {
@@ -105,7 +127,8 @@ extension SyncEngine {
         }
         for scope in stated { await spread(scope) }
         guard !envelopes.isEmpty,
-              let bytes = try? Wire.encode(Parcel(keys: keys, envelopes: envelopes)),
+              let signed = try? SignedParcel(Parcel(sender: me.peer.device, recipientKey: sealing.digest, keys: keys, envelopes: envelopes), signedBy: me.signer),
+              let bytes = try? Wire.encode(signed),
               let sealed = try? sealing.seal(bytes, for: .parcel, authenticating: Data())
         else { return nil }
         return ParcelDraft(recipient: peer, route: route, sealed: SealedParcel(recipientKey: sealing.digest, sealed: sealed), through: through)
@@ -161,36 +184,46 @@ extension SyncEngine {
     package func receive(_ sealed: SealedParcel) async -> Bool {
         guard let opening = await membership.openingKey(for: sealed.recipientKey),
               let bytes = try? opening.open(sealed.sealed, for: .parcel, authenticating: Data()),
-              let parcel = try? Wire.decode(Parcel.self, from: bytes, limit: Parcel.maximumBytes)
+              let signed = try? Wire.decode(SignedParcel.self, from: bytes, limit: SignedParcel.maximumBytes),
+              let parcel = signed.decoded(), parcel.recipientKey == sealed.recipientKey
         else { return false }
-        await receive(parcel)
+        let devices = await scopes(of: parcel)
+        guard let sender = devices.values.lazy.flatMap(\.self).first(where: { $0.peer.device == parcel.sender }), signed.isSigned(by: sender.verifyingKey) else { return false }
+        await receive(parcel, devices: devices)
         return true
     }
 
-    func receive(_ parcel: Parcel) async {
+    private func scopes(of parcel: Parcel) async -> [LogScope: [ScopeDevice]] {
+        var scopes: [LogScope: [ScopeDevice]] = [:]
+        for scope in Set(parcel.keys.compactMap { $0.statement.decoded()?.scope }) {
+            let devices = await membership.devices(in: scope)
+            if devices.contains(where: { $0.peer.device == parcel.sender && $0.isActive }) { scopes[scope] = devices }
+        }
+        return scopes
+    }
+
+    private func receive(_ parcel: Parcel, devices: [LogScope: [ScopeDevice]]) async {
         for sealed in parcel.keys where sealed.recipient == me.peer.device {
-            await accept(sealed)
+            await accept(sealed, from: parcel.sender, devices: devices)
         }
         var touched = Set<LogScope>()
-        var devices: [LogScope: [ScopeDevice]] = [:]
         for envelope in parcel.envelopes {
             guard let row = try? database({ db in try Row.fetchOne(db, sql: "SELECT seed, scope, author FROM sync_sender_keys WHERE id = ?", arguments: [Wire.encode(envelope.key)]) }),
                   let key = try? EnvelopeKey(seed: row["seed"]),
                   let keyScope = try? Wire.decode(LogScope.self, from: row["scope"], limit: 1024),
-                  let sender = try? DeviceID(bytes: row["author"]),
+                  let scopeDevices = devices[keyScope], (try? DeviceID(bytes: row["author"])) == parcel.sender,
                   let bytes = try? key.open(envelope.ciphertext, authenticating: Self.envelopeData(envelope.key)),
                   let item = try? Wire.decode(ParcelItem.self, from: bytes, limit: SignedEntry.maximumBytes + 1024)
             else { continue }
             switch item {
             case .holdings(let scope, let holdings):
                 guard scope == keyScope else { continue }
-                _ = await record(holdings, in: scope, from: sender)
+                _ = await record(holdings, in: scope, from: parcel.sender)
             case .entry(let signed):
                 guard let scope = signed.decoded()?.scope, scope == keyScope else { continue }
-                if devices[scope] == nil { devices[scope] = await membership.devices(in: scope) }
-                if let scope = try? receive(signed, devices: devices[scope] ?? []) {
+                if let scope = try? receive(signed, devices: scopeDevices) {
                     touched.insert(scope)
-                    owedReceipts.insert(sender)
+                    owedReceipts.insert(parcel.sender)
                 }
             }
         }
@@ -199,9 +232,9 @@ extension SyncEngine {
         await refreshHistory()
     }
 
-    private func accept(_ sealed: SealedSenderKey) async {
+    private func accept(_ sealed: SealedSenderKey, from sender: DeviceID, devices: [LogScope: [ScopeDevice]]) async {
         guard let body = sealed.statement.decoded(), case .senderKey(let id, let readers) = body.content, readers.contains(me.peer.device),
-              let author = await membership.devices(in: body.scope).first(where: { $0.peer.device == body.author }),
+              body.author == sender, let author = devices[body.scope]?.first(where: { $0.peer.device == sender }),
               sealed.statement.isSigned(by: author.verifyingKey),
               let opening = await membership.openingKey(for: sealed.recipientKey),
               let seed = try? opening.open(sealed.sealed, for: .senderKey, authenticating: Self.additionalData(statement: sealed.statement.digest, recipientKey: sealed.recipientKey)),
