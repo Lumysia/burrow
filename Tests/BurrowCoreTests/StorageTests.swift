@@ -93,6 +93,13 @@ struct StorageTests {
         #expect(try secrets.read("device") == nil)
     }
 
+    @Test func aStoresFolderIsOwnerOnlyAlsoWhenItWasNot() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        try Store(folder: folder, schemas: [schema]).close()
+        #expect(try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int == 0o700)
+    }
+
     @Test func memoryDevicesTalkUntilOneGoesOffline() async throws {
         let network = MemoryNetwork()
         let alice = PeerDevice(person: .random(), device: .random())

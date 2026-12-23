@@ -34,6 +34,7 @@ package final class Store: Sendable {
     package convenience init(folder: URL, schemas: [Schema]) throws(StoreError) {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
             try Self.excludeFromBackup(folder)
             try self.init(database: DatabasePool(path: folder.appending(path: Self.fileName).path), schemas: schemas)
         } catch let error as StoreError {
@@ -56,6 +57,7 @@ package final class Store: Sendable {
     private init(database: any DatabaseWriter, schemas: [Schema]) throws {
         self.database = database
         try database.write { db in try Self.open(schemas, db) }
+        Self.emptyLog(database)
     }
 
     package func read<T>(_ body: (Database) throws -> T) throws -> T {
@@ -64,6 +66,16 @@ package final class Store: Sendable {
 
     package func write<T>(_ body: (Database) throws -> T) throws -> T {
         try access { try database.write(body) }
+    }
+
+    package func erase(_ body: (Database) throws -> Void) throws {
+        try access {
+            try database.write { db in
+                try db.execute(sql: "PRAGMA secure_delete = ON")
+                try body(db)
+            }
+            Self.emptyLog(database)
+        }
     }
 
     package func close() {
@@ -79,6 +91,10 @@ package final class Store: Sendable {
         }
         defer { accesses.leave() }
         return try body()
+    }
+
+    private static func emptyLog(_ database: any DatabaseWriter) {
+        _ = try? database.writeWithoutTransaction { db in try db.checkpoint(.truncate) }
     }
 
     private static func open(_ schemas: [Schema], _ db: Database) throws {

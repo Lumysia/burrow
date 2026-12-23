@@ -12,7 +12,6 @@ Known gaps, most likely to matter first.
 - After a clear with unread messages inside, `markRead(in:)` records every later message above the held-back position one by one (`readBeyond`), and each record change rereads the whole set; a chat with hundreds of unread messages after such a clear reads slowly.
 - Every record change is its own signed entry (about 3.4 KB of signature); batching changes made together into one entry would cut that for read positions and delivery marks.
 - `AppData.of(_:)` reads a friend's records from the pair scope only; a group member who isn't a friend shares `ownFriendsAndGroups` records through the roster scope, which it doesn't read.
-- A forked log (one author, one number, two entries) stops that log and is recorded, but nothing tells the person yet; B4 decides how.
 - A link code's short code is three words for display only; typing it instead of scanning needs a board lookup.
 - If the keeper stops between applying a held note and writing its raised end note, that raise waits for another held note: notes are handled as they arrive, not replayed on start.
 - `Device.lastSeen` isn't filled yet; the times are in `burrow.last-seen` (`Presences`), `DeviceList` doesn't read them.
@@ -83,7 +82,6 @@ Known gaps, most likely to matter first.
 - Without a proxy but with UDP blocked, iroh's first report waits its 3 s QAD timeout and then wants every relay's HTTPS answer; a network whose relays are all slower than 3 s gets no home relay (only the proxy path opens tunnels ahead).
 - A friend room's ticket carries the address the device had when the room opened, even if a relay arrives later; friends still find the host through its address records.
 - Board notes are read on catch-up only, for every friend device and two days on three boards; hundreds of friends would want reads spread out or limited to people with something new.
-- The sync catch-up dials friends one at a time and waits out each one that is offline (about a minute on the test network), so a catch-up with many offline friends takes minutes before entries flow; dialing them side by side would cut it.
 - A note row is forgotten after 30 days, so an ack can tick an undelivered chat message older than that whose row is gone.
 - An edit or retraction made after the friend took a note reaches them only by sync: notes carry chat messages, not their changes, and an acknowledged message leaves the sheet.
 - On a macOS runner the whole `swift test` process once went silent for 33 minutes with about 80 tests in flight, live network tests among them (run 49220244693); the same code passed in 5.5 minutes on main. A stall of the whole process looks like a starved or deadlocked thread pool, not one slow test.

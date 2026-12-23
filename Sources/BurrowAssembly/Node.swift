@@ -46,7 +46,7 @@ final class Node: Lifecycle {
 
     private static func open(_ person: LocalPerson, at place: Place, knowing known: [PeerDevice: DeviceAddress], closing shutdown: Shutdown) async throws(BurrowError) -> Burrow {
         shutdown.add { place.store.close() }
-        let choice = try place.book.choice()
+        let choice = try await place.book.choice()
         let peer = person.peer
         let now = place.now
         let store = place.store
