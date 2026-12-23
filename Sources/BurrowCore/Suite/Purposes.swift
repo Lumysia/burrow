@@ -33,6 +33,7 @@ extension Purpose {
     package static let boardNostrKey = Purpose("board nostr key")
     package static let boardNostrTag = Purpose("board nostr tag")
     package static let announcementTopic = Purpose("announcement topic")
+    package static let announcedRoom = Purpose("announced room")
     package static let linkCode = Purpose("link code")
     package static let keeperHandover = Purpose("keeper handover")
     package static let rootChange = Purpose("root change")

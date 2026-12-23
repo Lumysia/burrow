@@ -209,7 +209,7 @@ Shapes: `chunk-info`, `chunk-list`, `file-frame` in [wire.cddl](wire.cddl).
 | Datagrams | a 2-byte big-endian slot (recipient from a guest, sender from the host), then the payload |
 | Away | a guest whose live channel is resuming is away; past the 60 s grace its seat is free |
 | Public rooms | host and each guest run a fresh person and device kept in memory, on their own endpoint with direct paths off (relays only); their handshake credential is that person's self-signed device list, and they admit any identity whose list verifies. The host seats a guest only after approval, so a guest waits for its first `roster`; a denied guest gets `removed` |
-| Announcements | content is a `room-notice` (the ticket, the app's details, guests seated, the limit); `d` is the room id in hex. The host sends it again every 2 min with a 5 min expiry, after each change, and once more with an expiry of now when the room closes |
+| Announcements | content is a `room-notice` (the ticket, the app's details, guests seated, the limit); `d` is the room id in hex, which is Digest(`"announced room"`, the public key of the event's one-time author); a reader drops an announcement whose room id, in `d` or in the ticket, isn't its author's. The host sends it again every 2 min with a 5 min expiry, after each change, and once more with an expiry of now when the room closes |
 
 ## Links
 

@@ -76,9 +76,10 @@ final class MemoryRoomBoard: RoomBoard {
             }
             if !held { post.resume() }
         }
-        let announcement = Announcement(id: UUID().uuidString, author: secret, room: room, content: content, published: .now, expires: expires)
+        guard let author = AnnouncementBoard.authorKey(secret) else { throw .unreachable }
+        let announcement = Announcement(id: UUID().uuidString, author: author, room: room, content: content, published: .now, expires: expires)
         posted.withLock { posted in
-            posted.removeAll { $0.announcement.author == secret && $0.announcement.room == room }
+            posted.removeAll { $0.announcement.author == author && $0.announcement.room == room }
             posted.append((announcement, topics))
         }
     }

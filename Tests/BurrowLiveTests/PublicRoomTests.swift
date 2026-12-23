@@ -81,6 +81,22 @@ struct PublicRoomTests {
         await room.close()
     }
 
+    @Test func anAnnouncementOfSomeoneElsesRoomIsNotListed() async throws {
+        let board = MemoryRoomBoard()
+        let world = World.live(strangers: .memory(board: board))
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let room = try await ana.live.openPublicRoom(topics: [kart], details: Data(text: "Ana's"), guestLimit: nil)
+        let real = try #require(await PublicRooms.current([kart], on: ben.live).first)
+        let host = PeerDevice(person: .random(), device: .random())
+        for ticket in [RoomTicketContent(room: room.id, host: host, address: nil).ticket, real.ticket] {
+            let notice = RoomNotice(ticket: ticket.bytes, details: Data(text: "taken over"), guests: 0, limit: nil)
+            try await board.announce(Wire.encode(notice), room: room.id.description, topics: [kart.bytes], author: Randomness.bytes(32), until: .now.addingTimeInterval(300))
+        }
+        #expect(await PublicRooms.current([kart], on: ben.live) == [real])
+        await room.close()
+    }
+
     @Test func theListFollowsTheRoomAndApprovalStopsAtTheLimit() async throws {
         let world = World.live(timing: LiveTiming(listing: .milliseconds(50)))
         let ana = try await world.person(named: "Ana")

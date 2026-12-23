@@ -16,21 +16,29 @@ package struct RoomNotice: Hashable, Sendable, Codable {
     }
 }
 
+extension RoomID {
+    static func announced(by author: Data) -> RoomID? {
+        try? RoomID(bytes: Suite.one.digest(.announcedRoom, author).bytes)
+    }
+}
+
 actor RoomAnnouncer {
     static let lifetime: TimeInterval = 300
     static let refresh: Duration = .seconds(120)
 
+    let room: RoomID
     private let board: any RoomBoard
-    private let room: String
     private let topics: [Data]
-    private let author = Randomness.bytes(32)
+    private let author: Data
     private var details: Data
     private var wanted: (notice: RoomNotice, expires: Date)?
     private var posting: Task<Void, Never>?
 
-    init(board: any RoomBoard, room: RoomID, topics: [RoomTopic], details: Data) {
+    init(board: any RoomBoard, topics: [RoomTopic], details: Data) throws(BurrowError) {
+        author = Randomness.bytes(32)
+        guard let room = AnnouncementBoard.authorKey(author).flatMap(RoomID.announced) else { throw .invalid }
         self.board = board
-        self.room = room.description
+        self.room = room
         self.topics = topics.map(\.bytes)
         self.details = details
     }
@@ -52,7 +60,7 @@ actor RoomAnnouncer {
         while let next = wanted {
             wanted = nil
             guard let content = try? Wire.encode(next.notice) else { continue }
-            try? await board.announce(content, room: room, topics: topics, author: author, until: next.expires)
+            try? await board.announce(content, room: room.description, topics: topics, author: author, until: next.expires)
         }
         posting = nil
     }
@@ -145,9 +153,9 @@ package actor PublicRooms {
     package func open(topics: [RoomTopic], details: Data, guestLimit: Int?) async throws(BurrowError) -> StrangerRoom {
         guard details.count <= Limits.roomDetailsBytes else { throw .tooLarge(limit: Limits.roomDetailsBytes) }
         if let guestLimit, guestLimit < 1 { throw .invalid }
+        let announcer = try RoomAnnouncer(board: strangers.board, topics: topics, details: details)
         let identity = try await OneTimeIdentity.start(strangers, timing: timing, at: now())
-        let content = RoomTicketContent(room: .random(), host: identity.me, address: identity.network.address)
-        let announcer = RoomAnnouncer(board: strangers.board, room: content.room, topics: topics, details: details)
+        let content = RoomTicketContent(room: announcer.room, host: identity.me, address: identity.network.address)
         let address = identity.network.address
         let core = RoomHost(content: content, access: .inviteOnly, guestLimit: guestLimit, approving: true, hub: hub, address: { address }) { core in
             await announcer.post(for: core)
@@ -193,7 +201,7 @@ package actor PublicRooms {
                 guard let notice = try? Wire.decode(RoomNotice.self, from: announcement.content, limit: AnnouncementBoard.contentLimit),
                       notice.details.count <= Limits.roomDetailsBytes,
                       let content = RoomTicketContent(RoomTicket(bytes: notice.ticket)),
-                      content.room.description == announcement.room
+                      content.room == .announced(by: announcement.author), content.room.description == announcement.room
                 else { continue }
                 let known = found[content.room]
                 if known == nil { order.append(content.room) }
