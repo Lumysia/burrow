@@ -262,7 +262,6 @@ public struct Moment: Identifiable, Hashable, Sendable {
     public let postedAt: Date
     public var text: String
     public var attachments: [Attachment]
-    /// What the app attached to the post, stored and delivered without Burrow reading it.
     public var payload: AppPayload?
     public var audience: MomentAudience?
     public var comments: [MomentComment]

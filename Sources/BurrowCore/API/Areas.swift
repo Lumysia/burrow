@@ -43,8 +43,6 @@ public protocol Identity: Sendable {
     var thisDevice: DeviceID { get }
     var devices: DeviceList { get }
     func owner(of device: DeviceID) async -> PersonID?
-    /// The person's own profile as their devices last agreed on it; `profileChanged(me)` says
-    /// when it changed here or on another of their devices.
     func myProfile() async -> Profile
     func updateProfile(_ profile: Profile) async throws(BurrowError)
     func addDevice(scanned code: LinkCode) -> any Linking
@@ -115,7 +113,6 @@ extension Conversations {
 
 public protocol Moments: Sendable {
     var feed: MomentFeed { get }
-    /// Posts a moment; `payload` is the app's own data for it, at most `Limits.momentPayloadBytes`.
     func post(_ text: String, attachments: [AttachmentDraft], payload: AppPayload?, to audience: MomentAudience) async throws(BurrowError) -> MomentID
     func delete(_ moment: MomentID) async throws(BurrowError)
     func comment(_ text: String, attachments: [AttachmentDraft], replyTo: CommentID?, on moment: MomentID) async throws(BurrowError)

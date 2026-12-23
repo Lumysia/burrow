@@ -84,10 +84,6 @@ struct WireTests {
         #expect(try Wire.decode(Tags.self, from: first, limit: 1 << 16) == tags)
     }
 
-    /// Found by the fuzzer: map keys that are equal maps written in different
-    /// orders hash differently in SwiftCBOR, which trapped inside its dictionary
-    /// insert ("Duplicate keys of type CBOR were found in a Dictionary"). The
-    /// trap depends on hash seeds, so the vector is decoded many times.
     @Test func mapsAsMapKeysAreRejectedNotTrapped() {
         func text(_ string: String) -> [UInt8] { [0x60 + UInt8(string.utf8.count)] + Array(string.utf8) }
         let letters = (0..<8).map { String(UnicodeScalar(UInt8(97 + $0))) }
@@ -107,7 +103,6 @@ struct WireTests {
     @Test func onlyWiresSubsetOfCBORIsRead() {
         let cases: [(String, [UInt8])] = [
             ("tag", [0xc1, 0x00]),
-            // Found by the fuzzer: SwiftCBOR read this as a date and trapped converting it back to Int64.
             ("date tag with a huge integer", [0xc1, 0x1b, 0xfe, 0x29, 0x52, 0x61, 0x65, 0x52, 0x65, 0x70]),
             ("undefined", [0xf7]),
             ("simple value", [0xf8, 0x20]),
@@ -159,7 +154,6 @@ struct WireTests {
     }
 }
 
-/// Accepts any single value, so a rejection comes from the reader, not the type.
 private struct CBORProbe: Decodable {
     init(from decoder: any Decoder) throws {
         _ = try decoder.singleValueContainer()
