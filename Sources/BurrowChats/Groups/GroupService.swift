@@ -17,6 +17,7 @@ package actor GroupService: GroupFinding {
     let directory: FriendDirectory
     private var watchers: [Task<Void, Never>] = []
     private var rotations: [GroupID: Task<Void, Never>] = [:]
+    private var learned: [GroupID: Int] = [:]
     private var watching: [UUID: AsyncStream<Void>.Continuation] = [:]
 
     package init(me: PeerDevice, engine: SyncEngine, people: People, files: FileService, book: GroupBook, membership: any Membership, hub: EventHub, directory: FriendDirectory) {
@@ -47,6 +48,7 @@ package actor GroupService: GroupFinding {
             },
         ]
         for group in book.groups() { await settled(group) }
+        for group in book.outdated().keys { await show(group) }
         await engine.membershipChanged()
     }
 
@@ -120,14 +122,9 @@ package actor GroupService: GroupFinding {
 
     private func settled(_ group: GroupID) async {
         guard let graph = book.graph(group) else { return await show(group) }
-        for change in graph.changes.values {
-            switch change.node.step {
-            case .operation(.create(_, _, let seats)): for seat in seats { _ = try? await people.learn(seat.list) }
-            case .operation(.add(let seat, _)): _ = try? await people.learn(seat.list)
-            case .move(_, let list): _ = try? await people.learn(list)
-            default: break
-            }
-        }
+        let new = graph.nodes.dropFirst(learned[group] ?? 0)
+        learned[group] = graph.nodes.count
+        for list in new.filter(\.isValid).flatMap(\.change.lists) { _ = try? await people.learn(list) }
         var gapStart: [DeviceID: UInt64] = [:]
         for period in graph.windows(of: me.person).periods {
             let ranges = period.from.compactMap { author, from -> (DeviceID, ClosedRange<UInt64>)? in
@@ -150,13 +147,16 @@ package actor GroupService: GroupFinding {
         if let avatar = state.avatar, state.members[me.person] != nil { try? await files.carry(avatar, in: .group(group)) }
         let muted: Bool
         if case .set(let elements) = try? await engine.state(of: GroupBook.muted.name) { muted = elements.contains(group.bytes) } else { muted = false }
+        let outdated = book.outdated()[group]
         let row = ChatGroup(
             id: group,
-            name: state.name,
+            name: outdated ?? state.name,
             avatar: state.avatar,
             members: state.members.sorted { $0.key < $1.key }.map { GroupMember(person: $0.key, role: $0.value) },
             myRole: state.members[me.person],
-            isMuted: muted
+            isMuted: muted,
+            manageable: Set(state.seats.keys.filter { state.manages(me.person, $0) }),
+            isOutdated: outdated != nil
         )
         let directory = directory
         await MainActor.run { directory.update(row) }
@@ -173,22 +173,21 @@ package actor GroupService: GroupFinding {
         var seats: [GroupSeat] = []
         for member in others { seats.append(try await seat(member)) }
         let salt = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
-        guard let group = GroupGraph.groupID(creator: me.person, salt: salt) else { throw .invalid }
-        let position = try await engine.contiguous(in: .roster(group)).first { $0.device == me.device }?.sequence ?? 0
-        let changes = try Self.creation(salt: salt, name: name, seats: seats, after: Dot(device: me.device, sequence: position))
+        let changes = try Self.creation(salt: salt, name: name, seats: seats, by: me.device)
+        guard let group = GroupGraph.groupID(creator: me, changes[0].operation) else { throw .invalid }
         try await write(changes, in: group, inviting: [me.person] + seats.map(\.person))
         return group
     }
 
-    static func creation(salt: Data, name: String, seats: [GroupSeat], after position: Dot) throws(BurrowError) -> [GroupChange] {
+    static func creation(salt: Data, name: String, seats: [GroupSeat], by device: DeviceID) throws(BurrowError) -> [GroupChange] {
         var carried = 0
         while carried < seats.count, (try? ChatKinds.payload(GroupBook.change, GroupChange(parents: [], operation: .create(salt: salt, name: name, members: Array(seats.prefix(carried + 1)))))) != nil {
             carried += 1
         }
         var changes = [GroupChange(parents: [], operation: .create(salt: salt, name: name, members: Array(seats.prefix(carried))))]
         for seat in seats.dropFirst(carried) {
-            let previous = Dot(device: position.device, sequence: position.sequence + UInt64(changes.count))
-            changes.append(GroupChange(parents: [GroupGraph.id(of: previous)], operation: .add(seat: seat, positions: [])))
+            let previous = Dot(device: device, sequence: UInt64(changes.count))
+            changes.append(GroupChange(parents: [GroupGraph.id(of: previous, GroupNode(changes[changes.count - 1]))], operation: .add(seat: seat, positions: [])))
         }
         return changes
     }
@@ -200,15 +199,17 @@ package actor GroupService: GroupFinding {
     }
 
     package func remove(_ person: PersonID, from group: GroupID) async throws(BurrowError) {
+        guard person != me.person else { return try await leave(group) }
         try await write(.remove(person: person, positions: try await engine.contiguous(in: .group(group))), in: group)
     }
 
     package func leave(_ group: GroupID) async throws(BurrowError) {
-        try await remove(me.person, from: group)
+        let mine = try people.book.devices(of: me.person).map(\.device.id)
+        try await write(.leave(positions: try await engine.contiguous(in: .group(group)), ends: try await engine.ends(of: Set(mine), in: .group(group))), in: group)
     }
 
     package func setRole(_ role: GroupRole, of person: PersonID, in group: GroupID) async throws(BurrowError) {
-        try await write(.role(person: person, role: role), in: group)
+        try await write(.role(person: person, role: role, positions: try await engine.contiguous(in: .group(group))), in: group)
     }
 
     package func rename(_ group: GroupID, to name: String) async throws(BurrowError) {
@@ -238,12 +239,14 @@ package actor GroupService: GroupFinding {
     }
 
     private func write(_ changes: [GroupChange], in group: GroupID, inviting people: [PersonID]) async throws(BurrowError) {
-        var state = book.current(group)
-        for change in changes {
-            let author = LoggedChange(id: GroupGraph.id(of: Dot(device: me.device, sequence: 0)), author: me.person, dot: Dot(device: me.device, sequence: 0), node: GroupNode(change))
-            guard GroupGraph.allows(author, in: state, group: group) else { throw .notAllowed }
-            GroupGraph.apply(author, to: &state)
+        var graph = book.graph(group) ?? GroupGraph(group: group)
+        let position = try await engine.contiguous(in: .roster(group)).first { $0.device == me.device }?.sequence ?? 0
+        let logged = changes.enumerated().map { offset, change in
+            let dot = Dot(device: me.device, sequence: position + UInt64(offset) + 1)
+            return LoggedChange(author: me.person, dot: dot, time: HybridTime(milliseconds: 0, counter: 0, device: me.device), node: GroupNode(change))
         }
+        graph.insert(logged)
+        guard logged.allSatisfy({ graph.counts($0.id) }) else { throw .notAllowed }
         var roster: [Post] = []
         for change in changes { roster.append(Post(try ChatKinds.payload(GroupBook.change, change), to: .roster(group))) }
         let invitations = try invites(to: group, for: people)

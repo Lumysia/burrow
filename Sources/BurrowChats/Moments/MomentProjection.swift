@@ -25,7 +25,7 @@ package final class MomentProjection: LogProjection {
     }
 
     package func apply(_ message: LoggedMessage, _ db: Database) throws {
-        if case .group(let group) = message.scope, !groups.allowsPost(by: message.author, in: group, at: message.basis) { return }
+        guard groups.allowsPost(message) else { return }
         switch message.payload.kind {
         case MomentKinds.post.name:
             guard let post = ChatKinds.decoded(MomentPost.self, message.payload, MomentKinds.post), let id = MomentKinds.id(author: message.author, salt: post.salt) else { return }

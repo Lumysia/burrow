@@ -118,4 +118,24 @@ struct RebuildTests {
         #expect(try await eventually { await reopened.items() == items })
         #expect(try await second.store.read { try $0.pendingRebuilds() }.isEmpty)
     }
+
+    @Test func aGroupFromBeforeTheFormatChangedStaysReadableUntilItIsTakenOffTheList() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let created = try LocalPerson.create(at: world.now)
+        let first = try wiring(folder)
+        let ana = try await world.node(created.person, list: created.list, wiring: first)
+        let id = try await ana.groupFromBefore(named: "Old crew", saying: "low tide")
+        try await until { try await ana.messages(.group(id)).map(\.content) == [.text("low tide")] }
+        try await first.store.write { db in try db.execute(sql: "UPDATE burrow_schema SET fingerprint = 'older' WHERE derived = 1") }
+        await ana.close()
+        first.store.close()
+
+        let second = try wiring(folder)
+        let reopened = try await world.node(try #require(try LocalPerson.load(from: second.store, secrets: secrets)), list: nil, wiring: second)
+        #expect(await MainActor.run { reopened.directory.groups[id]?.isOutdated } == true)
+        #expect(try await reopened.messages(.group(id)).map(\.content) == [.text("low tide")])
+        try await until { await reopened.item(.group(id))?.last?.content == .text("low tide") }
+        try await reopened.conversations.hide(.group(id))
+        try await until { await reopened.item(.group(id)) == nil }
+    }
 }

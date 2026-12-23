@@ -177,7 +177,8 @@ extension FakeBurrow: Groups {
     public func create(name: String, members: [GroupMember]) async throws(BurrowError) -> GroupID {
         guard members.count < Limits.groupMembers else { throw .tooLarge(limit: Limits.groupMembers) }
         for member in members where !isFriend(member.person) { throw .notAllowed }
-        let group = ChatGroup(id: .random(), name: name, members: [GroupMember(person: me, role: .admin)] + members, myRole: .admin)
+        var group = ChatGroup(id: .random(), name: name, members: [GroupMember(person: me, role: .admin)] + members, myRole: .admin)
+        group.updateManageable(by: me)
         directory.update(group)
         refresh(.group(group.id))
         hub.publish(.groupChanged(group.id))
@@ -194,12 +195,15 @@ extension FakeBurrow: Groups {
     }
 
     public func remove(_ person: PersonID, from group: GroupID) async throws(BurrowError) {
-        try changeGroup(group, needs: .admin) { group in group.members.removeAll { $0.person == person } }
+        try changeGroup(group, needs: .admin) { group throws(BurrowError) in
+            guard group.manageable.contains(person) else { throw .notAllowed }
+            group.members.removeAll { $0.person == person }
+        }
     }
 
     public func setRole(_ role: GroupRole, of person: PersonID, in group: GroupID) async throws(BurrowError) {
         try changeGroup(group, needs: .admin) { group throws(BurrowError) in
-            guard let index = group.members.firstIndex(where: { $0.person == person }) else { throw .notAllowed }
+            guard group.manageable.contains(person), let index = group.members.firstIndex(where: { $0.person == person }) else { throw .notAllowed }
             group.members[index].role = role
         }
     }
@@ -222,6 +226,7 @@ extension FakeBurrow: Groups {
         var entry = try self.group(group)
         entry.members.removeAll { $0.person == me }
         entry.myRole = nil
+        entry.updateManageable(by: me)
         directory.update(entry)
         hub.publish(.groupChanged(group))
     }
@@ -234,7 +239,14 @@ extension FakeBurrow: Groups {
         var group = try self.group(id)
         guard let mine = group.myRole, mine >= role else { throw .notAllowed }
         try update(&group)
+        group.updateManageable(by: me)
         directory.update(group)
         hub.publish(.groupChanged(id))
+    }
+}
+
+extension ChatGroup {
+    mutating func updateManageable(by me: PersonID) {
+        manageable = myRole == .admin ? Set(members.map(\.person)).subtracting([me]) : []
     }
 }

@@ -7,6 +7,9 @@ package enum SyncFrame: Hashable, Sendable, Codable {
     case want(LogScope, [Holding])
     case entries([SignedEntry])
     case list(Data)
+    case heads(LogScope, [Digest])
+    case wantStrays(LogScope, [Digest])
+    case strays(LogScope, [SignedEntry])
 
     package static let channel: ChannelName = "sync"
     static let batchBytes = SignedEntry.maximumBytes
@@ -87,6 +90,10 @@ struct SessionState: Sendable {
     var forwarded: Set<Digest> = []
     var waiting: Set<LogScope> = []
     var asking: Set<LogScope> = []
+    var told: [LogScope: [Digest]] = [:]
+    var heard: [LogScope: [Digest]] = [:]
+    var sought: [LogScope: Set<Digest>] = [:]
+    var owed: [LogScope: [Digest]] = [:]
 }
 
 extension SyncEngine {
@@ -218,7 +225,17 @@ extension SyncEngine {
             for scope in touched.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
                 sendHoldings(of: scope, through: session)
                 await spread(scope)
+                await askForStrays(in: scope, from: session)
             }
+        case .heads(let scope, let heads):
+            guard scopes.contains(scope) else { return }
+            await hear(heads, of: scope, from: session)
+        case .wantStrays(let scope, let ids):
+            guard scopes.contains(scope) else { return }
+            sendStrays(ids, of: scope, through: session)
+        case .strays(let scope, let entries):
+            guard scopes.contains(scope) else { return }
+            await take(strays: entries, of: scope, from: session)
         }
         await refreshHistory()
         resumeSettled()
@@ -231,12 +248,15 @@ extension SyncEngine {
             return
         }
         if let holdings = try? database({ db in try db.holdings(scope) }) { session.send(asking ? .want(scope, holdings) : .holdings(scope, holdings)) }
+        sendHeads(of: scope, through: session)
     }
 
     private func drained(_ session: SyncSession) async {
         guard let state = sessions[session.id] else { return }
         sessions[session.id]?.waiting = []
         sessions[session.id]?.asking = []
+        sessions[session.id]?.owed = [:]
+        for (scope, ids) in state.owed { sendStrays(ids, of: scope, through: session) }
         for scope in state.waiting.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
             sendHoldings(of: scope, through: session, asking: state.asking.contains(scope))
             await send(scope, to: session.id)
@@ -294,7 +314,7 @@ extension SyncEngine {
                     break
                 }
                 for (sequence, entry) in page where budget > 0 {
-                    guard windows?.allows(sequence, of: author) ?? true else {
+                    guard windows?.allows(entry) ?? true else {
                         theirs = sequence
                         continue
                     }

@@ -38,11 +38,15 @@ package protocol LogProjection: Sendable {
     func rebuilt(_ db: Database) throws
     func registered(_ kinds: [KindDescriptor], _ db: Database) throws
     func holdingsChanged(in scope: LogScope) async
+    func awaitsBasis(of entry: EntryBody) -> Bool
+    var graph: (any EntryGraph)? { get }
 }
 
 extension LogProjection {
     package func rebuilt(_ db: Database) throws {}
     package func registered(_ kinds: [KindDescriptor], _ db: Database) throws {}
+    package func awaitsBasis(of entry: EntryBody) -> Bool { false }
+    package var graph: (any EntryGraph)? { nil }
 }
 
 package actor SyncEngine {
@@ -66,6 +70,7 @@ package actor SyncEngine {
     var writeWatchers: [UUID: AsyncStream<LogScope>.Continuation] = [:]
     var owedReceipts: Set<DeviceID> = []
     var pendingAdvances: Set<LogKey> = []
+    var reachedEnds: [LogKey: LogEnd] = [:]
     var catching: Task<Void, Never>?
     var catchAgain = false
     var settling: [UUID: Settling] = [:]
@@ -198,7 +203,7 @@ package actor SyncEngine {
     func receive(_ signed: SignedEntry, devices: [ScopeDevice]) throws -> LogScope? {
         guard let body = signed.decoded(),
               let author = devices.first(where: { $0.peer.device == body.author }),
-              author.lastSequence.map({ body.sequence <= $0 }) ?? true,
+              author.lastSequence.map({ body.sequence <= max($0, author.end?.sequence ?? 0) }) ?? true,
               body.sequence > 0, body.sequence < UInt64(Int64.max),
               signed.isSigned(by: author.verifyingKey)
         else { return nil }
@@ -262,9 +267,10 @@ package actor SyncEngine {
         let start = try db.log(scope, author.peer.device)
         var contiguous = start.contiguous
         var head = start.head
+        let last = try reachable(of: author, above: start, in: scope, db)
         let pruned = try db.pruned(scope, author.peer.device)
         var applied = 0
-        while contiguous < author.lastSequence ?? .max {
+        while contiguous < last {
             guard applied < Self.advanceChunk else {
                 try db.setPosition(contiguous, head: head, scope, author.peer.device)
                 return true
@@ -280,6 +286,7 @@ package actor SyncEngine {
                 try db.markForked(scope, author.peer.device)
                 return false
             }
+            if projections.contains(where: { $0.awaitsBasis(of: body) }) { break }
             try effects(of: body, author: author.peer.person, sameAuthor: sameAuthor, db)
             try db.markApplied(scope, author.peer.device, next)
             contiguous = next
@@ -288,6 +295,17 @@ package actor SyncEngine {
         }
         try db.setPosition(contiguous, head: head, scope, author.peer.device)
         return false
+    }
+
+    private func reachable(of author: ScopeDevice, above position: LogPosition, in scope: LogScope, _ db: Database) throws -> UInt64 {
+        guard let last = author.lastSequence else { return .max }
+        guard let end = author.end, end.sequence > position.contiguous else { return last }
+        let key = LogKey(scope: scope, author: author.peer.device)
+        guard reachedEnds[key] != end else { return end.sequence }
+        guard let first = try db.firstEntry(leadingTo: end, above: position, in: scope) else { return last }
+        if first > position.contiguous + 1 { try db.recordPruned(position.contiguous + 1...first - 1, unseen: true, scope, author.peer.device) }
+        reachedEnds[key] = end
+        return end.sequence
     }
 
     private func effects(of body: EntryBody, author: PersonID, sameAuthor: Set<DeviceID>?, _ db: Database) throws {
@@ -300,10 +318,7 @@ package actor SyncEngine {
             if author == me.peer.person, body.scope == .own(me.peer.person) { changedKinds.insert(kind) }
             if author != me.peer.person { changedPeople[kind, default: []].insert(author) }
         case .message(let payload):
-            let started = try db.joined(.own(me.peer.person), at: clock.now())
-            let message = LoggedMessage(scope: body.scope, dot: body.dot, author: author, time: body.time, basis: body.basis, payload: payload, arrival: body.time.milliseconds < started ? .backfill : .live)
-            for projection in projections { try projection.apply(message, db) }
-            pendingMessages.append(message)
+            try deliver(payload, of: body, by: author, db)
         case .pruned(let ranges):
             for range in ranges where body.author == me.peer.device && range.upperBound < body.sequence {
                 try db.recordPruned(range, unseen: false, body.scope, body.author)
@@ -311,6 +326,13 @@ package actor SyncEngine {
         case .senderKey:
             break
         }
+    }
+
+    func deliver(_ payload: AppPayload, of body: EntryBody, by author: PersonID, _ db: Database) throws {
+        let started = try db.joined(.own(me.peer.person), at: clock.now())
+        let message = LoggedMessage(scope: body.scope, dot: body.dot, author: author, time: body.time, basis: body.basis, payload: payload, arrival: body.time.milliseconds < started ? .backfill : .live)
+        for projection in projections { try projection.apply(message, db) }
+        pendingMessages.append(message)
     }
 
     var changedKinds: Set<KindName> = []

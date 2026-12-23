@@ -51,7 +51,7 @@ public final class ChatList {
     }
 
     public var items: [ChatListItem] {
-        let groupScopes = directory.myGroups.map { Scope.group($0.id) }
+        let groupScopes = directory.groups.values.filter(\.isListed).map { Scope.group($0.id) }
         let scopes = Set(summaries.keys).union(groupScopes).filter(isListed)
         return scopes.map(item).sorted { lhs, rhs in
             if (lhs.id == .own) != (rhs.id == .own) { return lhs.id == .own }
@@ -71,7 +71,7 @@ public final class ChatList {
             return .person(directory.name(of: person))
         case .group(let id):
             guard let group = directory.groups[id] else { return .unknownGroup }
-            return group.myRole == nil ? .leftGroup(group.name) : .group(group.name)
+            return group.isListed ? .group(group.name) : .leftGroup(group.name)
         }
     }
 
@@ -80,7 +80,7 @@ public final class ChatList {
         if summary?.isHidden == true { return false }
         switch scope {
         case .own, .pair: return summary?.last != nil
-        case .group(let id): return directory.groups[id]?.myRole != nil
+        case .group(let id): return directory.groups[id]?.isListed == true
         }
     }
 

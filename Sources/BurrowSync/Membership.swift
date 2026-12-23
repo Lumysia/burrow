@@ -1,9 +1,37 @@
 import BurrowCore
 import Foundation
 
+package struct LogEnd: Hashable, Sendable, Codable {
+    package let device: DeviceID
+    package let sequence: UInt64
+    package let head: Digest
+
+    package init(device: DeviceID, sequence: UInt64, head: Digest) {
+        self.device = device
+        self.sequence = sequence
+        self.head = head
+    }
+}
+
+package struct LogCut: Hashable, Sendable {
+    private var positions: [DeviceID: UInt64] = [:]
+    private var ends: [DeviceID: LogEnd] = [:]
+
+    package init() {}
+
+    package mutating func extend(through positions: [DeviceID: UInt64], to ends: [LogEnd]) {
+        self.positions.merge(positions, uniquingKeysWith: max)
+        self.ends.merge(ends.map { ($0.device, $0) }) { $0.sequence >= $1.sequence ? $0 : $1 }
+    }
+
+    package func standing(of device: DeviceID) -> Standing {
+        .removed(through: positions[device] ?? 0, end: ends[device])
+    }
+}
+
 package enum Standing: Hashable, Sendable {
     case active
-    case removed(through: UInt64?)
+    case removed(through: UInt64?, end: LogEnd? = nil)
 }
 
 package struct ScopeDevice: Hashable, Sendable {
@@ -20,8 +48,13 @@ package struct ScopeDevice: Hashable, Sendable {
     package var isActive: Bool { standing == .active }
 
     package var lastSequence: UInt64? {
-        guard case .removed(let through) = standing else { return nil }
+        guard case .removed(let through, _) = standing else { return nil }
         return through
+    }
+
+    var end: LogEnd? {
+        guard case .removed(let through?, let end?) = standing, end.sequence > through else { return nil }
+        return end
     }
 }
 
@@ -29,14 +62,17 @@ package struct ReaderWindows: Hashable, Sendable {
     package struct Period: Hashable, Sendable {
         package let from: [DeviceID: UInt64]
         package let through: [DeviceID: UInt64]?
+        package let closed: Set<Digest>
 
-        package init(from: [DeviceID: UInt64], through: [DeviceID: UInt64]?) {
+        package init(from: [DeviceID: UInt64], through: [DeviceID: UInt64]?, closed: Set<Digest> = []) {
             self.from = from
             self.through = through
+            self.closed = closed
         }
 
-        func contains(_ sequence: UInt64, of author: DeviceID) -> Bool {
-            sequence > from[author] ?? 0 && through.map { sequence <= $0[author] ?? 0 } ?? true
+        func contains(_ entry: EntryBody) -> Bool {
+            entry.sequence > from[entry.author] ?? 0 && through.map { entry.sequence <= $0[entry.author] ?? 0 } ?? true
+                && !(entry.basis.map(closed.contains) ?? false)
         }
     }
 
@@ -46,8 +82,12 @@ package struct ReaderWindows: Hashable, Sendable {
         self.periods = periods
     }
 
-    package func allows(_ sequence: UInt64, of author: DeviceID) -> Bool {
-        periods.contains { $0.contains(sequence, of: author) }
+    package func allows(_ entry: EntryBody) -> Bool {
+        periods.contains { $0.contains(entry) }
+    }
+
+    func allows(_ entry: SignedEntry) -> Bool {
+        entry.decoded().map(allows) ?? false
     }
 }
 

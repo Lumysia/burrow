@@ -38,12 +38,13 @@ public struct FakeScenario: Sendable {
         let juno = Person(id: .random(), profile: Profile(name: "Juno"), relation: .friend, isMuted: true, presence: .online(nil))
         let kai = Person(id: .random(), profile: Profile(name: "Kai"), relation: .requestReceived)
         let sol = Person(id: .random(), profile: Profile(name: "Sol"), relation: .none)
-        let night = ChatGroup(
+        var night = ChatGroup(
             id: .random(),
             name: "Friday Game Night",
             members: [GroupMember(person: me, role: .admin), GroupMember(person: mira.id, role: .member), GroupMember(person: tomas.id, role: .member), GroupMember(person: sol.id, role: .reader)],
             myRole: .admin
         )
+        night.updateManageable(by: me)
         func message(_ scope: Scope, from sender: PersonID, device: DeviceID, _ sequence: UInt64, minutesAgo: Double, _ text: String, read: Bool = true, readBy: Set<PersonID> = []) -> Message {
             Message(
                 id: MessageID(scope: scope, author: device, sequence: sequence),
