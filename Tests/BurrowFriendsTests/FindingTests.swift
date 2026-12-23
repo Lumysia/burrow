@@ -206,6 +206,22 @@ struct FindingTests {
         try await Task.sleep(for: .milliseconds(100))
         #expect(await ben.addresses.card(at: slots)?.address == relayed)
     }
+
+    @Test func anAddressTheBoardsDidNotTakeIsPutAgainUntilTheyDo() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let slots = [FindingSlot.code(try await ana.area.friendCode(), day: FindingSlot.day(at: world.now))]
+        let address = DeviceAddress(endpoint: ana.peer.device.bytes, relays: ["https://moved.example.org/"], direct: [])
+        try await until { await ben.addresses.card(at: slots) != nil }
+        world.boards.setReachable(false)
+        world.advance(seconds: 1)
+        await ana.addresses.publish(from: FixedAddress(address: address))
+        try await until { await ana.addresses.thisAddress == address }
+        try await Task.sleep(for: .milliseconds(200))
+        world.boards.setReachable(true)
+        #expect(await ben.addresses.card(at: slots)?.address != address)
+        #expect(try await eventually { await ben.addresses.card(at: slots)?.address == address })
+    }
 }
 
 final class MovingAddress: AddressSource {

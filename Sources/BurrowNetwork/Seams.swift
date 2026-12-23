@@ -31,7 +31,9 @@ extension AddressSource {
         let deadline = ContinuousClock.now + limit
         var address = address
         while address.relays.isEmpty, ContinuousClock.now < deadline {
-            address = await addressChanged(from: address, within: deadline - .now)
+            let next = await addressChanged(from: address, within: deadline - .now)
+            guard next != address else { break }
+            address = next
         }
         return address
     }

@@ -22,6 +22,33 @@ struct DialTests {
         await net.stop()
     }
 
+    @Test func aRestartedDeviceIsReachedDirectlyWhereItWasBefore() async throws {
+        let net = try await TestNetwork.start()
+        let alice = try await net.device()
+        let (bob, before) = try await startedAndClosed(on: net)
+        #expect(!before.direct.isEmpty)
+        let back = try await net.device(bob, directory: OpenDirectory())
+        await net.publish(bob.peer, at: DeviceAddress(endpoint: before.endpoint, relays: [], direct: before.direct))
+        #expect(try await alice.network.link(to: bob.peer).peer == bob.peer)
+        await back.network.close()
+        await net.stop()
+    }
+
+    private func startedAndClosed(on net: TestNetwork) async throws -> (LocalDevice, DeviceAddress) {
+        let device = try await net.device()
+        let address = device.network.address
+        await device.network.close()
+        return (device.local, address)
+    }
+
+    @Test func aDeviceWhosePortIsTakenStillComesUp() async throws {
+        let net = try await TestNetwork.start()
+        let alice = try await net.device()
+        let second = try await net.device(alice.local, directory: OpenDirectory())
+        #expect(Set(second.network.address.direct).isDisjoint(with: alice.network.address.direct))
+        await net.stop()
+    }
+
     @Test func aDialThatNeverGetsAnAddressEndsAtItsLimitAndLeavesTheOtherSideFree() async throws {
         let net = try await TestNetwork.start()
         let alice = try await net.device(addresses: StalledAddresses(), dialLimit: .seconds(2))
@@ -147,4 +174,10 @@ private actor Lookups {
         count += 1
         return count
     }
+}
+
+private struct OpenDirectory: DeviceDirectory {
+    func credential() async -> Data { Data() }
+
+    func admits(_ peer: PeerDevice, signer: VerifyingKey, credential: Data) async -> Bool { true }
 }

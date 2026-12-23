@@ -24,6 +24,7 @@ final class LinkConversation: Sendable {
             work = Task {
                 do {
                     try await body(self)
+                    self.channel.withLock { $0 = nil }
                     self.output.finish()
                 } catch {
                     await self.refuse()

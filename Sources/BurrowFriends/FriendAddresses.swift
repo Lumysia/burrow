@@ -11,6 +11,7 @@ package protocol GroupFinding: Sendable {
 
 package actor FriendAddresses: AddressBook {
     static let republish: Duration = .seconds(45 * 60)
+    static let firstRetry: Duration = .seconds(5)
     static let pointerAge: UInt64 = 2 * 86_400_000
     static let pointersPerLink = 24
 
@@ -96,7 +97,7 @@ package actor FriendAddresses: AddressBook {
             while !Task.isCancelled {
                 if address.isDialable {
                     putting?.cancel()
-                    putting = Task { [address] in await self?.publish(address) }
+                    putting = Task { [address] in await self?.publishUntilStored(address) }
                 }
                 address = await source.addressChanged(from: address, within: Self.republish)
             }
@@ -203,21 +204,34 @@ package actor FriendAddresses: AddressBook {
         if let current { await publish(current) }
     }
 
-    private func publish(_ address: DeviceAddress) async {
+    private func publishUntilStored(_ address: DeviceAddress) async {
+        var wait = Self.firstRetry
+        while await !publish(address), !Task.isCancelled {
+            try? await Task.sleep(for: wait)
+            wait = min(wait * 2, Self.republish)
+        }
+    }
+
+    @discardableResult
+    private func publish(_ address: DeviceAddress) async -> Bool {
         current = address
         let sequence = Int64(now())
         var local: [LocalEntry] = []
-        await withTaskGroup(of: Void.self) { group in
+        let stored = await withTaskGroup(of: Bool.self) { group in
             for (slot, salt) in await ownSlots() {
                 guard let value = slot.seal(AddressCard(device: me, address: address, salt: salt)) else { continue }
                 if salt == nil { held[slot.locator] = BoardPointer(locator: slot.locator, sequence: sequence, value: value) }
                 if slot.isFinding { local.append(LocalEntry(name: Base32.encode(slot.locator), value: value)) }
                 let boards = boards
-                group.addTask { try? await boards.put(value, sequence: sequence, at: slot.board) }
+                group.addTask { (try? await boards.put(value, sequence: sequence, at: slot.board)) != nil }
             }
+            var stored = true
+            for await taken in group { stored = stored && taken }
+            return stored
         }
         await lan?.announce(local)
         await retire(groupSecrets.subtracting(await groups?.publishing() ?? []), sequence: sequence + 1)
+        return stored
     }
 
     private func retire(_ secrets: Set<Data>, sequence: Int64) async {

@@ -1,9 +1,13 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    net::{Ipv4Addr, Ipv6Addr},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use iroh::{
     EndpointAddr, PublicKey, RelayConfig, RelayMap, RelayUrl, SecretKey, TransportAddr, Watcher,
     endpoint::RelayStatus,
-    endpoint::{IdleTimeout, QuicTransportConfig, presets},
+    endpoint::{BindOpts, IdleTimeout, QuicTransportConfig, presets},
 };
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
 
@@ -35,7 +39,8 @@ pub struct EndpointAddress {
 
 #[derive(uniffi::Object)]
 pub struct Endpoint {
-    inner: iroh::Endpoint,
+    id: PublicKey,
+    inner: Mutex<Option<iroh::Endpoint>>,
     alpn: Vec<u8>,
     finding: Option<tokio::task::JoinHandle<()>>,
 }
@@ -47,6 +52,20 @@ pub fn default_relays() -> Vec<String> {
 
 pub(crate) fn post_quantum_only() -> Arc<CryptoProvider> {
     Arc::new(CryptoProvider { kx_groups: vec![aws_lc_rs::kx_group::X25519MLKEM768], ..aws_lc_rs::default_provider() })
+}
+
+const OWN_PORTS: std::ops::Range<u16> = 16384..32768;
+const OWN_PORT_PATIENCE: Duration = Duration::from_millis(500);
+const OWN_PORT_RETRY: Duration = Duration::from_millis(25);
+
+fn on_own_port(builder: iroh::endpoint::Builder, secret: &[u8; 32]) -> Result<iroh::endpoint::Builder, ShimError> {
+    let id = SecretKey::from_bytes(secret).public();
+    let [high, low, ..] = *id.as_bytes();
+    let port = OWN_PORTS.start + u16::from_be_bytes([high, low]) % OWN_PORTS.len() as u16;
+    builder
+        .bind_addr((Ipv4Addr::UNSPECIFIED, port))
+        .and_then(|builder| builder.bind_addr_with_opts((Ipv6Addr::UNSPECIFIED, port), BindOpts::default().set_is_required(false)))
+        .map_err(ShimError::invalid)
 }
 
 #[uniffi::export(async_runtime = "tokio")]
@@ -72,34 +91,49 @@ impl Endpoint {
             .keep_alive_interval(Duration::from_millis(config.keep_alive_ms))
             .max_idle_timeout(Some(idle))
             .build();
-        let mut builder = iroh::Endpoint::builder(presets::Minimal)
-            .crypto_provider(post_quantum_only())
-            .secret_key(SecretKey::from_bytes(&secret))
-            .alpns(vec![config.alpn.clone()])
-            .relay_mode(relay_mode)
-            .transport_config(transport)
-            .clear_address_lookup();
-        if let Some(bridge) = &config.proxy {
-            builder = builder.proxy_url(bridge.url().parse().map_err(ShimError::invalid)?);
+        let builder = || -> Result<iroh::endpoint::Builder, ShimError> {
+            let mut builder = iroh::Endpoint::builder(presets::Minimal)
+                .crypto_provider(post_quantum_only())
+                .secret_key(SecretKey::from_bytes(&secret))
+                .alpns(vec![config.alpn.clone()])
+                .relay_mode(relay_mode.clone())
+                .transport_config(transport.clone())
+                .clear_address_lookup();
+            if let Some(bridge) = &config.proxy {
+                builder = builder.proxy_url(bridge.url().parse().map_err(ShimError::invalid)?);
+            }
+            Ok(builder)
+        };
+        let inner = if config.direct {
+            let mut bound = on_own_port(builder()?, &secret)?.bind().await;
+            let patience = tokio::time::Instant::now() + OWN_PORT_PATIENCE;
+            while bound.is_err() && tokio::time::Instant::now() < patience {
+                tokio::time::sleep(OWN_PORT_RETRY).await;
+                bound = on_own_port(builder()?, &secret)?.bind().await;
+            }
+            match bound {
+                Ok(inner) => Ok(inner),
+                Err(_) => builder()?.bind().await,
+            }
+        } else {
+            builder()?.clear_ip_transports().portmapper_config(iroh::endpoint::PortmapperConfig::Disabled).bind().await
         }
-        if !config.direct {
-            builder = builder.clear_ip_transports().portmapper_config(iroh::endpoint::PortmapperConfig::Disabled);
-        }
-        let inner = builder.bind().await.map_err(ShimError::failed)?;
+        .map_err(ShimError::failed)?;
         let finding = config.proxy.map(|bridge| tokio::spawn(find_home_through(bridge, inner.clone(), relays)));
-        Ok(Arc::new(Self { inner, alpn: config.alpn, finding }))
+        Ok(Arc::new(Self { id: inner.id(), inner: Mutex::new(Some(inner)), alpn: config.alpn, finding }))
     }
 
     pub fn id(&self) -> Vec<u8> {
-        self.inner.id().as_bytes().to_vec()
+        self.id.as_bytes().to_vec()
     }
 
     pub fn address(&self) -> EndpointAddress {
-        address(self.inner.addr())
+        self.open().map_or_else(|| address(EndpointAddr::new(self.id)), |inner| address(inner.addr()))
     }
 
     pub async fn address_changed(&self, known: EndpointAddress, within_ms: u64) -> EndpointAddress {
-        let mut watcher = self.inner.watch_addr();
+        let Some(inner) = self.open() else { return known };
+        let mut watcher = inner.watch_addr();
         let changed = async {
             loop {
                 let current = address(watcher.get());
@@ -108,21 +142,24 @@ impl Endpoint {
                 }
             }
         };
-        match tokio::time::timeout(Duration::from_millis(within_ms), changed).await {
-            Ok(current) => current,
-            Err(_) => address(self.inner.addr()),
+        tokio::select! {
+            current = changed => current,
+            () = tokio::time::sleep(Duration::from_millis(within_ms)) => address(inner.addr()),
+            _ = inner.closed() => known.clone(),
         }
     }
 
     pub async fn connect(&self, to: EndpointAddress) -> Result<Arc<Connection>, ShimError> {
         let addr = endpoint_addr(&to)?;
-        let connection = self.inner.connect(addr, &self.alpn).await.map_err(ShimError::unreachable)?;
+        let inner = self.open().ok_or_else(|| ShimError::unreachable("the endpoint is closed"))?;
+        let connection = inner.connect(addr, &self.alpn).await.map_err(ShimError::unreachable)?;
         Ok(Arc::new(Connection::new(connection)))
     }
 
     pub async fn accept(&self) -> Option<Arc<Connection>> {
+        let inner = self.open()?;
         loop {
-            let incoming = self.inner.accept().await?;
+            let incoming = inner.accept().await?;
             if let Ok(connection) = incoming.await {
                 return Some(Arc::new(Connection::new(connection)));
             }
@@ -131,11 +168,18 @@ impl Endpoint {
 
     pub async fn close(&self) {
         self.stop_finding();
-        self.inner.close().await;
+        if let Some(inner) = self.open() {
+            inner.close().await;
+        }
+        self.inner.lock().expect("poisoned").take();
     }
 }
 
 impl Endpoint {
+    fn open(&self) -> Option<iroh::Endpoint> {
+        self.inner.lock().expect("poisoned").clone()
+    }
+
     fn stop_finding(&self) {
         if let Some(finding) = &self.finding {
             finding.abort();
