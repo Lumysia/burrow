@@ -11,7 +11,7 @@ package final class ConversationsArea: Conversations {
     }
 
     package func open(_ scope: Scope) async -> ConversationView { await chats.open(scope) }
-    package func appMessages(in scope: Scope) async throws(BurrowError) -> [Message] { try await chats.appMessages(in: scope) }
+    package func messages(of kinds: Set<KindName>, in scope: Scope, newest limit: Int?) async throws(BurrowError) -> [Message] { try await chats.messages(of: kinds, in: scope, newest: limit) }
     package func send(_ draft: Draft, to scope: Scope) async throws(BurrowError) -> MessageID { try await chats.send(draft, to: scope) }
     package func edit(_ message: MessageID, to content: MessageContent) async throws(BurrowError) { try await chats.edit(message, to: content) }
     package func retract(_ message: MessageID) async throws(BurrowError) { try await chats.retract(message) }

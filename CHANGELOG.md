@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- `Conversations.messages(of:in:newest:)` gives the messages of the kinds asked for, oldest first, and with `newest:` only that many of the last, without reading the rest of the chat; it also finds app messages people see in a chat. **Breaking** it replaces `appMessages(in:)`: name the kinds you read.
 - Two devices that restart at the same moment link again at once: each keeps its UDP port, so the address the other remembers still works. With a slow relay this took 6 s or more, now well under 0.1 s. An address the boards didn't take is put again after 5 s instead of 45 minutes.
 - Reading an empty board slot no longer waits 8 s for a relay that never answers, about 1 s after the ones that do; offline notes arrive that much sooner. The default Nostr relay `offchain.pub`, which stopped storing records, is replaced by `relay.snort.social`; apps with their own list should do the same.
 - Two devices link much sooner when one of the boards doesn't answer: a dial goes out at each address as soon as it is found, starting with the last known one, instead of after every board and slot was read (about 8 s on a network that blocks one Nostr relay). The last address of each device is also kept across restarts, for 30 days. Nothing to do.
