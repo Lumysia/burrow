@@ -154,6 +154,19 @@ struct SetupTests {
         #expect(try await mac.list().listing?.devices.count == 1)
     }
 
+    @Test func aKeeperWhosePhraseIsNotSavedKeepsTheRoot() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let phone = try await world.joining(mac, named: "Phone")
+        try await world.meet([mac, phone])
+        #expect(try await eventually { await mac.membership.sealingKey(of: phone.peer) != nil })
+        let phrase = try await mac.people.replaceRoot()
+        #expect(try await mac.people.unsavedPhrase() == phrase)
+        await #expect(throws: BurrowError.notAllowed) { try await mac.people.handOver(to: phone.peer.device) }
+        try await mac.people.confirmPhraseSaved()
+        #expect(try await mac.people.unsavedPhrase() == nil)
+        #expect(await mac.people.root?.phrase == phrase)
+    }
+
     @Test func theKeeperHandsItsRootToAnotherDevice() async throws {
         let mac = try await world.founder(named: "Mac")
         let phone = try await world.joining(mac, named: "Phone")

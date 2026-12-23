@@ -74,7 +74,7 @@ final class PeopleWorld: Sendable {
         return node
     }
 
-    static let schemas = [SyncTables.schema, StrayEntries.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema]
+    static let schemas = [SyncTables.schema, StrayEntries.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, UnsavedPhrase.schema, People.requestSchema]
 
     typealias Wiring = @Sendable (LocalDevice, PeopleDirectory) async throws -> any Network
 

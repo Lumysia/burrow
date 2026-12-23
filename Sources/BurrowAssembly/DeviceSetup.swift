@@ -11,7 +11,10 @@ struct DeviceSetup: Setup {
 
     func create(_ profile: Profile, deviceName: String) async throws(BurrowError) -> NewIdentity {
         let root = RootKey.generate()
-        let burrow = try await start(root, deviceName: deviceName) { burrow throws(BurrowError) in try await burrow.identity.updateProfile(profile) }
+        let burrow = try await start(root, deviceName: deviceName) { burrow, place throws(BurrowError) in
+            try await burrow.identity.updateProfile(profile)
+            try place.expectPhraseSaved(of: root.person)
+        }
         return NewIdentity(burrow: burrow, recoveryPhrase: root.phrase)
     }
 
@@ -23,7 +26,7 @@ struct DeviceSetup: Setup {
         try await start(RootKey(phrase), deviceName: deviceName)
     }
 
-    private func start(_ root: RootKey, deviceName: String, finishing: (Burrow) async throws(BurrowError) -> Void = { _ in }) async throws(BurrowError) -> Burrow {
+    private func start(_ root: RootKey, deviceName: String, finishing: (Burrow, Place) async throws(BurrowError) -> Void = { _, _ in }) async throws(BurrowError) -> Burrow {
         let place = try Place.forSetup(configuration, defaults: defaults)
         let burrow: Burrow
         do {
@@ -35,7 +38,7 @@ struct DeviceSetup: Setup {
             throw error
         }
         do {
-            try await finishing(burrow)
+            try await finishing(burrow, place)
             try place.setUnfinished(false)
         } catch {
             await burrow.close()
@@ -66,6 +69,10 @@ extension Place {
         } catch {
             throw .store(.unreadable(String(describing: error)))
         }
+    }
+
+    func expectPhraseSaved(of person: PersonID) throws(BurrowError) {
+        do { try store.write { db in try UnsavedPhrase.expect(of: person, db) } } catch { throw .store(.unreadable(String(describing: error))) }
     }
 
     func start(_ person: LocalPerson, list: SignedDeviceList, deviceName: String, knowing known: [PeerDevice: DeviceAddress] = [:]) async throws(BurrowError) -> Burrow {
