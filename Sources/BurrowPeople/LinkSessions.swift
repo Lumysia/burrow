@@ -34,8 +34,13 @@ final class LinkConversation: Sendable {
         }
     }
 
-    func use(_ channel: any Channel, reading messages: sending AsyncThrowingStream<Data, any Error>.Iterator) {
-        self.channel.withLock { $0 = channel }
+    func use(_ channel: any Channel, reading messages: sending AsyncThrowingStream<Data, any Error>.Iterator) throws(BurrowError) {
+        let isFirst = self.channel.withLock { used in
+            guard used == nil else { return false }
+            used = channel
+            return true
+        }
+        guard isFirst else { throw .notAllowed }
         Task { [self] in
             var messages = messages
             while let frame = try? await LinkFrame.next(from: &messages), frame != .refused {
@@ -49,6 +54,15 @@ final class LinkConversation: Sendable {
     func send(_ frame: LinkFrame) async throws(BurrowError) {
         guard let channel = channel.withLock({ $0 }) else { throw .closed }
         do { try await channel.send(try frame.encoded()) } catch { throw .unreachable }
+    }
+
+    func answer() async -> Data? {
+        let answer = try? await within(LinkFrame.answerLimit) { [frames] in
+            var iterator = frames.makeAsyncIterator()
+            guard case .answer(let shown) = try await LinkFrame.next(from: &iterator), shown.count == LinkOffer.numberBytes else { throw BurrowError.notAllowed }
+            return shown
+        }
+        return answer ?? nil
     }
 
     func confirm(_ match: Bool) {
@@ -91,16 +105,11 @@ package final class NewDeviceLink: Linking {
         offer = LinkOffer(peer: peer, key: signer.verifyingKey.digest, secret: Randomness.bytes(LinkOffer.secretBytes), address: address)
         conversation.run { [offer, weak self] conversation throws(BurrowError) in
             conversation.output.yield(.showCode(offer.code))
-            for await link in network.links {
-                guard let attempt = try? await Self.hello(on: link, offer: offer, conversation: conversation) else { continue }
-                let joined = try await Self.serve(attempt, offer: offer, name: name, signer: signer, conversation: conversation)
-                self?.outcome.withLock { $0 = joined }
-                let device = joined.person.listed.id
-                let listing = joined.list.listing
-                conversation.output.yield(.linked(Device(id: device, name: name, isThisDevice: true, isKeeper: listing?.keeper == device)))
-                return
-            }
-            throw .closed
+            guard let hello = await Self.firstHello(on: network.links, offer: offer, conversation: conversation) else { throw .closed }
+            let joined = try await Self.serve(hello, name: name, signer: signer, conversation: conversation)
+            self?.outcome.withLock { $0 = joined }
+            let device = joined.person.listed.id
+            conversation.output.yield(.linked(Device(id: device, name: name, isThisDevice: true, isKeeper: joined.list.listing?.keeper == device)))
         }
     }
 
@@ -115,10 +124,32 @@ package final class NewDeviceLink: Linking {
     package func cancel() async { await conversation.cancel() }
 
     private struct Hello {
-        let list: SignedDeviceList
         let listing: DeviceListing
         let address: DeviceAddress?
         let peer: PeerDevice
+        let words: [String]
+    }
+
+    private static func firstHello(on links: AsyncStream<any Link>, offer: LinkOffer, conversation: LinkConversation) async -> Hello? {
+        let (hellos, heard) = AsyncStream<Hello>.makeStream()
+        return await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                await withDiscardingTaskGroup { attempts in
+                    for await link in links {
+                        attempts.addTask {
+                            _ = try? await within(LinkFrame.answerLimit) {
+                                heard.yield(try await Self.hello(on: link, offer: offer, conversation: conversation))
+                            }
+                        }
+                    }
+                }
+                heard.finish()
+            }
+            var first = hellos.makeAsyncIterator()
+            let hello = await first.next()
+            group.cancelAll()
+            return hello
+        }
     }
 
     private static func hello(on link: any Link, offer: LinkOffer, conversation: LinkConversation) async throws(BurrowError) -> Hello {
@@ -128,21 +159,28 @@ package final class NewDeviceLink: Linking {
             if next.name == LinkOffer.channel { channel = next; break }
         }
         guard let channel else { throw .closed }
-        var messages = channel.messages.makeAsyncIterator()
-        guard case .hello(let proof, let list, let address) = try await LinkFrame.next(from: &messages), proof == offer.proof(for: list),
-              let listing = list.verified(), listing.person == channel.peer.person, listing.device(channel.peer.device) != nil
-        else {
+        do {
+            var messages = channel.messages.makeAsyncIterator()
+            guard case .hello(let proof, let commitment, let list, let address) = try await LinkFrame.next(from: &messages), proof == offer.proof(for: list),
+                  let listing = list.verified(), listing.person == channel.peer.person, listing.device(channel.peer.device) != nil
+            else { throw BurrowError.notAllowed }
+            let shown = Randomness.bytes(LinkOffer.numberBytes)
+            try await channel.send(LinkFrame.answer(shown).encoded())
+            guard case .reveal(let scanning) = try await LinkFrame.next(from: &messages), scanning.count == LinkOffer.numberBytes,
+                  offer.commitment(to: scanning) == commitment
+            else { throw BurrowError.notAllowed }
+            try conversation.use(channel, reading: messages)
+            return Hello(listing: listing, address: address, peer: channel.peer, words: offer.words(for: list, scanning: scanning, shown: shown))
+        } catch {
             await channel.close()
             throw .notAllowed
         }
-        conversation.use(channel, reading: messages)
-        return Hello(list: list, listing: listing, address: address, peer: channel.peer)
     }
 
-    private static func serve(_ hello: Hello, offer: LinkOffer, name: String, signer: SigningKey, conversation: LinkConversation) async throws(BurrowError) -> JoinedDevice {
+    private static func serve(_ hello: Hello, name: String, signer: SigningKey, conversation: LinkConversation) async throws(BurrowError) -> JoinedDevice {
         var frames = conversation.frames.makeAsyncIterator()
         let listing = hello.listing
-        conversation.output.yield(.compare(words: offer.words(for: hello.list)))
+        conversation.output.yield(.compare(words: hello.words))
         try await conversation.decision()
         try await conversation.send(.join(name: name, key: signer.verifyingKey))
         while true {
@@ -153,7 +191,7 @@ package final class NewDeviceLink: Linking {
                 let person = LocalPerson(person: listing.person, signer: signer, root: nil)
                 guard let joined = final.verified(), joined.person == listing.person, joined.device(person.peer.device) != nil else { throw .invalid }
                 return JoinedDevice(person: person, list: final, introducer: hello.peer, introducerAddress: hello.address)
-            case .hello, .join, .refused:
+            case .hello, .answer, .reveal, .join, .refused:
                 throw .notAllowed
             }
         }
@@ -182,11 +220,14 @@ package final class ExistingDeviceLink: Linking {
                 throw .unreachable
             }
             await people.endLink(from: offer.peer)
-            conversation.use(channel, reading: channel.messages.makeAsyncIterator())
-            var frames = conversation.frames.makeAsyncIterator()
-            try await conversation.send(.hello(proof: offer.proof(for: list), list: list, address: await address()))
-            conversation.output.yield(.compare(words: offer.words(for: list)))
+            try conversation.use(channel, reading: channel.messages.makeAsyncIterator())
+            let scanning = Randomness.bytes(LinkOffer.numberBytes)
+            try await conversation.send(.hello(proof: offer.proof(for: list), commitment: offer.commitment(to: scanning), list: list, address: await address()))
+            guard let shown = await conversation.answer() else { throw .unreachable }
+            try await conversation.send(.reveal(scanning))
+            conversation.output.yield(.compare(words: offer.words(for: list, scanning: scanning, shown: shown)))
             try await conversation.decision()
+            var frames = conversation.frames.makeAsyncIterator()
             guard case .join(let name, let key) = try await LinkFrame.next(from: &frames), key.digest == offer.key else { throw .notAllowed }
             let device = ListedDevice(of: people.me.person, verifyingKey: key)
             self?.joining.withLock { $0 = device }
