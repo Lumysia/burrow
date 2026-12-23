@@ -24,7 +24,7 @@ One Swift package (`Package.swift` at the root). Each work package is one module
 
 ## Checks
 
-- `swift build` and `swift test` on Linux (Swift 6.4, `libsqlite3-dev`; 6.2.1 is too old for swift-crypto 5) and on macOS 26 with Xcode 26. macOS CI builds with Swift 6.3, which rejects some captures 6.4 accepts, so build once with 6.3.3 before pushing concurrency changes.
+- `swift build` and `swift test` on Linux (Swift 6.4, `libsqlite3-dev`; 6.2.1 is too old for swift-crypto 5) and on macOS 26 with Xcode 26. macOS CI builds with Swift 6.3, which rejects some code 6.4 accepts (captures, and a closure calling a method that has the same name as a variable outside the closure), so build once with 6.3.3 before pushing concurrency changes.
 - Tests that measure the process's memory (`BURROW_ALONE`) are skipped in a plain `swift test`, because the tests running beside them count too; run them alone with `BURROW_ALONE=1 swift test --filter <name>` (macOS CI does).
 - `.github/scripts/check-wire-schema.sh` checks the wire fixtures against `docs/wire.cddl`; the fuzzer builds with `swift build -c release --product BurrowFuzz -Xswiftc -sanitize=fuzzer,address -Xswiftc -DFUZZING` (Linux).
 - CI runs all of these, plus an iOS build (`xcodebuild build -scheme Burrow-Package -destination 'generic/platform=iOS Simulator'`); Markdown-only changes run nothing.
@@ -77,6 +77,8 @@ Do the work yourself by default: design, code, fixes and review. A subagent star
 - No comments in code. Names and structure explain it; keep one only when the code cannot be understood without one, or a file header must carry it (licence, tool directive). This includes `///` doc comments: contracts the code can't show live in `docs/api.md`.
 - Few general mechanisms, no special cases. No matching on error text or hostnames. Define each list, limit or constant once and derive variants from it.
 - Swift 6 language mode, strict concurrency. Read models are `@MainActor`; everything crossing modules is `Sendable`. Public and package errors are typed (`throws(BurrowError)`).
+- A regression test counts once it has failed on the old code. A test of a sender being cut off past a limit waits for the disconnect before it reads, or on a busy machine the reader keeps up and it fails for nothing.
+- In `BurrowTestWorld` nobody dials again on their own, and `person(named:)` introduces everyone to everyone. A test of what sync carries uses `World(meets: false)`, `meet` for exactly the people who should know each other, and `catchUp()`.
 - When a test needs an outside service (relay, proxy, Nostr, mail), run a real local one and check the test fails with the feature switched off.
 - Reproduce a bug before fixing it; if two fixes built on one assumption fail, the assumption is the bug. If a test can't pass, say why; never loosen or move an assertion to make it green.
 - CI is where the full suites run. Push the branch and open the pull request when the first sizeable part compiles; don't sit watching a run. Write each check once, at the cheapest level that can see it, and extend an existing test before adding one that repeats its setup.
