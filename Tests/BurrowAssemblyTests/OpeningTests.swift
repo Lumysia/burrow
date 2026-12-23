@@ -25,23 +25,31 @@ struct OpeningTests {
             root.appending(path: "\(name)-files")
         }
 
-        func configuration(_ name: String, proxy: Proxy = .none) -> BurrowConfiguration {
+        func configuration(_ name: String, identity: String = "player", proxy: Proxy = .none) -> BurrowConfiguration {
             BurrowConfiguration(
                 folder: root.appending(path: name),
                 secrets: .files,
-                identityName: "player",
+                identityName: identity,
                 network: NetworkOptions(proxy: proxy, localDiscovery: false, mail: false),
                 fileRoots: ["app": files(of: name)]
             )
         }
 
-        func open(_ name: String, proxy: Proxy = .none) async throws -> Opened {
-            try await Burrow.open(configuration(name, proxy: proxy), defaults: defaults)
+        func open(_ name: String, identity: String = "player", proxy: Proxy = .none) async throws -> Opened {
+            try await Burrow.open(configuration(name, identity: identity, proxy: proxy), defaults: defaults)
         }
 
-        func create(_ name: String, proxy: Proxy = .none) async throws -> Burrow {
-            guard case .needsSetup(let setup) = try await open(name, proxy: proxy) else { throw BurrowError.invalid }
+        func create(_ name: String, identity: String = "player", proxy: Proxy = .none) async throws -> Burrow {
+            guard case .needsSetup(let setup) = try await open(name, identity: identity, proxy: proxy) else { throw BurrowError.invalid }
             return try await setup.create(Profile(name: name), deviceName: "\(name)'s Mac").burrow
+        }
+
+        func befriend(_ ana: Burrow, _ ben: Burrow) async throws {
+            let invite = try await ana.friends.makeInvite(uses: 1, validFor: .seconds(3600))
+            try await ben.friends.sendRequest(to: try await ben.friends.lookUp(invite: invite.link))
+            try await until { await MainActor.run { ana.friends.directory.person(ben.identity.me)?.relation } == .requestReceived }
+            try await ana.friends.accept(ben.identity.me)
+            try await until { await MainActor.run { ben.friends.directory.person(ana.identity.me)?.relation } == .friend }
         }
 
         func link(_ name: String, to existing: Burrow, approvedBy keeper: Burrow? = nil) async throws -> Burrow {
@@ -193,11 +201,7 @@ struct OpeningTests {
         let ben = try await place.create("Ben")
         let heard = ana.events()
 
-        let invite = try await ana.friends.makeInvite(uses: 1, validFor: .seconds(3600))
-        try await ben.friends.sendRequest(to: try await ben.friends.lookUp(invite: invite.link))
-        try await until { await MainActor.run { ana.friends.directory.person(ben.identity.me)?.relation } == .requestReceived }
-        try await ana.friends.accept(ben.identity.me)
-        try await until { await MainActor.run { ben.friends.directory.person(ana.identity.me)?.relation } == .friend }
+        try await place.befriend(ana, ben)
 
         _ = try await ben.conversations.send(Draft(.text("hello from the real assembly")), to: .pair(ana.identity.me))
         var received: String?
@@ -225,11 +229,7 @@ struct OpeningTests {
         let place = try await Place.start()
         let ana = try await place.create("Ana")
         let ben = try await place.create("Ben")
-        let invite = try await ana.friends.makeInvite(uses: 1, validFor: .seconds(3600))
-        try await ben.friends.sendRequest(to: try await ben.friends.lookUp(invite: invite.link))
-        try await until { await MainActor.run { ana.friends.directory.person(ben.identity.me)?.relation } == .requestReceived }
-        try await ana.friends.accept(ben.identity.me)
-        try await until { await MainActor.run { ben.friends.directory.person(ana.identity.me)?.relation } == .friend }
+        try await place.befriend(ana, ben)
 
         let picture = Data((0..<40_000).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ $0 >> 8) })
         try FileManager.default.createDirectory(at: place.files(of: "Ana"), withIntermediateDirectories: true)
@@ -247,6 +247,38 @@ struct OpeningTests {
 
         await ana.close()
         await ben.close()
+        await place.stop()
+    }
+
+    @Test func twoIdentitiesOfOneFolderAreOpenAtOnce() async throws {
+        let place = try await Place.start()
+        let ana = try await place.create("shared", identity: "ana")
+        let ben = try await place.create("shared", identity: "ben")
+        #expect(ana.identity.me != ben.identity.me)
+        try await place.befriend(ana, ben)
+
+        let picture = Data((0..<40_000).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ $0 >> 8) })
+        let files = place.files(of: "shared")
+        try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
+        try picture.write(to: files.appending(path: "picture.jpg"))
+        let reference = try await ana.files.add(.inPlace(FileLocation(root: "app", path: "picture.jpg")), readers: .messageReaders)
+        try await ana.identity.updateProfile(Profile(name: "Ana", avatar: reference))
+        try await until { await MainActor.run { ben.friends.directory.person(ana.identity.me)?.profile.avatar } == reference }
+        var progress = ben.files.fetch(reference, to: FileLocation(root: "app", path: "copy.jpg")).progress.makeAsyncIterator()
+        while let step = await progress.next(), step.state != .done {}
+        #expect(try Data(contentsOf: files.appending(path: "copy.jpg")) == picture)
+
+        await ana.close()
+        #expect(try Burrow.forget(place.configuration("shared", identity: "ana")))
+        let mine = try await ben.conversations.send(Draft(.text("still here")), to: .own)
+        await ben.close()
+        guard case .ready(let again) = try await place.open("shared", identity: "ben") else { Issue.record("the other identity was lost"); return }
+        #expect(again.identity.me == ben.identity.me)
+        let view = await again.conversations.open(.own)
+        try await view.loadOlder()
+        #expect(await MainActor.run { view.messages.map(\.id) } == [mine])
+        #expect(try Data(contentsOf: files.appending(path: "picture.jpg")) == picture)
+        await again.close()
         await place.stop()
     }
 
@@ -330,11 +362,7 @@ struct OpeningTests {
         let place = try await Place.start()
         let ana = try await place.create("Ana")
         let ben = try await place.create("Ben")
-        let invite = try await ana.friends.makeInvite(uses: 1, validFor: .seconds(3600))
-        try await ben.friends.sendRequest(to: try await ben.friends.lookUp(invite: invite.link))
-        try await until { await MainActor.run { ana.friends.directory.person(ben.identity.me)?.relation } == .requestReceived }
-        try await ana.friends.accept(ben.identity.me)
-        try await until { await MainActor.run { ben.friends.directory.person(ana.identity.me)?.relation } == .friend }
+        try await place.befriend(ana, ben)
         _ = try await ben.conversations.send(Draft(.text("before the phone")), to: .pair(ana.identity.me))
         let anaView = await ana.conversations.open(.pair(ben.identity.me))
         try await until { await MainActor.run { anaView.messages.count } == 1 }
@@ -356,11 +384,7 @@ struct OpeningTests {
         let ana = try await place.create("Ana")
         let ben = try await place.create("Ben")
         let phone = try await place.link("Ana-phone", to: ana)
-        let invite = try await ana.friends.makeInvite(uses: 1, validFor: .seconds(3600))
-        try await ben.friends.sendRequest(to: try await ben.friends.lookUp(invite: invite.link))
-        try await until { await MainActor.run { ana.friends.directory.person(ben.identity.me)?.relation } == .requestReceived }
-        try await ana.friends.accept(ben.identity.me)
-        try await until { await MainActor.run { ben.friends.directory.person(ana.identity.me)?.relation } == .friend }
+        try await place.befriend(ana, ben)
         _ = try await ben.conversations.send(Draft(.text("after the phone")), to: .pair(ana.identity.me))
         let phoneView = await phone.conversations.open(.pair(ben.identity.me))
         try await until(.seconds(45)) {
