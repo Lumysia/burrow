@@ -14,11 +14,16 @@ struct IdentityEncodingTests {
         #expect(try Wire.encode(["b": 2, "a": 1]) == Data([0xa2, 0x61, 0x61, 0x01, 0x61, 0x62, 0x02]))
     }
 
-    @Test func wideNegativeIntegersRoundTrip() throws {
-        for value in [Int128(Int64.min), Int128(Int64.min) - 1, -(Int128(1) << 64)] {
-            #expect(try Wire.decode(Int128.self, from: Wire.encode(value), limit: 64) == value)
+    @Test func integersFitSixtyFourSignedBits() throws {
+        for value in [Int64.min, -1, 0, .max] {
+            #expect(try Wire.decode(Int64.self, from: Wire.encode(value), limit: 64) == value)
         }
-        #expect(throws: WireError.unencodable) { try Wire.encode(-(Int128(1) << 64) - 1) }
+        #expect(try Wire.decode(UInt64.self, from: Wire.encode(UInt64(Int64.max)), limit: 64) == UInt64(Int64.max))
+        #expect(throws: WireError.unencodable) { try Wire.encode(UInt64(Int64.max) + 1) }
+        for wider in [Data([0x1b, 0x80]) + Data(count: 7), Data([0x1b]) + Data(repeating: 0xff, count: 8), Data([0x3b, 0x80]) + Data(count: 7)] {
+            #expect(throws: WireError.malformed) { try Wire.decode(UInt64.self, from: wider, limit: 64) }
+            #expect(throws: WireError.malformed) { try Wire.decode(Int128.self, from: wider, limit: 64) }
+        }
         #expect(throws: WireError.malformed) { try Wire.decode(UInt8.self, from: Wire.encode(-1), limit: 64) }
     }
 

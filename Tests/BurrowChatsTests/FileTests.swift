@@ -30,7 +30,7 @@ struct FileTests {
 
     @Test
     func aBigChunkListBecomesItsOwnChunkedFile() throws {
-        let chunks = (0..<20_000).map { index in ChunkInfo(hash: Data(repeating: UInt8(index % 251), count: 31) + Data([UInt8(index % 256)]), size: 65_536) }
+        let chunks = (0..<60_000).map { index in ChunkInfo(hash: Data(repeating: UInt8(index % 251), count: 31) + Data([UInt8(index % 256)]), size: 65_536) }
         let (root, blocks) = Chunker.blocks(for: chunks)
         let rootBlock = try #require(blocks[root])
         let top = try #require(Chunker.list(rootBlock))

@@ -126,9 +126,10 @@ struct ItemEncoder: Encoder {
     }
 
     static func integer<I: FixedWidthInteger>(_ value: I, at path: [any CodingKey]) throws -> CBOR {
-        if value >= 0, let unsigned = UInt64(exactly: value) { return .unsignedInt(unsigned) }
-        if value < 0, let magnitude = UInt64(exactly: (value + 1).magnitude) { return .negativeInt(magnitude) }
-        throw EncodingError.invalidValue(value, .init(codingPath: path, debugDescription: "integer out of CBOR range"))
+        guard let value = Int64(exactly: value) else {
+            throw EncodingError.invalidValue(value, .init(codingPath: path, debugDescription: "integer wider than 64 signed bits"))
+        }
+        return value >= 0 ? .unsignedInt(UInt64(value)) : .negativeInt(UInt64(-1 - value))
     }
 
     func container<Key: CodingKey>(keyedBy type: Key.Type) -> KeyedEncodingContainer<Key> {

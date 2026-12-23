@@ -6,7 +6,7 @@ Wire facts another implementation needs. Everything not listed here is not on th
 
 Shapes are in [wire.cddl](wire.cddl) (CDDL, RFC 8610), with a fixture per rule that CI checks against both the schema and the code.
 
-CBOR (RFC 8949), deterministic form: definite lengths, shortest integers, map keys sorted by encoded bytes. Only string-keyed dictionaries are maps; a dictionary with any other key type is an array `[k1, v1, k2, v2, …]` and a set an array, both sorted by the encoded key or element. A decoder checks the size limit first, reads one item at most 64 deep, and rejects duplicates, unsorted entries, trailing bytes, any other encoding, and integers outside the field's range. Unknown map keys are ignored.
+CBOR (RFC 8949), deterministic form: definite lengths, shortest integers, map keys sorted by encoded bytes. Only string-keyed dictionaries are maps; a dictionary with any other key type is an array `[k1, v1, k2, v2, …]` and a set an array, both sorted by the encoded key or element. Integers fit in 64 signed bits: 2^63 and above, or below −2^63, is malformed in any field. A decoder checks the size limit first, reads one item at most 64 deep holding at most 262,144 items (a `chunk-list` 8 and one for every 8 bytes), and rejects duplicates, unsorted entries, trailing bytes, any other encoding, and integers outside the field's range. Unknown map keys are ignored.
 
 ## Identifiers
 

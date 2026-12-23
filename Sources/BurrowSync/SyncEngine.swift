@@ -10,6 +10,16 @@ package struct LoggedMessage: Hashable, Sendable {
     package let basis: Digest?
     package let payload: AppPayload
     package let arrival: Arrival
+
+    package init(scope: LogScope, dot: Dot, author: PersonID, time: HybridTime, basis: Digest?, payload: AppPayload, arrival: Arrival) {
+        self.scope = scope
+        self.dot = dot
+        self.author = author
+        self.time = time
+        self.basis = basis
+        self.payload = payload
+        self.arrival = arrival
+    }
 }
 
 package struct Post: Sendable {
