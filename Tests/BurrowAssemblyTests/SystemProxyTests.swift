@@ -1,6 +1,9 @@
 @testable import BurrowAssembly
 import BurrowCore
 import Foundation
+#if canImport(CFNetwork)
+import Network
+#endif
 import Testing
 
 struct SystemProxyTests {
@@ -20,16 +23,41 @@ struct SystemProxyTests {
 
     #if canImport(CFNetwork)
     @Test func aProxyScriptSaysWhichProxyToUse() async throws {
-        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).pac")
-        defer { try? FileManager.default.removeItem(at: file) }
-        let text = "function FindProxyForURL(url, host) { return host == 'relay.example' ? 'SOCKS 127.0.0.1:1080' : 'DIRECT'; }"
-        try Data(text.utf8).write(to: file)
+        let server = try ScriptServer(serving: "function FindProxyForURL(url, host) { return host == 'relay.example' ? 'SOCKS 127.0.0.1:1080' : 'DIRECT'; }")
+        defer { server.stop() }
+        try await until { server.port != nil }
+        let port = try #require(server.port)
+        let script = try #require(URL(string: "http://127.0.0.1:\(port)/proxy.pac"))
         let relay = try #require(URL(string: "https://relay.example/"))
-        let entry = try #require(await ProxyScript.entries(from: file, for: relay, within: .seconds(20))?.first)
+        let entry = try #require(await ProxyScript.entries(from: script, for: relay, within: .seconds(20))?.first)
         #expect(entry.scheme == "socks5" && entry.host == "127.0.0.1" && entry.port == 1080)
         let other = try #require(URL(string: "https://other.example/"))
-        #expect(try #require(await ProxyScript.entries(from: file, for: other, within: .seconds(20))).first?.scheme == nil)
-        #expect(await ProxyScript.entries(from: file.appendingPathExtension("missing"), for: relay, within: .seconds(20)) == nil)
+        let direct = try #require(await ProxyScript.entries(from: script, for: other, within: .seconds(20)))
+        #expect(direct.first?.scheme == nil)
+        let missing = try #require(URL(string: "http://127.0.0.1:9/proxy.pac"))
+        #expect(await ProxyScript.entries(from: missing, for: relay, within: .seconds(20)) == nil)
     }
     #endif
 }
+
+#if canImport(CFNetwork)
+private final class ScriptServer: Sendable {
+    private let listener: NWListener
+
+    init(serving script: String) throws {
+        let response = Data("HTTP/1.1 200 OK\r\nContent-Type: application/x-ns-proxy-autoconfig\r\nContent-Length: \(script.utf8.count)\r\nConnection: close\r\n\r\n\(script)".utf8)
+        listener = try NWListener(using: .tcp, on: .any)
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 64 * 1024) { _, _, _, _ in
+                connection.send(content: response, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        listener.start(queue: .global())
+    }
+
+    var port: UInt16? { listener.state == .ready ? listener.port?.rawValue : nil }
+
+    func stop() { listener.cancel() }
+}
+#endif
