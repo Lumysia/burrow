@@ -9,6 +9,7 @@ package struct LinkOffer: Hashable, Sendable, Codable {
     package let address: DeviceAddress?
 
     static let secretBytes = 16
+    static let numberBytes = 32
     package static let channel: ChannelName = "burrow.link"
 
     package init(peer: PeerDevice, key: Digest, secret: Data, address: DeviceAddress? = nil) {
@@ -32,19 +33,26 @@ package struct LinkOffer: Hashable, Sendable, Codable {
         key.suite.digest(.linkCode, Data("proof".utf8), secret, list.digest.bytes)
     }
 
-    func words(for list: SignedDeviceList) -> [String] {
-        let transcript = key.suite.digest(.linkCode, Data("words".utf8), (try? Wire.encode(self)) ?? Data(), list.digest.bytes)
+    func commitment(to number: Data) -> Digest {
+        key.suite.digest(.linkCode, Data("commitment".utf8), secret, number)
+    }
+
+    func words(for list: SignedDeviceList, scanning: Data, shown: Data) -> [String] {
+        let transcript = key.suite.digest(.linkCode, Data("words".utf8), (try? Wire.encode(self)) ?? Data(), list.digest.bytes, scanning, shown)
         return Suite.one.comparisonWords(for: transcript.bytes, count: 4)
     }
 }
 
 package enum LinkFrame: Hashable, Sendable, Codable {
-    case hello(proof: Digest, list: SignedDeviceList, address: DeviceAddress?)
+    case hello(proof: Digest, commitment: Digest, list: SignedDeviceList, address: DeviceAddress?)
+    case answer(Data)
+    case reveal(Data)
     case join(name: String, key: VerifyingKey)
     case waiting(keeper: String)
     case done(list: SignedDeviceList)
     case refused
 
+    static let answerLimit: Duration = .seconds(20)
     static let maximumBytes = SignedDeviceList.maximumBytes + 1024
 
     func encoded() throws(ChannelError) -> Data {
