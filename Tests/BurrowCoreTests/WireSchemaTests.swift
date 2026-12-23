@@ -44,6 +44,7 @@ struct WireSchemaTests {
         "device-label": DeviceLabel.self,
         "receiving-key": ReceivingKey.self,
         "device-end": DeviceEnd.self,
+        "device-held": DeviceHeld.self,
         "link-offer": LinkOffer.self,
         "link-hello": LinkFrame.self,
         "link-frame": LinkFrame.self,

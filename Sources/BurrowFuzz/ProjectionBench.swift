@@ -15,7 +15,7 @@ final class ProjectionBench {
         if case .message(let version, _) = kind.category { (kind.name, version) } else { nil }
     }
 
-    private let store = try! Store.inMemory(schemas: [ChatProjection.schema, ChatProjection.keptSchema, MomentProjection.schema, FileService.schema, GroupBook.schema, EndBook.schema])
+    private let store = try! Store.inMemory(schemas: [ChatProjection.schema, ChatProjection.keptSchema, MomentProjection.schema, FileService.schema, GroupBook.schema, EndBook.schema, EndBook.headSchema])
 
     func run(_ data: Data) {
         for kind in Self.kinds {
@@ -23,7 +23,7 @@ final class ProjectionBench {
             for scope in Self.scopes { apply(payload, in: scope) }
         }
         if let end = try? Wire.decode(DeviceEnd.self, from: data, limit: PeopleKinds.deviceEnd.maximumBytes) {
-            _ = try? EndBook(store: store).raiseNote(end.device, in: .own(Self.me), to: end.through)
+            _ = try? EndBook(store: store).raiseNote(end.device, in: .own(Self.me), to: end.end)
         }
         if let key = try? Wire.decode(ReceivingKey.self, from: data, limit: PeopleKinds.receivingKey.maximumBytes) { _ = key.isSealable(at: 0) }
     }

@@ -165,8 +165,8 @@ package struct PeopleMembership: Membership {
             ((try? book.devices(of: person)) ?? []).compactMap { known -> ScopeDevice? in
                 let peer = PeerDevice(person: person, device: known.device.id)
                 guard !known.isListed else { return ScopeDevice(peer: peer, verifyingKey: known.device.verifyingKey) }
-                guard let through = try? ends.through(known.device.id, in: scope) else { return nil }
-                return ScopeDevice(peer: peer, verifyingKey: known.device.verifyingKey, standing: .removed(through: through))
+                guard let standing = try? ends.standing(of: known.device.id, in: scope) else { return nil }
+                return ScopeDevice(peer: peer, verifyingKey: known.device.verifyingKey, standing: standing)
             }
         }
     }

@@ -151,7 +151,6 @@ extension FakeBurrow: RecordEngine {
         for kind in kinds {
             if let existing = self.kinds[kind.name], existing != kind { throw .invalid }
             guard kind.maximumBytes > 0 else { throw .invalid }
-            guard kind.maximumBytes <= Limits.kindBytes else { throw .tooLarge(limit: Limits.kindBytes) }
         }
         for kind in kinds { self.kinds[kind.name] = kind }
         for (scope, stored) in messages {

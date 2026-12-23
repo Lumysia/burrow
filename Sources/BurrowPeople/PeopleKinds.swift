@@ -1,4 +1,5 @@
 import BurrowCore
+import BurrowSync
 import Foundation
 
 package struct DeviceLabel: Hashable, Sendable, Codable {
@@ -24,13 +25,18 @@ package struct ReceivingKey: Hashable, Sendable, Codable {
 package struct DeviceEnd: Hashable, Sendable, Codable {
     package let person: PersonID
     package let device: DeviceID
-    package let through: UInt64
+    package let end: LogEnd?
 
-    package init(person: PersonID, device: DeviceID, through: UInt64) {
+    package init(person: PersonID, device: DeviceID, end: LogEnd?) {
         self.person = person
         self.device = device
-        self.through = through
+        self.end = end
     }
+}
+
+package struct DeviceHeld: Hashable, Sendable, Codable {
+    package let person: PersonID
+    package let last: SignedEntry
 }
 
 package enum DeviceRequestNote: Hashable, Sendable, Codable {
@@ -48,8 +54,8 @@ package enum PeopleKinds {
     package static let deviceLabel = KindDescriptor(name: "burrow.device-label", category: .record(.latestPerKey, .own), maximumBytes: 1024, retention: .forever)
     package static let receivingKey = KindDescriptor(name: "burrow.receiving-key", category: .record(.perDevice, .ownFriendsAndGroups), maximumBytes: 2048, retention: .forever)
     package static let deviceList = KindDescriptor(name: "burrow.device-list", category: .message(version: 1), maximumBytes: SignedDeviceList.maximumBytes, retention: .forever)
-    package static let deviceEnd = KindDescriptor(name: "burrow.device-end", category: .message(version: 1), maximumBytes: 256, retention: .forever)
-    package static let deviceHeld = KindDescriptor(name: "burrow.device-held", category: .message(version: 1), maximumBytes: 256, retention: .forever)
+    package static let deviceEnd = KindDescriptor(name: "burrow.device-end", category: .message(version: 1), maximumBytes: 512, retention: .forever)
+    package static let deviceHeld = KindDescriptor(name: "burrow.device-held", category: .message(version: 1), maximumBytes: SignedEntry.maximumBytes - 16 * 1024, retention: .forever)
 
     package static let deviceRequest = KindDescriptor(name: "burrow.device-request", category: .message(version: 1), maximumBytes: 4096, retention: .days(7))
     package static let keeperHandover = KindDescriptor(name: "burrow.keeper-handover", category: .message(version: 1), maximumBytes: 4096, retention: .days(30))
