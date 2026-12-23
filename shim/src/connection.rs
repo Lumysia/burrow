@@ -1,11 +1,12 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use iroh::{
     TransportAddr,
     endpoint::{ConnectionError, PathEventStream, ReadExactError, RecvStream, SendStream, VarInt},
 };
 use n0_future::StreamExt;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
+use tokio_util::sync::CancellationToken;
 
 use crate::ShimError;
 use crate::byte_string::Bytes;
@@ -18,16 +19,21 @@ pub struct PathInfo {
     pub rtt_micros: u64,
 }
 
+const ARRIVING_BYTES: usize = 32 << 20;
+const SMALL_BYTES: usize = 64 << 10;
+const LAST_WORDS: Duration = Duration::from_secs(1);
+
 #[derive(uniffi::Object)]
 pub struct Connection {
     inner: iroh::endpoint::Connection,
     path_events: Mutex<PathEventStream>,
+    arriving: Arc<Semaphore>,
 }
 
 impl Connection {
     pub(crate) fn new(inner: iroh::endpoint::Connection) -> Self {
         let path_events = Mutex::new(inner.path_events());
-        Self { inner, path_events }
+        Self { inner, path_events, arriving: Arc::new(Semaphore::new(ARRIVING_BYTES)) }
     }
 }
 
@@ -39,12 +45,12 @@ impl Connection {
 
     pub async fn open(&self) -> Result<Arc<MessageStream>, ShimError> {
         let (send, recv) = self.inner.open_bi().await.map_err(ShimError::closed)?;
-        Ok(Arc::new(MessageStream::new(send, recv)))
+        Ok(Arc::new(MessageStream::new(send, recv, self.arriving.clone())))
     }
 
     pub async fn accept(&self) -> Option<Arc<MessageStream>> {
         let (send, recv) = self.inner.accept_bi().await.ok()?;
-        Some(Arc::new(MessageStream::new(send, recv)))
+        Some(Arc::new(MessageStream::new(send, recv, self.arriving.clone())))
     }
 
     pub fn send_datagram(&self, datagram: Vec<u8>) -> Result<(), ShimError> {
@@ -109,25 +115,17 @@ fn application_code(error: ConnectionError) -> Option<u32> {
 pub struct MessageStream {
     send: Mutex<SendStream>,
     recv: Mutex<RecvStream>,
+    arriving: Arc<Semaphore>,
+    unread: CancellationToken,
+    unsent: CancellationToken,
 }
 
 impl MessageStream {
-    fn new(send: SendStream, recv: RecvStream) -> Self {
-        Self { send: Mutex::new(send), recv: Mutex::new(recv) }
-    }
-}
-
-#[uniffi::export(async_runtime = "tokio")]
-impl MessageStream {
-    pub async fn send(&self, message: Bytes, limit: u32) -> Result<(), ShimError> {
-        let Bytes(message) = message;
-        let length = u32::try_from(message.len()).ok().filter(|length| *length <= limit).ok_or(ShimError::TooLarge { limit: limit.into() })?;
-        let mut send = self.send.lock().await;
-        send.write_all(&length.to_be_bytes()).await.map_err(ShimError::closed)?;
-        send.write_all(&message).await.map_err(ShimError::closed)
+    fn new(send: SendStream, recv: RecvStream, arriving: Arc<Semaphore>) -> Self {
+        Self { send: Mutex::new(send), recv: Mutex::new(recv), arriving, unread: CancellationToken::new(), unsent: CancellationToken::new() }
     }
 
-    pub async fn receive(&self, limit: u32) -> Result<Option<Bytes>, ShimError> {
+    async fn next(&self, limit: u32) -> Result<Option<Bytes>, ShimError> {
         let mut recv = self.recv.lock().await;
         let mut prefix = [0u8; 4];
         match recv.read_exact(&mut prefix).await {
@@ -139,13 +137,53 @@ impl MessageStream {
         if length > limit {
             return Err(ShimError::TooLarge { limit: limit.into() });
         }
+        let _room = if length as usize > SMALL_BYTES { Some(self.arriving.acquire_many(length.min(ARRIVING_BYTES as u32)).await.map_err(ShimError::closed)?) } else { None };
         let mut message = vec![0; length as usize];
         recv.read_exact(&mut message).await.map_err(ShimError::closed)?;
         Ok(Some(Bytes(message)))
     }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl MessageStream {
+    pub async fn send(&self, message: Bytes, limit: u32) -> Result<(), ShimError> {
+        let Bytes(message) = message;
+        let length = u32::try_from(message.len()).ok().filter(|length| *length <= limit).ok_or(ShimError::TooLarge { limit: limit.into() })?;
+        let mut send = self.send.lock().await;
+        if self.unsent.is_cancelled() {
+            return Err(ShimError::closed("this side closed the stream"));
+        }
+        let sent = self
+            .unsent
+            .run_until_cancelled(async {
+                send.write_all(&length.to_be_bytes()).await?;
+                send.write_all(&message).await
+            })
+            .await;
+        match sent {
+            Some(sent) => sent.map_err(ShimError::closed),
+            None => {
+                let _ = send.reset(VarInt::from_u32(0));
+                Err(ShimError::closed("this side closed the stream"))
+            }
+        }
+    }
+
+    pub async fn receive(&self, limit: u32) -> Result<Option<Bytes>, ShimError> {
+        self.unread.run_until_cancelled(self.next(limit)).await.unwrap_or(Ok(None))
+    }
+
+    pub fn stop_receiving(&self) {
+        self.unread.cancel();
+    }
 
     pub async fn finish(&self) {
-        let _ = self.send.lock().await.finish();
+        self.stop_receiving();
+        let mut sending = tokio::time::timeout(LAST_WORDS, self.send.lock()).await;
+        if let Ok(send) = &mut sending {
+            let _ = send.finish();
+        }
+        self.unsent.cancel();
         let _ = self.recv.lock().await.stop(VarInt::from_u32(0));
     }
 }

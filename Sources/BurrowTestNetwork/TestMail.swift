@@ -1,5 +1,5 @@
 import BurrowNetwork
-import BurrowShim
+import BurrowTestShim
 import Foundation
 
 package final class TestMail: Sendable {
@@ -15,9 +15,8 @@ package final class TestMail: Sendable {
     }
 
     package func login(for address: String) -> MailLogin {
-        let account = server.account(address: address)
-        let host = { (server: MailServer) in MailHost(host: server.host, port: server.port, security: .plain) }
-        return MailLogin(address: account.address, login: account.login, password: account.password, imap: host(account.imap), smtp: host(account.smtp))
+        let host = { (port: UInt16) in MailHost(host: "127.0.0.1", port: port, security: .plain) }
+        return MailLogin(address: address, login: address, password: server.password(), imap: host(server.imapPort()), smtp: host(server.smtpPort()))
     }
 
     package func held(for address: String) -> UInt32 {

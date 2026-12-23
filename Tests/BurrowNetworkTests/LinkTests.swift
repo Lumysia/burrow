@@ -1,7 +1,7 @@
 import BurrowCore
 import BurrowNetwork
-import BurrowShim
 import BurrowTestNetwork
+import BurrowTestShim
 import Foundation
 import Testing
 
@@ -93,7 +93,7 @@ struct LinkTests {
         let alice = try await net.device()
         let classical = try await ClassicalPeer.start(relay: net.relayURL.absoluteString, alpn: Data("burrow/1".utf8))
         let aliceAddress = try #require(await net.address(of: alice.peer))
-        #expect(await classical.dial(to: EndpointAddress(id: aliceAddress.endpoint, relays: aliceAddress.relays, direct: aliceAddress.direct)) == false)
+        #expect(await classical.dial(to: PeerAddress(id: aliceAddress.endpoint, relays: aliceAddress.relays, direct: aliceAddress.direct)) == false)
         let stranger = PeerDevice(person: .random(), device: .random())
         let address = await classical.address()
         await net.publish(stranger, at: DeviceAddress(endpoint: address.id, relays: address.relays, direct: address.direct))

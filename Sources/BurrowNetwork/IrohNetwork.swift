@@ -17,6 +17,7 @@ package final class IrohNetwork: Network, AddressSource {
 
     static let keepAlive: Duration = .seconds(5)
     static let idleTimeout: Duration = .seconds(30)
+    static let answersAtOnce = 64
 
     private init(device: LocalDevice, endpoint: Endpoint, bridge: ProxyBridge?, directory: any DeviceDirectory, addresses: any AddressBook, dialLimit: Duration) {
         self.device = device
@@ -192,8 +193,12 @@ package final class IrohNetwork: Network, AddressSource {
     }
 
     private func acceptLinks() async {
-        while let connection = await endpoint.accept() {
-            Task { await answer(connection) }
+        await withTaskGroup(of: Void.self) { group in
+            var answering = 0
+            while let connection = await endpoint.accept() {
+                if answering == Self.answersAtOnce { await group.next() } else { answering += 1 }
+                group.addTask { await self.answer(connection) }
+            }
         }
     }
 

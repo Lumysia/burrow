@@ -689,8 +689,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
+name = "burrow-bundle"
+version = "0.0.0"
+dependencies = [
+ "burrow-shim",
+ "burrow-testnet",
+ "uniffi",
+]
+
+[[package]]
 name = "burrow-shim"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "async-imap",
  "async-smtp",
@@ -700,7 +709,6 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "iroh",
- "iroh-relay",
  "mailparse",
  "n0-future",
  "n0-mainline",
@@ -717,10 +725,28 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-socks",
+ "tokio-util",
  "tokio-websockets",
  "uniffi",
  "url",
  "webpki-roots",
+]
+
+[[package]]
+name = "burrow-testnet"
+version = "0.0.0"
+dependencies = [
+ "burrow-shim",
+ "futures-util",
+ "iroh",
+ "iroh-relay",
+ "n0-mainline",
+ "nostr",
+ "rustls",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-websockets",
+ "uniffi",
 ]
 
 [[package]]

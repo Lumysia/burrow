@@ -1,5 +1,5 @@
 import BurrowNetwork
-import BurrowShim
+import BurrowTestShim
 import Foundation
 
 package final class TestBoards: Sendable {

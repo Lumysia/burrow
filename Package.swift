@@ -9,10 +9,10 @@ let shimArtifact = "BurrowShimFFI.xcframework"
 #endif
 
 let shimRelease: (tag: String, checksums: [String: String])? = (
-    tag: "shim-v0.1.7",
+    tag: "shim-v0.1.8",
     checksums: [
-        "BurrowShimFFI.artifactbundle": "87fb19a5997051ac73d7c2738589a9c4058269a32a0f69a194af96e6238af787",
-        "BurrowShimFFI.xcframework": "ec6ca5f3db8fa2b3b2fa886358cd44ca1c1ef4674891f430d63d6cf8234be01c",
+        "BurrowShimFFI.artifactbundle": "32a2da8fad673e7a0923c9e077db2bd7df2420368f422e509bd09eb4f263b25f",
+        "BurrowShimFFI.xcframework": "a11c8f0651a763f9fafbcec279df11db3aa64944f2c69efd54f76f2163c6e688",
     ]
 )
 
@@ -76,8 +76,9 @@ let package = Package(
                 .linkedLibrary("resolv", .when(platforms: [.macOS, .iOS])),
             ]
         ),
+        .target(name: "BurrowTestShim", dependencies: ["BurrowShimFFI", "BurrowShim"]),
         .target(name: "BurrowNetwork", dependencies: ["BurrowCore", "BurrowShim"]),
-        .target(name: "BurrowTestNetwork", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowShim"]),
+        .target(name: "BurrowTestNetwork", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowTestShim"]),
         .testTarget(
             name: "BurrowCoreTests",
             dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowChats", "BurrowLive", "BurrowNetwork", "BurrowTestSupport", .product(name: "SwiftCBOR", package: "SwiftCBOR")],
@@ -97,7 +98,7 @@ let package = Package(
         .testTarget(name: "BurrowSyncTests", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(
             name: "BurrowNetworkTests",
-            dependencies: ["BurrowCore", "BurrowNetwork", "BurrowTestNetwork", "BurrowTestSupport"],
+            dependencies: ["BurrowCore", "BurrowNetwork", "BurrowTestNetwork", "BurrowTestShim", "BurrowTestSupport"],
             exclude: ["Vectors"]
         ),
     ]

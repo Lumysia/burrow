@@ -1,7 +1,7 @@
 import BurrowCore
 import BurrowNetwork
-import BurrowShim
 import BurrowTestNetwork
+import BurrowTestShim
 import Foundation
 import Testing
 

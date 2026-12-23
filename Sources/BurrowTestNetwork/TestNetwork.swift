@@ -1,6 +1,6 @@
 import BurrowCore
 import BurrowNetwork
-import BurrowShim
+import BurrowTestShim
 import Foundation
 
 package enum TestNetworkError: Error, Equatable {

@@ -19,10 +19,12 @@ use iroh_relay::server::{RelayConfig as ServerRelay, RelayUrls, Server, ServerCo
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use tokio::sync::Mutex;
 
-use crate::{
-    EndpointAddress, ShimError,
+use burrow_shim::{
+    EndpointAddress, endpoint,
     proxy::{connect, http_tunnel},
 };
+
+use crate::TestnetError;
 
 #[derive(uniffi::Object)]
 pub struct LocalRelay {
@@ -33,14 +35,14 @@ pub struct LocalRelay {
 #[uniffi::export(async_runtime = "tokio")]
 impl LocalRelay {
     #[uniffi::constructor]
-    pub async fn start() -> Result<Arc<Self>, ShimError> {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(ShimError::failed)?;
-        let url = format!("http://{}/", listener.local_addr().map_err(ShimError::failed)?);
-        let mut relay = ServerRelay::from_http_listener(listener).map_err(ShimError::failed)?;
-        relay.relay_urls = Some(RelayUrls::new([url.parse().map_err(ShimError::failed)?]).map_err(ShimError::failed)?);
+    pub async fn start() -> Result<Arc<Self>, TestnetError> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(TestnetError::new)?;
+        let url = format!("http://{}/", listener.local_addr().map_err(TestnetError::new)?);
+        let mut relay = ServerRelay::from_http_listener(listener).map_err(TestnetError::new)?;
+        relay.relay_urls = Some(RelayUrls::new([url.parse().map_err(TestnetError::new)?]).map_err(TestnetError::new)?);
         let mut config = ServerConfig::default();
         config.relay = Some(relay);
-        let server = Server::spawn(config).await.map_err(ShimError::failed)?;
+        let server = Server::spawn(config).await.map_err(TestnetError::new)?;
         Ok(Arc::new(Self { url, server: Mutex::new(Some(server)) }))
     }
 
@@ -55,6 +57,13 @@ impl LocalRelay {
     }
 }
 
+#[derive(uniffi::Record)]
+pub struct PeerAddress {
+    pub id: Vec<u8>,
+    pub relays: Vec<String>,
+    pub direct: Vec<String>,
+}
+
 #[derive(uniffi::Object)]
 pub struct ClassicalPeer {
     inner: iroh::Endpoint,
@@ -64,9 +73,9 @@ pub struct ClassicalPeer {
 #[uniffi::export(async_runtime = "tokio")]
 impl ClassicalPeer {
     #[uniffi::constructor]
-    pub async fn start(relay: String, alpn: Vec<u8>) -> Result<Arc<Self>, ShimError> {
+    pub async fn start(relay: String, alpn: Vec<u8>) -> Result<Arc<Self>, TestnetError> {
         let classical = CryptoProvider { kx_groups: vec![aws_lc_rs::kx_group::X25519], ..aws_lc_rs::default_provider() };
-        let url: RelayUrl = relay.parse().map_err(ShimError::invalid)?;
+        let url: RelayUrl = relay.parse().map_err(TestnetError::new)?;
         let inner = iroh::Endpoint::builder(presets::Minimal)
             .crypto_provider(Arc::new(classical))
             .alpns(vec![alpn.clone()])
@@ -74,17 +83,19 @@ impl ClassicalPeer {
             .clear_address_lookup()
             .bind()
             .await
-            .map_err(ShimError::failed)?;
+            .map_err(TestnetError::new)?;
         Ok(Arc::new(Self { inner, alpn }))
     }
 
-    pub async fn address(&self) -> EndpointAddress {
+    pub async fn address(&self) -> PeerAddress {
         let _ = tokio::time::timeout(PATIENCE, self.inner.online()).await;
-        crate::endpoint::address(self.inner.addr())
+        let EndpointAddress { id, relays, direct } = endpoint::address(self.inner.addr());
+        PeerAddress { id, relays, direct }
     }
 
-    pub async fn dial(&self, to: EndpointAddress) -> bool {
-        let Ok(addr) = crate::endpoint::endpoint_addr(&to) else { return false };
+    pub async fn dial(&self, to: PeerAddress) -> bool {
+        let PeerAddress { id, relays, direct } = to;
+        let Ok(addr) = endpoint::endpoint_addr(&EndpointAddress { id, relays, direct }) else { return false };
         matches!(tokio::time::timeout(PATIENCE, self.inner.connect(addr, &self.alpn)).await, Ok(Ok(_)))
     }
 
@@ -112,8 +123,8 @@ pub struct LocalDht {
 #[uniffi::export(async_runtime = "tokio")]
 impl LocalDht {
     #[uniffi::constructor]
-    pub async fn start(nodes: u32) -> Result<Arc<Self>, ShimError> {
-        let testnet = n0_mainline::Testnet::new(nodes as usize).await.map_err(ShimError::failed)?;
+    pub async fn start(nodes: u32) -> Result<Arc<Self>, TestnetError> {
+        let testnet = n0_mainline::Testnet::new(nodes as usize).await.map_err(TestnetError::new)?;
         let bootstrap = testnet.bootstrap.clone();
         Ok(Arc::new(Self { testnet: Mutex::new(Some(testnet)), bootstrap }))
     }
@@ -164,24 +175,24 @@ impl LocalBoardServer {
 #[uniffi::export(async_runtime = "tokio")]
 impl LocalBoardServer {
     #[uniffi::constructor]
-    pub async fn nostr() -> Result<Arc<Self>, ShimError> {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(ShimError::failed)?;
-        let url = format!("ws://{}", listener.local_addr().map_err(ShimError::failed)?);
+    pub async fn nostr() -> Result<Arc<Self>, TestnetError> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(TestnetError::new)?;
+        let url = format!("ws://{}", listener.local_addr().map_err(TestnetError::new)?);
         let events = Arc::new(std::sync::Mutex::new(Vec::<nostr::prelude::Event>::new()));
         Ok(Self::serve(listener, url, move |stream| serve_nostr(stream, events.clone())))
     }
 
     #[uniffi::constructor]
-    pub async fn mute_nostr() -> Result<Arc<Self>, ShimError> {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(ShimError::failed)?;
-        let url = format!("ws://{}", listener.local_addr().map_err(ShimError::failed)?);
+    pub async fn mute_nostr() -> Result<Arc<Self>, TestnetError> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(TestnetError::new)?;
+        let url = format!("ws://{}", listener.local_addr().map_err(TestnetError::new)?);
         Ok(Self::serve(listener, url, async |_stream| std::future::pending().await))
     }
 
     #[uniffi::constructor]
-    pub async fn pkarr() -> Result<Arc<Self>, ShimError> {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(ShimError::failed)?;
-        let url = format!("http://{}/", listener.local_addr().map_err(ShimError::failed)?);
+    pub async fn pkarr() -> Result<Arc<Self>, TestnetError> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(TestnetError::new)?;
+        let url = format!("http://{}/", listener.local_addr().map_err(TestnetError::new)?);
         let records = Arc::new(std::sync::Mutex::new(HashMap::<String, Vec<u8>>::new()));
         Ok(Self::serve(listener, url, move |stream| serve_pkarr(stream, records.clone())))
     }
@@ -295,13 +306,13 @@ pub struct LocalProxy {
 #[uniffi::export(async_runtime = "tokio")]
 impl LocalProxy {
     #[uniffi::constructor]
-    pub async fn start(kind: ProxyKind, opening_ms: u64, refuse_every: u32) -> Result<Arc<Self>, ShimError> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.map_err(ShimError::failed)?;
+    pub async fn start(kind: ProxyKind, opening_ms: u64, refuse_every: u32) -> Result<Arc<Self>, TestnetError> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.map_err(TestnetError::new)?;
         let scheme = match kind {
             ProxyKind::Http => "http",
             ProxyKind::Socks5 => "socks5",
         };
-        let url = format!("{scheme}://{}", listener.local_addr().map_err(ShimError::failed)?);
+        let url = format!("{scheme}://{}", listener.local_addr().map_err(TestnetError::new)?);
         let opening = Duration::from_millis(opening_ms);
         let tunnels = Arc::new(AtomicU32::new(0));
         let asked = Arc::new(AtomicU32::new(0));

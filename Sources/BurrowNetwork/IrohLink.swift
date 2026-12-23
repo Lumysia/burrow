@@ -40,7 +40,7 @@ final class IrohLink: Link {
         Task { await followPaths() }
         Task {
             _ = await connection.closed()
-            await shutDown()
+            shutDown()
             await onClose(self)
         }
     }
@@ -69,7 +69,7 @@ final class IrohLink: Link {
 
     func close() async {
         connection.close(code: LinkClose.done.rawValue, reason: Data())
-        await shutDown()
+        shutDown()
     }
 
     func close(_ reason: LinkClose) {
@@ -123,14 +123,14 @@ final class IrohLink: Link {
         } while await connection.pathsChanged()
     }
 
-    private func shutDown() async {
+    private func shutDown() {
         let channels = state.withLock { state -> [IrohChannel] in
             guard !state.closed else { return [] }
             state.closed = true
             return Array(state.channels.values)
         }
         accept.finish()
-        for channel in channels { await channel.close() }
+        for channel in channels { channel.linkEnded() }
     }
 }
 

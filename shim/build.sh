@@ -22,23 +22,26 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 export MACOSX_DEPLOYMENT_TARGET=26.0 IPHONEOS_DEPLOYMENT_TARGET=26.0
 
 library() {
-  echo "$targets/$1/$profile/libburrow_shim.a"
+  echo "$targets/$1/$profile/libburrow_bundle.a"
 }
 
 compile() {
   rustup target add "$1" >/dev/null
-  cargo build --locked --profile "$profile" --lib --target "$1"
+  cargo build --locked --profile "$profile" --package burrow-bundle --lib --target "$1"
 }
 
 bindings() {
   rm -rf "$out/bindings"
-  cargo run --locked --features bindgen --bin uniffi-bindgen -- generate \
+  cargo run --locked --package burrow-bundle --features bindgen --bin uniffi-bindgen -- generate \
     --library "$(library "$1")" --language swift --out-dir "$out/bindings" --no-format
-  mkdir -p ../Sources/BurrowShim
-  cp "$out/bindings/BurrowShim.swift" ../Sources/BurrowShim/BurrowShim.swift
+  rm -rf "$out/headers"
   mkdir -p "$out/headers"
-  cp "$out/bindings/$name.h" "$out/headers/$name.h"
-  cp "$out/bindings/$name.modulemap" "$out/headers/module.modulemap"
+  for module in BurrowShim BurrowTestShim; do
+    mkdir -p "../Sources/$module"
+    cp "$out/bindings/$module.swift" "../Sources/$module/$module.swift"
+    cp "$out/bindings/${module}FFI.h" "$out/headers/"
+    cat "$out/bindings/${module}FFI.modulemap" >> "$out/headers/module.modulemap"
+  done
 }
 
 package_zip() {
