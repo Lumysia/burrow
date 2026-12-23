@@ -220,6 +220,7 @@ package actor FileService {
             }
         }
         let chunks = try Chunker.chunks(of: url)
+        guard chunks.count <= Chunker.maximumChunks else { throw .tooLarge(limit: Chunker.maximumChunks) }
         let (root, blocks) = Chunker.blocks(for: chunks)
         guard let file = try? FileID(bytes: root) else { throw .invalid }
         let size = chunks.reduce(UInt64(0)) { $0 + UInt64($1.size) }
