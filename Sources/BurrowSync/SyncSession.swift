@@ -245,7 +245,7 @@ extension SyncEngine {
 
     func record(_ holdings: [Holding], in scope: LogScope, from reporter: DeviceID) async -> [Holding] {
         let members = Set(await membership.devices(in: scope).map(\.peer.device))
-        let known = (try? database { db in
+        let known = (try? database { db -> [Holding] in
             let authors = members.union(try db.loggedAuthors(in: scope))
             let reported = Dictionary(holdings.lazy.filter { authors.contains($0.author) }.map { ($0.author, $0) }, uniquingKeysWith: { first, _ in first })
             for author in authors.intersection(try db.authors(in: scope)).union(reported.keys) {
