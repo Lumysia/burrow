@@ -51,7 +51,7 @@ extension Place {
         secrets = configuration.identitySecrets
         book = NetworkBook(store: store, secrets: secrets, defaults: defaults, initial: configuration.network)
         fileRoots = configuration.fileRoots
-        now = { UInt64(Date().timeIntervalSince1970 * 1000) }
+        now = { Date.now.milliseconds }
     }
 
     static func forSetup(_ configuration: BurrowConfiguration, defaults: ServerDefaults) throws(BurrowError) -> Place {
@@ -75,7 +75,7 @@ extension BurrowConfiguration {
             try identitySecrets.deleteAll()
             if FileManager.default.fileExists(atPath: identityFolder.path) { try FileManager.default.removeItem(at: identityFolder) }
         } catch {
-            throw .store(.unreadable(String(describing: error)))
+            throw BurrowError(storing: error)
         }
     }
 }

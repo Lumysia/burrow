@@ -4,7 +4,6 @@ import SwiftCBOR
 package enum WireError: Error, Sendable, Equatable {
     case tooLarge(limit: Int)
     case malformed
-    case unencodable
 }
 
 package enum Wire {
@@ -12,19 +11,19 @@ package enum Wire {
     package static let maximumItems = 1 << 18
     static var options: CBOROptions { CBOROptions(maximumDepth: maximumDepth, rejectDuplicateMapKeys: true) }
 
-    package static func encode(_ value: some Encodable) throws(WireError) -> Data {
+    package static func encode(_ value: some Encodable) throws(BurrowError) -> Data {
         do {
             return Data(try ItemEncoder.item(for: value).encode(options: options))
         } catch {
-            throw .unencodable
+            throw .invalid
         }
     }
 
-    package static func identity(_ value: some Encodable) throws(WireError) -> Data {
+    package static func identity(_ value: some Encodable) throws(BurrowError) -> Data {
         do {
             return Data(try ItemEncoder.item(for: value, forIdentity: true).encode(options: options))
         } catch {
-            throw .unencodable
+            throw .invalid
         }
     }
 

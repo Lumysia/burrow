@@ -94,7 +94,7 @@ package struct SignedEntry: Hashable, Sendable, Codable {
     static let bodyBytes = maximumBytes - 8 * 1024
 
     package init(_ body: EntryBody, signedBy key: SigningKey) throws(BurrowError) {
-        guard let bytes = try? Wire.encode(body) else { throw .invalid }
+        let bytes = try Wire.encode(body)
         guard bytes.count <= Self.bodyBytes else { throw .tooLarge(limit: Self.bodyBytes) }
         self.body = bytes
         signature = key.sign(bytes, for: .logEntry)

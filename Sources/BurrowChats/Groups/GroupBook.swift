@@ -45,26 +45,22 @@ package final class GroupBook: LogProjection, GroupRoster, EntryGraph {
     package init(me: PersonID, store: Store) throws(BurrowError) {
         self.me = me
         var known = Known()
-        do {
-            try store.read { db in
-                for row in try Row.fetchAll(db, sql: "SELECT grp, id, author, device, sequence, time, change FROM group_changes") {
-                    guard let group = try? GroupID(bytes: row["grp"]), let logged = Self.logged(row) else { continue }
-                    known.arriving[group, default: []].append(logged)
-                }
-                for row in try Row.fetchAll(db, sql: "SELECT grp, inviter, creator, time FROM group_invites") {
-                    guard let group = try? GroupID(bytes: row["grp"]), let inviter = try? PersonID(bytes: row["inviter"]), let time = Self.time(row["time"]) else { continue }
-                    known.invited[group] = Invitation(inviter: inviter, creator: (row["creator"] as Data?).flatMap { try? PersonID(bytes: $0) }, time: time)
-                }
-                for row in try Row.fetchAll(db, sql: "SELECT grp, device, sequence, author, basis, time, secret FROM group_secrets") {
-                    guard let group = try? GroupID(bytes: row["grp"]), let secret = GroupSecret(row) else { continue }
-                    known.secrets[group, default: []].append(secret)
-                }
-                for row in try Row.fetchAll(db, sql: "SELECT grp, name FROM group_outdated") {
-                    if let group = try? GroupID(bytes: row["grp"]) { known.outdated[group] = row["name"] }
-                }
+        try store.reading { db in
+            for row in try Row.fetchAll(db, sql: "SELECT grp, id, author, device, sequence, time, change FROM group_changes") {
+                guard let group = try? GroupID(bytes: row["grp"]), let logged = Self.logged(row) else { continue }
+                known.arriving[group, default: []].append(logged)
             }
-        } catch {
-            throw .store(.unreadable(String(describing: error)))
+            for row in try Row.fetchAll(db, sql: "SELECT grp, inviter, creator, time FROM group_invites") {
+                guard let group = try? GroupID(bytes: row["grp"]), let inviter = try? PersonID(bytes: row["inviter"]), let time = Self.time(row["time"]) else { continue }
+                known.invited[group] = Invitation(inviter: inviter, creator: (row["creator"] as Data?).flatMap { try? PersonID(bytes: $0) }, time: time)
+            }
+            for row in try Row.fetchAll(db, sql: "SELECT grp, device, sequence, author, basis, time, secret FROM group_secrets") {
+                guard let group = try? GroupID(bytes: row["grp"]), let secret = GroupSecret(row) else { continue }
+                known.secrets[group, default: []].append(secret)
+            }
+            for row in try Row.fetchAll(db, sql: "SELECT grp, name FROM group_outdated") {
+                if let group = try? GroupID(bytes: row["grp"]) { known.outdated[group] = row["name"] }
+            }
         }
         self.known = Mutex(known)
     }

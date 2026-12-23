@@ -19,7 +19,7 @@ struct IdentityEncodingTests {
             #expect(try Wire.decode(Int64.self, from: Wire.encode(value), limit: 64) == value)
         }
         #expect(try Wire.decode(UInt64.self, from: Wire.encode(UInt64(Int64.max)), limit: 64) == UInt64(Int64.max))
-        #expect(throws: WireError.unencodable) { try Wire.encode(UInt64(Int64.max) + 1) }
+        #expect(throws: BurrowError.invalid) { try Wire.encode(UInt64(Int64.max) + 1) }
         for wider in [Data([0x1b, 0x80]) + Data(count: 7), Data([0x1b]) + Data(repeating: 0xff, count: 8), Data([0x3b, 0x80]) + Data(count: 7)] {
             #expect(throws: WireError.malformed) { try Wire.decode(UInt64.self, from: wider, limit: 64) }
             #expect(throws: WireError.malformed) { try Wire.decode(Int128.self, from: wider, limit: 64) }

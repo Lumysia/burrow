@@ -44,19 +44,19 @@ extension Circle {
     func write(_ new: Bond, over old: Bond, for person: PersonID) async throws(BurrowError) {
         let key = person.bytes
         if new.profile != old.profile {
-            try await engine.apply(.set(key: key, value: try new.profile.map { (profile) throws(BurrowError) in try Self.encoded(profile) }), to: FriendKinds.profile.name)
+            try await engine.apply(.set(key: key, value: try new.profile.map { (profile) throws(BurrowError) in try Wire.encode(profile) }), to: FriendKinds.profile.name)
         }
         for (epoch, ask) in new.asks where old.asks[epoch] != ask {
-            try await engine.apply(.set(key: Self.askKey(person, epoch), value: try Self.encoded(ask)), to: FriendKinds.ask.name)
+            try await engine.apply(.set(key: Self.askKey(person, epoch), value: try Wire.encode(ask)), to: FriendKinds.ask.name)
         }
         for route in new.routes.subtracting(old.routes) {
-            try await engine.apply(.insert(try Self.encoded(FriendRoute(person: person, route: route))), to: FriendKinds.route.name)
+            try await engine.apply(.insert(try Wire.encode(FriendRoute(person: person, route: route))), to: FriendKinds.route.name)
         }
         for (kind, path) in Self.says {
             if let say = new[keyPath: path], old[keyPath: path].map({ $0 < say }) ?? true { try await engine.apply(.raise(key: key, to: say.number), to: kind.name) }
         }
         for route in old.routes.subtracting(new.routes) {
-            try await engine.apply(.remove(try Self.encoded(FriendRoute(person: person, route: route))), to: FriendKinds.route.name)
+            try await engine.apply(.remove(try Wire.encode(FriendRoute(person: person, route: route))), to: FriendKinds.route.name)
         }
         for epoch in old.asks.keys where new.asks[epoch] == nil {
             try await engine.apply(.set(key: Self.askKey(person, epoch), value: nil), to: FriendKinds.ask.name)

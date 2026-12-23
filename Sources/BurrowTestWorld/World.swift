@@ -67,7 +67,7 @@ package final class World: Sendable {
         self.module = module
     }
 
-    package var now: UInt64 { live ? UInt64(Date().timeIntervalSince1970 * 1000) : clock.withLock { $0 } }
+    package var now: UInt64 { live ? Date.now.milliseconds : clock.withLock { $0 } }
 
     package func advance(seconds: UInt64) {
         clock.withLock { $0 += seconds * 1000 }

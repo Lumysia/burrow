@@ -60,5 +60,5 @@ extension ContinuousClock.Instant {
 }
 
 extension PeerDevice {
-    package var logCode: String { "\(person.shortCode)/\(device.bytes.prefix(2).map { String(format: "%02x", $0) }.joined())" }
+    package var logCode: String { "\(person.shortCode)/\(device.bytes.prefix(2).hex)" }
 }

@@ -98,7 +98,7 @@ extension People {
     }
 
     static func handoverData(_ list: Digest, _ recipient: Digest) throws(BurrowError) -> Data {
-        guard let data = try? Wire.encode([list, recipient]) else { throw .invalid }
+        let data = try Wire.encode([list, recipient])
         return data
     }
 }

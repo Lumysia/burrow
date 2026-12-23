@@ -4,7 +4,7 @@ import Foundation
 
 extension People {
     package func setProfile(_ profile: Profile) async throws(BurrowError) {
-        try await engine.apply(.set(key: Data(), value: try encoded(profile)), to: PeopleKinds.profile.name)
+        try await engine.apply(.set(key: Data(), value: try Wire.encode(profile)), to: PeopleKinds.profile.name)
     }
 
     package func myProfile() async -> Profile {

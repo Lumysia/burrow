@@ -136,17 +136,12 @@ package actor SyncEngine {
             pendingMessages = []
             changedKinds = []
             changedPeople = [:]
-            if let error = error as? BurrowError { throw error }
-            throw .store(StoreError(error))
+            throw BurrowError(storing: error)
         }
     }
 
     func reading<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
-        do {
-            return try store.read(body)
-        } catch {
-            throw (error as? BurrowError) ?? .store(StoreError(error))
-        }
+        try store.reading(body)
     }
 
     package func append(_ payload: AppPayload, to scope: LogScope) async throws(BurrowError) -> Dot {

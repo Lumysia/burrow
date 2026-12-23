@@ -113,7 +113,7 @@ extension FakeBurrow: NetworkControl {
 
     public func replaceMailAccount() async throws(BurrowError) -> String {
         guard networkOptions.mail else { throw .notAllowed }
-        let address = "\(Randomness.bytes(4).map { String(format: "%02x", $0) }.joined())@chatmail.example.net"
+        let address = "\(Randomness.bytes(4).hex)@chatmail.example.net"
         mailAddress = address
         return address
     }

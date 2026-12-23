@@ -65,7 +65,7 @@ package final class OpeningKeys: Sendable {
     }
 
     static func secretName(_ id: Digest) -> String {
-        "opening-\(id.suite.rawValue)-" + id.bytes.map { String(format: "%02x", $0) }.joined()
+        "opening-\(id.suite.rawValue)-" + id.bytes.hex
     }
 }
 
