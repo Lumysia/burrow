@@ -263,9 +263,3 @@ struct NostrBoard: Board {
         slot.key(.boardNostrTag).hex
     }
 }
-
-extension Data {
-    var hex: String {
-        map { String(format: "%02x", $0) }.joined()
-    }
-}

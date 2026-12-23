@@ -167,7 +167,7 @@ extension Chats {
         var arguments: StatementArguments = []
         if let before {
             condition = "(m.time, m.id) < (?, ?)"
-            arguments = [Int64(clamping: UInt64(max(0, (before.postedAt.timeIntervalSince1970 * 1000).rounded()))), before.id.bytes]
+            arguments = [Int64(clamping: before.postedAt.milliseconds), before.id.bytes]
         }
         let rows = try moments(where: condition, arguments, limit: limit + 1)
         return MomentPage(moments: Array(rows.prefix(limit)), hasOlder: rows.count > limit)

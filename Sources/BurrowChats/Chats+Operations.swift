@@ -48,7 +48,7 @@ extension Chats {
     package func deleteForMe(_ id: MessageID) async throws(BurrowError) {
         let mark = MessageMark(scope: LogScope(id.scope, me: me.person), dot: Self.dot(id))
         guard try read({ db in try StoredMessage.fetch(mark.scope, mark.dot, db) }) != nil else { throw .notFound }
-        try await applyMark(.insert(try Self.encoded(mark)), ChatKinds.deleted)
+        try await applyMark(.insert(try Wire.encode(mark)), ChatKinds.deleted)
         await showGone(in: mark.scope)
     }
 
@@ -74,7 +74,7 @@ extension Chats {
             }
             return ChatCutoff(through: through, notes: notes).merged(with: try Cut.fetch(cut, in: logScope, db))
         }
-        try await applyMark(.set(key: logScope.key, value: try Self.encoded(cutoff)), kind)
+        try await applyMark(.set(key: logScope.key, value: try Wire.encode(cutoff)), kind)
         await showGone(in: logScope)
     }
 
@@ -101,11 +101,11 @@ extension Chats {
         var receipts: [LogScope: (through: [Dot], beyond: [Dot])] = [:]
         for (key, position) in positions.sorted(by: { $0.key.scope.key.lexicographicallyPrecedes($1.key.scope.key) }) {
             if position.raised {
-                try await applyMark(.raise(key: try Self.encoded(key), to: position.through), ChatKinds.read)
+                try await applyMark(.raise(key: try Wire.encode(key), to: position.through), ChatKinds.read)
                 receipts[key.scope, default: ([], [])].through.append(Dot(device: key.author, sequence: position.through))
             }
             for dot in position.beyond {
-                try await applyMark(.insert(try Self.encoded(MessageMark(scope: key.scope, dot: dot))), ChatKinds.readBeyond)
+                try await applyMark(.insert(try Wire.encode(MessageMark(scope: key.scope, dot: dot))), ChatKinds.readBeyond)
                 receipts[key.scope, default: ([], [])].beyond.append(dot)
             }
             await refresh(key.scope)
@@ -118,7 +118,7 @@ extension Chats {
     }
 
     package func setReadReceipts(_ enabled: Bool) async throws(BurrowError) {
-        try await applyMark(.set(key: ChatKinds.readReceipts, value: try Self.encoded(enabled)), ChatKinds.settings)
+        try await applyMark(.set(key: ChatKinds.readReceipts, value: try Wire.encode(enabled)), ChatKinds.settings)
     }
 
     package func search(_ text: String, in scope: Scope?) async throws(BurrowError) -> [Message] {
@@ -153,10 +153,5 @@ extension Chats {
 
     static func check(_ payload: AppPayload?) throws(BurrowError) {
         if let payload, payload.bytes.count > Limits.momentPayloadBytes { throw .tooLarge(limit: Limits.momentPayloadBytes) }
-    }
-
-    static func encoded(_ value: some Encodable) throws(BurrowError) -> Data {
-        guard let bytes = try? Wire.encode(value) else { throw .invalid }
-        return bytes
     }
 }

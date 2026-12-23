@@ -55,31 +55,29 @@ struct NetworkBook: Sendable {
     }
 
     func reset() throws(BurrowError) {
-        try erase { db in
+        try store.erasing { db in
             try db.execute(sql: "DELETE FROM assembly_options")
             try db.execute(sql: "DELETE FROM assembly_servers")
         }
-        do {
-            try secrets.delete(Self.tokensSecret)
-            try secrets.delete(Self.optionsSecret)
-        } catch { throw .store(.unreadable("secrets")) }
+        try secrets.deleting(Self.tokensSecret)
+        try secrets.deleting(Self.optionsSecret)
     }
 
     func options() throws(BurrowError) -> NetworkOptions {
-        if let kept = try secret(Self.optionsSecret) { return try decoded(kept) }
-        guard let old = try read({ db in try Data.fetchOne(db, sql: "SELECT options FROM assembly_options") }) else { return initial }
+        if let kept = try secrets.reading(Self.optionsSecret) { return try decoded(kept) }
+        guard let old = try store.reading({ db in try Data.fetchOne(db, sql: "SELECT options FROM assembly_options") }) else { return initial }
         let options = try decoded(old)
         try setOptions(options)
         return options
     }
 
     func setOptions(_ options: NetworkOptions) throws(BurrowError) {
-        try keep(encoded(options), as: Self.optionsSecret)
-        try erase { db in try db.execute(sql: "DELETE FROM assembly_options") }
+        try secrets.writing(encoded(options), as: Self.optionsSecret)
+        try store.erasing { db in try db.execute(sql: "DELETE FROM assembly_options") }
     }
 
     func servers(_ list: ServerList) throws(BurrowError) -> [URL] {
-        guard let stored = try read({ db in try Data.fetchOne(db, sql: "SELECT urls FROM assembly_servers WHERE list = ?", arguments: [list.rawValue]) }) else {
+        guard let stored = try store.reading({ db in try Data.fetchOne(db, sql: "SELECT urls FROM assembly_servers WHERE list = ?", arguments: [list.rawValue]) }) else {
             return defaults.servers[list, default: []]
         }
         return (try? JSONDecoder().decode([URL].self, from: stored)) ?? defaults.servers[list, default: []]
@@ -87,27 +85,19 @@ struct NetworkBook: Sendable {
 
     func setServers(_ urls: [URL], for list: ServerList) throws(BurrowError) {
         let bytes = try encoded(urls)
-        try write { db in
+        try store.writing { db in
             try db.execute(sql: "INSERT OR REPLACE INTO assembly_servers (list, urls) VALUES (?, ?)", arguments: [list.rawValue, bytes])
         }
     }
 
     func tokens() throws(BurrowError) -> [String: String] {
-        try secret(Self.tokensSecret).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+        try secrets.reading(Self.tokensSecret).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
     }
 
     func setToken(_ token: String?, for url: URL) throws(BurrowError) {
         var tokens = try tokens()
         tokens[url.absoluteString] = token
-        try keep(encoded(tokens), as: Self.tokensSecret)
-    }
-
-    private func secret(_ name: String) throws(BurrowError) -> Data? {
-        do { return try secrets.read(name) } catch { throw .store(.unreadable("secrets")) }
-    }
-
-    private func keep(_ secret: Data, as name: String) throws(BurrowError) {
-        do { try secrets.write(secret, as: name) } catch { throw .store(.unreadable("secrets")) }
+        try secrets.writing(encoded(tokens), as: Self.tokensSecret)
     }
 
     private func decoded(_ options: Data) throws(BurrowError) -> NetworkOptions {
@@ -116,17 +106,5 @@ struct NetworkBook: Sendable {
 
     private func encoded(_ value: some Encodable) throws(BurrowError) -> Data {
         do { return try JSONEncoder().encode(value) } catch { throw .invalid }
-    }
-
-    private func read<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
-        do { return try store.read(body) } catch { throw .store(.unreadable(String(describing: error))) }
-    }
-
-    private func write(_ body: (Database) throws -> Void) throws(BurrowError) {
-        do { try store.write(body) } catch { throw .store(.unreadable(String(describing: error))) }
-    }
-
-    private func erase(_ body: (Database) throws -> Void) throws(BurrowError) {
-        do { try store.erase(body) } catch { throw .store(.unreadable(String(describing: error))) }
     }
 }

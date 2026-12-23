@@ -125,8 +125,8 @@ package final class Mailing: Carrier {
         let login: MailLogin
         do { login = try await makeAccount(proxy) } catch { throw .unreachable }
         let account = MailAccount(login: login, key: Randomness.bytes(32))
-        guard let bytes = try? Wire.encode(account) else { throw .invalid }
-        try secret { () throws(SecretError) in try secrets.write(bytes, as: Self.secretName) }
+        let bytes = try Wire.encode(account)
+        try secrets.writing(bytes, as: Self.secretName)
         state.withLock { state in
             state.account = account
             state.transport = nil
@@ -135,11 +135,7 @@ package final class Mailing: Carrier {
     }
 
     private func savedAccount() throws(BurrowError) -> MailAccount? {
-        try secret { () throws(SecretError) in try secrets.read(Self.secretName) }.flatMap { try? Wire.decode(MailAccount.self, from: $0, limit: 64 * 1024) }
-    }
-
-    private func secret<T>(_ body: () throws(SecretError) -> T) throws(BurrowError) -> T {
-        do { return try body() } catch { throw .store(.unreadable(String(describing: error))) }
+        try secrets.reading(Self.secretName).flatMap { try? Wire.decode(MailAccount.self, from: $0, limit: 64 * 1024) }
     }
 
     private func publish(_ address: MailAddress?) async throws(BurrowError) {

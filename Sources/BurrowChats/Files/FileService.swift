@@ -193,11 +193,11 @@ package actor FileService {
     }
 
     func read<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
-        do { return try store.read(body) } catch { throw .store(.unreadable(String(describing: error))) }
+        try store.reading(body)
     }
 
     func write<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
-        do { return try store.write(body) } catch { throw .store(.unreadable(String(describing: error))) }
+        try store.writing(body)
     }
 
     func resolve(_ location: FileLocation) throws(BurrowError) -> URL {

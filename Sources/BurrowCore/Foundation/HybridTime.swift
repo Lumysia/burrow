@@ -12,7 +12,7 @@ package struct HybridTime: Hashable, Comparable, Sendable, Codable {
         self.device = device
     }
 
-    package var date: Date { Date(timeIntervalSince1970: Double(milliseconds) / 1000) }
+    package var date: Date { Date(milliseconds: milliseconds) }
 
     package func shown(at now: UInt64) -> HybridTime {
         milliseconds <= now || milliseconds - now <= HybridClock.maximumLead ? self : HybridTime(milliseconds: now, counter: counter, device: device)
@@ -34,7 +34,7 @@ package final class HybridClock: Sendable {
     private let wall: @Sendable () -> UInt64
     private let last: Mutex<(milliseconds: UInt64, counter: UInt32)>
 
-    package init(device: DeviceID, wall: @escaping @Sendable () -> UInt64 = { UInt64(Date().timeIntervalSince1970 * 1000) }) {
+    package init(device: DeviceID, wall: @escaping @Sendable () -> UInt64 = { Date.now.milliseconds }) {
         self.device = device
         self.wall = wall
         last = Mutex((0, 0))

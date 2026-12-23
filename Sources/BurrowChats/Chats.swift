@@ -85,11 +85,11 @@ package actor Chats {
     }
 
     func read<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
-        do { return try store.read(body) } catch { throw .store(.unreadable(String(describing: error))) }
+        try store.reading(body)
     }
 
     func write<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
-        do { return try store.write(body) } catch { throw .store(.unreadable(String(describing: error))) }
+        try store.writing(body)
     }
 
     func visible(_ scope: LogScope) -> Scope? {
@@ -324,19 +324,13 @@ package actor Chats {
             var arguments: StatementArguments = [scope.key]
             if let before {
                 sql += " AND (time, author, sequence) < (?, ?, ?)"
-                arguments += [Int64(clamping: UInt64(max(0, (before.sentAt.timeIntervalSince1970 * 1000).rounded()))), before.id.author.bytes, Int64(before.id.sequence)]
+                arguments += [Int64(clamping: before.sentAt.milliseconds), before.id.author.bytes, Int64(before.id.sequence)]
             }
             sql += " ORDER BY time DESC, author DESC, sequence DESC LIMIT ?"
             arguments += [limit + 1]
             return try Row.fetchAll(db, sql: sql, arguments: arguments).compactMap { try StoredMessage(row: $0, db) }
         }
         return MessagePage(messages: await built(Array(rows.prefix(limit))), hasOlder: rows.count > limit)
-    }
-}
-
-extension Date {
-    init(milliseconds: UInt64) {
-        self.init(timeIntervalSince1970: TimeInterval(milliseconds) / 1000)
     }
 }
 

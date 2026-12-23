@@ -119,7 +119,7 @@ package final class DeviceBook: Sendable {
     }
 
     package func move(_ old: PersonID, to new: PersonID, by change: SignedRootChange) throws(BurrowError) -> Bool {
-        guard let bytes = try? Wire.encode(change) else { throw .invalid }
+        let bytes = try Wire.encode(change)
         return try store.writing { db in try Self.move(old, to: new, by: bytes, db) }
     }
 

@@ -57,22 +57,18 @@ extension Place {
     }
 
     func isUnfinished() throws(BurrowError) -> Bool {
-        do { return try store.read { db in try Bool.fetchOne(db, sql: "SELECT unfinished FROM assembly_setup") } ?? false } catch { throw .store(.unreadable(String(describing: error))) }
+        try store.reading { db in try Bool.fetchOne(db, sql: "SELECT unfinished FROM assembly_setup") } ?? false
     }
 
     func setUnfinished(_ unfinished: Bool) throws(BurrowError) {
-        do {
-            try store.write { db in
-                try db.execute(sql: "DELETE FROM assembly_setup")
-                try db.execute(sql: "INSERT INTO assembly_setup (unfinished) VALUES (?)", arguments: [unfinished])
-            }
-        } catch {
-            throw .store(.unreadable(String(describing: error)))
+        try store.writing { db in
+            try db.execute(sql: "DELETE FROM assembly_setup")
+            try db.execute(sql: "INSERT INTO assembly_setup (unfinished) VALUES (?)", arguments: [unfinished])
         }
     }
 
     func expectPhraseSaved(of person: PersonID) throws(BurrowError) {
-        do { try store.write { db in try UnsavedPhrase.expect(of: person, db) } } catch { throw .store(.unreadable(String(describing: error))) }
+        try store.writing { db in try UnsavedPhrase.expect(of: person, db) }
     }
 
     func start(_ person: LocalPerson, list: SignedDeviceList, deviceName: String, knowing known: [PeerDevice: DeviceAddress] = [:]) async throws(BurrowError) -> Burrow {

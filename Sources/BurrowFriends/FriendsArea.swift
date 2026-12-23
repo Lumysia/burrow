@@ -125,9 +125,3 @@ package final class FriendsArea: Friends {
         try await circle.resetCode()
     }
 }
-
-extension Date {
-    init(milliseconds: UInt64) {
-        self.init(timeIntervalSince1970: TimeInterval(milliseconds) / 1000)
-    }
-}

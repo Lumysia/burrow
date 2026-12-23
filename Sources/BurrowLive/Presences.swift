@@ -83,7 +83,7 @@ package actor Presences {
     }
 
     package func setHidden(_ hidden: Bool) async throws(BurrowError) {
-        try await engine.apply(.set(key: PresenceSetting.hidden.key, value: try Self.encoded(hidden)), to: LiveKinds.settings.name)
+        try await engine.apply(.set(key: PresenceSetting.hidden.key, value: try Wire.encode(hidden)), to: LiveKinds.settings.name)
     }
 
     package func presence(of person: PersonID) -> Presence {
@@ -176,7 +176,7 @@ package actor Presences {
 
     private func lastSeen(of person: PersonID) -> Date? {
         let times = seenHere.filter { $0.key.person == person }.map(\.value) + seenElsewhere.filter { $0.key.person == person }.map(\.value)
-        return times.max().map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) }
+        return times.max().map(Date.init(milliseconds:))
     }
 
     private func scheduleFlush() {
@@ -201,10 +201,5 @@ package actor Presences {
         let list = kept.map { SeenDevice(device: $0.key, at: $0.value) }.sorted { ($0.device.person, $0.device.device) < ($1.device.person, $1.device.device) }
         guard let bytes = try? Wire.encode(list) else { return }
         try? await engine.apply(.setOwn(bytes), to: LiveKinds.lastSeen.name)
-    }
-
-    private static func encoded(_ value: some Encodable) throws(BurrowError) -> Data {
-        guard let bytes = try? Wire.encode(value) else { throw .invalid }
-        return bytes
     }
 }

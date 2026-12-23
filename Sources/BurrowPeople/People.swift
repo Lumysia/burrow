@@ -72,7 +72,7 @@ package actor People {
     package func upkeep() async throws(BurrowError) {
         let time = now()
         if let fresh = try opening.renew(at: time) {
-            try await engine.apply(.setOwn(try encoded(fresh)), to: PeopleKinds.receivingKey.name)
+            try await engine.apply(.setOwn(try Wire.encode(fresh)), to: PeopleKinds.receivingKey.name)
         }
         try opening.forgetOld(at: time)
         try await offerPendingHandover()
@@ -159,7 +159,7 @@ package actor People {
 
     package func rename(_ device: DeviceID, to name: String, color: String?) async throws(BurrowError) {
         guard try book.listing(of: me.person)?.device(device) != nil else { throw .notFound }
-        try await engine.apply(.set(key: device.bytes, value: try encoded(DeviceLabel(name: name, color: color))), to: PeopleKinds.deviceLabel.name)
+        try await engine.apply(.set(key: device.bytes, value: try Wire.encode(DeviceLabel(name: name, color: color))), to: PeopleKinds.deviceLabel.name)
         await showDevices()
     }
 
@@ -260,7 +260,7 @@ package actor People {
     private func claimHeld(_ device: DeviceID, of person: PersonID, in scope: LogScope) async throws(BurrowError) {
         guard let claimed = try ends.claim(device, in: scope), let last = try await engine.entry(claimed, by: device, in: scope) else { return }
         let held = DeviceHeld(person: person, last: last)
-        guard try encoded(held).count <= PeopleKinds.deviceHeld.maximumBytes else { return }
+        guard try Wire.encode(held).count <= PeopleKinds.deviceHeld.maximumBytes else { return }
         try await post(PeopleKinds.deviceHeld, held, in: scope)
     }
 
@@ -282,7 +282,7 @@ package actor People {
 
     func payload(_ kind: KindDescriptor, _ value: some Encodable) throws(BurrowError) -> AppPayload {
         guard case .message(let version, _) = kind.category else { throw .invalid }
-        return AppPayload(kind: kind.name, version: version, bytes: try encoded(value))
+        return AppPayload(kind: kind.name, version: version, bytes: try Wire.encode(value))
     }
 
     package func waitForKeeperOnLeaving(for limit: Duration) {
@@ -300,10 +300,5 @@ package actor People {
         let list = devices
         await MainActor.run { list.update(rows) }
         hub.publish(.devicesChanged)
-    }
-
-    func encoded(_ value: some Encodable) throws(BurrowError) -> Data {
-        guard let bytes = try? Wire.encode(value) else { throw .invalid }
-        return bytes
     }
 }

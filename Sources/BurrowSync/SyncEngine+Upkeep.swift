@@ -121,7 +121,7 @@ extension SyncEngine {
     }
 
     package func applyRetention(now: Date) async throws(BurrowError) {
-        let nowMilliseconds = UInt64(max(0, now.timeIntervalSince1970 * 1000))
+        let nowMilliseconds = now.milliseconds
         try forgetOldSenderKeys(now: nowMilliseconds)
         let scopes = try reading { db in try db.knownScopes() }
         for scope in scopes {

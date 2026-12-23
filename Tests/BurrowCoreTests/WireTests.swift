@@ -50,7 +50,7 @@ struct WireTests {
         #expect(throws: WireError.malformed) { try Wire.decode([Int].self, from: justOver, limit: 1 << 20) }
         indirect enum Chain: Codable { case end, link(Chain) }
         let chain = (0..<Wire.maximumDepth).reduce(Chain.end) { chain, _ in .link(chain) }
-        #expect(throws: WireError.unencodable) { try Wire.encode(chain) }
+        #expect(throws: BurrowError.invalid) { try Wire.encode(chain) }
     }
 
     @Test func aFrameHoldsALimitedNumberOfItems() throws {

@@ -377,7 +377,7 @@ package actor Circle {
     }
 
     package func setFindableByCode(_ findable: Bool) async throws(BurrowError) {
-        try await engine.apply(.set(key: FriendSetting.findableByCode.key, value: try Self.encoded(findable)), to: FriendKinds.settings.name)
+        try await engine.apply(.set(key: FriendSetting.findableByCode.key, value: try Wire.encode(findable)), to: FriendKinds.settings.name)
         await refresh()
     }
 
@@ -387,7 +387,7 @@ package actor Circle {
 
     package func resetCode() async throws(BurrowError) -> FriendCode {
         let salt = Randomness.bytes(FriendCode.saltBytes)
-        try await engine.apply(.set(key: FriendSetting.codeSalt.key, value: try Self.encoded(salt)), to: FriendKinds.settings.name)
+        try await engine.apply(.set(key: FriendSetting.codeSalt.key, value: try Wire.encode(salt)), to: FriendKinds.settings.name)
         await refresh()
         return FriendCode(person: me.person, salt: salt)
     }
@@ -396,7 +396,7 @@ package actor Circle {
         guard uses.map({ $0 > 0 && $0 <= Int(UInt32.max) }) ?? true, validFor > .zero else { throw .invalid }
         let ticket = Ticket.random()
         let terms = InviteTerms(secret: ticket.secret, uses: uses.map { UInt32($0) }, expires: now() + UInt64(validFor / .milliseconds(1)))
-        try await engine.apply(.set(key: ticket.id, value: try Self.encoded(terms)), to: FriendKinds.invite.name)
+        try await engine.apply(.set(key: ticket.id, value: try Wire.encode(terms)), to: FriendKinds.invite.name)
         await refresh()
         return (ticket, terms)
     }
@@ -417,7 +417,7 @@ package actor Circle {
     }
 
     package func use(_ invite: Data, by person: PersonID) async throws(BurrowError) {
-        try await engine.apply(.insert(try Self.encoded(InviteUse(invite: invite, person: person))), to: FriendKinds.inviteUse.name)
+        try await engine.apply(.insert(try Wire.encode(InviteUse(invite: invite, person: person))), to: FriendKinds.inviteUse.name)
     }
 
     package nonisolated func admits(_ way: Way?, from person: PersonID) -> Bool {
@@ -438,10 +438,5 @@ package actor Circle {
 
     static func decoded<Value: Decodable>(_ type: Value.Type, _ bytes: Data, _ kind: KindDescriptor) -> Value? {
         try? Wire.decode(type, from: bytes, limit: kind.maximumBytes)
-    }
-
-    static func encoded(_ value: some Encodable) throws(BurrowError) -> Data {
-        guard let bytes = try? Wire.encode(value) else { throw .invalid }
-        return bytes
     }
 }
