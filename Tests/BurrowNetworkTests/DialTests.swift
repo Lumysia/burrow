@@ -1,5 +1,6 @@
 import BurrowCore
 import BurrowNetwork
+import BurrowShim
 import BurrowTestNetwork
 import Foundation
 import Testing
@@ -122,6 +123,37 @@ struct DialTests {
         await net.stop()
     }
 
+    @Test func aDialMovesOnFromAnAddressWhereSomeoneElseAnswers() async throws {
+        let net = try await TestNetwork.start()
+        let bob = try await net.device()
+        let mallory = try await net.device()
+        let there = try #require(await net.address(of: bob.peer))
+        let elsewhere = try #require(await net.address(of: mallory.peer))
+        for found in [[elsewhere, there], [there, elsewhere]] {
+            let alice = try await net.device(addresses: OpenLookup(found: found, apart: .milliseconds(300)), dialLimit: .seconds(20))
+            #expect(try await alice.network.link(to: bob.peer).peer == bob.peer)
+        }
+        await net.stop()
+    }
+
+    @Test func someoneElseAtAnAddressDoesNotKeepThePeersOwnDialOut() async throws {
+        let net = try await TestNetwork.start()
+        let ids = [DeviceID.random(), .random()].sorted()
+        let bob = try await net.device(id: ids[1])
+        let quiet = try await SilentPeer.start()
+        let alice = try await net.device(id: ids[0], addresses: OpenLookup(found: [quiet.address]), dialLimit: .seconds(30))
+        let network = alice.network
+        let peer = bob.peer
+        let dialing = Task { try await network.link(to: peer) }
+        await quiet.answered()
+        let started = ContinuousClock.now
+        #expect(try await bob.network.link(to: alice.peer).peer == alice.peer)
+        #expect(try await dialing.value.peer == bob.peer)
+        #expect(ContinuousClock.now - started < .seconds(8))
+        await quiet.close()
+        await net.stop()
+    }
+
     @Test func aDialGoesOutAtEachAddressAsItIsFoundWhileTheLookupGoesOn() async throws {
         let net = try await TestNetwork.start()
         let bob = try await net.device()
@@ -137,10 +169,35 @@ struct DialTests {
 
 private struct OpenLookup: AddressBook {
     let found: [DeviceAddress]
+    var apart: Duration = .zero
 
     func addresses(of peer: PeerDevice) -> AsyncStream<DeviceAddress> {
-        AsyncStream { tell in for address in found { tell.yield(address) } }
+        AsyncStream { tell in
+            Task {
+                for address in found {
+                    tell.yield(address)
+                    try? await Task.sleep(for: apart)
+                }
+            }
+        }
     }
+}
+
+private struct SilentPeer {
+    let address: DeviceAddress
+    private let endpoint: Endpoint
+    private let connection: Task<Connection?, Never>
+
+    static func start() async throws -> SilentPeer {
+        let endpoint = try await Endpoint.bind(config: EndpointConfig(secretKey: Randomness.bytes(32), alpn: Data("burrow/1".utf8), relays: [], proxy: nil, direct: true, keepAliveMs: 5_000, idleTimeoutMs: 30_000))
+        let address = endpoint.address()
+        let connection = Task { await endpoint.accept() }
+        return SilentPeer(address: DeviceAddress(endpoint: address.id, relays: address.relays, direct: address.direct), endpoint: endpoint, connection: connection)
+    }
+
+    func answered() async { _ = await connection.value }
+
+    func close() async { await endpoint.close() }
 }
 
 private struct StalledAddresses: AddressBook {

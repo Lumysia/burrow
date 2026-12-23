@@ -68,12 +68,12 @@ final class IrohLink: Link {
     }
 
     func close() async {
-        connection.close(code: LinkClose.done.rawValue, reason: Data())
+        connection.close(.done)
         shutDown()
     }
 
     func close(_ reason: LinkClose) {
-        connection.close(code: reason.rawValue, reason: Data())
+        connection.close(reason)
     }
 
     private func adopt(_ header: ChannelHeader, stream: MessageStream) throws(ChannelError) -> IrohChannel {

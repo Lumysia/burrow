@@ -12,7 +12,7 @@ actor LinkTable {
         let id: UUID
         let task: Task<IrohLink, any Error>
         let again: AsyncStream<Void>.Continuation
-        var reached = false
+        var reached: Set<Data> = []
     }
 
     private var links: [PeerDevice: (link: IrohLink, since: ContinuousClock.Instant)] = [:]
@@ -41,19 +41,24 @@ actor LinkTable {
     }
 
     func dialAgain(_ peer: PeerDevice?) {
-        for (dialed, dial) in dials where !dial.reached && (peer ?? dialed) == dialed { dial.again.yield() }
+        for (dialed, dial) in dials where dial.reached.isEmpty && (peer ?? dialed) == dialed { dial.again.yield() }
     }
 
-    func reached(_ peer: PeerDevice, _ attempt: UUID) -> Bool {
+    func reached(_ peer: PeerDevice, _ attempt: UUID, at endpoint: Data) -> Bool {
         guard dials[peer]?.id == attempt else { return false }
-        dials[peer]?.reached = true
+        dials[peer]?.reached.insert(endpoint)
         return true
     }
 
-    func keepsIncoming(_ arrival: UUID, from peer: PeerDevice, since: ContinuousClock.Instant, me: DeviceID) -> Bool {
+    func left(_ peer: PeerDevice, _ attempt: UUID, at endpoint: Data) {
+        guard dials[peer]?.id == attempt else { return }
+        dials[peer]?.reached.remove(endpoint)
+    }
+
+    func keepsIncoming(_ arrival: UUID, from peer: PeerDevice, at endpoint: Data, since: ContinuousClock.Instant, me: DeviceID) -> Bool {
         if live(peer) != nil, let linked = links[peer]?.since, linked > since { return false }
         if let dial = dials[peer] {
-            guard !dial.reached || peer.device < me else { return false }
+            guard !dial.reached.contains(endpoint) || peer.device < me else { return false }
             Trace(.link).note("incoming \(peer.logCode): kept, this device's dial gives way")
             dials[peer] = nil
             dial.task.cancel()

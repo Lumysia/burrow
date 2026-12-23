@@ -1,6 +1,7 @@
 import BurrowCore
 import BurrowShim
 import Foundation
+import Synchronization
 
 package enum LinkProtocol {
     package static let newest: UInt32 = 2
@@ -18,10 +19,12 @@ enum HandshakeError: Error, Equatable {
     case refused
     case peerNeedsUpdate
     case appNeedsUpdate
-    case superseded
+    case superseded(proven: Bool)
     case timedOut
 
-    var channelError: ChannelError { .unreachable }
+    var gaveWay: Bool {
+        if case .superseded = self { true } else { false }
+    }
 }
 
 package enum Role: UInt8, Codable, Sendable {
@@ -69,14 +72,15 @@ struct Handshake {
     let directory: any DeviceDirectory
     let connection: Connection
 
-    struct Outcome {
+    struct Outcome: Sendable {
         let peer: PeerDevice
         let version: UInt32
         let stream: MessageStream
     }
 
     func dial(expecting peer: PeerDevice) async throws(HandshakeError) -> Outcome {
-        try await deadline {
+        let proven = Mutex(false)
+        return try await deadline(proven: { proven.withLock { $0 } }) {
             let stream = try await connection.open()
             let mine = try await hello()
             try await stream.send(message: mine.bytes, limit: UInt32(LinkProtocol.handshakeLimit))
@@ -86,6 +90,7 @@ struct Handshake {
             try await admit(theirs.value)
             try await prove(.dialer, dialer: mine.bytes, listener: theirs.bytes, agreement, on: stream)
             try await check(.listener, by: theirs.value, dialer: mine.bytes, listener: theirs.bytes, agreement, on: stream)
+            proven.withLock { $0 = true }
             try await send(Ready(version: agreement.version), on: stream)
             _ = try await receive(Ready.self, on: stream)
             return Outcome(peer: theirs.value.device, version: agreement.version, stream: stream)
@@ -93,7 +98,7 @@ struct Handshake {
     }
 
     func listen(keeping keep: @escaping @Sendable (PeerDevice) async -> Bool) async throws(HandshakeError) -> Outcome {
-        try await deadline {
+        try await deadline(proven: { true }) {
             guard let stream = await connection.accept() else { throw HandshakeError.refused }
             let theirs = try await receiveHello(stream)
             try await self.admit(theirs.value)
@@ -103,8 +108,8 @@ struct Handshake {
             try await prove(.listener, dialer: theirs.bytes, listener: mine.bytes, agreement, on: stream)
             try await check(.dialer, by: theirs.value, dialer: theirs.bytes, listener: mine.bytes, agreement, on: stream)
             guard await keep(theirs.value.device) else {
-                withExtendedLifetime(stream) { connection.close(code: LinkClose.superseded.rawValue, reason: Data()) }
-                throw HandshakeError.superseded
+                withExtendedLifetime(stream) { connection.close(.superseded) }
+                throw HandshakeError.superseded(proven: true)
             }
             _ = try await receive(Ready.self, on: stream)
             try await send(Ready(version: agreement.version), on: stream)
@@ -158,7 +163,7 @@ struct Handshake {
         return try Wire.decode(type, from: bytes, limit: LinkProtocol.handshakeLimit)
     }
 
-    private func deadline(_ body: @escaping @Sendable () async throws -> Outcome) async throws(HandshakeError) -> Outcome {
+    private func deadline(proven: @Sendable () -> Bool, _ body: @escaping @Sendable () async throws -> Outcome) async throws(HandshakeError) -> Outcome {
         let connection = connection
         do {
             return try await withThrowingTaskGroup(of: Outcome?.self) { group in
@@ -169,16 +174,15 @@ struct Handshake {
                 }
                 defer { group.cancelAll() }
                 guard let outcome = try await group.next() ?? nil else {
-                    connection.close(code: LinkClose.handshakeFailed.rawValue, reason: Data())
+                    connection.close(.handshakeFailed)
                     throw HandshakeError.timedOut
                 }
                 return outcome
             }
         } catch {
-            let superseded = connection.closeCode() == LinkClose.superseded.rawValue
-            let reason = superseded ? .superseded : error as? HandshakeError ?? .refused
-            connection.close(code: (reason == .superseded ? LinkClose.superseded : LinkClose.handshakeFailed).rawValue, reason: Data())
-            throw reason
+            if connection.closeCode() == LinkClose.superseded.rawValue { throw .superseded(proven: proven()) }
+            connection.close(.handshakeFailed)
+            throw error as? HandshakeError ?? .refused
         }
     }
 }
@@ -187,4 +191,10 @@ enum LinkClose: UInt32 {
     case done = 0
     case handshakeFailed = 1
     case superseded = 2
+}
+
+extension Connection {
+    func close(_ reason: LinkClose) {
+        close(code: reason.rawValue, reason: Data())
+    }
 }

@@ -66,11 +66,10 @@ package actor FriendTalk {
     private func findRecovered(_ person: PersonID) async {
         guard let addresses, let secret = await circle.recovery(of: person) else { return }
         let day = FindingSlot.day(at: circle.now())
-        guard let card = await addresses.card(at: [.recovery(secret, day: day), .recovery(secret, day: day - 1)]), card.device.person == person,
-              (try? people.book.listing(of: person))?.device(card.device.device) == nil
-        else { return }
-        guard let link = try? await network.link(to: card.device) else { return }
-        _ = await exchange(await sayFrame(for: person), on: link)
+        for card in await addresses.cards(at: [.recovery(secret, day: day), .recovery(secret, day: day - 1)], where: { $0.device.person == person }) {
+            guard (try? people.book.listing(of: person))?.device(card.device.device) == nil, let link = try? await network.link(to: card.device) else { continue }
+            _ = await exchange(await sayFrame(for: person), on: link)
+        }
     }
 
     private func adopt(_ link: any Link) async {
