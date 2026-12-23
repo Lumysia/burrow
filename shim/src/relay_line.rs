@@ -8,7 +8,7 @@ use futures_util::{SinkExt, StreamExt};
 use n0_future::time::timeout;
 use nostr::prelude::{ClientMessage, Event, Filter, RelayMessage, SubscriptionId};
 use tokio::sync::{Semaphore, mpsc, oneshot};
-use tokio_websockets::{ClientBuilder, Message};
+use tokio_websockets::{ClientBuilder, Limits, Message};
 use url::Url;
 
 use crate::{
@@ -21,6 +21,7 @@ const IDLE: Duration = Duration::from_secs(30);
 const PATIENCE: Duration = Duration::from_secs(2);
 const MAX_READS: usize = 10;
 const MAX_EVENTS: usize = 64;
+const MAX_MESSAGE: usize = 64 << 10;
 
 type Socket = tokio_websockets::WebSocketStream<Box<dyn Stream>>;
 type Answer = Vec<RelayMessage<'static>>;
@@ -161,7 +162,7 @@ impl RelayLine {
         } else {
             Box::new(stream)
         };
-        let (socket, _) = ClientBuilder::from_uri(self.url.as_str().parse().ok()?).connect_on(stream).await.ok()?;
+        let (socket, _) = ClientBuilder::from_uri(self.url.as_str().parse().ok()?).limits(Limits::default().max_payload_len(Some(MAX_MESSAGE))).connect_on(stream).await.ok()?;
         Some(socket)
     }
 }

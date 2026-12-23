@@ -30,7 +30,7 @@ jobs:
       - run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           shim/build.sh linux
-          git diff --exit-code Sources/BurrowShim
+          git diff --exit-code Sources/BurrowShim Sources/BurrowTestShim
       - uses: actions/upload-artifact@v7
         with:
           name: shim-linux-${{ matrix.arch }}
@@ -46,7 +46,7 @@ jobs:
       - run: |
           export PATH="$HOME/.cargo/bin:$PATH"
           shim/build.sh apple --zip
-          git diff --exit-code Sources/BurrowShim
+          git diff --exit-code Sources/BurrowShim Sources/BurrowTestShim
       - uses: actions/upload-artifact@v7
         with:
           name: shim-apple

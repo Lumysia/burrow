@@ -12,7 +12,7 @@ use async_smtp::{
 use futures_util::TryStreamExt;
 use mailparse::MailHeaderMap;
 use pgp::{
-    composed::{ArmorOptions, Message, MessageBuilder},
+    composed::{ArmorOptions, Esk, Message, MessageBuilder},
     crypto::{hash::HashAlgorithm, sym::SymmetricKeyAlgorithm},
     types::{Password, StringToKey},
 };
@@ -25,6 +25,10 @@ use crate::{
 
 const TIME: Duration = Duration::from_secs(30);
 const MAX_MAIL: usize = 4 << 20;
+const MAX_PAGE: usize = 8 << 20;
+const MAX_ACCOUNT: usize = 64 << 10;
+const KEY_HASH: HashAlgorithm = HashAlgorithm::Sha256;
+const KEY_ROUNDS: u8 = 0;
 
 #[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MailSecurity {
@@ -84,17 +88,22 @@ pub async fn create_chatmail_account(relay: String, proxy: Option<String>) -> Re
     if !answer.status().is_success() {
         return Err(ShimError::unreachable(format!("{relay} answered {}", answer.status())));
     }
-    let created: Created = serde_json::from_slice(&answer.bytes().await.map_err(ShimError::unreachable)?).map_err(ShimError::failed)?;
+    let created: Created = serde_json::from_slice(&crate::board::body(answer, MAX_ACCOUNT).await?).map_err(ShimError::failed)?;
     let server = |port| MailServer { host: relay.clone(), port, security: MailSecurity::Tls };
     Ok(MailAccount { address: created.email.clone(), login: created.email, password: created.password, imap: server(993), smtp: server(465) })
 }
 
 #[uniffi::export]
 pub fn seal_mail(from: String, to: String, key: Vec<u8>, payload: Vec<u8>, now: u64) -> Result<Vec<u8>, ShimError> {
-    let key = password(&key)?;
+    let derivation = StringToKey::new_iterated(rand::rngs::OsRng, KEY_HASH, KEY_ROUNDS);
+    sealed(&from, &to, &key, payload, now, derivation)
+}
+
+fn sealed(from: &str, to: &str, key: &[u8], payload: Vec<u8>, now: u64, derivation: StringToKey) -> Result<Vec<u8>, ShimError> {
+    let key = password(key)?;
     let mut rng = rand::rngs::OsRng;
     let mut builder = MessageBuilder::from_bytes("", payload).seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
-    builder.encrypt_with_password(StringToKey::new_iterated(&mut rng, HashAlgorithm::Sha256, 0), &key).map_err(ShimError::failed)?;
+    builder.encrypt_with_password(derivation, &key).map_err(ShimError::failed)?;
     let armored = builder.to_armored_string(rng, ArmorOptions { headers: None, include_checksum: false }).map_err(ShimError::failed)?;
     let boundary = data_encoding::HEXLOWER.encode(&random::<16>());
     let id = data_encoding::HEXLOWER.encode(&random::<16>());
@@ -120,8 +129,16 @@ pub fn open_mail(raw: Vec<u8>, key: Vec<u8>) -> Option<Vec<u8>> {
     }
     let armored = mail.subparts[1].get_body().ok()?;
     let (message, _) = Message::from_string(&armored).ok()?;
+    let Message::Encrypted { esk, .. } = &message else { return None };
+    if !matches!(esk.as_slice(), [Esk::SymKeyEncryptedSessionKey(session)] if session.s2k().is_some_and(cheap)) {
+        return None;
+    }
     let mut opened = message.decrypt_with_password(&key).ok()?;
     opened.as_data_vec().ok()
+}
+
+fn cheap(derivation: &StringToKey) -> bool {
+    matches!(derivation, StringToKey::IteratedAndSalted { hash_alg: KEY_HASH, count: KEY_ROUNDS, .. })
 }
 
 fn password(key: &[u8]) -> Result<Password, ShimError> {
@@ -193,14 +210,19 @@ impl Inbox {
         for fetch in &sizes {
             let Some(uid) = fetch.uid else { continue };
             match fetch.size {
-                Some(size) if size as usize <= MAX_MAIL => wanted.push(uid),
+                Some(size) if size as usize <= MAX_MAIL => wanted.push((uid, size as usize)),
                 _ => page.skipped.push(uid),
             }
         }
         wanted.sort_unstable();
-        wanted.truncate(limit as usize);
+        let mut bytes = 0;
+        let fitting = wanted.iter().take(limit as usize).take_while(|(_, size)| {
+            bytes += size;
+            bytes <= MAX_PAGE
+        });
+        let wanted: Vec<_> = fitting.map(|(uid, _)| uid).collect();
         if !wanted.is_empty() {
-            let set = wanted.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+            let set = wanted.iter().map(ToString::to_string).collect::<Vec<_>>().join(",");
             let bodies: Vec<_> = timed(async { session.uid_fetch(&set, "BODY.PEEK[]").await?.try_collect::<Vec<_>>().await }).await?;
             for body in &bodies {
                 let (Some(uid), Some(raw)) = (body.uid, body.body()) else { continue };
@@ -337,4 +359,28 @@ fn date(now: u64) -> String {
         seconds % 3600 / 60,
         seconds % 60
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY: [u8; 32] = [7; 32];
+
+    fn opened(derivation: StringToKey) -> Option<Vec<u8>> {
+        let mail = sealed("ann@test.example", "ben@test.example", &KEY, b"hello".to_vec(), 0, derivation).expect("a sealed mail");
+        open_mail(mail, KEY.to_vec())
+    }
+
+    #[test]
+    fn mail_opens_with_the_derivation_burrow_seals_with() {
+        let mail = seal_mail("ann@test.example".into(), "ben@test.example".into(), KEY.to_vec(), b"hello".to_vec(), 0).expect("a sealed mail");
+        assert_eq!(open_mail(mail, KEY.to_vec()), Some(b"hello".to_vec()));
+    }
+
+    #[test]
+    fn mail_that_asks_for_an_expensive_derivation_stays_closed() {
+        assert_eq!(opened(StringToKey::Argon2 { salt: [1; 16], t: 1, p: 1, m_enc: 4 }), None);
+        assert_eq!(opened(StringToKey::new_iterated(rand::rngs::OsRng, KEY_HASH, 255)), None);
+    }
 }
