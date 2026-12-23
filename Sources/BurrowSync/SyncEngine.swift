@@ -195,7 +195,7 @@ package actor SyncEngine {
         let signed = try SignedEntry(body, signedBy: me.signer)
         _ = try db.joined(scope, at: body.time)
         try db.storeEntry(signed, body, applied: true)
-        try effects(of: body, author: me.peer.person, sameAuthor: nil, db)
+        try effects(of: body, author: me.peer.person, writer: nil, db)
         try db.setPosition(body.sequence, head: signed.digest, scope, me.peer.device)
         return body
     }
@@ -208,7 +208,7 @@ package actor SyncEngine {
               signed.isSigned(by: author.verifyingKey)
         else { return nil }
         try? clock.witness(body.time)
-        let sameAuthor = Set(devices.filter { $0.peer.person == author.peer.person }.map(\.peer.device))
+        let writer = RecordWriter(author, among: devices)
         return try database { db in
             let position = try db.log(body.scope, body.author)
             guard !position.forked else { return nil }
@@ -228,7 +228,7 @@ package actor SyncEngine {
                 }
             }
             try db.storeEntry(signed, body, applied: false)
-            if try advance(body.scope, author: author, sameAuthor: sameAuthor, db) {
+            if try advance(body.scope, author: author, writer: writer, db) {
                 pendingAdvances.insert(LogKey(scope: body.scope, author: body.author))
             }
             return body.scope
@@ -255,15 +255,15 @@ package actor SyncEngine {
                 pendingAdvances.remove(key)
                 continue
             }
-            let sameAuthor = Set(devices.filter { $0.peer.person == author.peer.person }.map(\.peer.device))
-            let more = (try? database { db in try advance(key.scope, author: author, sameAuthor: sameAuthor, db) }) ?? false
+            let writer = RecordWriter(author, among: devices)
+            let more = (try? database { db in try advance(key.scope, author: author, writer: writer, db) }) ?? false
             if !more { pendingAdvances.remove(key) }
             publishRecordChanges()
             await Task.yield()
         }
     }
 
-    private func advance(_ scope: LogScope, author: ScopeDevice, sameAuthor: Set<DeviceID>, _ db: Database) throws -> Bool {
+    private func advance(_ scope: LogScope, author: ScopeDevice, writer: RecordWriter, _ db: Database) throws -> Bool {
         let start = try db.log(scope, author.peer.device)
         var contiguous = start.contiguous
         var head = start.head
@@ -287,7 +287,7 @@ package actor SyncEngine {
                 return false
             }
             if projections.contains(where: { $0.awaitsBasis(of: body) }) { break }
-            try effects(of: body, author: author.peer.person, sameAuthor: sameAuthor, db)
+            try effects(of: body, author: author.peer.person, writer: writer, db)
             try db.markApplied(scope, author.peer.device, next)
             contiguous = next
             head = stored.signed.digest
@@ -308,15 +308,18 @@ package actor SyncEngine {
         return end.sequence
     }
 
-    private func effects(of body: EntryBody, author: PersonID, sameAuthor: Set<DeviceID>?, _ db: Database) throws {
+    private func effects(of body: EntryBody, author: PersonID, writer: RecordWriter?, _ db: Database) throws {
         switch body.content {
         case .record(let kind, let rule, let change, let origin):
-            guard change.fits(rule), origin.map({ sameAuthor?.contains($0.dot.device) ?? true }) ?? true else { return }
-            let slot = RecordSlot(kind: kind, rule: rule, scope: body.scope, person: author)
-            let placement = Placement(dot: origin?.dot ?? body.dot, time: origin?.time ?? body.time, isCopy: origin != nil)
-            try Records.apply(change, at: placement, in: slot, sameAuthor: sameAuthor, db)
-            if author == me.peer.person, body.scope == .own(me.peer.person) { changedKinds.insert(kind) }
-            if author != me.peer.person { changedPeople[kind, default: []].insert(author) }
+            if let origin {
+                guard body.scope != .own(author), rule == .perDevice ? origin.dot.device == body.author : writer?.mayName(origin.dot) ?? true else { return }
+            }
+            try apply(change, to: RecordSlot(kind: kind, rule: rule, scope: body.scope, person: author), at: Placement(dot: origin?.dot ?? body.dot, time: origin?.time ?? body.time, isCopy: origin != nil), writer: writer, db)
+        case .copy(let signed):
+            guard body.scope != .own(author), let original = signed.decoded(), original.scope == .own(author),
+                  case .record(let kind, .perDevice, let change, nil) = original.content, writer?.signed(signed, by: original.author) ?? true
+            else { return }
+            try apply(change, to: RecordSlot(kind: kind, rule: .perDevice, scope: body.scope, person: author), at: Placement(dot: original.dot, time: original.time, isCopy: true), writer: writer, db)
         case .message(let payload):
             try deliver(payload, of: body, by: author, db)
         case .pruned(let ranges):
@@ -326,6 +329,13 @@ package actor SyncEngine {
         case .senderKey:
             break
         }
+    }
+
+    private func apply(_ change: RecordChange, to slot: RecordSlot, at placement: Placement, writer: RecordWriter?, _ db: Database) throws {
+        guard change.fits(slot.rule) else { return }
+        try Records.apply(change, at: placement, in: slot, by: writer, db)
+        if slot.person == me.peer.person, slot.scope == .own(me.peer.person) { changedKinds.insert(slot.kind) }
+        if slot.person != me.peer.person { changedPeople[slot.kind, default: []].insert(slot.person) }
     }
 
     func deliver(_ payload: AppPayload, of body: EntryBody, by author: PersonID, _ db: Database) throws {

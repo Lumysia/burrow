@@ -59,13 +59,13 @@ extension SyncEngine: RecordEngine {
 
     package func seed(_ scope: LogScope, for readers: Readers) async throws(BurrowError) {
         let basis = await membership.basis(of: scope)
+        let listed = Set(await membership.devices(in: .own(me.peer.person)).filter(\.isActive).map(\.peer.device))
         for descriptor in registry.kinds.values {
             guard case .record(let rule, readers) = descriptor.category else { continue }
             try database { db in
                 let target = RecordSlot(kind: descriptor.name, rule: rule, scope: scope, person: me.peer.person)
-                guard try Records.isEmpty(target, db) else { return }
-                for row in try Records.rows(of: ownSlot(descriptor.name, rule), db) {
-                    try write(.record(kind: descriptor.name, rule: rule, change: Self.seedChange(row, rule), origin: Origin(dot: row.dot, time: row.time)), to: scope, basis: basis, db)
+                for content in try RecordCopies(source: ownSlot(descriptor.name, rule), target: target, writer: me.peer.device, listed: listed).owed(db) {
+                    try write(content, to: scope, basis: basis, db)
                 }
             }
         }
@@ -86,15 +86,6 @@ extension SyncEngine: RecordEngine {
         case .remove(let element): .remove(element, observed: try Records.dots(of: element, in: slot, db))
         case .setOwn(let value): .setOwn(value)
         case .raise(let key, let value): .raise(key: key, to: value)
-        }
-    }
-
-    static func seedChange(_ row: RecordRow, _ rule: MergeRule) -> RecordChange {
-        switch rule {
-        case .latestPerKey: .set(key: row.item, value: row.value, replaces: [])
-        case .addRemoveSet, .growOnlySet: .insert(row.item)
-        case .perDevice: .setOwn(row.value ?? Data())
-        case .maximum: .raise(key: row.item, to: row.number ?? 0)
         }
     }
 }

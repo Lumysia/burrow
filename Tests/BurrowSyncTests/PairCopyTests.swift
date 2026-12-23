@@ -3,7 +3,14 @@ import Foundation
 import Testing
 @testable import BurrowSync
 
+extension SyncEngine {
+    fileprivate func pose(_ change: RecordChange, of kind: KindName, as origin: Origin, in scope: LogScope) throws {
+        _ = try database { try write(.record(kind: kind, rule: .perDevice, change: change, origin: origin), to: scope, basis: nil, $0) }
+    }
+}
+
 @Suite struct PairCopyTests {
+    let place = PerDeviceRecords<String>("place", readers: .ownAndFriends, maximumBytes: 64)
     let shown = RecordSet<String>("shown", readers: .ownAndFriends, maximumBytes: 64)
 
     struct Cast {
@@ -102,5 +109,42 @@ import Testing
         for device in [cast.a, cast.b, cast.c] {
             #expect(try await pairState(on: device, cast) == expected)
         }
+    }
+
+    @Test func aDeviceCanPassOnWhatAnotherOneSaysAboutItselfButNotChangeIt() async throws {
+        let cast = try await cast()
+        for device in [cast.a, cast.b, cast.c] { try await device.data.register([place]) }
+        try await cast.b.data.set("home", in: place)
+        try await cast.a.deliver(cast.b.held(in: cast.own))
+        try await cast.a.engine.seed(cast.pair, for: .ownAndFriends)
+        try await cast.c.deliver(cast.a.held(in: cast.pair, by: cast.a))
+        let sharer = cast.a.peer.person
+        #expect(try await cast.c.data.of(sharer).values(in: place) == [cast.b.peer.device: "home"])
+        let origin = Origin(dot: Dot(device: cast.b.peer.device, sequence: 900), time: HybridTime(milliseconds: cast.world.state.withLock { $0.now }, counter: 0, device: cast.b.peer.device))
+        try await cast.a.engine.pose(.setOwn(try Wire.encode("nowhere")), of: place.descriptor.name, as: origin, in: cast.pair)
+        try await cast.a.data.set("work", in: place)
+        try await cast.c.deliver(cast.a.held(in: cast.pair, by: cast.a))
+        #expect(try await cast.c.data.of(sharer).values(in: place) == [cast.b.peer.device: "home", cast.a.peer.device: "work"])
+    }
+
+    @Test func seedingAPairAgainBringsItUpToWhatChangedMeanwhile() async throws {
+        let cast = try await cast()
+        let scores = LatestRecords<String, String>("scores", readers: .ownAndFriends, maximumBytes: 64)
+        for device in [cast.a, cast.c] { try await device.data.register([scores]) }
+        try await cast.a.data.set("1500", for: "rank", in: scores)
+        try await cast.a.data.insert("trophy", into: shown)
+        try await cast.c.deliver(cast.a.held(in: cast.pair))
+        cast.world.unfriend(cast.a.peer.person, cast.c.peer.person)
+        try await cast.a.data.set("1600", for: "rank", in: scores)
+        try await cast.a.data.insert("medal", into: shown)
+        try await cast.a.data.remove("trophy", from: shown)
+        cast.world.befriend(cast.a.peer.person, cast.c.peer.person)
+        try await cast.a.engine.seed(cast.pair, for: .ownAndFriends)
+        try await cast.c.deliver(cast.a.held(in: cast.pair))
+        #expect(try await cast.c.data.of(cast.a.peer.person).values(in: scores) == ["rank": "1600"])
+        #expect(try await pairState(on: cast.c, cast) == .set([try Wire.identity("medal")]))
+        let count = try await cast.a.held(in: cast.pair).count
+        try await cast.a.engine.seed(cast.pair, for: .ownAndFriends)
+        #expect(try await cast.a.held(in: cast.pair).count == count)
     }
 }

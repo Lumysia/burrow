@@ -305,7 +305,7 @@ struct SetupTests {
         try await fresh.people.learn(old)
         for device in [mac.peer.device, phone.peer.device] {
             let end = try fresh.people.ends.end(device, in: .own(mac.peer.person))
-            #expect(end.freeze == 0 && end.note == 0)
+            #expect(end.freeze == 0 && end.note?.sequence == 0)
         }
         #expect(await fresh.membership.devices(in: .own(mac.peer.person)).filter(\.isActive).map(\.peer) == [fresh.peer])
 

@@ -68,6 +68,7 @@ package enum RecordChange: Hashable, Sendable, Codable {
 
 package enum EntryContent: Hashable, Sendable, Codable {
     case record(kind: KindName, rule: MergeRule, change: RecordChange, origin: Origin?)
+    case copy(SignedEntry)
     case message(AppPayload)
     case pruned([ClosedRange<UInt64>])
     case senderKey(id: Digest, readers: [DeviceID])
