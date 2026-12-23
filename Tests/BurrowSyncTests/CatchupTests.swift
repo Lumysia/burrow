@@ -1,5 +1,6 @@
 import BurrowCore
 import Foundation
+import GRDB
 import Synchronization
 import Testing
 @testable import BurrowSync
@@ -199,6 +200,41 @@ import Testing
         #expect(try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 3)
         world.state.withLock { $0.members[tablet.peer.device]?.receivingKeyIsStale = true }
         #expect(try await hand(from: phone, to: tablet) == nil)
+    }
+
+    @Test func aReportInAParcelCountsOnlyForTheDeviceThatSignedTheParcel() async throws {
+        let (world, devices) = try await person(devices: 3)
+        let (phone, laptop, tablet) = (devices[0], devices[1], devices[2])
+        let scope = LogScope.own(phone.peer.person)
+        try await write("from the laptop", on: laptop)
+        try await write("from the phone", on: phone)
+        for reader in [tablet, laptop] { #expect(await reader.engine.receive(try #require(try await hand(from: phone, to: reader)))) }
+        let key = try EnvelopeKey(seed: #require(try await tablet.engine.database { db in
+            try Data.fetchOne(db, sql: "SELECT seed FROM sync_sender_keys WHERE author = ?", arguments: [phone.peer.device.bytes])
+        }))
+        let sealing = try #require(await WorldMembership(world: world, me: tablet.peer).sealingKey(of: laptop.peer))
+        let claim = try Wire.encode(ParcelItem.holdings(scope, [Holding(author: laptop.peer.device, contiguous: 1, highest: 1)]))
+        let envelope = Envelope(key: key.digest, ciphertext: key.seal(claim, authenticating: SyncEngine.envelopeData(key.digest)))
+        let statement = try #require(try await entries(of: phone, in: scope).first)
+        let sealedKey = SealedSenderKey(statement: statement, recipient: laptop.peer.device, recipientKey: sealing.digest, sealed: try sealing.seal(key.seed, for: .senderKey, authenticating: Data()))
+
+        for (sender, isOpened) in [(phone, false), (tablet, true)] {
+            let parcel = Parcel(sender: sender.peer.device, recipientKey: sealing.digest, keys: [sealedKey], envelopes: [envelope])
+            let sealed = try sealing.seal(Wire.encode(SignedParcel(parcel, signedBy: tablet.key)), for: .parcel, authenticating: Data())
+            #expect(await laptop.engine.receive(SealedParcel(recipientKey: sealing.digest, sealed: sealed)) == isOpened)
+        }
+        let reports = try await laptop.engine.database { db in try db.reports(scope, laptop.peer.device).mapValues(\.contiguous) }
+        #expect(reports[phone.peer.device, default: 0] == 0)
+        #expect(reports[tablet.peer.device, default: 0] == 0)
+    }
+
+    @Test func aParcelFromARemovedDeviceIsNotRead() async throws {
+        let (world, devices) = try await person(devices: 2)
+        let (phone, laptop) = (devices[0], devices[1])
+        try await write("handed over too late", on: phone)
+        let parcel = try #require(try await hand(from: phone, to: laptop))
+        world.remove(phone, pinned: [:])
+        #expect(await laptop.engine.receive(parcel) == false)
     }
 
     @Test func eachRouteIsHandedEverythingAndADraftNobodyTookIsOfferedAgain() async throws {

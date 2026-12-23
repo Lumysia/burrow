@@ -25,6 +25,7 @@ enum FuzzTarget {
         if case .list(let bytes) = roundTrip(SyncFrame.self, data) { _ = SignedDeviceList.decode(bytes)?.verified() }
         roundTrip(Parcel.self, data)
         roundTrip(ParcelItem.self, data)
+        roundTrip(SignedParcel.self, data)
         roundTrip(SealedParcel.self, data)
         roundTrip(KeepFrame.self, data)
         roundTrip(MailAddress.self, data)

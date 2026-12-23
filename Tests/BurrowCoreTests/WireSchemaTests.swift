@@ -34,6 +34,7 @@ struct WireSchemaTests {
         "envelope": Envelope.self,
         "parcel": Parcel.self,
         "parcel-item": ParcelItem.self,
+        "signed-parcel": SignedParcel.self,
         "sealed-parcel": SealedParcel.self,
         "held-mark": HeldMark.self,
         "origin": Origin.self,
