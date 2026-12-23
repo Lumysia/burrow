@@ -26,6 +26,7 @@ Known gaps, most likely to matter first.
 - `BurrowTestNetwork` is package-only; an app that wants real-network tests against a local relay needs it as a product and a public way to pass server defaults to `Burrow.open`.
 - Every consumer of the package downloads the shim binary, even one that only uses `BurrowCore` and `BurrowFake` (SwiftPM needs every binary target of a used package). Moving the binary target into its own small package repo lets SwiftPM prune it for those consumers (checked with throwaway packages); worth doing if app CI time suffers.
 - The headless Linux device (a small command line over `Burrow.open`) isn't built yet; the network module already builds and runs headless on Linux (CI).
+- A topic lists the 64 newest announcements a relay returns, so someone willing to pay the proof of work for each can fill a topic with rooms of their own.
 - Public-room announcements live on Nostr only; a DHT path needs a pointer format that fits 1000 bytes.
 - Nostr reads are one-shot queries; a room list that updates live would want a subscription.
 - An empty board slot is reported as soon as the slowest answering relay is done, so one slow pkarr relay (2.4 s for a slot it doesn't know, measured) sets the time of the whole read. `Boards.answers` gives the other boards' answers before that.
