@@ -139,7 +139,7 @@ struct ConversationTests {
         _ = try await ana.conversations.send(Draft(.app(try card.payload("look"))), to: .pair(ben.peer.person))
         world.advance(seconds: 1)
         let late = try await ana.conversations.send(Draft(.app(try order.payload("late"))), to: .pair(ben.peer.person))
-        #expect(try await eventually { try await ben.conversations.appMessages(in: theirs).map(\.id.sequence) == [early.sequence, late.sequence] })
+        #expect(try await eventually { try await ben.conversations.messages(of: [order.descriptor.name], in: theirs).map(\.id.sequence) == [early.sequence, late.sequence] })
         #expect(await ben.item(theirs)?.unread == 1)
         #expect(await ben.item(theirs)?.last?.content == .app(try card.payload("look")))
         #expect(try await ben.messages(theirs).map(\.content) == [.app(try card.payload("look"))])
@@ -155,8 +155,31 @@ struct ConversationTests {
         #expect(await ben.item(theirs)?.unread == 0)
         try await ben.conversations.clear(theirs)
         #expect(try await ben.messages(theirs).isEmpty)
-        #expect(try await ben.conversations.appMessages(in: theirs).count == 2)
+        #expect(try await ben.conversations.messages(of: [order.descriptor.name, card.descriptor.name], in: theirs).map(\.content) == [.app(try order.payload("early")), .app(try order.payload("late"))])
         #expect(await ben.item(theirs) == nil)
+    }
+
+    @Test
+    func messagesOfAKindComeWithoutTheRestOfTheChat() async throws {
+        let (ana, ben) = try await friends()
+        let card = MessageKind<String>("test.card", version: 1, maximumBytes: 1024)
+        let theirs = Scope.pair(ana.peer.person)
+        var cards: [MessageID] = []
+        for name in ["one", "two", "three"] {
+            _ = try await ana.conversations.send(Draft(.text(name)), to: .pair(ben.peer.person))
+            world.advance(seconds: 1)
+            cards.append(try await ana.conversations.send(Draft(.app(try card.payload(name))), to: .pair(ben.peer.person)))
+            world.advance(seconds: 1)
+        }
+        let sequences = cards.map(\.sequence)
+        #expect(try await eventually { try await ben.conversations.messages(of: [card.descriptor.name], in: theirs).map(\.id.sequence) == sequences })
+        #expect(try await ben.conversations.messages(of: [card.descriptor.name], in: theirs, newest: 1).map(\.content) == [.app(try card.payload("three"))])
+        #expect(try await ben.conversations.messages(of: ["test.other"], in: theirs).isEmpty)
+
+        try await ana.conversations.retract(cards[2])
+        #expect(try await eventually { try await ben.conversations.messages(of: [card.descriptor.name], in: theirs, newest: 1).map(\.content) == [.app(try card.payload("two"))] })
+        try await ben.conversations.clear(theirs)
+        #expect(try await ben.conversations.messages(of: [card.descriptor.name], in: theirs).isEmpty)
     }
 
     @Test

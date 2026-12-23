@@ -93,7 +93,7 @@ public protocol Groups: Sendable {
 public protocol Conversations: Sendable {
     var list: ChatList { get }
     func open(_ scope: Scope) async -> ConversationView
-    func appMessages(in scope: Scope) async throws(BurrowError) -> [Message]
+    func messages(of kinds: Set<KindName>, in scope: Scope, newest limit: Int?) async throws(BurrowError) -> [Message]
     func send(_ draft: Draft, to scope: Scope) async throws(BurrowError) -> MessageID
     func edit(_ message: MessageID, to content: MessageContent) async throws(BurrowError)
     func retract(_ message: MessageID) async throws(BurrowError)
@@ -103,6 +103,12 @@ public protocol Conversations: Sendable {
     func markRead(in scope: Scope) async throws(BurrowError)
     func search(_ text: String, in scope: Scope?) async throws(BurrowError) -> [Message]
     func setReadReceipts(_ enabled: Bool) async throws(BurrowError)
+}
+
+extension Conversations {
+    public func messages(of kinds: Set<KindName>, in scope: Scope) async throws(BurrowError) -> [Message] {
+        try await messages(of: kinds, in: scope, newest: nil)
+    }
 }
 
 public protocol Moments: Sendable {

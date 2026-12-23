@@ -46,7 +46,7 @@ struct ReadModelTests {
         let second = fake.receive(content, from: mira.id)
         #expect(fake.list.items.first { $0.id == .pair(mira.id) } == before)
         try await fake.burrow.conversations.clear(.pair(mira.id))
-        #expect(try await fake.burrow.conversations.appMessages(in: .pair(mira.id)).count == 2)
+        #expect(try await fake.burrow.conversations.messages(of: [order.descriptor.name], in: .pair(mira.id)).count == 2)
         for await event in events {
             guard case .appMessageReceived(let message, let isFromMe) = event else { continue }
             #expect(message == second && !isFromMe)

@@ -301,11 +301,20 @@ package actor Chats {
         return view
     }
 
-    package func appMessages(in scope: Scope) async throws(BurrowError) -> [Message] {
-        await built(try read { db in
-            try Row.fetchAll(db, sql: "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND deleted = 0 AND \(ChatProjection.forApp) ORDER BY time, author, sequence", arguments: [LogScope(scope, me: me.person).key])
-                .compactMap { try StoredMessage(row: $0, db) }
-        })
+    package func messages(of kinds: Set<KindName>, in scope: Scope, newest limit: Int?) async throws(BurrowError) -> [Message] {
+        let rows = try read { db in
+            let stored = try Row.fetchCursor(db, sql: """
+                SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND deleted = 0 AND (cleared = 0 OR \(ChatProjection.forApp))
+                AND app_kind IN (SELECT value FROM json_each(?)) ORDER BY time DESC, author DESC, sequence DESC
+                """, arguments: [LogScope(scope, me: me.person).key, String(decoding: try JSONEncoder().encode(kinds.map(\.rawValue)), as: UTF8.self)])
+            var rows: [StoredMessage] = []
+            while rows.count < limit ?? .max, let row = try stored.next() {
+                guard let message = try StoredMessage(row: row, db), case .app(let payload) = message.current.content, kinds.contains(payload.kind) else { continue }
+                rows.append(message)
+            }
+            return rows
+        }
+        return await built(rows.reversed())
     }
 
     func page(in scope: LogScope, before: Message?, limit: Int) async throws(BurrowError) -> MessagePage {

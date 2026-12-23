@@ -12,8 +12,11 @@ extension FakeBurrow: Conversations {
         return view
     }
 
-    public func appMessages(in scope: Scope) async throws(BurrowError) -> [Message] {
-        messages[scope, default: []].filter(isReadByApp)
+    public func messages(of kinds: Set<KindName>, in scope: Scope, newest limit: Int?) async throws(BurrowError) -> [Message] {
+        Array(messages[scope, default: []].filter { message in
+            guard case .app(let payload) = message.content else { return false }
+            return kinds.contains(payload.kind)
+        }.suffix(limit ?? .max))
     }
 
     public func send(_ draft: Draft, to scope: Scope) async throws(BurrowError) -> MessageID {
