@@ -91,6 +91,7 @@ package actor SyncEngine {
         guard listener == nil else { return }
         let links = network.links
         listener = Task { [weak self] in
+            await self?.forgetUnknownReports()
             for await link in links { await self?.adopt(link) }
         }
     }

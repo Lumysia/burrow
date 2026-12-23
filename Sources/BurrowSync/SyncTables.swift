@@ -103,6 +103,16 @@ extension Database {
             .compactMap { try? DeviceID(bytes: $0) }
     }
 
+    func loggedAuthors(in scope: LogScope) throws -> Set<DeviceID> {
+        Set(try Data.fetchAll(self, sql: "SELECT author FROM sync_logs WHERE scope = ?", arguments: [scope.key]).compactMap { try? DeviceID(bytes: $0) })
+    }
+
+    func forgetReports(in scope: LogScope, except known: Set<DeviceID>) throws {
+        for author in Set(try authors(in: scope)).subtracting(known) {
+            try execute(sql: "DELETE FROM sync_reports WHERE scope = ? AND author = ?", arguments: [scope.key, author.bytes])
+        }
+    }
+
     func holdings(_ scope: LogScope) throws -> [Holding] {
         try authors(in: scope).map { author in
             Holding(author: author, contiguous: try log(scope, author).contiguous, highest: try highestStored(scope, author))
@@ -115,7 +125,7 @@ extension Database {
     }
 
     func recordPruned(_ range: ClosedRange<UInt64>, unseen: Bool, _ scope: LogScope, _ author: DeviceID) throws {
-        try execute(sql: "INSERT OR IGNORE INTO sync_pruned (scope, author, first, last, unseen) VALUES (?, ?, ?, ?, ?)", arguments: [scope.key, author.bytes, Int64(clamping: range.lowerBound), Int64(clamping: range.upperBound), unseen])
+        try execute(sql: "INSERT INTO sync_pruned (scope, author, first, last, unseen) VALUES (?, ?, ?, ?, ?) ON CONFLICT (scope, author, first) DO UPDATE SET last = MAX(last, excluded.last)", arguments: [scope.key, author.bytes, Int64(clamping: range.lowerBound), Int64(clamping: range.upperBound), unseen])
         try execute(sql: "DELETE FROM sync_entries WHERE scope = ? AND author = ? AND sequence >= ? AND sequence <= ?", arguments: [scope.key, author.bytes, Int64(clamping: range.lowerBound), Int64(clamping: range.upperBound)])
     }
 

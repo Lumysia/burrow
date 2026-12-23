@@ -184,7 +184,7 @@ extension SyncEngine {
             switch item {
             case .holdings(let scope, let holdings):
                 guard scope == keyScope else { continue }
-                record(holdings, in: scope, from: sender)
+                _ = await record(holdings, in: scope, from: sender)
             case .entry(let signed):
                 guard let scope = signed.decoded()?.scope, scope == keyScope else { continue }
                 if devices[scope] == nil { devices[scope] = await membership.devices(in: scope) }

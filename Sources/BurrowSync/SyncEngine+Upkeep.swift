@@ -17,7 +17,7 @@ extension SyncEngine {
         await drainAdvances()
         for state in sessions.values {
             for scope in state.scopes.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
-                if let holdings = try? database({ db in try db.holdings(scope) }) { state.session.send(.want(scope, holdings)) }
+                sendHoldings(of: scope, through: state.session, asking: true)
             }
         }
         for id in Array(sessions.keys) { await forwardLists(through: id) }
@@ -123,12 +123,15 @@ extension SyncEngine {
                     }
                 }
                 let ranges = Self.ranges(expired)
-                guard !ranges.isEmpty else { return }
-                _ = try write(.pruned(ranges), to: scope, basis: basis, db)
+                for start in stride(from: 0, to: ranges.count, by: Self.rangesPerStatement) {
+                    _ = try write(.pruned(Array(ranges[start..<min(start + Self.rangesPerStatement, ranges.count)])), to: scope, basis: basis, db)
+                }
             }
             await spread(scope)
         }
     }
+
+    static let rangesPerStatement = 4096
 
     static func ranges(_ sequences: [UInt64]) -> [ClosedRange<UInt64>] {
         var ranges: [ClosedRange<UInt64>] = []
