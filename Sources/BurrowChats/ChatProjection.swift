@@ -35,6 +35,7 @@ package final class ChatProjection: LogProjection {
     package static let schema = Schema(owner: "chats", statements: [
         "CREATE TABLE chat_messages (scope BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, sender BLOB NOT NULL, time INTEGER NOT NULL, live INTEGER NOT NULL, body BLOB NOT NULL, mine INTEGER NOT NULL, read INTEGER NOT NULL, deleted INTEGER NOT NULL, note INTEGER NOT NULL, cleared INTEGER NOT NULL, hidden INTEGER NOT NULL, app_kind TEXT NOT NULL, PRIMARY KEY (scope, author, sequence)) WITHOUT ROWID",
         "CREATE INDEX chat_messages_time ON chat_messages (scope, time, author, sequence)",
+        "CREATE INDEX chat_messages_unread ON chat_messages (scope) WHERE mine = 0 AND read = 0 AND deleted = 0 AND cleared = 0",
         "CREATE TABLE chat_app_kinds (kind TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID",
         "CREATE TABLE chat_changes (scope BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, sender BLOB NOT NULL, time INTEGER NOT NULL, target_author BLOB NOT NULL, target_sequence INTEGER NOT NULL, change BLOB NOT NULL, PRIMARY KEY (scope, author, sequence)) WITHOUT ROWID",
         "CREATE INDEX chat_changes_target ON chat_changes (scope, target_author, target_sequence)",
@@ -77,7 +78,7 @@ package final class ChatProjection: LogProjection {
         case ChatKinds.message.name:
             guard let chat = ChatKinds.decoded(ChatMessage.self, message.payload, ChatKinds.message) else { return }
             guard groups.allowsPost(message) else { return }
-            try insert(chat, scope: message.scope, dot: message.dot, sender: message.author, time: message.time, live: message.arrival == .live, note: .entry, db)
+            try insert(chat, scope: message.scope, dot: message.dot, sender: message.author, time: message.shownTime, live: message.arrival == .live, note: .entry, db)
         case ChatKinds.change.name:
             guard groups.allowsPost(message), let change = ChatKinds.decoded(ChatChange.self, message.payload, ChatKinds.change) else { return }
             try db.execute(sql: "INSERT OR IGNORE INTO chat_changes (scope, author, sequence, sender, time, target_author, target_sequence, change) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", arguments: [

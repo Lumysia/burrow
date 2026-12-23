@@ -29,7 +29,7 @@ package final class Mailing: Carrier {
         var enabled: Bool
         var account: MailAccount?
         var transport: MailTransport?
-        var receive: (@Sendable (SealedParcel) async -> Bool)?
+        var receive: ParcelReceiver?
         var settling: Task<BurrowError?, Never>?
     }
 
@@ -63,12 +63,8 @@ package final class Mailing: Carrier {
 
     package var address: String? { state.withLock { $0.enabled ? $0.account?.login.address : nil } }
 
-    package func start(receiving: @escaping @Sendable (SealedParcel) async -> Bool) async {
-        let saved = (try? secrets.read(Self.secretName)).flatMap { try? Wire.decode(MailAccount.self, from: $0, limit: 64 * 1024) }
-        state.withLock { state in
-            state.receive = receiving
-            state.account = saved
-        }
+    package func start(receiving: @escaping ParcelReceiver) async {
+        state.withLock { $0.receive = receiving }
         _ = queueSettling()
     }
 
@@ -78,27 +74,22 @@ package final class Mailing: Carrier {
     }
 
     package func replaceAccount() async throws(BurrowError) -> String {
-        state.withLock { state in
-            state.account = nil
-            state.transport = nil
-        }
-        try secret { () throws(SecretError) in try secrets.delete(Self.secretName) }
-        try await settled()
+        try await settled(replacing: true)
         guard let address else { throw .unreachable }
         return address
     }
 
-    private func settled() async throws(BurrowError) {
-        if let error = await queueSettling().value { throw error }
+    private func settled(replacing: Bool = false) async throws(BurrowError) {
+        if let error = await queueSettling(replacing: replacing).value { throw error }
     }
 
-    private func queueSettling() -> Task<BurrowError?, Never> {
+    private func queueSettling(replacing: Bool = false) -> Task<BurrowError?, Never> {
         state.withLock { state in
             let previous = state.settling
             let next = Task { () async -> BurrowError? in
                 _ = await previous?.value
                 do throws(BurrowError) {
-                    try await self.settle()
+                    try await self.settle(replacing: replacing)
                     return nil
                 } catch {
                     return error
@@ -109,12 +100,12 @@ package final class Mailing: Carrier {
         }
     }
 
-    private func settle() async throws(BurrowError) {
+    private func settle(replacing: Bool) async throws(BurrowError) {
         guard state.withLock({ $0.enabled }) else {
             state.withLock { $0.transport = nil }
             return try await publish(nil)
         }
-        let account = try await currentAccount()
+        let account = try await account(replacing: replacing)
         if state.withLock({ $0.transport == nil }) {
             guard let transport = try? await MailTransport(login: account.login, proxy: proxy) else { throw .unreachable }
             state.withLock { $0.transport = transport }
@@ -123,19 +114,32 @@ package final class Mailing: Carrier {
         opened.yield()
     }
 
-    private func currentAccount() async throws(BurrowError) -> MailAccount {
-        if let account = state.withLock({ $0.account }) { return account }
+    private func account(replacing: Bool) async throws(BurrowError) -> MailAccount {
+        if !replacing {
+            if let account = state.withLock({ $0.account }) { return account }
+            if let account = try savedAccount() {
+                state.withLock { $0.account = account }
+                return account
+            }
+        }
         let login: MailLogin
         do { login = try await makeAccount(proxy) } catch { throw .unreachable }
         let account = MailAccount(login: login, key: Randomness.bytes(32))
         guard let bytes = try? Wire.encode(account) else { throw .invalid }
         try secret { () throws(SecretError) in try secrets.write(bytes, as: Self.secretName) }
-        state.withLock { $0.account = account }
+        state.withLock { state in
+            state.account = account
+            state.transport = nil
+        }
         return account
     }
 
-    private func secret(_ body: () throws(SecretError) -> Void) throws(BurrowError) {
-        do { try body() } catch { throw .store(.unreadable(String(describing: error))) }
+    private func savedAccount() throws(BurrowError) -> MailAccount? {
+        try secret { () throws(SecretError) in try secrets.read(Self.secretName) }.flatMap { try? Wire.decode(MailAccount.self, from: $0, limit: 64 * 1024) }
+    }
+
+    private func secret<T>(_ body: () throws(SecretError) -> T) throws(BurrowError) -> T {
+        do { return try body() } catch { throw .store(.unreadable(String(describing: error))) }
     }
 
     private func publish(_ address: MailAddress?) async throws(BurrowError) {
@@ -162,16 +166,19 @@ package final class Mailing: Carrier {
         await inbox.close()
     }
 
-    private func take(from inbox: MailInbox, key: Data, _ receive: @Sendable (SealedParcel) async -> Bool) async {
+    private func take(from inbox: MailInbox, key: Data, _ receive: ParcelReceiver) async {
         for _ in 0..<Self.pagesPerCollect {
             guard let page = try? await inbox.fetch(), !(page.mails.isEmpty && page.skipped.isEmpty) else { return }
+            var finished = page.skipped
             for mail in page.mails {
-                guard let bytes = MailTransport.open(mail, key: key),
-                      let parcel = try? Wire.decode(SealedParcel.self, from: bytes, limit: SealedParcel.maximumBytes)
-                else { continue }
-                _ = await receive(parcel)
+                if let parcel = MailTransport.open(mail, key: key).flatMap({ try? Wire.decode(SealedParcel.self, from: $0, limit: SealedParcel.maximumBytes) }),
+                   (try? await receive(parcel)) == nil {
+                    try? await inbox.delete(finished)
+                    return
+                }
+                finished.append(mail.uid)
             }
-            guard (try? await inbox.delete(page.mails.map(\.uid) + page.skipped)) != nil else { return }
+            guard (try? await inbox.delete(finished)) != nil else { return }
         }
     }
 

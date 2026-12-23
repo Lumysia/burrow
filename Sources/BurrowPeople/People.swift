@@ -98,10 +98,17 @@ package actor People {
             presented[peer.person] = offered.digest
             let before = try? book.current(of: peer.person)
             if let learned = try? book.learn(offered) {
+                if before == nil { await forgetStrangers() }
                 Task { try? await self.settle(learned, after: before) }
             }
         }
         return (try? book.listing(of: peer.person)?.device(peer.device)?.verifyingKey) == key
+    }
+
+    func forgetStrangers() async {
+        guard let authors = try? await engine.authors() else { return }
+        try? book.forgetStrangers(except: membership.acquaintances, authors: authors)
+        presented = presented.filter { (try? book.isKnown($0.key)) ?? true }
     }
 
     @discardableResult

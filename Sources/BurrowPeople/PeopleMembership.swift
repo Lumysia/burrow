@@ -36,6 +36,7 @@ package final class ListReader: Sendable {
 
 package protocol FriendCircle: Sendable {
     func friends() -> Set<PersonID>
+    func acquaintances() -> Set<PersonID>
     func refuses(_ person: PersonID) -> Bool
 }
 
@@ -49,6 +50,8 @@ package final class CircleReader: Sendable {
     }
 
     package var friends: Set<PersonID> { circle.withLock { $0 }?.friends() ?? [] }
+
+    package var acquaintances: Set<PersonID> { circle.withLock { $0 }?.acquaintances() ?? [] }
 
     package func refuses(_ person: PersonID) -> Bool { circle.withLock { $0 }?.refuses(person) ?? false }
 }
@@ -140,6 +143,10 @@ package struct PeopleMembership: Membership {
         return known(people, in: scope) + formerMembers(in: scope) + movedMembers(in: scope)
     }
 
+    package func owner(of device: DeviceID) async -> PersonID? {
+        try? book.owner(of: device)
+    }
+
     private func movedMembers(in scope: LogScope) -> [ScopeDevice] {
         let group: GroupID
         switch scope {
@@ -173,6 +180,15 @@ package struct PeopleMembership: Membership {
 
     private var otherPeople: Set<PersonID> {
         circle.friends.union((roster.current?.groups() ?? []).flatMap { roster.current?.members(of: $0) ?? [] }).subtracting([me.person])
+    }
+
+    var acquaintances: Set<PersonID> {
+        let roster = roster.current
+        return (roster?.groups() ?? []).reduce(into: circle.acquaintances.union([me.person])) { people, group in
+            people.formUnion(roster?.members(of: group) ?? [])
+            people.formUnion(roster?.former(of: group).keys.map { $0 } ?? [])
+            people.formUnion(roster?.moved(from: group) ?? [])
+        }
     }
 
     package func lists() async -> [HeldList] {
@@ -212,7 +228,7 @@ package struct PeopleMembership: Membership {
         return receiving.key
     }
 
-    package func openingKey(for id: Digest) async -> OpeningKey? {
-        try? opening.key(for: id)
+    package func openingKey(for id: Digest) async throws(BurrowError) -> OpeningKey? {
+        try opening.key(for: id)
     }
 }

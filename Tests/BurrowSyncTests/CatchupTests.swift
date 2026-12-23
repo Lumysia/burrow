@@ -194,9 +194,9 @@ import Testing
         try await write("by mail", on: phone)
         try await write("also by mail", on: phone)
         let parcel = try #require(try await hand(from: phone, to: laptop))
-        #expect(await tablet.engine.receive(parcel) == false)
+        #expect(try await tablet.engine.receive(parcel) == false)
         #expect(try await tablet.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 0)
-        #expect(await laptop.engine.receive(parcel))
+        #expect(try await laptop.engine.receive(parcel))
         #expect(try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 3)
         world.state.withLock { $0.members[tablet.peer.device]?.receivingKeyIsStale = true }
         #expect(try await hand(from: phone, to: tablet) == nil)
@@ -208,7 +208,7 @@ import Testing
         let scope = LogScope.own(phone.peer.person)
         try await write("from the laptop", on: laptop)
         try await write("from the phone", on: phone)
-        for reader in [tablet, laptop] { #expect(await reader.engine.receive(try #require(try await hand(from: phone, to: reader)))) }
+        for reader in [tablet, laptop] { #expect(try await reader.engine.receive(#require(try await hand(from: phone, to: reader)))) }
         let key = try EnvelopeKey(seed: #require(try await tablet.engine.database { db in
             try Data.fetchOne(db, sql: "SELECT seed FROM sync_sender_keys WHERE author = ?", arguments: [phone.peer.device.bytes])
         }))
@@ -221,7 +221,7 @@ import Testing
         for (sender, isOpened) in [(phone, false), (tablet, true)] {
             let parcel = Parcel(sender: sender.peer.device, recipientKey: sealing.digest, keys: [sealedKey], envelopes: [envelope])
             let sealed = try sealing.seal(Wire.encode(SignedParcel(parcel, signedBy: tablet.key)), for: .parcel, authenticating: Data())
-            #expect(await laptop.engine.receive(SealedParcel(recipientKey: sealing.digest, sealed: sealed)) == isOpened)
+            #expect(try await laptop.engine.receive(SealedParcel(recipientKey: sealing.digest, sealed: sealed)) == isOpened)
         }
         let reports = try await laptop.engine.database { db in try db.reports(scope, laptop.peer.device).mapValues(\.contiguous) }
         #expect(reports[phone.peer.device, default: 0] == 0)
@@ -234,7 +234,21 @@ import Testing
         try await write("handed over too late", on: phone)
         let parcel = try #require(try await hand(from: phone, to: laptop))
         world.remove(phone, pinned: [:])
-        #expect(await laptop.engine.receive(parcel) == false)
+        #expect(try await laptop.engine.receive(parcel) == false)
+    }
+
+    @Test func aParcelThatCannotBeStoredIsRefusedSoItsCarrierKeepsIt() async throws {
+        let (_, devices) = try await person(devices: 2)
+        let (phone, laptop) = (devices[0], devices[1])
+        let scope = LogScope.own(phone.peer.person)
+        for _ in 1...60 { try await write(String(repeating: "x", count: 1000), on: phone) }
+        let parcel = try #require(try await hand(from: phone, to: laptop))
+        let through = try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous }
+        try await laptop.engine.database { db in _ = try Int.fetchOne(db, sql: "PRAGMA max_page_count = 1") }
+        await #expect(throws: BurrowError.self) { try await laptop.engine.receive(parcel) }
+        try await laptop.engine.database { db in _ = try Int.fetchOne(db, sql: "PRAGMA max_page_count = 1000000") }
+        #expect(try await laptop.engine.receive(parcel))
+        #expect(try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } > through)
     }
 
     @Test func eachRouteIsHandedEverythingAndADraftNobodyTookIsOfferedAgain() async throws {
@@ -247,7 +261,7 @@ import Testing
         await phone.engine.taken(again)
         #expect(try await phone.engine.draft(for: laptop.peer, route: CarrierRoute("keeping")) == nil)
         let mailed = try #require(try await hand(from: phone, to: laptop))
-        #expect(await laptop.engine.receive(mailed))
+        #expect(try await laptop.engine.receive(mailed))
         #expect(try await laptop.engine.database { db in try db.log(.own(phone.peer.person), phone.peer.device).contiguous } == 2)
     }
 
@@ -291,7 +305,7 @@ import Testing
         }
         var positions: [UInt64] = []
         for _ in 0..<3 {
-            if let parcel = try await hand(from: phone, to: laptop) { #expect(await laptop.engine.receive(parcel)) }
+            if let parcel = try await hand(from: phone, to: laptop) { #expect(try await laptop.engine.receive(parcel)) }
             positions.append(try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous })
             if positions.count == 1 { #expect(await states(laptop) == [.waitingForSource]) }
         }
@@ -299,10 +313,10 @@ import Testing
         #expect(positions.last == 25)
         #expect(await states(laptop).isEmpty)
         let receipt = try #require(try await hand(from: laptop, to: phone))
-        #expect(await phone.engine.receive(receipt))
+        #expect(try await phone.engine.receive(receipt))
         #expect(try await phone.engine.database { db in try db.reports(scope, phone.peer.device)[laptop.peer.device]?.contiguous } == 25)
         let answer = try #require(try await hand(from: phone, to: laptop))
-        #expect(await laptop.engine.receive(answer))
+        #expect(try await laptop.engine.receive(answer))
         #expect(try await hand(from: laptop, to: phone) == nil)
         #expect(try await hand(from: phone, to: laptop) == nil)
     }

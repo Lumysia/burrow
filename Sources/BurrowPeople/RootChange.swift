@@ -16,7 +16,7 @@ package struct SignedRootChange: Hashable, Sendable, Codable {
     package let byNew: Signature
     package let list: SignedDeviceList
 
-    static let maximumBytes = SignedDeviceList.maximumBytes + 16 * 1024
+    package static let maximumBytes = SignedDeviceList.maximumBytes + 16 * 1024
 
     package init(from old: RootKey, to new: RootKey, list: SignedDeviceList, at now: UInt64) throws(BurrowError) {
         guard list.verified()?.person == new.person, let bytes = try? Wire.encode(RootChange(from: old.verifyingKey, to: new.verifyingKey, issued: now)) else { throw .invalid }

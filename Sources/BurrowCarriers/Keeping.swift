@@ -45,7 +45,7 @@ package final class Keeping: Carrier {
 
     private struct State {
         var links: [PeerDevice: any Link] = [:]
-        var receive: (@Sendable (SealedParcel) async -> Bool)?
+        var receive: ParcelReceiver?
         var watcher: Task<Void, Never>?
     }
 
@@ -70,7 +70,7 @@ package final class Keeping: Carrier {
         (openings, opened) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
-    package func start(receiving: @escaping @Sendable (SealedParcel) async -> Bool) async {
+    package func start(receiving: @escaping ParcelReceiver) async {
         let links = network.links
         let watcher = Task { [weak self] in
             for await link in links { self?.adopt(link) }
@@ -151,7 +151,7 @@ package final class Keeping: Carrier {
         await talk.send(.proof(zip(challenges, keys).map { KeyProof.answer($0, with: $1, from: link.peer, to: me) }))
         var took: [Int64] = []
         while case .kept(let id, let parcel) = await talk.next() {
-            _ = await receive(parcel)
+            guard (try? await receive(parcel)) != nil else { break }
             took.append(id)
         }
         await talk.send(.took(took))

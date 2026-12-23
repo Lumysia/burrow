@@ -7,15 +7,17 @@ package struct LoggedMessage: Hashable, Sendable {
     package let dot: Dot
     package let author: PersonID
     package let time: HybridTime
+    package let shownTime: HybridTime
     package let basis: Digest?
     package let payload: AppPayload
     package let arrival: Arrival
 
-    package init(scope: LogScope, dot: Dot, author: PersonID, time: HybridTime, basis: Digest?, payload: AppPayload, arrival: Arrival) {
+    package init(scope: LogScope, dot: Dot, author: PersonID, time: HybridTime, shownTime: HybridTime? = nil, basis: Digest?, payload: AppPayload, arrival: Arrival) {
         self.scope = scope
         self.dot = dot
         self.author = author
         self.time = time
+        self.shownTime = shownTime ?? time
         self.basis = basis
         self.payload = payload
         self.arrival = arrival
@@ -135,7 +137,15 @@ package actor SyncEngine {
             changedKinds = []
             changedPeople = [:]
             if let error = error as? BurrowError { throw error }
-            throw .store(.unreadable(String(describing: error)))
+            throw .store(StoreError(error))
+        }
+    }
+
+    func reading<T>(_ body: (Database) throws -> T) throws(BurrowError) -> T {
+        do {
+            return try store.read(body)
+        } catch {
+            throw (error as? BurrowError) ?? .store(StoreError(error))
         }
     }
 
@@ -200,7 +210,7 @@ package actor SyncEngine {
         return body
     }
 
-    func receive(_ signed: SignedEntry, devices: [ScopeDevice]) throws -> LogScope? {
+    func receive(_ signed: SignedEntry, devices: [ScopeDevice]) throws(BurrowError) -> LogScope? {
         guard let body = signed.decoded(),
               let author = devices.first(where: { $0.peer.device == body.author }),
               author.lastSequence.map({ body.sequence <= max($0, author.end?.sequence ?? 0) }) ?? true,
@@ -320,8 +330,8 @@ package actor SyncEngine {
                   case .record(let kind, .perDevice, let change, nil) = original.content, writer?.signed(signed, by: original.author) ?? true
             else { return }
             try apply(change, to: RecordSlot(kind: kind, rule: .perDevice, scope: body.scope, person: author), at: Placement(dot: original.dot, time: original.time, isCopy: true), writer: writer, db)
-        case .message(let payload):
-            try deliver(payload, of: body, by: author, db)
+        case .message:
+            try deliver(body, by: author, db)
         case .pruned(let ranges):
             for range in ranges where body.author == me.peer.device && range.upperBound < body.sequence {
                 try db.recordPruned(range, unseen: false, body.scope, body.author)
@@ -338,9 +348,8 @@ package actor SyncEngine {
         if slot.person != me.peer.person { changedPeople[slot.kind, default: []].insert(slot.person) }
     }
 
-    func deliver(_ payload: AppPayload, of body: EntryBody, by author: PersonID, _ db: Database) throws {
-        let started = try db.joined(.own(me.peer.person), at: clock.now())
-        let message = LoggedMessage(scope: body.scope, dot: body.dot, author: author, time: body.time, basis: body.basis, payload: payload, arrival: body.time.milliseconds < started ? .backfill : .live)
+    func deliver(_ body: EntryBody, by author: PersonID, _ db: Database) throws {
+        guard let message = message(body, by: author, since: try db.joined(.own(me.peer.person), at: clock.now())) else { return }
         for projection in projections { try projection.apply(message, db) }
         pendingMessages.append(message)
     }
@@ -398,6 +407,6 @@ package actor SyncEngine {
 
     func stateOfRegistered(_ kind: KindName) throws(BurrowError) -> RecordState {
         let (rule, _) = try registry.record(kind).get()
-        return try database { db in try Records.state(of: ownSlot(kind, rule), db) }
+        return try reading { db in try Records.state(of: ownSlot(kind, rule), db) }
     }
 }

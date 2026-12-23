@@ -95,11 +95,12 @@ package protocol Membership: Sendable {
     func windows(of person: PersonID, in scope: LogScope) async -> ReaderWindows?
     func scopes() async -> [LogScope]
     func devices(in scope: LogScope) async -> [ScopeDevice]
+    func owner(of device: DeviceID) async -> PersonID?
     func scopes(sharedWith person: PersonID) async -> [LogScope]
     func scopes(for readers: Readers) async -> [LogScope]
     func basis(of scope: LogScope) async -> Digest?
     func sealingKey(of device: PeerDevice) async -> SealingKey?
-    func openingKey(for id: Digest) async -> OpeningKey?
+    func openingKey(for id: Digest) async throws(BurrowError) -> OpeningKey?
     func lists() async -> [HeldList]
     func take(list bytes: Data) async
 }

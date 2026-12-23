@@ -24,6 +24,10 @@ package final class DeviceBook: Sendable {
         "CREATE TABLE people_moves (old BLOB PRIMARY KEY, new BLOB NOT NULL, confirmed INTEGER NOT NULL DEFAULT 0, rival BLOB, change BLOB NOT NULL)",
     ])
 
+    static let strangers = 256
+    static let listsPerPerson = 256
+    static let devicesPerPerson = 1024
+
     let store: Store
 
     package init(store: Store) {
@@ -40,6 +44,7 @@ package final class DeviceBook: Sendable {
                 return .updated(listing)
             }
             guard let current = Self.listing(row["list"]) else { throw BurrowError.store(.unreadable("device list")) }
+            guard try Self.hasRoom(for: listing, db) else { return .rejected }
             let verdict = try listing.judged(digest: digest, against: current) { place in try Self.seen(listing.person, place, db) }
             if verdict != .conflict { try Self.see(listing, signed, digest, db) }
             switch verdict {
@@ -177,6 +182,35 @@ package final class DeviceBook: Sendable {
         }
     }
 
+    package func isKnown(_ person: PersonID) throws(BurrowError) -> Bool {
+        try store.reading { db in try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM people_lists WHERE person = ?)", arguments: [person.bytes]) ?? false }
+    }
+
+    func forgetStrangers(except people: Set<PersonID>, authors: Set<DeviceID>) throws(BurrowError) {
+        try store.writing { db in
+            var needed = Set(people.map(\.bytes))
+            for move in try Row.fetchAll(db, sql: "SELECT old, new, confirmed FROM people_moves") {
+                let (old, new): (Data, Data) = (move["old"], move["new"])
+                if people.contains(where: { $0.bytes == old || ($0.bytes == new && move["confirmed"] == true) }) { needed.formUnion([old, new]) }
+            }
+            let writers = Set(authors.map(\.bytes))
+            let strangers = try Data.fetchAll(db, sql: "SELECT person FROM people_lists ORDER BY rowid DESC").filter { !needed.contains($0) }
+            for person in strangers.dropFirst(Self.strangers) {
+                let devices = try Data.fetchAll(db, sql: "SELECT device FROM people_devices WHERE person = ?", arguments: [person])
+                guard writers.isDisjoint(with: devices) else { continue }
+                for table in ["people_lists", "people_seen", "people_devices"] {
+                    try db.execute(sql: "DELETE FROM \(table) WHERE person = ?", arguments: [person])
+                }
+                try db.execute(sql: "DELETE FROM people_moves WHERE old = ?", arguments: [person])
+            }
+        }
+    }
+
+    private static func hasRoom(for listing: DeviceListing, _ db: Database) throws -> Bool {
+        let known = Set(try Data.fetchAll(db, sql: "SELECT device FROM people_devices WHERE person = ?", arguments: [listing.person.bytes]))
+        return known.union(listing.devices.map(\.id.bytes)).count <= devicesPerPerson
+    }
+
     private static func keep(_ listing: DeviceListing, _ signed: SignedDeviceList, _ digest: Digest, _ db: Database) throws {
         try db.execute(sql: "INSERT INTO people_lists (person, list) VALUES (?, ?) ON CONFLICT (person) DO UPDATE SET list = excluded.list", arguments: [listing.person.bytes, try Wire.encode(signed)])
         try see(listing, signed, digest, db)
@@ -187,6 +221,10 @@ package final class DeviceBook: Sendable {
         try db.execute(
             sql: "INSERT OR IGNORE INTO people_seen (person, chain, version, digest, previous, list) VALUES (?, ?, ?, ?, ?, ?)",
             arguments: [listing.person.bytes, Int64(listing.chain), Int64(listing.version), try Wire.encode(digest), try listing.previous.map(Wire.encode), try Wire.encode(signed)]
+        )
+        try db.execute(
+            sql: "DELETE FROM people_seen WHERE person = ? AND rowid NOT IN (SELECT rowid FROM people_seen WHERE person = ? ORDER BY chain DESC, version DESC LIMIT ?)",
+            arguments: [listing.person.bytes, listing.person.bytes, listsPerPerson]
         )
     }
 

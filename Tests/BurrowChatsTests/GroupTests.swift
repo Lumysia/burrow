@@ -126,7 +126,7 @@ struct GroupTests {
         await dan.setOnline(true)
         try await until { try await texts(dan, id) == ["welcome"] }
         #expect(try await dan.messages(.group(id)).map(\.arrival) == [.live])
-        if let draft = try await ana.engine.draft(for: dan.peer, route: CarrierRoute("test")) { _ = await dan.engine.receive(draft.sealed) }
+        if let draft = try await ana.engine.draft(for: dan.peer, route: CarrierRoute("test")) { try await dan.engine.receive(draft.sealed) }
         #expect(try await held(dan, from: ana, in: id).allSatisfy { $0 > before })
         let history = await dan.engine.history
         try await until { await MainActor.run { history.state(of: .group(id)) } == .complete }
@@ -230,7 +230,7 @@ struct GroupTests {
         await cy.setOnline(false)
         _ = try await ben.conversations.send(Draft(.text("parcel")), to: .group(id))
         let draft = try #require(try await ben.engine.draft(for: cy.peer, route: CarrierRoute("test")))
-        _ = await cy.engine.receive(draft.sealed)
+        try await cy.engine.receive(draft.sealed)
         try await until { try await texts(cy, id) == ["parcel"] }
     }
 

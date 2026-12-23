@@ -1,5 +1,6 @@
 import BurrowCore
 import Foundation
+import GRDB
 import Testing
 @testable import BurrowPeople
 
@@ -44,6 +45,45 @@ struct DeviceListTests {
         for shape in shapes {
             #expect(throws: BurrowError.invalid) { try SignedDeviceList(shape, signedBy: root) }
         }
+    }
+
+    @Test func onlyTheNewestStrangersAreRemembered() throws {
+        func stranger() throws -> SignedDeviceList {
+            let root = RootKey.generate()
+            return try root.startChain(with: ListedDevice(of: root.person, verifyingKey: SigningKey.generate().verifyingKey), at: 1_000)
+        }
+        let lists = try (0..<DeviceBook.strangers + 3).map { _ in try stranger() }
+        for list in lists { _ = try book.learn(list) }
+        let people = try lists.map { try #require($0.verified()).person }
+        let writer = try #require(lists[1].listing).keeper
+        try book.forgetStrangers(except: [people[0]], authors: [writer])
+        #expect(try people.prefix(4).map { try book.isKnown($0) } == [true, true, false, true])
+        #expect(try book.isKnown(#require(people.last)))
+        #expect(try book.owner(of: #require(lists[2].listing).keeper) == nil)
+    }
+
+    @Test func aPersonsPastListsAndDevicesAreBounded() throws {
+        let phone = device()
+        var list = try root.startChain(with: phone, at: 1_000)
+        _ = try book.learn(list)
+        var taken = 1
+        var time: UInt64 = 1_000
+        while taken < DeviceBook.devicesPerPerson {
+            let others = (0..<min(Limits.devices - 1, DeviceBook.devicesPerPerson - taken)).map { _ in device() }
+            time += 1
+            list = try root.list(after: list, keeper: phone.id, devices: [phone] + others, at: time)
+            #expect(try book.learn(list) == .updated(#require(list.verified())))
+            taken += others.count
+        }
+        let over = try root.list(after: list, keeper: phone.id, devices: [phone, device()], at: time + 1)
+        #expect(try book.learn(over) == .rejected)
+        for _ in 0..<DeviceBook.listsPerPerson {
+            time += 1
+            list = try root.list(after: list, keeper: phone.id, devices: [phone], at: time)
+            _ = try book.learn(list)
+        }
+        #expect(try book.store.read { db in try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM people_seen") } == DeviceBook.listsPerPerson)
+        #expect(try book.devices(of: root.person).count == DeviceBook.devicesPerPerson)
     }
 
     @Test func aNewerVersionIsTakenWithoutTheOnesBetween() throws {

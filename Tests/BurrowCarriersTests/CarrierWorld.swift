@@ -18,12 +18,15 @@ struct Carriers: WorldModule {
     let kept: KeptParcels
     let keys: OpeningKeys
 
-    init(_ parts: NodeParts, policy: KeepingPolicy = KeepingPolicy(), delay: Duration = .milliseconds(200), keeping keeps: Bool = true, mail: TestMail? = nil) {
+    init(_ parts: NodeParts, policy: KeepingPolicy = KeepingPolicy(), delay: Duration = .milliseconds(200), keeping keeps: Bool = true, mail: TestMail? = nil, beforeAccount: @escaping @Sendable (URL?) throws(MailError) -> Void = { _ in }) {
         kept = KeptParcels(store: parts.store, policy: policy, now: parts.now)
         keys = parts.membership.opening
         keeping = Keeping(me: parts.local.peer, network: parts.router.network(for: [KeepFrame.channel]), circle: parts.membership.circle, keys: parts.membership.opening, kept: kept, delay: delay)
         mailing = mail.map { server in
-            Mailing(me: parts.local.peer, engine: parts.engine, membership: parts.membership, secrets: MemorySecrets(), enabled: true, delay: delay) { _ in server.login(for: "\(UUID().uuidString.lowercased())@test.example") }
+            Mailing(me: parts.local.peer, engine: parts.engine, membership: parts.membership, secrets: MemorySecrets(), enabled: true, delay: delay) { proxy throws(MailError) in
+                try beforeAccount(proxy)
+                return server.login(for: "\(UUID().uuidString.lowercased())@test.example")
+            }
         }
         doorbell = Doorbell(me: parts.local.peer, engine: parts.engine, membership: parts.membership, proxied: false, fence: .anyLocal, now: parts.now)
         membership = parts.membership

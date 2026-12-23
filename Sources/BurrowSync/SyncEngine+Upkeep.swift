@@ -12,7 +12,7 @@ extension SyncEngine {
                 try? await seed(scope, for: readers)
             }
         }
-        let waiting = (try? database { db in try db.logs(applied: false) }) ?? []
+        let waiting = (try? reading { db in try db.logs(applied: false) }) ?? []
         pendingAdvances.formUnion(waiting)
         await drainAdvances()
         for (id, state) in sessions {
@@ -46,11 +46,11 @@ extension SyncEngine {
     }
 
     package func records(of kind: KindName, rule: MergeRule, in scope: LogScope, of person: PersonID) throws(BurrowError) -> RecordState {
-        try database { db in try Records.state(of: RecordSlot(kind: kind, rule: rule, scope: scope, person: person), db) }
+        try reading { db in try Records.state(of: RecordSlot(kind: kind, rule: rule, scope: scope, person: person), db) }
     }
 
     package func contiguous(in scope: LogScope) throws(BurrowError) -> [Dot] {
-        try database { db in try db.holdings(scope).map { Dot(device: $0.author, sequence: $0.contiguous) } }
+        try reading { db in try db.holdings(scope).map { Dot(device: $0.author, sequence: $0.contiguous) } }
     }
 
     package func ends(of devices: Set<DeviceID>, in scope: LogScope) throws(BurrowError) -> [LogEnd] {
@@ -87,11 +87,11 @@ extension SyncEngine {
     }
 
     package func entry(_ dot: Dot, in scope: LogScope) throws(BurrowError) -> SignedEntry? {
-        try database { db in try db.storedEntry(scope, dot.device, dot.sequence)?.signed }
+        try reading { db in try db.storedEntry(scope, dot.device, dot.sequence)?.signed }
     }
 
     package func holders(of author: DeviceID, in scope: LogScope) throws(BurrowError) -> [DeviceID: UInt64] {
-        try database { db in try db.reports(scope, author).mapValues(\.contiguous) }
+        try reading { db in try db.reports(scope, author).mapValues(\.contiguous) }
     }
 
     package func positions(of device: DeviceID) throws(BurrowError) -> [LogScope: UInt64] {
@@ -102,6 +102,12 @@ extension SyncEngine {
                 positions[scope] = UInt64(row["contiguous"] as Int64)
             }
             return positions
+        }
+    }
+
+    package func authors() throws(BurrowError) -> Set<DeviceID> {
+        try database { db in
+            Set(try Data.fetchAll(db, sql: "SELECT DISTINCT author FROM sync_logs").compactMap { try? DeviceID(bytes: $0) })
         }
     }
 
@@ -117,7 +123,7 @@ extension SyncEngine {
     package func applyRetention(now: Date) async throws(BurrowError) {
         let nowMilliseconds = UInt64(max(0, now.timeIntervalSince1970 * 1000))
         try forgetOldSenderKeys(now: nowMilliseconds)
-        let scopes = try database { db in try db.knownScopes() }
+        let scopes = try reading { db in try db.knownScopes() }
         for scope in scopes {
             let basis = await membership.basis(of: scope)
             try database { db in
