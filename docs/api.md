@@ -39,7 +39,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 ## Calls and errors
 
 - Every call is `async` and safe from the main actor. Errors are `BurrowError`.
-- Limits are in `Limits` (text 16 KiB, 16 attachments, activity 1 KiB, 12 devices, 64 group members) and in each kind's `maximumBytes`; going over throws `.tooLarge(limit:)`.
+- Limits are in `Limits` (text 16 KiB, 16 attachments, activity 1 KiB, 12 devices, 64 group members) and in each kind's `maximumBytes`; going over throws `.tooLarge(limit:)`. A file has at most 2^20 chunks, about 80 GB.
 
 ## Events
 

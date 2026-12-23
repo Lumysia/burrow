@@ -26,6 +26,8 @@ package enum Chunker {
     package static let minimum = 16 * 1024
     package static let average = 64 * 1024
     package static let maximum = 256 * 1024
+    package static let maximumChunks = 1 << 20
+    static let entryBytes = 50
     static let smallMask: UInt64 = ~0 << (64 - 17)
     static let largeMask: UInt64 = ~0 << (64 - 15)
     static let readSize = 4 * 1024 * 1024
@@ -122,6 +124,13 @@ package enum Chunker {
     }
 
     package static func list(_ bytes: Data) -> ChunkList? {
-        try? Wire.decode(ChunkList.self, from: bytes, limit: max(bytes.count, 1), items: 8 + bytes.count / 8)
+        guard let list = try? Wire.decode(ChunkList.self, from: bytes, limit: listingLimit(for: .max), items: 8 + bytes.count / 8),
+              list.chunks.allSatisfy({ $0.hash.count == 32 && (1...UInt32(maximum)).contains($0.size) })
+        else { return nil }
+        return list
+    }
+
+    package static func listingLimit(for size: UInt64) -> Int {
+        32 + entryBytes * Int(min(UInt64(maximumChunks), size / UInt64(minimum) + 1))
     }
 }
