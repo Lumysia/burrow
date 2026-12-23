@@ -26,8 +26,8 @@ struct RecordRow: Sendable {
 }
 
 enum Records {
-    static func apply(_ change: RecordChange, at placement: Placement, in slot: RecordSlot, sameAuthor: Set<DeviceID>?, _ db: Database) throws {
-        let ownDot = { (dot: Dot) in sameAuthor?.contains(dot.device) ?? true }
+    static func apply(_ change: RecordChange, at placement: Placement, in slot: RecordSlot, by writer: RecordWriter?, _ db: Database) throws {
+        let ownDot = { (dot: Dot) in writer?.mayName(dot) ?? true }
         let dot = placement.dot
         let time = placement.time
         switch change {
@@ -57,10 +57,6 @@ enum Records {
     static func dots(of item: Data, in slot: RecordSlot, _ db: Database) throws -> [Dot] {
         try Row.fetchAll(db, sql: "SELECT device, sequence FROM sync_values WHERE kind = ? AND rule = ? AND scope = ? AND person = ? AND item = ? ORDER BY device, sequence", arguments: slot.arguments + [item])
             .compactMap { row in (try? DeviceID(bytes: row["device"])).map { Dot(device: $0, sequence: UInt64(row["sequence"] as Int64)) } }
-    }
-
-    static func isEmpty(_ slot: RecordSlot, _ db: Database) throws -> Bool {
-        try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sync_values WHERE kind = ? AND rule = ? AND scope = ? AND person = ?", arguments: slot.arguments) == 0
     }
 
     static func state(of slot: RecordSlot, _ db: Database) throws -> RecordState {
@@ -116,7 +112,7 @@ enum Records {
         try Bool.fetchOne(db, sql: "SELECT applied FROM sync_entries WHERE scope = ? AND author = ? AND sequence = ?", arguments: [scope.key, dot.device.bytes, Int64(clamping: dot.sequence)]) ?? false
     }
 
-    private static func isRetired(_ dot: Dot, consuming: Bool, in slot: RecordSlot, _ db: Database) throws -> Bool {
+    static func isRetired(_ dot: Dot, consuming: Bool = false, in slot: RecordSlot, _ db: Database) throws -> Bool {
         let arguments: StatementArguments = [slot.kind.rawValue, slot.rule.rawValue, slot.scope.key, dot.device.bytes, Int64(clamping: dot.sequence)]
         guard consuming else {
             return try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sync_superseded WHERE kind = ? AND rule = ? AND scope = ? AND device = ? AND sequence = ?", arguments: arguments) ?? 0 > 0

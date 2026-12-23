@@ -39,7 +39,9 @@ public struct AppData: Sendable {
     }
 
     public func register(_ kinds: [any DataKind]) async throws(BurrowError) {
-        try await records.register(kinds.map(\.descriptor))
+        let kinds = kinds.map(\.descriptor)
+        guard kinds.allSatisfy({ $0.maximumBytes <= Limits.kindBytes }) else { throw .tooLarge(limit: Limits.kindBytes) }
+        try await records.register(kinds)
     }
 
     public func of(_ person: PersonID) -> SharedData {

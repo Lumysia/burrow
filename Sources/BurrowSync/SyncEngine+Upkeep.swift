@@ -62,6 +62,10 @@ extension SyncEngine {
         }
     }
 
+    package func entry(_ sequence: UInt64, by device: DeviceID, in scope: LogScope) throws(BurrowError) -> SignedEntry? {
+        try database { db in try db.storedEntry(scope, device, sequence)?.signed }
+    }
+
     package func skip(_ ranges: [DeviceID: ClosedRange<UInt64>], in scope: LogScope) async {
         let skipped = (try? database { db -> Bool in
             var skipped = false

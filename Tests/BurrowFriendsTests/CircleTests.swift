@@ -54,4 +54,30 @@ struct CircleTests {
             await MainActor.run { tablet.directory.person(ben.peer.person).map { $0.displayName == "Benny" && $0.isMuted } ?? false }
         })
     }
+
+    @Test func whoeverIsFriendedAgainGetsWhatChangedInBetween() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        try await until { await ben.circle.finding(of: ana.peer.person) == ana.circle.finding(of: ana.peer.person) }
+        try await ana.area.remove(ben.peer.person)
+        try await until { await ben.relation(of: ana.peer.person) != .friend }
+        try await ana.people.setProfile(Profile(name: "Ana Two"))
+        try await world.befriend(ana, ben)
+        #expect(try await eventually { await ben.name(of: ana.peer.person) == "Ana Two" })
+        #expect(try await eventually { await ben.circle.finding(of: ana.peer.person) == ana.circle.finding(of: ana.peer.person) })
+    }
+
+    @Test func aNewFriendSeesTheNameADeviceRemovedSinceHadSet() async throws {
+        let ana = try await world.person(named: "Ana")
+        let tablet = try await world.device(of: ana)
+        await tablet.engine.catchUp()
+        world.advance(seconds: 1)
+        try await tablet.people.setProfile(Profile(name: "Ana from the tablet"))
+        try await until { PeopleKinds.ownProfile(in: try? await ana.engine.state(of: PeopleKinds.profile.name)).name == "Ana from the tablet" }
+        try await ana.people.remove(tablet.peer.device)
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        #expect(try await eventually { await ben.name(of: ana.peer.person) == "Ana from the tablet" })
+    }
 }

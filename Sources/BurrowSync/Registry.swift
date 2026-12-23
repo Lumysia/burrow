@@ -11,7 +11,6 @@ struct Registry: Sendable {
             if let existing = kinds[descriptor.name], existing != descriptor { return .failure(.invalid) }
             guard descriptor.maximumBytes > 0 else { return .failure(.invalid) }
             if case .status(.ownFriendsAndGroups, _) = descriptor.category { return .failure(.invalid) }
-            guard descriptor.maximumBytes <= Limits.kindBytes else { return .failure(.tooLarge(limit: Limits.kindBytes)) }
             let identity = Self.identity(of: descriptor)
             if let stored = try String.fetchOne(db, sql: "SELECT identity FROM sync_kinds WHERE name = ?", arguments: [descriptor.name.rawValue]), stored != identity {
                 return .failure(.invalid)

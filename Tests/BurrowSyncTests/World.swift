@@ -32,6 +32,10 @@ final class World: Sendable {
         _ = state.withLock { $0.friendships.insert([first, second].sorted()) }
     }
 
+    func unfriend(_ first: PersonID, _ second: PersonID) {
+        _ = state.withLock { $0.friendships.remove([first, second].sorted()) }
+    }
+
     func advance(days: Double) {
         state.withLock { $0.now = UInt64(Int64($0.now) + Int64(days * 86_400_000)) }
     }

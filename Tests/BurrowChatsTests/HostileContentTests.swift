@@ -76,16 +76,47 @@ struct HostileContentTests {
         #expect(try await stillHears(mal, at: ana))
     }
 
-    @Test func anImpossibleEndOfARemovedDeviceIsIgnored() async throws {
+    @Test func aFriendCannotMoveTheEndOfARemovedDevice() async throws {
         let ana = try await world.person(named: "Ana")
         let spare = try await world.device(of: ana)
         let mal = try await rogue()
         try await world.befriend(mal.node, ana)
+        try await until { try await !spare.engine.positions(of: ana.peer.device).isEmpty }
         try await ana.people.remove(spare.peer.device)
-        let end = DeviceEnd(person: ana.peer.person, device: spare.peer.device, through: UInt64(Int64.max))
-        try await send(PeopleKinds.deviceHeld, widened(end), from: mal, to: ana)
+        let (theirs, mine) = (LogScope(.pair(ana.peer.person), me: mal.node.peer.person), LogScope(.pair(mal.node.peer.person), me: ana.peer.person))
+        try await until { try ana.people.ends.end(spare.peer.device, in: mine).freeze != nil }
+        let before = try ana.people.ends.end(spare.peer.device, in: mine)
+        for sequence in [UInt64(5000), UInt64(Int64.max)] {
+            let body = EntryBody(
+                scope: theirs, author: spare.peer.device, sequence: sequence, previous: nil, basis: nil,
+                time: HybridTime(milliseconds: world.now, counter: 0, device: spare.peer.device), content: .message(try ChatKinds.payload(PeopleKinds.deviceEnd, DeviceEnd(person: ana.peer.person, device: spare.peer.device, end: nil)))
+            )
+            let held = DeviceHeld(person: ana.peer.person, last: try SignedEntry(body, signedBy: mal.key))
+            try await send(PeopleKinds.deviceHeld, Wire.encode(held), from: mal, to: ana)
+        }
         #expect(try await stillHears(mal, at: ana))
-        #expect(try ana.people.ends.through(spare.peer.device, in: LogScope(.pair(mal.node.peer.person), me: ana.peer.person)) < 100)
+        let after = try ana.people.ends.end(spare.peer.device, in: mine)
+        #expect(after.note?.sequence == before.note?.sequence)
+        #expect(after.freeze == before.freeze)
+    }
+
+    @Test func aFriendWhoHoldsMoreOfARemovedDeviceMovesItsEndByShowingTheEntry() async throws {
+        let ana = try await world.person(named: "Ana")
+        let spare = try await world.device(of: ana)
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ben, ana)
+        let pair = LogScope(.pair(ben.peer.person), me: ana.peer.person)
+        try await until { await spare.people.membership.scopes().contains(pair) }
+        await ana.setOnline(false)
+        let sent = try await spare.conversations.send(Draft(.text("before I was removed")), to: .pair(ben.peer.person))
+        let seen = MessageID(scope: .pair(ana.peer.person), author: sent.author, sequence: sent.sequence)
+        try await until { try await ben.message(seen) != nil }
+        await spare.setOnline(false)
+        try await ana.people.remove(spare.peer.device)
+        #expect(try ana.people.ends.end(spare.peer.device, in: pair).freeze ?? 0 < sent.sequence)
+        await ana.setOnline(true)
+        try await until { try ana.people.ends.end(spare.peer.device, in: pair).note?.sequence ?? 0 >= sent.sequence }
+        #expect(try await eventually { try await ana.message(sent) != nil })
     }
 
     @Test func aReceivingKeyFromTheEndOfTimeIsNotUsed() async throws {
