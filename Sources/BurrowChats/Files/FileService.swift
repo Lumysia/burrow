@@ -94,6 +94,8 @@ package actor FileService {
     var downloading: [FileID: FileFetchJob] = [:]
     var behind: [FileID: [FileFetchJob]] = [:]
     package nonisolated let scopes = FileScopes()
+    nonisolated let asking: AsyncStream<FileFetchJob>.Continuation
+    private let askedFetches: AsyncStream<FileFetchJob>
 
     var linked: Set<PeerDevice> { Set(links.keys) }
 
@@ -107,13 +109,18 @@ package actor FileService {
         self.storage = storage
         self.now = now
         self.partials = partials
+        (askedFetches, asking) = AsyncStream.makeStream()
     }
 
     package func start(membershipChanges: AsyncStream<Void>) {
         guard watchers.isEmpty else { return }
         let links = network.links
         let scopeChanges = scopes.changes
+        let askedFetches = askedFetches
         watchers = [
+            Task { [weak self] in
+                for await job in askedFetches { await self?.begin(job) }
+            },
             Task { [weak self] in
                 for await link in links { await self?.adopt(link) }
             },
