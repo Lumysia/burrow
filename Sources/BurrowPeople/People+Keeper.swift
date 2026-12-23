@@ -39,7 +39,8 @@ extension People {
         guard let receiving = await membership.sealingKey(of: PeerDevice(person: me.person, device: target)) else { throw .unreachable }
         guard let sealed = try? receiving.seal(root.seed, for: .keeperHandover, authenticating: try Self.handoverData(list, receiving.digest)) else { throw .invalid }
         try book.store.writing { db in
-            try db.execute(sql: "INSERT OR REPLACE INTO people_handover (list, target, offered) VALUES (?, ?, ?)", arguments: [try Wire.encode(list), target.bytes, Int64(now())])
+            try db.execute(sql: "DELETE FROM people_handover")
+            try db.execute(sql: "INSERT INTO people_handover (list, target, offered) VALUES (?, ?, ?)", arguments: [try Wire.encode(list), target.bytes, Int64(now())])
         }
         try await post(PeopleKinds.keeperHandover, HandoverNote.offered(list: list, recipient: receiving.digest, sealed: sealed), in: .own(me.person))
     }
@@ -57,24 +58,36 @@ extension People {
     func takeHandover(_ note: HandoverNote, _ message: LoggedMessage) async {
         switch note {
         case .offered(let list, let recipient, let sealed):
-            guard message.scope == .own(me.person), root == nil,
+            guard message.scope == .own(me.person), (try? book.listing(of: me.person))?.keeper == me.device,
                   (try? book.listing(of: me.person, withID: list))?.keeper == me.device,
-                  let opening = try? opening.key(for: recipient),
-                  let data = try? Self.handoverData(list, recipient),
-                  let seed = try? opening.open(sealed, for: .keeperHandover, authenticating: data),
-                  let root = try? RootKey(seed: seed), root.person == me.person,
-                  (try? keep(root)) != nil
+                  root != nil || (try? open(sealed, for: list, recipient)) == true
             else { return }
             try? await publishCurrent()
             try? await post(PeopleKinds.keeperHandover, HandoverNote.received(list: list), in: .own(me.person))
             await showDevices()
         case .received(let list):
-            guard root != nil, message.scope == .own(me.person),
-                  let named = try? book.listing(of: me.person, withID: list), named.keeper == message.dot.device, named.keeper != me.device
+            guard root != nil, message.scope == .own(me.person), message.dot.device != me.device,
+                  (try? book.listing(of: me.person))?.keeper == message.dot.device,
+                  (try? wasOffered(list, to: message.dot.device)) == true
             else { return }
             try? secrets.deleting(LocalPerson.rootSecret)
             _ = try? book.store.writing { db in try db.execute(sql: "DELETE FROM people_handover") }
             root = nil
+        }
+    }
+
+    private func open(_ sealed: Sealed, for list: Digest, _ recipient: Digest) throws(BurrowError) -> Bool {
+        guard let opening = try opening.key(for: recipient),
+              let seed = try? opening.open(sealed, for: .keeperHandover, authenticating: try Self.handoverData(list, recipient)),
+              let root = try? RootKey(seed: seed), root.person == me.person
+        else { return false }
+        try keep(root)
+        return true
+    }
+
+    private func wasOffered(_ list: Digest, to target: DeviceID) throws(BurrowError) -> Bool {
+        try book.store.reading { db in
+            try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM people_handover WHERE list = ? AND target = ?)", arguments: [try Wire.encode(list), target.bytes]) ?? false
         }
     }
 

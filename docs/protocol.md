@@ -87,6 +87,13 @@ Shapes: `listed-device`, `device-listing`, `signed-device-list`, `device-label`,
 | Receiving key | renewed every 7 days; sealed to only while under 8 weeks old |
 | Removal | the keeper appends the new list, then a `burrow.device-end` per removed device with its own position, to every scope it is in. A device that holds more of the removed one in a scope appends `burrow.device-held` with its position; the keeper answers with a `burrow.device-end` at that position. A device's end in a scope is the highest valid `burrow.device-end`, or what this device held when it learned of the removal if that is higher |
 | Valid end note | its entry's `basis` is the id of a list of the device's person that names the entry's author as keeper and doesn't list the device |
+| Link code | a `link-offer`: the new device's temporary peer, the id of its verifying key, a 16-byte secret and the temporary endpoint's address, which the scanning device dials |
+| Linking | on channel `burrow.link`, one `link-frame` per message. The scanning device sends `hello` with proof Digest(`"link code"`, `"proof"`, secret, list id), its list and, optionally, its own address; both show the first four comparison words of Digest(`"link code"`, `"words"`, the CBOR `link-offer`, list id). The new device answers `join` with its name and key (whose id must match the code); the scanning device sends `waiting` while the keeper decides, then `done` with a list naming the new device, or `refused` |
+| Leaving | a device that signs out writes a `device-left` note (message kind `burrow.device-request`) in its own scope; the keeper removes the entry's author from the list when it is a listed device other than the keeper |
+| Handover | the root seed sealed with purpose `"keeper handover"` to the new keeper's receiving key, additional data the CBOR array `[list id, recipient key id]`; the new keeper answers `received` with that list id, and the old one deletes its root only for the offer it has pending to the current list's keeper |
+| Root change | `root-change` (old and new root verifying keys, time) signed by both roots with purpose `"root change"`, carried with the new person's first list as `signed-root-change` in message kind `burrow.root-change` (kept forever) in every scope of the person |
+| Safety code | the first eight comparison words of the two person ids concatenated in byte order |
+
 ## Friends
 
 | Fact | Value |
@@ -228,10 +235,3 @@ Public-room announcements are Nostr events of kind 30078 by a one-time key: tags
 ## Mail
 
 A mail is PGP/MIME (`multipart/encrypted`): the second part is an ASCII-armored OpenPGP message, SEIPD v1 with AES-256, its session key protected by a password (iterated S2K, SHA-256) that is the caller's 32-byte key. Subject is `[...]`; nothing else in the headers says what is inside.
-| Link code | a `link-offer`: the new device's temporary peer, the id of its verifying key, a 16-byte secret and the temporary endpoint's address, which the scanning device dials |
-| Linking | on channel `burrow.link`, one `link-frame` per message. The scanning device sends `hello` with proof Digest(`"link code"`, `"proof"`, secret, list id), its list and, optionally, its own address; both show the first four comparison words of Digest(`"link code"`, `"words"`, the CBOR `link-offer`, list id). The new device answers `join` with its name and key (whose id must match the code); the scanning device sends `waiting` while the keeper decides, then `done` with a list naming the new device, or `refused` |
-| Leaving | a device that signs out writes a `device-left` note (message kind `burrow.device-request`) in its own scope; the keeper removes the entry's author from the list when it is a listed device other than the keeper |
-| Handover | the root seed sealed with purpose `"keeper handover"` to the new keeper's receiving key, additional data the CBOR array `[list id, recipient key id]`; the new keeper answers `received` |
-| Root change | `root-change` (old and new root verifying keys, time) signed by both roots with purpose `"root change"`, carried with the new person's first list as `signed-root-change` in message kind `burrow.root-change` (kept forever) in every scope of the person |
-| Safety code | the first eight comparison words of the two person ids concatenated in byte order |
-

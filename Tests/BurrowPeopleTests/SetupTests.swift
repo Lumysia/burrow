@@ -188,6 +188,53 @@ struct SetupTests {
         #expect(try await eventually { await mac.people.root == nil })
     }
 
+    @Test func theReceiptOfAnEarlierHandoverLeavesTheRootWithTheKeeper() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let phone = try await world.joining(mac, named: "Phone")
+        let tablet = try await world.joining(mac, named: "Tablet")
+        try await world.meet([mac, phone, tablet])
+        for (one, other) in [(mac, phone), (phone, mac), (mac, tablet)] {
+            #expect(try await eventually { await one.membership.sealingKey(of: other.peer) != nil })
+        }
+        await tablet.setOnline(false)
+        for (from, to) in [(mac, phone), (phone, mac)] {
+            try await from.people.handOver(to: to.peer.device)
+            #expect(try await eventually { await to.people.isKeeper })
+            #expect(try await eventually { await from.people.root == nil })
+        }
+        try await mac.people.handOver(to: tablet.peer.device)
+
+        let own = LogScope.own(mac.peer.person)
+        for author in [mac.peer.device, phone.peer.device] {
+            let entries = try await mac.engine.database { db in try db.entries(own, author, after: 0, through: try db.log(own, author).contiguous) }
+            _ = await tablet.engine.receive(entries)
+            #expect(try await eventually { await tablet.people.isKeeper })
+        }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(await tablet.people.isKeeper)
+        #expect(try tablet.secrets.read(LocalPerson.rootSecret) != nil)
+    }
+
+    @Test func aKeeperThatTookOverIgnoresTheReceiptOfTheHandoverItGaveUpOn() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let phone = try await world.joining(mac, named: "Phone")
+        try await world.meet([mac, phone])
+        #expect(try await eventually { await mac.membership.sealingKey(of: phone.peer) != nil })
+        let phrase = try #require(await mac.people.root).phrase
+        await phone.setOnline(false)
+        try await mac.people.handOver(to: phone.peer.device)
+        let offered = try await mac.list().digest
+        try await mac.people.takeOver(with: phrase)
+
+        let receipt = LoggedMessage(
+            scope: .own(mac.peer.person), dot: Dot(device: phone.peer.device, sequence: 1), author: mac.peer.person,
+            time: HybridTime(milliseconds: world.now, counter: 0, device: phone.peer.device), basis: nil,
+            payload: try await mac.people.payload(PeopleKinds.keeperHandover, HandoverNote.received(list: offered)), arrival: .live
+        )
+        await mac.people.takeHandover(.received(list: offered), receipt)
+        #expect(await mac.people.isKeeper)
+    }
+
     @Test func cancellingOnTheNewDeviceEndsTheWaitOnTheScanningOne() async throws {
         let mac = try await world.founder(named: "Mac")
         let tablet = try await world.joining(mac, named: "Tablet")
