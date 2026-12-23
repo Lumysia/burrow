@@ -338,6 +338,26 @@ struct FileTests {
         #expect(try await finished(second)?.state == .done)
         #expect(try Data(contentsOf: url) == new)
     }
+
+    @Test func theLastFetchToAPathIsTheOneThatStays() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let versions = (0..<2).map { Self.noise(100, seed: 60 + UInt64($0)) }
+        var refs: [FileRef] = []
+        for (index, bytes) in versions.enumerated() {
+            try bytes.write(to: ana.folder.appending(path: "\(index)"))
+            refs.append(try await ana.files.add(.inPlace(FileLocation(root: "app", path: "\(index)")), readers: .messageReaders))
+        }
+        for number in 0..<200 {
+            let place = FileLocation(root: "app", path: "copy \(number)")
+            let first = ben.files.fetch(refs[0], to: place)
+            let second = ben.files.fetch(refs[1], to: place)
+            await first.cancel()
+            try #require(try await finished(second)?.state == .done)
+            #expect(try Data(contentsOf: ben.folder.appending(path: "copy \(number)")) == versions[1])
+        }
+    }
 }
 
 final class Room: Sendable {

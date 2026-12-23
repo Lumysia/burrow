@@ -36,6 +36,8 @@ package final class FileFetchJob: FileFetch {
         (progress, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
+    var isStopped: Bool { state.withLock { $0.stopped } }
+
     var key: FetchKey { FetchKey(file: file.id, destination: destination) }
 
     enum Outcome {
