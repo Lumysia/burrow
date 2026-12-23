@@ -12,8 +12,6 @@ package enum FileFrame: Hashable, Sendable, Codable {
     package static let channel: ChannelName = "files"
     static let maximumBytes = Chunker.maximum + 1024
     static let batch = 8
-    /// Wants a fetch keeps in flight to one source, so the next batch is on its way while the
-    /// last one is written.
     static let window = 8
     static let asksKept = 4096
 }
@@ -255,8 +253,6 @@ package actor FileService {
         return FileRef(id: file, size: size)
     }
 
-    /// The file already registered at `location`, when its size and modification time still
-    /// match, so a big file offered or attached again isn't read and hashed again.
     private func unchanged(at location: FileLocation, url: URL) throws(BurrowError) -> FileRef? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
               let size = (attributes[.size] as? NSNumber)?.int64Value,

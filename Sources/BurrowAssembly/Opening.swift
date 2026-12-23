@@ -24,11 +24,6 @@ extension Burrow {
         try place.book.reset()
     }
 
-    /// Removes an identity from this device without opening it or going online: its stored data
-    /// and every secret under its name. Like `forgetThisDevice`, it refuses (`notAllowed`) when
-    /// this device is the keeper and the person has other devices; hand the keeper role over
-    /// first. Call it while that identity isn't open. Returns whether no device list names this
-    /// device any more; `false` means the main device still lists it, since it wasn't told.
     @discardableResult
     public static func forget(_ configuration: BurrowConfiguration) throws(BurrowError) -> Bool {
         let folder = configuration.identityFolder
@@ -38,7 +33,6 @@ extension Burrow {
         return !staysListed
     }
 
-    /// Whether the person's device list, kept by another device, names this one.
     private static func refusingKeeperWithOtherDevices(in folder: URL, secrets: any SecretStore) throws(BurrowError) -> Bool {
         let store: Store
         do { store = try Store(folder: folder, schemas: Place.schemas) } catch { throw .store(error) }

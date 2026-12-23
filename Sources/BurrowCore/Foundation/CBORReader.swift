@@ -1,20 +1,6 @@
 import Foundation
 import SwiftCBOR
 
-/// Reads the subset of CBOR that Wire writes, and nothing else.
-///
-/// SwiftCBOR's general decoder builds maps as `[CBOR: CBOR]` before we can
-/// look at the keys, and `CBOR`'s hashing is not consistent with its equality
-/// for every item (a map's hash follows its dictionary's iteration order), so a
-/// hostile map whose keys are equal maps can trap inside the dictionary insert.
-/// Wire only ever writes text-string map keys, so this reader refuses every
-/// other key before anything is inserted. It also refuses tags, indefinite
-/// lengths, undefined and other simple values, checks every length against the
-/// bytes that are left, limits nesting to `Wire.maximumDepth` and the number of
-/// items to what the caller allows, and refuses integers a signed 64-bit one can't hold.
-///
-/// It does not check that the encoding is canonical; `Wire.decode` does that by
-/// encoding the result again and comparing the bytes.
 struct CBORReader {
     enum Failure: Error {
         case malformed
@@ -29,7 +15,6 @@ struct CBORReader {
         self.items = items
     }
 
-    /// The single item that makes up all of `data`.
     static func item(from data: Data, items: Int) throws(Failure) -> CBOR {
         var reader = CBORReader(data, items: items)
         let item = try reader.item(depth: 0)
@@ -55,7 +40,6 @@ struct CBORReader {
         try take(size).reduce(0) { $0 << 8 | UInt64($1) }
     }
 
-    /// The argument that follows an initial byte with major type 0 to 5.
     private mutating func argument(_ info: UInt8) throws(Failure) -> UInt64 {
         switch info {
         case 0..<24: UInt64(info)
@@ -63,7 +47,7 @@ struct CBORReader {
         case 25: try number(2)
         case 26: try number(4)
         case 27: try number(8)
-        default: throw .malformed  // reserved, or an indefinite length
+        default: throw .malformed
         }
     }
 
@@ -73,7 +57,6 @@ struct CBORReader {
         return value
     }
 
-    /// A length that must fit in what is left, given each element takes at least `minimum` bytes.
     private mutating func length(_ info: UInt8, minimum: Int = 1) throws(Failure) -> Int {
         let length = try argument(info)
         guard length <= UInt64(remaining / minimum) else { throw .malformed }
@@ -105,8 +88,6 @@ struct CBORReader {
             let count = try length(info, minimum: 2)
             var map: [CBOR: CBOR] = [:]
             for _ in 0..<count {
-                // Text strings hash consistently with their equality, so this
-                // lookup is sound; any other key type is refused before insertion.
                 let keyInitial = try byte()
                 guard keyInitial >> 5 == 3 else { throw .malformed }
                 let key = CBOR.utf8String(try text(keyInitial & 0x1f))
@@ -117,7 +98,7 @@ struct CBORReader {
         case 7:
             return try simple(info)
         default:
-            throw .malformed  // tags
+            throw .malformed
         }
     }
 
@@ -135,11 +116,10 @@ struct CBORReader {
         case 25: return .double(Self.double(half: UInt16(try number(2))))
         case 26: return .double(Self.double(float: UInt32(try number(4))))
         case 27: return .double(Double(bitPattern: try number(8)))
-        default: throw .malformed  // undefined, other simple values, break
+        default: throw .malformed
         }
     }
 
-    /// Widens half-precision bits exactly, keeping a NaN's sign and payload.
     static func double(half bits: UInt16) -> Double {
         let sign = UInt64(bits & 0x8000) << 48
         let exponent = Int(bits >> 10 & 0x1f)
@@ -154,7 +134,6 @@ struct CBORReader {
         }
     }
 
-    /// Widens single-precision bits exactly, keeping a NaN's sign and payload.
     static func double(float bits: UInt32) -> Double {
         let float = Float(bitPattern: bits)
         guard float.isNaN else { return Double(float) }
