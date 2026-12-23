@@ -8,10 +8,7 @@ use tokio::{
     net::{TcpListener, TcpStream},
 };
 
-use crate::{
-    ShimError,
-    mail::{MailAccount, MailSecurity, MailServer},
-};
+use crate::TestnetError;
 
 const PASSWORD: &str = "test-password";
 
@@ -32,11 +29,11 @@ pub struct LocalMailServer {
 #[uniffi::export(async_runtime = "tokio")]
 impl LocalMailServer {
     #[uniffi::constructor]
-    pub async fn start() -> Result<Arc<Self>, ShimError> {
-        let imap = TcpListener::bind("127.0.0.1:0").await.map_err(ShimError::failed)?;
-        let smtp = TcpListener::bind("127.0.0.1:0").await.map_err(ShimError::failed)?;
+    pub async fn start() -> Result<Arc<Self>, TestnetError> {
+        let imap = TcpListener::bind("127.0.0.1:0").await.map_err(TestnetError::new)?;
+        let smtp = TcpListener::bind("127.0.0.1:0").await.map_err(TestnetError::new)?;
         let boxes = Arc::new(Mutex::new(Boxes::default()));
-        let ports = (imap.local_addr().map_err(ShimError::failed)?.port(), smtp.local_addr().map_err(ShimError::failed)?.port());
+        let ports = (imap.local_addr().map_err(TestnetError::new)?.port(), smtp.local_addr().map_err(TestnetError::new)?.port());
         let tasks = [(imap, true), (smtp, false)]
             .into_iter()
             .map(|(listener, is_imap)| {
@@ -54,9 +51,16 @@ impl LocalMailServer {
         Ok(Arc::new(Self { boxes, imap: ports.0, smtp: ports.1, tasks }))
     }
 
-    pub fn account(&self, address: String) -> MailAccount {
-        let server = |port| MailServer { host: "127.0.0.1".into(), port, security: MailSecurity::Plain };
-        MailAccount { login: address.clone(), address, password: PASSWORD.into(), imap: server(self.imap), smtp: server(self.smtp) }
+    pub fn password(&self) -> String {
+        PASSWORD.into()
+    }
+
+    pub fn imap_port(&self) -> u16 {
+        self.imap
+    }
+
+    pub fn smtp_port(&self) -> u16 {
+        self.smtp
     }
 
     pub fn held(&self, address: String) -> u32 {

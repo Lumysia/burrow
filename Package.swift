@@ -76,8 +76,9 @@ let package = Package(
                 .linkedLibrary("resolv", .when(platforms: [.macOS, .iOS])),
             ]
         ),
+        .target(name: "BurrowTestShim", dependencies: ["BurrowShimFFI", "BurrowShim"]),
         .target(name: "BurrowNetwork", dependencies: ["BurrowCore", "BurrowShim"]),
-        .target(name: "BurrowTestNetwork", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowShim"]),
+        .target(name: "BurrowTestNetwork", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowTestShim"]),
         .testTarget(
             name: "BurrowCoreTests",
             dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowChats", "BurrowLive", "BurrowNetwork", "BurrowTestSupport", .product(name: "SwiftCBOR", package: "SwiftCBOR")],
@@ -97,7 +98,7 @@ let package = Package(
         .testTarget(name: "BurrowSyncTests", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(
             name: "BurrowNetworkTests",
-            dependencies: ["BurrowCore", "BurrowNetwork", "BurrowTestNetwork", "BurrowTestSupport"],
+            dependencies: ["BurrowCore", "BurrowNetwork", "BurrowTestNetwork", "BurrowTestShim", "BurrowTestSupport"],
             exclude: ["Vectors"]
         ),
     ]

@@ -25,7 +25,7 @@ pub(crate) trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
 impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 
 #[derive(Clone, Debug)]
-pub(crate) struct Proxy {
+pub struct Proxy {
     url: Url,
 }
 
@@ -78,7 +78,7 @@ impl Proxy {
     }
 }
 
-pub(crate) async fn connect(proxy: Option<&Proxy>, host: &str, port: u16) -> io::Result<TcpStream> {
+pub async fn connect(proxy: Option<&Proxy>, host: &str, port: u16) -> io::Result<TcpStream> {
     match proxy {
         Some(proxy) => proxy.open(host, port).await,
         None => TcpStream::connect((host, port)).await,
@@ -254,7 +254,7 @@ async fn keep_warm(index: usize, host: String, port: u16, upstream: Proxy, ready
     }
 }
 
-pub(crate) async fn http_tunnel(mut client: TcpStream, expected: Option<&str>, open: impl AsyncFnOnce(String, u16) -> io::Result<TcpStream>) -> io::Result<Option<(TcpStream, TcpStream)>> {
+pub async fn http_tunnel(mut client: TcpStream, expected: Option<&str>, open: impl AsyncFnOnce(String, u16) -> io::Result<TcpStream>) -> io::Result<Option<(TcpStream, TcpStream)>> {
     let head = read_head(&mut client).await?;
     let text = String::from_utf8_lossy(&head).into_owned();
     let mut lines = text.split("\r\n");

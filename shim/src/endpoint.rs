@@ -10,6 +10,7 @@ use iroh::{
     endpoint::{BindOpts, IdleTimeout, QuicTransportConfig, presets},
 };
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
+use tokio::task::JoinSet;
 
 use crate::{Connection, ProxyBridge, ShimError};
 
@@ -41,6 +42,7 @@ pub struct EndpointAddress {
 pub struct Endpoint {
     id: PublicKey,
     inner: Mutex<Option<iroh::Endpoint>>,
+    handshakes: tokio::sync::Mutex<JoinSet<Option<iroh::endpoint::Connection>>>,
     alpn: Vec<u8>,
     finding: Option<tokio::task::JoinHandle<()>>,
 }
@@ -53,6 +55,10 @@ pub fn default_relays() -> Vec<String> {
 pub(crate) fn post_quantum_only() -> Arc<CryptoProvider> {
     Arc::new(CryptoProvider { kx_groups: vec![aws_lc_rs::kx_group::X25519MLKEM768], ..aws_lc_rs::default_provider() })
 }
+
+const HANDSHAKES: usize = 256;
+const HANDSHAKES_UNPROVEN: usize = 32;
+const HANDSHAKE_PATIENCE: Duration = Duration::from_secs(10);
 
 const OWN_PORTS: std::ops::Range<u16> = 16384..32768;
 const OWN_PORT_PATIENCE: Duration = Duration::from_millis(500);
@@ -120,7 +126,7 @@ impl Endpoint {
         }
         .map_err(ShimError::failed)?;
         let finding = config.proxy.map(|bridge| tokio::spawn(find_home_through(bridge, inner.clone(), relays)));
-        Ok(Arc::new(Self { id: inner.id(), inner: Mutex::new(Some(inner)), alpn: config.alpn, finding }))
+        Ok(Arc::new(Self { id: inner.id(), inner: Mutex::new(Some(inner)), handshakes: Default::default(), alpn: config.alpn, finding }))
     }
 
     pub fn id(&self) -> Vec<u8> {
@@ -158,10 +164,22 @@ impl Endpoint {
 
     pub async fn accept(&self) -> Option<Arc<Connection>> {
         let inner = self.open()?;
+        let mut handshakes = self.handshakes.lock().await;
         loop {
-            let incoming = inner.accept().await?;
-            if let Ok(connection) = incoming.await {
-                return Some(Arc::new(Connection::new(connection)));
+            tokio::select! {
+                Some(done) = handshakes.join_next() => {
+                    if let Ok(Some(connection)) = done {
+                        return Some(Arc::new(Connection::new(connection)));
+                    }
+                }
+                incoming = inner.accept() => {
+                    let incoming = incoming?;
+                    match handshakes.len() {
+                        HANDSHAKES.. => incoming.refuse(),
+                        HANDSHAKES_UNPROVEN.. if !incoming.remote_addr_validated() => drop(incoming.retry()),
+                        _ => drop(handshakes.spawn(async move { tokio::time::timeout(HANDSHAKE_PATIENCE, incoming.into_future()).await.ok()?.ok() })),
+                    }
+                }
             }
         }
     }
@@ -171,6 +189,7 @@ impl Endpoint {
         if let Some(inner) = self.open() {
             inner.close().await;
         }
+        self.handshakes.lock().await.shutdown().await;
         self.inner.lock().expect("poisoned").take();
     }
 }
@@ -224,7 +243,7 @@ async fn report_again(endpoint: &iroh::Endpoint, relay: &RelayConfig) {
     endpoint.insert_relay(relay.url.clone(), Arc::new(relay.clone())).await;
 }
 
-pub(crate) fn address(addr: EndpointAddr) -> EndpointAddress {
+pub fn address(addr: EndpointAddr) -> EndpointAddress {
     EndpointAddress {
         id: addr.id.as_bytes().to_vec(),
         relays: addr.relay_urls().map(ToString::to_string).collect(),
@@ -232,7 +251,7 @@ pub(crate) fn address(addr: EndpointAddr) -> EndpointAddress {
     }
 }
 
-pub(crate) fn endpoint_addr(address: &EndpointAddress) -> Result<EndpointAddr, ShimError> {
+pub fn endpoint_addr(address: &EndpointAddress) -> Result<EndpointAddr, ShimError> {
     let id: [u8; 32] = address.id.as_slice().try_into().map_err(|_| ShimError::invalid("endpoint id must be 32 bytes"))?;
     let id = PublicKey::from_bytes(&id).map_err(ShimError::invalid)?;
     let relays = address.relays.iter().map(|url| url.parse().map(TransportAddr::Relay).map_err(ShimError::invalid));

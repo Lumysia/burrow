@@ -91,6 +91,17 @@ fn servers(texts: &[String], schemes: &[&str]) -> Result<Vec<Server>, ShimError>
         .collect()
 }
 
+pub(crate) async fn body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>, ShimError> {
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(ShimError::unreachable)? {
+        if body.len() + chunk.len() > limit {
+            return Err(ShimError::TooLarge { limit: limit as u64 });
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
 pub(crate) fn web_tls() -> rustls::ClientConfig {
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
@@ -183,7 +194,7 @@ impl Pkarr {
                     return Some(Vec::new());
                 }
                 let response = response.error_for_status().ok()?;
-                Some(vec![read_packet(&key, &response.bytes().await.ok()?)?])
+                Some(vec![read_packet(&key, &body(response, SIGNATURE + STAMP + MAX_PACKET).await.ok()?)?])
             })
         });
         collect(readings.collect()).await
@@ -224,9 +235,6 @@ fn signed_packet(key: &SigningKey, seq: i64, value: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn read_packet(key: &VerifyingKey, body: &[u8]) -> Option<Found> {
-    if body.len() > SIGNATURE + STAMP + MAX_PACKET {
-        return None;
-    }
     let (signature, rest) = body.split_first_chunk::<SIGNATURE>()?;
     let (stamp, packet) = rest.split_first_chunk::<STAMP>()?;
     let seq = i64::from_be_bytes(*stamp);

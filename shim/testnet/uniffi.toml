@@ -1,0 +1,4 @@
+[bindings.swift]
+ffi_module_name = "BurrowTestShimFFI"
+ffi_module_filename = "BurrowTestShimFFI"
+module_name = "BurrowTestShim"

@@ -32,7 +32,7 @@ jobs:
         id: shim
         with:
           path: shim/build/BurrowShimFFI.artifactbundle
-          key: shim-linux-${{ hashFiles('shim/**', 'Sources/BurrowShim/**', '!shim/build/**', '!shim/target/**') }}
+          key: shim-linux-${{ hashFiles('shim/**', 'Sources/BurrowShim/**', 'Sources/BurrowTestShim/**', '!shim/build/**', '!shim/target/**') }}
       - if: steps.shim.outputs.cache-hit != 'true'
         run: |
           apt-get update && apt-get install -y curl build-essential
@@ -42,7 +42,7 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           shim/build.sh linux
-          git diff --exit-code Sources/BurrowShim
+          git diff --exit-code Sources/BurrowShim Sources/BurrowTestShim
       - uses: actions/upload-artifact@v7
         with:
           name: shim-linux
@@ -60,12 +60,12 @@ jobs:
         id: shim
         with:
           path: shim/build/BurrowShimFFI.xcframework
-          key: shim-apple-${{ hashFiles('shim/**', 'Sources/BurrowShim/**', '!shim/build/**', '!shim/target/**') }}
+          key: shim-apple-${{ hashFiles('shim/**', 'Sources/BurrowShim/**', 'Sources/BurrowTestShim/**', '!shim/build/**', '!shim/target/**') }}
       - if: steps.shim.outputs.cache-hit != 'true'
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
           shim/build.sh apple aarch64-apple-darwin aarch64-apple-ios-sim x86_64-apple-ios
-          git diff --exit-code Sources/BurrowShim
+          git diff --exit-code Sources/BurrowShim Sources/BurrowTestShim
       - uses: actions/upload-artifact@v7
         with:
           name: shim-apple

@@ -1,0 +1,24 @@
+[package]
+name = "burrow-bundle"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+description = "One static library with the shim and the test servers; an app links only the parts it calls"
+publish = false
+
+[lib]
+name = "burrow_bundle"
+crate-type = ["staticlib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+burrow-shim = { path = ".." }
+burrow-testnet = { path = "../testnet" }
+uniffi = { version = "0.33", features = ["tokio"] }
