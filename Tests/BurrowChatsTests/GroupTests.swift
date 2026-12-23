@@ -144,7 +144,7 @@ struct GroupTests {
     }
 
     @Test
-    func aRemovalBeatsWhatTheRemovedDidMeanwhileAndMutualRemovalsRemoveBoth() async throws {
+    func aRemovalBeatsWhatTheRemovedDidMeanwhileAndAnAdminCannotRemoveAnOlderOne() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
         let cy = try await world.person(named: "Cy")
@@ -164,10 +164,9 @@ struct GroupTests {
 
         await ben.setOnline(false)
         try await ana.groups.remove(ben.peer.person, from: id)
-        try await ben.groups.remove(ana.peer.person, from: id)
+        await #expect(throws: BurrowError.notAllowed) { try await ben.groups.remove(ana.peer.person, from: id) }
         await ben.setOnline(true)
-        try await until { await group(ana, id)?.members.isEmpty == true }
-        try await until { await group(ben, id)?.members.isEmpty == true }
+        for node in [ana, ben] { try await until { await group(node, id)?.members.map(\.person) == [ana.peer.person] } }
     }
 
     @Test
@@ -279,47 +278,153 @@ struct GroupTests {
         #expect(try await ana.payloads(of: GroupBook.invite).isEmpty)
     }
 
-    func logged(_ author: PeerDevice, _ sequence: UInt64, _ change: GroupChange) -> LoggedChange {
-        let dot = Dot(device: author.device, sequence: sequence)
-        return LoggedChange(id: GroupGraph.id(of: dot), author: author.person, dot: dot, node: GroupNode(change))
+    func change(_ node: World.Node, _ operation: GroupOperation, after parents: [Digest], in group: GroupID) async throws -> Digest {
+        let change = GroupChange(parents: parents, operation: operation)
+        return GroupGraph.id(of: try await node.engine.append(try ChatKinds.payload(GroupBook.change, change), to: .roster(group)), GroupNode(change))
     }
 
-    @Test func aGroupOfTheLargestSizeCanBeCreated() throws {
-        let creator = try LocalPerson.create(at: world.now).person.peer
-        let salt = Data(repeating: 2, count: 16)
-        let group = try #require(GroupGraph.groupID(creator: creator.person, salt: salt))
-        var seats: [GroupSeat] = []
-        for _ in 1..<Limits.groupMembers {
-            let created = try LocalPerson.create(at: world.now)
-            seats.append(GroupSeat(person: created.person.peer.person, role: .member, list: created.list))
-        }
-        let changes = try GroupService.creation(salt: salt, name: "Hike", seats: seats, after: Dot(device: creator.device, sequence: 4))
-        var graph = GroupGraph(group: group)
-        for (offset, change) in changes.enumerated() {
-            _ = try ChatKinds.payload(GroupBook.change, change)
-            graph.insert(logged(creator, 5 + UInt64(offset), change))
-        }
-        #expect(graph.state.members.count == Limits.groupMembers)
+    func role(of person: World.Node, at node: World.Node, in id: GroupID) async -> GroupRole? {
+        await group(node, id)?.members.first { $0.person == person.peer.person }?.role
     }
 
-    @Test func concurrentAddsAtTheCapKeepTheGroupWithinIt() throws {
-        let admin = try LocalPerson.create(at: world.now).person.peer
-        let salt = Data(repeating: 2, count: 16)
-        let group = try #require(GroupGraph.groupID(creator: admin.person, salt: salt))
-        var graph = GroupGraph(group: group)
-        let other = try LocalPerson.create(at: world.now)
-        let start = logged(admin, 1, GroupChange(parents: [], operation: .create(salt: salt, name: "Hike", members: [GroupSeat(person: other.person.peer.person, role: .admin, list: other.list)])))
-        graph.insert(start)
-        var parent = start.id
-        for sequence in 2...64 {
-            let created = try LocalPerson.create(at: world.now)
-            let seat = GroupSeat(person: created.person.peer.person, role: .member, list: created.list)
-            let change = sequence == 64 ? logged(other.person.peer, 1, GroupChange(parents: [parent], operation: .add(seat: seat, positions: [])))
-                : logged(admin, UInt64(sequence), GroupChange(parents: [parent], operation: .add(seat: seat, positions: [])))
-            graph.insert(change)
-            if sequence < 63 { parent = change.id }
+    func written(by node: World.Node, in scope: LogScope) async throws -> [SignedEntry] {
+        try await node.engine.database { db in try db.entries(scope, node.peer.device, after: 0, through: .max) }
+    }
+
+    @Test
+    func anAdminWhoWasDemotedOrRemovedChangesNothingLongAfterwards() async throws {
+        let (ana, ben, cy, id) = try await threeInAGroup()
+        try await ana.groups.setRole(.admin, of: ben.peer.person, in: id)
+        try await until { await role(of: ben, at: cy, in: id) == .admin }
+        try await until { await role(of: ben, at: ben, in: id) == .admin }
+        let old = try #require(ben.chat.groupService.book.graph(id)).heads
+        try await ana.groups.setRole(.member, of: ben.peer.person, in: id)
+        for node in [ana, ben, cy] { try await until { await role(of: ben, at: node, in: id) == .member } }
+        world.advance(days: 60)
+        let renamed = try await change(ben, .rename("mine"), after: old, in: id)
+        _ = try await change(ben, .role(person: ben.peer.person, role: .admin, positions: []), after: [renamed], in: id)
+        _ = await ana.engine.receive(try await written(by: ben, in: .roster(id)))
+        try await until { ana.chat.groupService.book.graph(id)?.knows(renamed) == true }
+        #expect(await role(of: ben, at: ana, in: id) == .member)
+
+        try await ana.groups.remove(ben.peer.person, from: id)
+        try await until { await role(of: ben, at: cy, in: id) == nil }
+        world.advance(days: 60)
+        _ = try await change(ben, .remove(person: cy.peer.person, positions: []), after: old, in: id)
+        let last = try await change(ben, .remove(person: ana.peer.person, positions: []), after: old, in: id)
+        for node in [ana, cy] {
+            _ = await node.engine.receive(try await written(by: ben, in: .roster(id)))
+            try await until { node.chat.groupService.book.graph(id)?.knows(last) == true }
+            #expect(await group(node, id)?.members.count == 2)
+            #expect(await group(node, id)?.name == "Hike")
         }
-        try #require(graph.state(at: parent)?.members.count == 63)
-        #expect(graph.state.members.count == Limits.groupMembers)
+    }
+
+    func forged(_ text: String, by node: World.Node, basis: Digest?, in scope: LogScope) async throws -> SignedEntry {
+        let author = node.peer.device
+        let signer = await node.engine.me.signer
+        let payload = try ChatKinds.payload(ChatKinds.message, ChatMessage(content: .text(text), attachments: [], replyTo: nil))
+        return try await node.engine.database { db in
+            let position = try db.log(scope, author)
+            let body = EntryBody(scope: scope, author: author, sequence: position.contiguous + 1, previous: position.head, basis: basis, time: HybridTime(milliseconds: world.now, counter: 0, device: author), content: .message(payload))
+            let signed = try SignedEntry(body, signedBy: signer)
+            try db.storeEntry(signed, body, applied: true)
+            try db.setPosition(body.sequence, head: signed.digest, scope, author)
+            return signed
+        }
+    }
+
+    @Test
+    func aReadersMessageShowsNowhereWhateverBasisItNames() async throws {
+        let (ana, ben, _, id) = try await threeInAGroup()
+        let old = try #require(ben.chat.groupService.book.graph(id)).heads.last
+        try await ana.groups.setRole(.reader, of: ben.peer.person, in: id)
+        try await until { await role(of: ben, at: ana, in: id) == .reader }
+        let scope = LogScope.group(id)
+        for basis in [nil, old, ana.chat.groupService.book.basis(of: id)] {
+            _ = await ana.engine.receive([try await forged("reader speaks", by: ben, basis: basis, in: scope)])
+        }
+        let unknown = GroupGraph.id(of: Dot(device: ben.peer.device, sequence: 9_999), GroupNode(parents: [], step: .operation(.merge)))
+        let last = try await forged("later", by: ben, basis: unknown, in: scope)
+        _ = await ana.engine.receive([last])
+        let position = try #require(last.decoded()?.sequence)
+        try await until { try await ana.engine.contiguous(in: scope).first { $0.device == ben.peer.device }?.sequence == position - 1 }
+        #expect(try await texts(ana, id).isEmpty)
+    }
+
+    @Test
+    func aMessageWaitsForTheChangeItWasWrittenUnder() async throws {
+        let (ana, ben, cy, id) = try await threeInAGroup()
+        await cy.setOnline(false)
+        try await ana.groups.rename(id, to: "Climb")
+        try await until { await group(ben, id)?.name == "Climb" }
+        _ = try await ben.conversations.send(Draft(.text("nice name")), to: .group(id))
+        _ = await cy.engine.receive(try await written(by: ben, in: .group(id)))
+        #expect(try await texts(cy, id).isEmpty)
+        _ = await cy.engine.receive(try await written(by: ana, in: .roster(id)))
+        try await until { try await texts(cy, id) == ["nice name"] }
+    }
+
+    @Test
+    func someoneWhoLeftOrWasRemovedCanBeAddedAgain() async throws {
+        let (ana, ben, cy, id) = try await threeInAGroup()
+        _ = try await ben.conversations.send(Draft(.text("bye")), to: .group(id))
+        try await ben.groups.leave(id)
+        for node in [ana, ben, cy] { try await until { await role(of: ben, at: node, in: id) == nil } }
+        for node in [ana, cy] { try await until { try await texts(node, id) == ["bye"] } }
+        for text in ["welcome back", "hello again"] {
+            _ = try await ana.conversations.send(Draft(.text("between")), to: .group(id))
+            try await ana.groups.add(ben.peer.person, as: .member, to: id)
+            for node in [ana, ben, cy] { try await until { await role(of: ben, at: node, in: id) == .member } }
+            world.advance(seconds: 1)
+            _ = try await ana.conversations.send(Draft(.text(text)), to: .group(id))
+            try await until { try await texts(ben, id).last == text }
+            #expect(try await !texts(ben, id).contains("between"))
+            try await ana.groups.remove(ben.peer.person, from: id)
+            for node in [ana, ben, cy] { try await until { await role(of: ben, at: node, in: id) == nil } }
+        }
+    }
+
+    @Test
+    func aForkedChangeReachesWhoeverHoldsTheOtherVersion() async throws {
+        let (ana, ben, cy, id) = try await threeInAGroup()
+        try await ana.groups.setRole(.admin, of: ben.peer.person, in: id)
+        for node in [ana, ben, cy] { try await until { await role(of: ben, at: node, in: id) == .admin } }
+        let scope = LogScope.roster(id)
+        await ben.setOnline(false)
+        await cy.setOnline(false)
+        let parents = try #require(ben.chat.groupService.book.graph(id)).heads
+        let signer = await ben.engine.me.signer
+        var versions: [SignedEntry] = []
+        for name in ["Ana's", "Cy's"] {
+            let payload = try ChatKinds.payload(GroupBook.change, GroupChange(parents: parents, operation: .rename(name)))
+            versions.append(try await ben.engine.database { db in
+                let position = try db.log(scope, ben.peer.device)
+                let body = EntryBody(scope: scope, author: ben.peer.device, sequence: position.contiguous + 1, previous: position.head, basis: parents.last, time: HybridTime(milliseconds: world.now, counter: 0, device: ben.peer.device), content: .message(payload))
+                return try SignedEntry(body, signedBy: signer)
+            })
+        }
+        _ = await ana.engine.receive([versions[0]])
+        _ = await cy.engine.receive([versions[1]])
+        try await until { await group(ana, id)?.name == "Ana's" }
+        try await until { await group(cy, id)?.name == "Cy's" }
+        await cy.setOnline(true)
+        @Sendable func heads(_ node: World.Node) -> [Digest]? { node.chat.groupService.book.graph(id)?.heads }
+        try await until { heads(ana)?.count == 2 && heads(ana) == heads(cy) }
+        #expect(ana.chat.groupService.book.current(id) == cy.chat.groupService.book.current(id))
+        try await ana.groups.rename(id, to: "Agreed")
+        try await until { await group(cy, id)?.name == "Agreed" }
+    }
+
+    @Test
+    func aGroupFromBeforeTheFormatChangedSaysSoAndIsNotUsed() async throws {
+        let ana = try await world.person(named: "Ana")
+        let id = try await ana.groupFromBefore(named: "Old crew", saying: "low tide")
+        try await until { await group(ana, id)?.isOutdated == true }
+        #expect(await group(ana, id)?.name == "Old crew")
+        #expect(await group(ana, id)?.myRole == nil)
+        #expect(await ana.item(.group(id))?.title == .group("Old crew"))
+        #expect(ana.chat.groupService.book.groups().isEmpty)
+        await #expect(throws: BurrowError.notAllowed) { try await ana.conversations.send(Draft(.text("hi")), to: .group(id)) }
     }
 }

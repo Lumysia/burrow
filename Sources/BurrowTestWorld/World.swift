@@ -8,7 +8,7 @@ import Foundation
 import Synchronization
 
 package enum WorldError: Error {
-    case timedOut
+    case timedOut(line: Int)
     case noList
 }
 
@@ -58,7 +58,7 @@ package final class World: Sendable {
     private let meets: Bool
     private let module: (@Sendable (NodeParts) async throws -> any WorldModule)?
 
-    package static let baseSchemas = [SyncTables.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema]
+    package static let baseSchemas = [SyncTables.schema, StrayEntries.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema]
 
     package init(live: Bool = false, meets: Bool = true, schemas: [Schema] = [], module: (@Sendable (NodeParts) async throws -> any WorldModule)? = nil) {
         self.live = live
@@ -220,6 +220,6 @@ package func eventually(_ timeout: Duration = .seconds(10), _ condition: @Sendab
     return try await condition()
 }
 
-package func until(_ timeout: Duration = .seconds(10), _ condition: @Sendable () async throws -> Bool) async throws {
-    guard try await eventually(timeout, condition) else { throw WorldError.timedOut }
+package func until(_ timeout: Duration = .seconds(10), line: Int = #line, _ condition: @Sendable () async throws -> Bool) async throws {
+    guard try await eventually(timeout, condition) else { throw WorldError.timedOut(line: line) }
 }

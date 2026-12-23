@@ -17,7 +17,7 @@ struct Place: Sendable {
     let now: @Sendable () -> UInt64
 
     static let schemas = [
-        SyncTables.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema,
+        SyncTables.schema, StrayEntries.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema,
         ChatProjection.schema, ChatProjection.keptSchema, MomentProjection.schema, FileService.schema, GroupBook.schema,
         KeptParcels.schema, NoteBook.schema, KeptAddresses.schema,
         NetworkBook.schema, setupSchema,

@@ -76,10 +76,10 @@ package final class ChatProjection: LogProjection {
         switch message.payload.kind {
         case ChatKinds.message.name:
             guard let chat = ChatKinds.decoded(ChatMessage.self, message.payload, ChatKinds.message) else { return }
-            if case .group(let group) = message.scope, !groups.allowsPost(by: message.author, in: group, at: message.basis) { return }
+            guard groups.allowsPost(message) else { return }
             try insert(chat, scope: message.scope, dot: message.dot, sender: message.author, time: message.time, live: message.arrival == .live, note: .entry, db)
         case ChatKinds.change.name:
-            guard let change = ChatKinds.decoded(ChatChange.self, message.payload, ChatKinds.change) else { return }
+            guard groups.allowsPost(message), let change = ChatKinds.decoded(ChatChange.self, message.payload, ChatKinds.change) else { return }
             try db.execute(sql: "INSERT OR IGNORE INTO chat_changes (scope, author, sequence, sender, time, target_author, target_sequence, change) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", arguments: [
                 message.scope.key, message.dot.device.bytes, Int64(message.dot.sequence), message.author.bytes, Int64(clamping: message.time.milliseconds),
                 change.target.device.bytes, Int64(change.target.sequence), try Wire.encode(change),

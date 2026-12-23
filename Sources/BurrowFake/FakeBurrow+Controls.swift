@@ -53,6 +53,7 @@ extension FakeBurrow {
         for var group in directory.groups.values {
             guard let index = group.members.firstIndex(where: { $0.person == person }) else { continue }
             group.members[index] = GroupMember(person: new, role: group.members[index].role)
+            group.updateManageable(by: me)
             directory.update(group)
             hub.publish(.groupChanged(group.id))
         }
@@ -123,6 +124,7 @@ extension FakeBurrow {
         group.members.removeAll { $0.person == me }
         if let role { group.members.append(GroupMember(person: me, role: role)) }
         group.myRole = role
+        group.updateManageable(by: me)
         directory.update(group)
         hub.publish(.groupChanged(id))
     }

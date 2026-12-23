@@ -10,6 +10,7 @@ final class World: Sendable {
         let key: SigningKey
         let receiving = OpeningKey.generate()
         var lastSequences: [LogScope: UInt64]?
+        var ends: [LogScope: LogEnd] = [:]
         var receivingKeyIsStale = false
     }
 
@@ -43,14 +44,14 @@ final class World: Sendable {
         let peer = PeerDevice(person: person, device: .random())
         let key = SigningKey.generate()
         state.withLock { $0.members[peer.device] = Member(peer: peer, key: key, lastSequences: nil) }
-        return try await device(peer, key: key, store: Store.inMemory(schemas: [SyncTables.schema]))
+        return try await device(peer, key: key, store: Store.inMemory(schemas: [SyncTables.schema, StrayEntries.schema]))
     }
 
     func join(_ peer: PeerDevice, key: SigningKey, network: any Network, store: Store? = nil) async throws -> Device {
         state.withLock { state in
             if state.members[peer.device] == nil { state.members[peer.device] = Member(peer: peer, key: key, lastSequences: nil) }
         }
-        return try await device(peer, key: key, store: store ?? Store.inMemory(schemas: [SyncTables.schema]), network: network)
+        return try await device(peer, key: key, store: store ?? Store.inMemory(schemas: [SyncTables.schema, StrayEntries.schema]), network: network)
     }
 
     func device(_ peer: PeerDevice, key: SigningKey, store: Store, network node: (any Network)? = nil) async throws -> Device {
@@ -64,8 +65,11 @@ final class World: Sendable {
         return Device(peer: peer, key: key, store: store, engine: engine, history: history, world: self)
     }
 
-    func remove(_ device: Device, pinned: [LogScope: UInt64]) {
-        state.withLock { $0.members[device.peer.device]?.lastSequences = pinned }
+    func remove(_ device: Device, pinned: [LogScope: UInt64], ends: [LogScope: LogEnd] = [:]) {
+        state.withLock { state in
+            state.members[device.peer.device]?.lastSequences = pinned
+            state.members[device.peer.device]?.ends = ends
+        }
     }
 
     fileprivate func scopes(of person: PersonID) -> [LogScope] {
@@ -82,7 +86,7 @@ final class World: Sendable {
         }
         return state.withLock { state in
             state.members.values.filter { people.contains($0.peer.person) }.map { member in
-                ScopeDevice(peer: member.peer, verifyingKey: member.key.verifyingKey, standing: member.lastSequences.map { .removed(through: $0[scope]) } ?? .active)
+                ScopeDevice(peer: member.peer, verifyingKey: member.key.verifyingKey, standing: member.lastSequences.map { .removed(through: $0[scope], end: member.ends[scope]) } ?? .active)
             }
         }
     }

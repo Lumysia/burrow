@@ -3,296 +3,155 @@ import BurrowPeople
 import BurrowSync
 import Foundation
 
-package struct GroupSeat: Hashable, Sendable, Codable {
-    package let person: PersonID
-    package let role: GroupRole
-    package let list: SignedDeviceList
-}
-
-package enum GroupOperation: Hashable, Sendable, Codable {
-    case create(salt: Data, name: String, members: [GroupSeat])
-    case add(seat: GroupSeat, positions: [Dot])
-    case remove(person: PersonID, positions: [Dot])
-    case role(person: PersonID, role: GroupRole)
-    case rename(String)
-    case avatar(FileRef?)
-    case merge
-}
-
-package struct GroupChange: Hashable, Sendable, Codable {
-    package let parents: [Digest]
-    package let operation: GroupOperation
-}
-
-package struct GroupInvite: Hashable, Sendable, Codable {
-    package let group: GroupID
-    package let creator: SignedDeviceList?
-}
-
-enum GroupStep: Hashable, Sendable, Codable {
-    case operation(GroupOperation)
-    case move(to: PersonID, list: SignedDeviceList)
-}
-
-struct GroupNode: Hashable, Sendable, Codable {
-    let parents: [Digest]
-    let step: GroupStep
-
-    init(parents: [Digest], step: GroupStep) {
-        self.parents = parents
-        self.step = step
-    }
-
-    init(_ change: GroupChange) {
-        self.init(parents: change.parents, step: .operation(change.operation))
-    }
-}
-
-struct LoggedChange: Sendable {
-    let id: Digest
-    let author: PersonID
-    let dot: Dot
-    let node: GroupNode
-
-    var operation: GroupOperation? {
-        guard case .operation(let operation) = node.step else { return nil }
-        return operation
-    }
-}
-
-package struct GroupState: Hashable, Sendable {
-    package var members: [PersonID: GroupRole] = [:]
-    package var cuts: [PersonID: [Dot]] = [:]
-    package var moved: [PersonID: PersonID] = [:]
-    package var name = ""
-    package var avatar: FileRef?
-    package var created = false
-}
-
 struct GroupGraph: Sendable {
+    struct Admitted: Sendable {
+        let change: LoggedChange
+        let place: Place
+        let past: Past
+        let seat: Seat?
+        let target: Seat?
+        let isValid: Bool
+        let after: GroupState
+    }
+
     let group: GroupID
-    private(set) var changes: [Digest: LoggedChange] = [:]
-    private var depths: [Digest: Int] = [:]
-    private var validity: [Digest: Bool] = [:]
+    private(set) var ruling = GroupRuling()
+    private(set) var nodes: [Admitted] = []
+    private(set) var named: Set<PersonID> = []
+    private var indices: [Digest: Int] = [:]
+    private var waiting: [Digest: [LoggedChange]] = [:]
+    private var arrived: [Digest: Dot] = [:]
 
     init(group: GroupID) {
         self.group = group
     }
 
-    static func id(of dot: Dot) -> Digest {
-        Suite.one.digest(.groupChange, (try? Wire.encode(dot)) ?? Data())
+    static func id(of dot: Dot, _ node: GroupNode) -> Digest {
+        Suite.one.digest(.groupChange, (try? Wire.encode(dot)) ?? Data(), (try? Wire.encode(node)) ?? Data())
     }
 
-    static func groupID(creator: PersonID, salt: Data) -> GroupID? {
-        try? GroupID(bytes: Suite.one.digest(.groupID, creator.bytes, salt).bytes)
+    static func groupID(creator: PeerDevice, _ create: GroupOperation) -> GroupID? {
+        guard let bytes = try? Wire.encode(create) else { return nil }
+        return try? GroupID(bytes: Suite.one.digest(.groupID, creator.person.bytes, creator.device.bytes, bytes).bytes)
     }
+
+    var state: GroupState { ruling.state }
 
     var creator: PersonID? {
-        changes.values.first { change in
-            guard change.node.parents.isEmpty, case .create(let salt, _, _) = change.operation else { return false }
-            return Self.groupID(creator: change.author, salt: salt) == group
-        }?.author
-    }
-
-    mutating func insert(_ change: LoggedChange) {
-        guard changes[change.id] == nil else { return }
-        changes[change.id] = change
-        depths = [:]
-        validity = [:]
-    }
-
-    var complete: [Digest] {
-        mutatingCopy { graph in graph.changes.keys.filter { graph.depth($0) != nil } }
+        ruling.order.first { nodes[$0].change.node.parents.isEmpty }.map { nodes[$0].change.author }
     }
 
     var heads: [Digest] {
-        let ids = Set(complete)
-        let parents = Set(ids.flatMap { changes[$0]?.node.parents ?? [] })
-        return ids.subtracting(parents).sorted { $0.bytes.lexicographicallyPrecedes($1.bytes) }
+        var covered = Past()
+        var heads: [Digest] = []
+        for index in ruling.order.reversed() {
+            if !covered.contains(index) { heads.append(nodes[index].change.id) }
+            covered.formUnion(nodes[index].past)
+        }
+        return heads.sorted { $0.bytes.lexicographicallyPrecedes($1.bytes) }
     }
 
-    var state: GroupState { mutatingCopy { $0.state(of: Set($0.complete)) } }
+    func knows(_ id: Digest) -> Bool { indices[id] != nil }
+
+    func place(of id: Digest) -> Dot? { arrived[id] }
+
+    func missing(from heads: [Digest]) -> [Digest] {
+        Set(waiting.keys).union(heads).filter { arrived[$0] == nil }.sorted { $0.bytes.lexicographicallyPrecedes($1.bytes) }
+    }
+
+    func counts(_ id: Digest) -> Bool { indices[id].map(ruling.counted.contains) ?? false }
 
     func state(at basis: Digest) -> GroupState? {
-        mutatingCopy { graph in
-            guard graph.depth(basis) != nil else { return nil }
-            return graph.state(of: graph.ancestors(of: basis).union([basis]))
+        indices[basis].map { nodes[$0].after }
+    }
+
+    mutating func insert(_ changes: [LoggedChange]) {
+        var arriving = Array(changes.reversed())
+        let before = nodes.count
+        for change in changes { arrived[change.id] = change.dot }
+        while let next = arriving.popLast() {
+            guard indices[next.id] == nil else { continue }
+            if let missing = next.node.parents.first(where: { indices[$0] == nil }) {
+                if waiting[missing]?.contains(where: { $0.id == next.id }) != true { waiting[missing, default: []].append(next) }
+                continue
+            }
+            admit(next)
+            arriving += waiting.removeValue(forKey: next.id) ?? []
+        }
+        if nodes.count > before { ruling = GroupRuling(Array(nodes.indices), in: nodes) }
+    }
+
+    private mutating func admit(_ change: LoggedChange) {
+        let parents = Set(change.node.parents.compactMap { indices[$0] })
+        var past = Past()
+        for parent in parents { past.formUnion(nodes[parent].past) }
+        let latest = parents.filter { !past.contains($0) }
+        for parent in latest { past.insert(parent) }
+        let view = latest.count > 1 ? GroupRuling(past.indices, in: nodes).state : latest.first.map { nodes[$0].after } ?? GroupState()
+        let place = Place(depth: (parents.map { nodes[$0].place.depth }.max() ?? -1) + 1, id: change.id, seat: 0)
+        let isValid = view.allows(change, in: group) && change.isSigned
+        var after = view
+        if isValid {
+            after.apply(change, at: nodes.count, place)
+            named.formUnion(change.named)
+        }
+        indices[change.id] = nodes.count
+        nodes.append(Admitted(change: change, place: place, past: past, seat: view.seats[change.author], target: change.operation.flatMap(GroupState.target).flatMap { view.seats[$0] }, isValid: isValid, after: after))
+    }
+
+    private func sees(_ basis: Int, _ change: Int) -> Bool { basis == change || nodes[basis].past.contains(change) }
+
+    func allowsPost(by person: PersonID, _ dot: Dot, at basis: Digest) -> Bool {
+        guard let basis = indices[basis], let seat = nodes[basis].after.seats[person],
+              seat.grants.contains(where: { $0.role >= .member && ruling.counted.contains($0.id.change) })
+        else { return false }
+        return ruling.limits.allSatisfy { limit in
+            sees(basis, limit.change) || limit.allows(dot) || !ruling.names(after: limit.person).contains(person)
         }
     }
 
-    private func mutatingCopy<T>(_ body: (inout GroupGraph) -> T) -> T {
-        var copy = self
-        return body(&copy)
+    private var absences: [(person: PersonID, limit: GroupLimit)] {
+        ruling.limits.filter(\.isOut).flatMap { limit in ruling.names(after: limit.person).map { ($0, limit) } }
+            .filter { state.seats[$0.0] == nil && state.moved[$0.0] == nil }
     }
 
-    private mutating func depth(_ id: Digest) -> Int? {
-        if let known = depths[id] { return known }
-        guard let change = changes[id] else { return nil }
-        var deepest = 0
-        for parent in change.node.parents {
-            guard let parentDepth = depth(parent) else { return nil }
-            deepest = max(deepest, parentDepth + 1)
-        }
-        depths[id] = deepest
-        return deepest
+    var former: [PersonID: LogCut] {
+        absences.reduce(into: [:]) { former, absence in former[absence.person, default: LogCut()].extend(through: absence.limit.positions, to: absence.limit.ends) }
     }
 
-    private func ancestors(of id: Digest) -> Set<Digest> {
-        var seen = Set<Digest>()
-        var stack = changes[id]?.node.parents ?? []
-        while let next = stack.popLast() {
-            guard seen.insert(next).inserted else { continue }
-            stack.append(contentsOf: changes[next]?.node.parents ?? [])
-        }
-        return seen
-    }
-
-    private mutating func ordered(_ ids: Set<Digest>) -> [Digest] {
-        ids.sorted { lhs, rhs in
-            let (left, right) = (depth(lhs) ?? 0, depth(rhs) ?? 0)
-            return left != right ? left < right : lhs.bytes.lexicographicallyPrecedes(rhs.bytes)
-        }
-    }
-
-    private mutating func state(of ids: Set<Digest>) -> GroupState {
-        var state = GroupState()
-        for change in applied(ids) { Self.apply(change, to: &state) }
-        return state
+    func left(_ person: PersonID) -> HybridTime? {
+        absences.filter { $0.person == person }.map { nodes[$0.limit.change].change.time }.max()
     }
 
     func windows(of person: PersonID) -> ReaderWindows {
-        mutatingCopy { graph in
-            let applied = graph.applied(Set(graph.complete))
-            var names: Set<PersonID> = [person]
-            for change in applied.reversed() {
-                if case .move(let new, _) = change.node.step, names.contains(new) { names.insert(change.author) }
-            }
-            var periods: [ReaderWindows.Period] = []
-            var open: [DeviceID: UInt64]?
-            for change in applied {
-                switch change.operation {
-                case .create(_, _, let members) where names.contains(change.author) || members.contains(where: { names.contains($0.person) }):
-                    open = [:]
-                case .add(let seat, let positions) where names.contains(seat.person):
-                    open = Self.positions(positions)
-                case .remove(let removed, let positions) where names.contains(removed):
-                    if let from = open { periods.append(.init(from: from, through: Self.positions(positions))) }
-                    open = nil
+        let joins = ruling.grants.filter { $0.joins == [$0.id] && ruling.names(after: $0.person).contains(person) }.sorted { $0.place < $1.place }
+        return ReaderWindows(periods: joins.map { join in
+            let from: [DeviceID: UInt64] = if case .add(_, let positions) = nodes[join.id.change].change.operation { GroupRuling.positions(positions) } else { [:] }
+            guard let ends = ruling.joinEnds[join.id] else { return .init(from: from, through: nil) }
+            var through: [DeviceID: UInt64] = [:]
+            var closed = Set<Digest>()
+            for end in ends {
+                switch nodes[end].change.operation {
+                case .remove(_, let positions):
+                    through.merge(GroupRuling.positions(positions), uniquingKeysWith: max)
+                case .leave(let positions, _):
+                    through.merge(GroupRuling.positions(positions), uniquingKeysWith: max)
+                    closed.formUnion(nodes.indices.filter { sees($0, end) }.map { nodes[$0].change.id })
                 default:
                     break
                 }
             }
-            if let open { periods.append(.init(from: open, through: nil)) }
-            return ReaderWindows(periods: periods)
-        }
+            return .init(from: from, through: through, closed: closed)
+        })
     }
 
     func membershipChanges(outside basis: Digest?) -> [LoggedChange] {
-        mutatingCopy { graph in
-            let past = basis.flatMap { graph.depth($0) == nil ? nil : graph.ancestors(of: $0).union([$0]) } ?? []
-            return graph.applied(Set(graph.complete)).filter { change in
-                switch change.operation {
-                case .create, .add, .remove: !past.contains(change.id)
-                default: false
-                }
+        let basis = basis.flatMap { indices[$0] }
+        return ruling.order.filter { index in basis.map { !sees($0, index) } ?? true }.map { nodes[$0].change }.filter { change in
+            switch change.operation {
+            case .create, .add: true
+            default: change.isDeparture
             }
-        }
-    }
-
-    static func positions(_ dots: [Dot]) -> [DeviceID: UInt64] {
-        Dictionary(dots.map { ($0.device, $0.sequence) }, uniquingKeysWith: max)
-    }
-
-    private mutating func applied(_ ids: Set<Digest>) -> [LoggedChange] {
-        var result: [LoggedChange] = []
-        let order = ordered(ids)
-        let removals = order.filter { id in
-            guard case .remove = changes[id]?.operation else { return false }
-            return isValid(id)
-        }
-        var running = GroupState()
-        for id in order where isValid(id) {
-            guard let change = changes[id] else { continue }
-            if case .remove = change.operation {} else if removals.contains(where: { removal in
-                guard case .remove(let person, _) = changes[removal]?.operation, person == change.author else { return false }
-                return !ancestors(of: id).contains(removal) && !ancestors(of: removal).contains(id)
-            }) { continue }
-            if case .add(let seat, _) = change.operation, running.members[seat.person] == nil, running.members.count >= Limits.groupMembers { continue }
-            Self.apply(change, to: &running)
-            result.append(change)
-        }
-        return result
-    }
-
-    private mutating func isValid(_ id: Digest) -> Bool {
-        if let known = validity[id] { return known }
-        guard let change = changes[id] else { return false }
-        let before = change.node.parents.isEmpty ? GroupState() : state(of: ancestors(of: id))
-        let valid = Self.allows(change, in: before, group: group)
-        validity[id] = valid
-        return valid
-    }
-
-    static func allows(_ change: LoggedChange, in state: GroupState, group: GroupID) -> Bool {
-        let role = state.members[change.author]
-        switch change.node.step {
-        case .move(let new, _):
-            return state.created && role != nil && state.members[new] == nil && !change.node.parents.isEmpty
-        case .operation(let operation):
-            return allows(operation, by: change, role: role, in: state, group: group)
-        }
-    }
-
-    private static func allows(_ operation: GroupOperation, by change: LoggedChange, role: GroupRole?, in state: GroupState, group: GroupID) -> Bool {
-        switch operation {
-        case .create(let salt, _, let members):
-            return change.node.parents.isEmpty && !state.created && groupID(creator: change.author, salt: salt) == group
-                && members.count < Limits.groupMembers && members.allSatisfy(seated)
-        case .add(let seat, _):
-            guard state.created, state.members[seat.person] == nil, state.members.count < Limits.groupMembers, seated(seat), let role else { return false }
-            return role == .admin || (role == .inviter && seat.role <= .member)
-        case .remove(let person, _):
-            return state.created && state.members[person] != nil && (role == .admin || person == change.author)
-        case .role(let person, _):
-            return state.created && state.members[person] != nil && role == .admin
-        case .rename, .avatar:
-            return state.created && role == .admin
-        case .merge:
-            return state.created && role != nil
-        }
-    }
-
-    static func seated(_ seat: GroupSeat) -> Bool {
-        seat.list.verified()?.person == seat.person
-    }
-
-    static func apply(_ change: LoggedChange, to state: inout GroupState) {
-        guard let operation = change.operation else {
-            guard case .move(let new, _) = change.node.step, let role = state.members.removeValue(forKey: change.author) else { return }
-            state.members[new] = role
-            state.moved[change.author] = new
-            return
-        }
-        switch operation {
-        case .create(_, let name, let members):
-            state.created = true
-            state.name = name
-            for seat in members { state.members[seat.person] = seat.role }
-            state.members[change.author] = .admin
-        case .add(let seat, _):
-            state.members[seat.person] = seat.role
-            state.cuts[seat.person] = nil
-        case .remove(let person, let positions):
-            state.members[person] = nil
-            state.cuts[person] = positions
-        case .role(let person, let role):
-            state.members[person] = role
-        case .rename(let name):
-            state.name = name
-        case .avatar(let avatar):
-            state.avatar = avatar
-        case .merge:
-            break
         }
     }
 }

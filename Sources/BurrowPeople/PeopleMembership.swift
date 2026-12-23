@@ -58,7 +58,8 @@ package protocol GroupRoster: Sendable {
     func groups(sharedWith person: PersonID) -> [GroupID]
     func rosters(sharedWith person: PersonID) -> [GroupID]
     func members(of group: GroupID) -> [PersonID]
-    func former(of group: GroupID) -> [PersonID: [DeviceID: UInt64]]
+    func authors(of group: GroupID) -> [PersonID]
+    func former(of group: GroupID) -> [PersonID: LogCut]
     func moved(from group: GroupID) -> [PersonID]
     func basis(of group: GroupID) -> Digest?
     func windows(of person: PersonID, in group: GroupID) -> ReaderWindows?
@@ -134,7 +135,7 @@ package struct PeopleMembership: Membership {
         case .own(let person): [person]
         case .pair(let first, let second): [first, second]
         case .group(let group): roster.current?.members(of: group) ?? []
-        case .roster(let group): (roster.current?.members(of: group) ?? []) + (roster.current?.former(of: group).keys.sorted() ?? [])
+        case .roster(let group): roster.current?.authors(of: group) ?? []
         }
         return known(people, in: scope) + formerMembers(in: scope) + movedMembers(in: scope)
     }
@@ -154,7 +155,7 @@ package struct PeopleMembership: Membership {
         guard case .group(let group) = scope else { return [] }
         return (roster.current?.former(of: group) ?? [:]).sorted { $0.key < $1.key }.flatMap { person, cut in
             ((try? book.devices(of: person)) ?? []).map { known in
-                ScopeDevice(peer: PeerDevice(person: person, device: known.device.id), verifyingKey: known.device.verifyingKey, standing: .removed(through: cut[known.device.id] ?? 0))
+                ScopeDevice(peer: PeerDevice(person: person, device: known.device.id), verifyingKey: known.device.verifyingKey, standing: cut.standing(of: known.device.id))
             }
         }
     }

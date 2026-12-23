@@ -32,7 +32,7 @@ extension SyncEngine {
     private func replay(_ log: LogKey, by author: PersonID, into targets: [any LogProjection]) throws(BurrowError) {
         try database { db in
             let started = try db.joined(.own(me.peer.person), at: clock.now())
-            for signed in try db.entries(log.scope, log.author, after: 0, through: .max) {
+            for signed in try db.entries(log.scope, log.author, after: 0, through: .max) + db.strays(by: log.author, in: log.scope) {
                 guard let body = signed.decoded(), case .message(let payload) = body.content else { continue }
                 let message = LoggedMessage(scope: body.scope, dot: body.dot, author: author, time: body.time, basis: body.basis, payload: payload, arrival: body.time.milliseconds < started ? .backfill : .live)
                 for projection in targets { try projection.apply(message, db) }

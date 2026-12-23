@@ -3,8 +3,8 @@ import BurrowShim
 import Foundation
 
 package enum LinkProtocol {
-    package static let newest: UInt32 = 1
-    package static let oldest: UInt32 = 1
+    package static let newest: UInt32 = 2
+    package static let oldest: UInt32 = 2
     package static let messageLimit = 16 << 20
     static let alpn = Data("burrow/1".utf8)
     static let handshakeLimit = 256 << 10

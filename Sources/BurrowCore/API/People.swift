@@ -119,15 +119,21 @@ public struct ChatGroup: Identifiable, Hashable, Sendable {
     public var members: [GroupMember]
     public var myRole: GroupRole?
     public var isMuted: Bool
+    public var manageable: Set<PersonID>
+    public var isOutdated: Bool
 
-    public init(id: GroupID, name: String, avatar: FileRef? = nil, members: [GroupMember], myRole: GroupRole?, isMuted: Bool = false) {
+    public init(id: GroupID, name: String, avatar: FileRef? = nil, members: [GroupMember], myRole: GroupRole?, isMuted: Bool = false, manageable: Set<PersonID> = [], isOutdated: Bool = false) {
         self.id = id
         self.name = name
         self.avatar = avatar
         self.members = members
         self.myRole = myRole
         self.isMuted = isMuted
+        self.manageable = manageable
+        self.isOutdated = isOutdated
     }
+
+    var isListed: Bool { myRole != nil || isOutdated }
 }
 
 public struct Invite: Identifiable, Hashable, Sendable {

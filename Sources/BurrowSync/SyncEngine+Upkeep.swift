@@ -15,9 +15,11 @@ extension SyncEngine {
         let waiting = (try? database { db in try db.logs(applied: false) }) ?? []
         pendingAdvances.formUnion(waiting)
         await drainAdvances()
-        for state in sessions.values {
+        for (id, state) in sessions {
+            sessions[id]?.sought = [:]
             for scope in state.scopes.sorted(by: { $0.key.lexicographicallyPrecedes($1.key) }) {
                 sendHoldings(of: scope, through: state.session, asking: true)
+                await askForStrays(in: scope, from: state.session)
             }
         }
         for id in Array(sessions.keys) { await forwardLists(through: id) }
@@ -49,6 +51,15 @@ extension SyncEngine {
 
     package func contiguous(in scope: LogScope) throws(BurrowError) -> [Dot] {
         try database { db in try db.holdings(scope).map { Dot(device: $0.author, sequence: $0.contiguous) } }
+    }
+
+    package func ends(of devices: Set<DeviceID>, in scope: LogScope) throws(BurrowError) -> [LogEnd] {
+        try database { db in
+            try devices.sorted().compactMap { device in
+                let position = try db.log(scope, device)
+                return position.head.map { LogEnd(device: device, sequence: position.contiguous, head: $0) }
+            }
+        }
     }
 
     package func skip(_ ranges: [DeviceID: ClosedRange<UInt64>], in scope: LogScope) async {

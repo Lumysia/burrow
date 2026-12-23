@@ -83,6 +83,7 @@ struct WireSchemaTests {
         "chunk-info": ChunkInfo.self,
         "chunk-list": ChunkList.self,
         "file-frame": FileFrame.self,
+        "log-end": LogEnd.self,
         "group-seat": GroupSeat.self,
         "group-operation": GroupOperation.self,
         "group-change": GroupChange.self,

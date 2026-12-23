@@ -53,3 +53,15 @@ extension World.Node {
         try await chat.message(id)
     }
 }
+
+extension World.Node {
+    func groupFromBefore(named name: String, saying text: String) async throws -> GroupID {
+        let salt = Data(repeating: 5, count: 16)
+        let id = try GroupID(bytes: Suite.one.digest(.groupID, peer.person.bytes, salt).bytes)
+        let create = GroupChange(parents: [], operation: .create(salt: salt, name: name, members: []))
+        _ = try await engine.append(try ChatKinds.payload(GroupBook.invite, GroupInvite(group: id, creator: nil)), to: .own(peer.person))
+        _ = try await engine.append(AppPayload(kind: GroupBook.change.name, version: 1, bytes: try Wire.encode(create)), to: .roster(id))
+        _ = try await engine.append(try ChatKinds.payload(ChatKinds.message, ChatMessage(content: .text(text), attachments: [], replyTo: nil)), to: .group(id))
+        return id
+    }
+}
