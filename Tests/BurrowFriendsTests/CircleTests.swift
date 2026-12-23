@@ -68,7 +68,8 @@ struct CircleTests {
         #expect(try await eventually { await ben.circle.finding(of: ana.peer.person) == ana.circle.finding(of: ana.peer.person) })
     }
 
-    @Test func aNewFriendSeesTheNameADeviceRemovedSinceHadSet() async throws {
+    @Test func aNewFriendGetsWhatADeviceRemovedSinceHadSet() async throws {
+        let world = World(meets: false)
         let ana = try await world.person(named: "Ana")
         let tablet = try await world.device(of: ana)
         await tablet.engine.catchUp()
@@ -77,7 +78,12 @@ struct CircleTests {
         try await until { PeopleKinds.ownProfile(in: try? await ana.engine.state(of: PeopleKinds.profile.name)).name == "Ana from the tablet" }
         try await ana.people.remove(tablet.peer.device)
         let ben = try await world.person(named: "Ben")
+        try await world.meet([ana, ben])
         try await world.befriend(ana, ben)
-        #expect(try await eventually { await ben.name(of: ana.peer.person) == "Ana from the tablet" })
+        await ana.engine.catchUp()
+        #expect(try await eventually {
+            let shared = try await ben.engine.records(of: PeopleKinds.profile.name, rule: .latestPerKey, in: LogScope(.pair(ana.peer.person), me: ben.peer.person), of: ana.peer.person)
+            return PeopleKinds.ownProfile(in: shared).name == "Ana from the tablet"
+        })
     }
 }

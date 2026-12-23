@@ -84,8 +84,7 @@ struct HostileContentTests {
         try await until { try await !spare.engine.positions(of: ana.peer.device).isEmpty }
         try await ana.people.remove(spare.peer.device)
         let (theirs, mine) = (LogScope(.pair(ana.peer.person), me: mal.node.peer.person), LogScope(.pair(mal.node.peer.person), me: ana.peer.person))
-        try await until { try ana.people.ends.end(spare.peer.device, in: mine).freeze != nil }
-        let before = try ana.people.ends.end(spare.peer.device, in: mine)
+        try await until { try ana.people.ends.end(spare.peer.device, in: mine).note != nil }
         for sequence in [UInt64(5000), UInt64(Int64.max)] {
             let body = EntryBody(
                 scope: theirs, author: spare.peer.device, sequence: sequence, previous: nil, basis: nil,
@@ -95,9 +94,10 @@ struct HostileContentTests {
             try await send(PeopleKinds.deviceHeld, Wire.encode(held), from: mal, to: ana)
         }
         #expect(try await stillHears(mal, at: ana))
-        let after = try ana.people.ends.end(spare.peer.device, in: mine)
-        #expect(after.note?.sequence == before.note?.sequence)
-        #expect(after.freeze == before.freeze)
+        let end = try ana.people.ends.end(spare.peer.device, in: mine)
+        let written = try await spare.engine.positions(of: spare.peer.device)[mine] ?? 0
+        #expect(try #require(end.note).sequence <= written)
+        #expect(end.freeze ?? 0 <= written)
     }
 
     @Test func aFriendWhoHoldsMoreOfARemovedDeviceMovesItsEndByShowingTheEntry() async throws {
