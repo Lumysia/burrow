@@ -58,6 +58,7 @@ extension People {
                     _ = try DeviceBook.move(person, to: new.person, by: bytes, db)
                     try DeviceBook.confirmMove(person, db)
                     try LocalPerson.move(to: new.person, signer: signer, db)
+                    try UnsavedPhrase.expect(of: new.person, db)
                 }
             } catch {
                 try? secrets.deleting(LocalPerson.pendingRootSecret)

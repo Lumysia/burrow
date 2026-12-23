@@ -18,6 +18,7 @@ public final class FakeBurrow: Sendable {
     nonisolated let incoming = AsyncStream<any Channel>.makeStream()
     var profile: Profile
     var deviceEntries: [Device]
+    var unsavedPhrase: RecoveryPhrase?
     var messages: [Scope: [Message]] = [:]
     var hiddenAt: [Scope: Date] = [:]
     var views: [Scope: ConversationView] = [:]

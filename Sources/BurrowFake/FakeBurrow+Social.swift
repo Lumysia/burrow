@@ -43,6 +43,7 @@ extension FakeBurrow: Identity {
     }
 
     public func handOverKeeper(to device: DeviceID) async throws(BurrowError) {
+        guard unsavedPhrase == nil else { throw .notAllowed }
         guard deviceEntries.contains(where: { $0.id == device }) else { throw .notFound }
         for index in deviceEntries.indices { deviceEntries[index].isKeeper = deviceEntries[index].id == device }
         devices.update(deviceEntries)
@@ -62,8 +63,14 @@ extension FakeBurrow: Identity {
     }
 
     public func replaceRootKey() async throws(BurrowError) -> RecoveryPhrase {
-        RecoveryPhrase(root: Randomness.bytes(RecoveryPhrase.rootByteCount))
+        let phrase = RecoveryPhrase(root: Randomness.bytes(RecoveryPhrase.rootByteCount))
+        unsavedPhrase = phrase
+        return phrase
     }
+
+    public func unsavedRecoveryPhrase() async throws(BurrowError) -> RecoveryPhrase? { unsavedPhrase }
+
+    public func confirmRecoveryPhraseSaved() async throws(BurrowError) { unsavedPhrase = nil }
 
     public func safetyCode(with person: PersonID) async throws(BurrowError) -> SafetyCode {
         let transcript = Data([me, person].sorted().flatMap(\.bytes))

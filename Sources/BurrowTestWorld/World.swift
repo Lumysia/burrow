@@ -58,7 +58,7 @@ package final class World: Sendable {
     private let meets: Bool
     private let module: (@Sendable (NodeParts) async throws -> any WorldModule)?
 
-    package static let baseSchemas = [SyncTables.schema, StrayEntries.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, People.requestSchema]
+    package static let baseSchemas = [SyncTables.schema, StrayEntries.schema, DeviceBook.schema, EndBook.schema, OpeningKeys.schema, LocalPerson.schema, UnsavedPhrase.schema, People.requestSchema]
 
     package init(live: Bool = false, meets: Bool = true, schemas: [Schema] = [], module: (@Sendable (NodeParts) async throws -> any WorldModule)? = nil) {
         self.live = live
