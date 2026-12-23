@@ -69,6 +69,14 @@ package final class PeopleArea: Identity {
         try await people.replaceRoot()
     }
 
+    package func unsavedRecoveryPhrase() async throws(BurrowError) -> RecoveryPhrase? {
+        try await people.unsavedPhrase()
+    }
+
+    package func confirmRecoveryPhraseSaved() async throws(BurrowError) {
+        try await people.confirmPhraseSaved()
+    }
+
     package func safetyCode(with person: PersonID) async throws(BurrowError) -> SafetyCode {
         guard person != me else { throw .invalid }
         let transcript = Data([me, person].sorted().flatMap(\.bytes))

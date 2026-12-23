@@ -382,8 +382,8 @@ struct FakeSetup: Setup {
     func create(_ profile: Profile, deviceName: String) async throws(BurrowError) -> NewIdentity {
         var scenario = FakeScenario.fresh(profile.name, deviceName: deviceName)
         scenario.profile = profile
-        let burrow = await FakeBurrow(scenario).burrow
-        return NewIdentity(burrow: burrow, recoveryPhrase: RecoveryPhrase(root: Randomness.bytes(RecoveryPhrase.rootByteCount)))
+        let fake = await FakeBurrow(scenario)
+        return NewIdentity(burrow: await fake.burrow, recoveryPhrase: try await fake.replaceRootKey())
     }
 
     func link(deviceName: String) -> any Linking {

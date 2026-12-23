@@ -6,6 +6,7 @@ import GRDB
 extension People {
     package func handOver(to target: DeviceID) async throws(BurrowError) {
         try await changingList { () async throws(BurrowError) -> Void in
+            guard try unsavedPhrase() == nil else { throw .notAllowed }
             if let pending = try pendingHandover(), pending.target == target { return try await offer(pending.list, to: target) }
             let current = try keeperList()
             guard target != me.device, current.listing.device(target) != nil else { throw .notFound }

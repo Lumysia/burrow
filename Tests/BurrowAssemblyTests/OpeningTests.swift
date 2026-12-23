@@ -91,6 +91,23 @@ struct OpeningTests {
         await place.stop()
     }
 
+    @Test func aRecoveryPhraseCanBeShownAgainUntilItIsSaved() async throws {
+        let place = try await Place.start()
+        guard case .needsSetup(let setup) = try await place.open("Ana") else { Issue.record("a new folder should need setup"); return }
+        let new = try await setup.create(Profile(name: "Ana"), deviceName: "Ana's Mac")
+        await new.burrow.close()
+
+        guard case .ready(let again) = try await place.open("Ana") else { Issue.record("not ready after create"); return }
+        #expect(try await again.identity.unsavedRecoveryPhrase() == new.recoveryPhrase)
+        try await again.identity.confirmRecoveryPhraseSaved()
+        await again.close()
+
+        guard case .ready(let later) = try await place.open("Ana") else { Issue.record("not ready after the phrase was saved"); return }
+        #expect(try await later.identity.unsavedRecoveryPhrase() == nil)
+        await later.close()
+        await place.stop()
+    }
+
     @Test func yourOwnProfileReadsBackAndSaysWhenItChanges() async throws {
         let place = try await Place.start()
         let ana = try await place.create("Ana")
