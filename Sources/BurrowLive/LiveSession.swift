@@ -8,20 +8,22 @@ package struct LiveTiming: Sendable {
     package let firstRetry: Duration
     package let longestRetry: Duration
     package let listing: Duration
+    package let patience: Duration
 
-    package init(grace: Duration = .seconds(60), answer: Duration = .seconds(10), firstRetry: Duration = .milliseconds(250), longestRetry: Duration = .seconds(4), listing: Duration = .seconds(20)) {
+    package init(grace: Duration = .seconds(60), answer: Duration = .seconds(10), firstRetry: Duration = .milliseconds(250), longestRetry: Duration = .seconds(4), listing: Duration = .seconds(20), patience: Duration = .seconds(20)) {
         self.grace = grace
         self.answer = answer
         self.firstRetry = firstRetry
         self.longestRetry = longestRetry
         self.listing = listing
+        self.patience = patience
     }
 }
 
 package actor LiveSession {
     static let ackEvery = 16
     static let ackBytes = 1 << 20
-    static let unackedBytes = LiveFrame.messageLimit + ackBytes
+    static let window = LiveFrame.maximumBytes + ackBytes
 
     package enum Outcome: Sendable {
         case accepted
@@ -47,44 +49,66 @@ package actor LiveSession {
     nonisolated let peer: PeerDevice
     nonisolated let purpose: LivePurpose
     nonisolated let datagrams: AsyncStream<Data>
-    nonisolated let messages: AsyncThrowingStream<Data, any Error>
     nonisolated let paths: AsyncStream<[NetworkPath]>
     private nonisolated let live = Mutex<(channel: (any Channel)?, closed: Bool)>((nil, false))
+    private nonisolated let arrived: AsyncThrowingStream<Data, any Error>
     private let inbox: AsyncThrowingStream<Data, any Error>.Continuation
     private let datagramInbox: AsyncStream<Data>.Continuation
     private let pathUpdates: AsyncStream<[NetworkPath]>.Continuation
     private let dial: (@Sendable () async -> (any Channel)?)?
     private let timing: LiveTiming
+    private let patience: Duration?
     private let ended: @Sendable (LiveSession) async -> Void
     private var attachment: Attachment?
     private var generation = 0
     private var sent: UInt64 = 0
-    private var unacked: [(sequence: UInt64, bytes: Data)] = []
+    private var acked: UInt64 = 0
+    private var unacked: [UInt64: Data] = [:]
+    private var unackedBytes = 0
+    private var freedBytes = 0
     private var received: UInt64 = 0
+    private var read: UInt64 = 0
+    private var unreadBytes = 0
     private var sinceAck = 0
     private var sinceAckBytes = 0
     private var roomWaiters: [CheckedContinuation<Void, Never>] = []
+    private var stall: Task<Void, Never>?
     private var grace: Task<Void, Never>?
     private var redialing: Task<Void, Never>?
     private var closed = false
 
-    package init(id: Data, peer: PeerDevice, purpose: LivePurpose, timing: LiveTiming, dial: (@Sendable () async -> (any Channel)?)?, ended: @escaping @Sendable (LiveSession) async -> Void) {
+    package init(id: Data, peer: PeerDevice, purpose: LivePurpose, timing: LiveTiming, patience: Duration? = nil, dial: (@Sendable () async -> (any Channel)?)?, ended: @escaping @Sendable (LiveSession) async -> Void) {
         self.id = id
         self.peer = peer
         self.purpose = purpose
         self.timing = timing
+        self.patience = patience
         self.dial = dial
         self.ended = ended
-        (messages, inbox) = AsyncThrowingStream.makeStream()
+        (arrived, inbox) = AsyncThrowingStream.makeStream()
         (datagrams, datagramInbox) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(256))
         (paths, pathUpdates) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
+
+    nonisolated var messages: AsyncThrowingStream<Data, any Error> {
+        AsyncThrowingStream { [arrived, self] in
+            for try await message in arrived {
+                await took(Self.cost(message))
+                return message
+            }
+            return nil
+        }
+    }
+
+    nonisolated var isClosed: Bool { live.withLock { $0.closed } }
+
+    static func cost(_ message: Data) -> Int { message.count + LiveFrame.overhead }
 
     package static func read(_ channel: any Channel, bound: (LiveSession, Int)?, bind: (@Sendable (LiveFrame) async -> (LiveSession, Int)?)?) async {
         var bound = bound
         do {
             for try await bytes in channel.messages {
-                guard let frame = try? Wire.decode(LiveFrame.self, from: bytes, limit: LiveFrame.maximumBytes) else { break }
+                guard let frame = try? Wire.decode(LiveFrame.self, from: bytes, limit: bound == nil ? LiveFrame.openingBytes : LiveFrame.maximumBytes) else { break }
                 if let (session, generation) = bound {
                     await session.handle(frame, generation: generation)
                     continue
@@ -117,7 +141,7 @@ package actor LiveSession {
     package func resume(on channel: any Channel, peerReceived: UInt64) async -> Int? {
         guard !closed else { return nil }
         let generation = attach(channel, reading: false)
-        attachment?.writer.post(.resumed(received: received))
+        attachment?.writer.post(.resumed(received: read))
         goLive(peerReceived: peerReceived)
         return generation
     }
@@ -144,15 +168,10 @@ package actor LiveSession {
                 if sequence > received { await lost(generation) }
                 return
             }
+            unreadBytes += Self.cost(bytes)
+            guard unreadBytes <= Self.window else { return await finish(error: ChannelError.closed) }
             received = sequence
-            inbox.yield(bytes)
-            sinceAck += 1
-            sinceAckBytes += bytes.count
-            if sinceAck >= Self.ackEvery || sinceAckBytes >= Self.ackBytes {
-                sinceAck = 0
-                sinceAckBytes = 0
-                attachment.writer.post(.received(received))
-            }
+            if case .terminated = inbox.yield(bytes) { took(Self.cost(bytes)) }
         case (.datagram(let bytes), .live):
             datagramInbox.yield(bytes)
         case (.received(let through), .live):
@@ -177,6 +196,7 @@ package actor LiveSession {
             break
         }
         pathUpdates.yield([])
+        if patience != nil, !roomWaiters.isEmpty { return await finish(error: ChannelError.closed) }
         if grace == nil {
             grace = Task { [weak self, timing] in
                 try? await Task.sleep(for: timing.grace)
@@ -191,14 +211,55 @@ package actor LiveSession {
 
     package func send(_ message: Data) async throws(ChannelError) {
         guard message.count <= LiveFrame.messageLimit else { throw .tooLarge(limit: LiveFrame.messageLimit) }
-        while !closed, unacked.reduce(0, { $0 + $1.bytes.count }) + message.count > Self.unackedBytes {
+        let cost = Self.cost(message)
+        while !closed, unackedBytes + cost > Self.window {
+            guard await isWorthWaiting() else { break }
             await withCheckedContinuation { roomWaiters.append($0) }
         }
         guard !closed else { throw .closed }
         sent += 1
-        unacked.append((sent, message))
+        unacked[sent] = message
+        unackedBytes += cost
         guard let attachment, case .live = attachment.phase else { return }
-        await attachment.writer.write(.message(sent, message))
+        attachment.writer.post(.message(sent, message))
+    }
+
+    private func isWorthWaiting() async -> Bool {
+        guard let patience else { return true }
+        guard attachment != nil else {
+            await finish(error: ChannelError.closed)
+            return false
+        }
+        guard stall == nil else { return true }
+        freedBytes = 0
+        stall = Task { [weak self] in
+            repeat { try? await Task.sleep(for: patience) } while await self?.keepsUp() == true
+        }
+        return true
+    }
+
+    private func keepsUp() async -> Bool {
+        guard !closed, unackedBytes > Self.window / 2 else {
+            stall = nil
+            return false
+        }
+        guard freedBytes >= Self.ackBytes else {
+            await finish(error: ChannelError.closed)
+            return false
+        }
+        freedBytes = 0
+        return true
+    }
+
+    private func took(_ bytes: Int) {
+        read += 1
+        unreadBytes -= bytes
+        sinceAck += 1
+        sinceAckBytes += bytes
+        guard sinceAck >= Self.ackEvery || sinceAckBytes >= Self.ackBytes, let attachment, case .live = attachment.phase else { return }
+        sinceAck = 0
+        sinceAckBytes = 0
+        attachment.writer.post(.received(read))
     }
 
     package nonisolated func sendDatagram(_ datagram: Data) throws(ChannelError) {
@@ -215,13 +276,24 @@ package actor LiveSession {
 
     package func close() async {
         guard !closed else { return }
-        if let attachment, case .live = attachment.phase { await attachment.writer.write(.end) }
+        if let attachment, case .live = attachment.phase {
+            let farewell = Task { [timing] in
+                try await Task.sleep(for: timing.answer)
+                await abandon()
+            }
+            await attachment.writer.write(.end)
+            farewell.cancel()
+        }
+        await finish(error: nil)
+    }
+
+    func abandon() async {
         await finish(error: nil)
     }
 
     private func carry(_ datagram: Data) {
         guard let attachment, case .live = attachment.phase else { return }
-        attachment.writer.post(.datagram(datagram))
+        attachment.writer.offer(.datagram(datagram))
     }
 
     private func attach(_ channel: any Channel, reading: Bool) -> Int {
@@ -256,7 +328,9 @@ package actor LiveSession {
         grace?.cancel()
         grace = nil
         trim(peerReceived)
-        for (sequence, bytes) in unacked { attachment.writer.post(.message(sequence, bytes)) }
+        for sequence in acked..<sent {
+            if let bytes = unacked[sequence + 1] { attachment.writer.post(.message(sequence + 1, bytes)) }
+        }
         live.withLock { $0.channel = attachment.writer.channel }
     }
 
@@ -268,8 +342,14 @@ package actor LiveSession {
     }
 
     private func trim(_ through: UInt64) {
-        guard let first = unacked.first, first.sequence <= through else { return }
-        unacked.removeAll { $0.sequence <= through }
+        guard through > acked else { return }
+        let end = min(through, sent)
+        for sequence in acked..<end {
+            guard let bytes = unacked.removeValue(forKey: sequence + 1) else { continue }
+            unackedBytes -= Self.cost(bytes)
+            freedBytes += Self.cost(bytes)
+        }
+        acked = end
         let waiters = roomWaiters
         roomWaiters = []
         for waiter in waiters { waiter.resume() }
@@ -297,7 +377,7 @@ package actor LiveSession {
                 let generation = attach(channel, reading: true)
                 let outcome = await withCheckedContinuation { answer in
                     attachment?.phase = .resuming(answer)
-                    attachment?.writer.post(.resume(id: id, received: received))
+                    attachment?.writer.post(.resume(id: id, received: read))
                     deadline(generation)
                 }
                 switch outcome {
@@ -323,6 +403,7 @@ package actor LiveSession {
         live.withLock { $0 = (nil, true) }
         grace?.cancel()
         redialing?.cancel()
+        stall?.cancel()
         if let attachment {
             if case .opening(let answer) = attachment.phase { answer.resume(returning: .lost) }
             if case .resuming(let answer) = attachment.phase { answer.resume(returning: .lost) }

@@ -30,6 +30,9 @@ package final class LiveChannel: Channel {
 }
 
 package actor LiveChannels {
+    static let sessionsPerPerson = 16
+    static let unopened = 64
+
     let me: PeerDevice
     nonisolated let incoming: AsyncStream<any Channel>
     private let announce: AsyncStream<any Channel>.Continuation
@@ -45,7 +48,7 @@ package actor LiveChannels {
         self.network = network
         self.circle = circle
         self.timing = timing
-        (incoming, announce) = AsyncStream.makeStream()
+        (incoming, announce) = AsyncStream.makeStream(bufferingPolicy: .bufferingOldest(Self.unopened))
     }
 
     package func start() async {
@@ -55,7 +58,9 @@ package actor LiveChannels {
                 for await link in links {
                     let channels = link.incoming
                     Task { [weak self] in
-                        for await channel in channels { await self?.serve(channel) }
+                        for await channel in channels {
+                            Task { await self?.serve(channel) }
+                        }
                     }
                 }
             },
@@ -70,12 +75,15 @@ package actor LiveChannels {
     package func close() async {
         for task in tasks { task.cancel() }
         tasks = []
-        for session in sessions.values { await session.close() }
+        await withTaskGroup(of: Void.self) { group in
+            for session in sessions.values { group.addTask { await session.close() } }
+        }
         sessions = [:]
         announce.finish()
     }
 
     package func open(_ name: ChannelName, to peer: PeerDevice) async throws(BurrowError) -> any Channel {
+        guard name.rawValue.utf8.count <= LiveFrame.nameBytes else { throw .tooLarge(limit: LiveFrame.nameBytes) }
         guard allows(peer.person) else { throw .notAllowed }
         return LiveChannel(name: name, session: try await session(to: peer, for: .app(name.rawValue)))
     }
@@ -119,19 +127,27 @@ package actor LiveChannels {
     }
 
     private func bind(_ frame: LiveFrame, on channel: any Channel) async -> (LiveSession, Int)? {
+        if case .open(let id, let purpose) = frame {
+            guard id.count == LiveFrame.idBytes, sessions[id] == nil else { return await refuse(channel, with: .refused) }
+            if case .app = purpose, !allows(channel.peer.person) { return await refuse(channel, with: .refused) }
+            guard sessions.values.count(where: { $0.peer.person == channel.peer.person }) < Self.sessionsPerPerson else { return await refuse(channel, with: .full) }
+        }
         switch frame {
-        case .open(let id, .app(let name)) where allows(channel.peer.person) && sessions[id] == nil:
+        case .open(let id, .app(let name)):
             let session = LiveSession(id: id, peer: channel.peer, purpose: .app(name), timing: timing, dial: nil) { [weak self] ended in
                 await self?.forget(ended)
             }
             sessions[id] = session
             let generation = await session.accept(on: channel)
-            announce.yield(LiveChannel(name: ChannelName(name), session: session))
+            guard case .enqueued = announce.yield(LiveChannel(name: ChannelName(name), session: session)) else {
+                await session.close()
+                return nil
+            }
             return (session, generation)
-        case .open(let id, .room(let bytes)) where sessions[id] == nil:
+        case .open(let id, .room(let bytes)):
             let ticket = RoomTicket(bytes: bytes)
             guard let room = RoomTicketContent(ticket).flatMap({ rooms[$0.room] }) else { break }
-            let session = LiveSession(id: id, peer: channel.peer, purpose: .room(ticket: bytes), timing: timing, dial: nil) { [weak self] ended in
+            let session = LiveSession(id: id, peer: channel.peer, purpose: .room(ticket: bytes), timing: timing, patience: timing.patience, dial: nil) { [weak self] ended in
                 await self?.forget(ended)
             }
             switch await room.admit(ticket, session: session) {

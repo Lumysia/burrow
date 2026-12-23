@@ -49,7 +49,7 @@ actor RoomAnnouncer {
     }
 
     func post(for core: RoomHost) async {
-        let notice = RoomNotice(ticket: core.ticket.bytes, details: details, guests: UInt32(core.guestCount), limit: core.guestLimit.map(UInt32.init))
+        let notice = RoomNotice(ticket: core.ticket.bytes, details: details, guests: UInt32(clamping: core.guestCount), limit: core.guestLimit.map(UInt32.init(clamping:)))
         wanted = (notice, core.isOpen ? Date.now.addingTimeInterval(Self.lifetime) : .now)
         let drain = posting ?? Task { await self.announceWanted() }
         posting = drain
@@ -140,6 +140,7 @@ package actor PublicRooms {
     private let timing: LiveTiming
     private let now: @Sendable () -> UInt64
     private var hosted: [StrangerRoom] = []
+    private var joined: [PersonID: OneTimeIdentity] = [:]
 
     nonisolated var board: any RoomBoard { strangers.board }
 
@@ -162,6 +163,7 @@ package actor PublicRooms {
         }
         await identity.channels.host(core)
         let room = StrangerRoom(core: core, identity: identity, announcer: announcer)
+        hosted.removeAll { !$0.core.isOpen }
         hosted.append(room)
         await announcer.post(for: core)
         return room
@@ -171,12 +173,22 @@ package actor PublicRooms {
         guard let content = RoomTicketContent(room.ticket) else { throw .invalid }
         let identity = try await OneTimeIdentity.start(strangers, timing: timing, at: now())
         if let address = content.address { identity.addresses.learn(address, for: content.host) }
-        return try await RoomGuest.join(content, with: room.ticket, through: identity.channels) { await identity.close() }
+        joined[identity.me.person] = identity
+        return try await RoomGuest.join(content, with: room.ticket, through: identity.channels) { await self.left(identity.me.person) }
+    }
+
+    private func left(_ me: PersonID) async {
+        await joined.removeValue(forKey: me)?.close()
     }
 
     package func close() async {
-        for room in hosted { await room.close() }
+        let (rooms, identities) = (hosted, joined.values)
         hosted = []
+        joined = [:]
+        await withTaskGroup(of: Void.self) { group in
+            for room in rooms { group.addTask { await room.close() } }
+            for identity in identities { group.addTask { await identity.close() } }
+        }
     }
 
     package nonisolated func list(in topics: [RoomTopic]) -> AsyncStream<[PublicRoom]> {
