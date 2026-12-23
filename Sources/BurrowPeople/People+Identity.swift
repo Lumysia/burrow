@@ -111,6 +111,7 @@ extension People {
             return
         }
         _ = try? book.learn(signed.list)
+        await forgetStrangers()
         if own {
             try? book.confirmMove(change.old)
             try? moveSelf(to: change.new)

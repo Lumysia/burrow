@@ -22,6 +22,23 @@ package struct Schema: Sendable {
 public enum StoreError: Error, Hashable, Sendable {
     case differentSchema
     case unreadable(String)
+    case unwritable(String)
+}
+
+extension StoreError {
+    private static let refusals: [ResultCode] = [
+        .SQLITE_FULL, .SQLITE_IOERR, .SQLITE_READONLY, .SQLITE_CANTOPEN, .SQLITE_NOMEM, .SQLITE_BUSY, .SQLITE_LOCKED, .SQLITE_INTERRUPT, .SQLITE_ABORT,
+    ]
+
+    package init(_ error: any Error) {
+        if let error = error as? StoreError {
+            self = error
+        } else if let error = error as? DatabaseError, Self.refusals.contains(error.resultCode.primaryResultCode) {
+            self = .unwritable(String(describing: error))
+        } else {
+            self = .unreadable(String(describing: error))
+        }
+    }
 }
 
 package final class Store: Sendable {
@@ -86,7 +103,7 @@ package final class Store: Sendable {
 
     private func access<T>(_ body: () throws -> T) throws -> T {
         try isClosed.withLock { isClosed in
-            guard !isClosed else { throw StoreError.unreadable("closed") }
+            guard !isClosed else { throw StoreError.unwritable("closed") }
             accesses.enter()
         }
         defer { accesses.leave() }

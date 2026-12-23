@@ -30,21 +30,21 @@ package final class MomentProjection: LogProjection {
         case MomentKinds.post.name:
             guard let post = ChatKinds.decoded(MomentPost.self, message.payload, MomentKinds.post), let id = MomentKinds.id(author: message.author, salt: post.salt) else { return }
             try db.execute(sql: "INSERT OR IGNORE INTO moment_posts (id, author, time, body, origin) VALUES (?, ?, ?, ?, ?)", arguments: [
-                id.bytes, message.author.bytes, Int64(clamping: message.time.milliseconds), message.payload.bytes, try Wire.encode(MessageMark(scope: message.scope, dot: message.dot)),
+                id.bytes, message.author.bytes, Int64(clamping: message.shownTime.milliseconds), message.payload.bytes, try Wire.encode(MessageMark(scope: message.scope, dot: message.dot)),
             ])
             try db.execute(sql: "INSERT OR IGNORE INTO moment_scopes (moment, scope) VALUES (?, ?)", arguments: [id.bytes, message.scope.key])
-            for attachment in post.attachments { try files.offer(attachment, in: message.scope, at: message.time, listedIn: .moments, db) }
+            for attachment in post.attachments { try files.offer(attachment, in: message.scope, at: message.shownTime, listedIn: .moments, db) }
         case MomentKinds.change.name:
             guard let change = ChatKinds.decoded(MomentChange.self, message.payload, MomentKinds.change) else { return }
-            try insert(change, via: message.scope, scope: message.scope, dot: message.dot, person: message.author, copier: nil, time: message.time, db)
-            try offerFiles(of: change, in: message.scope, at: message.time, db)
+            try insert(change, via: message.scope, scope: message.scope, dot: message.dot, person: message.author, copier: nil, time: message.shownTime, db)
+            try offerFiles(of: change, in: message.scope, at: message.shownTime, db)
         case MomentKinds.copy.name:
             guard case .pair = message.scope,
                   let copy = ChatKinds.decoded(MomentCopy.self, message.payload, MomentKinds.copy),
                   let original = Self.verified(copy, copiedBy: message.author)
             else { return }
-            try insert(original.change, via: message.scope, scope: original.body.scope, dot: Dot(device: original.body.author, sequence: original.body.sequence), person: original.person, copier: message.author, time: original.body.time, db)
-            try offerFiles(of: original.change, in: message.scope, at: original.body.time, db)
+            try insert(original.change, via: message.scope, scope: original.body.scope, dot: Dot(device: original.body.author, sequence: original.body.sequence), person: original.person, copier: message.author, time: min(original.body.time, message.shownTime), db)
+            try offerFiles(of: original.change, in: message.scope, at: min(original.body.time, message.shownTime), db)
         default:
             break
         }

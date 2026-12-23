@@ -24,7 +24,7 @@ package enum FriendFrame: Hashable, Sendable, Codable {
     case pointers([BoardPointer])
 
     package static let channel: ChannelName = "friends"
-    package static let maximumBytes = 32 * 1024
+    package static let maximumBytes = SignedRootChange.maximumBytes + 32 * 1024
 }
 
 package struct InviteLink: Hashable, Sendable, Codable {

@@ -104,6 +104,8 @@ struct WorldMembership: Membership {
 
     func devices(in scope: LogScope) async -> [ScopeDevice] { world.devices(in: scope) }
 
+    func owner(of device: DeviceID) async -> PersonID? { world.state.withLock { $0.members[device]?.peer.person } }
+
     func scopes(sharedWith person: PersonID) async -> [LogScope] {
         person == me.person ? world.scopes(of: person) : world.scopes(of: me.person).filter { $0 == LogScope(.pair(person), me: me.person) }
     }
@@ -122,7 +124,7 @@ struct WorldMembership: Membership {
         world.state.withLock { state in state.members[device.device].flatMap { $0.receivingKeyIsStale ? nil : $0.receiving.sealingKey } }
     }
 
-    func openingKey(for id: Digest) async -> OpeningKey? {
+    func openingKey(for id: Digest) async throws(BurrowError) -> OpeningKey? {
         world.state.withLock { state in state.members[me.device].map(\.receiving).flatMap { $0.sealingKey.digest == id ? $0 : nil } }
     }
 }

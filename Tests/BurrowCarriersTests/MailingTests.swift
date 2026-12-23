@@ -1,9 +1,12 @@
 @testable import BurrowCarriers
 import BurrowCore
+import BurrowNetwork
 @testable import BurrowSync
 import BurrowTestNetwork
 import BurrowTestWorld
 import Foundation
+import GRDB
+import Synchronization
 import Testing
 
 @Suite(.serialized, .timeLimit(.minutes(2)))
@@ -38,6 +41,47 @@ struct MailingTests {
         server.stop()
     }
 
+    @Test func mailWaitsOnTheServerWhileTheStoreIsFull() async throws {
+        let server = try await TestMail.start()
+        let world = World(schemas: [KeptParcels.schema]) { Carriers($0, keeping: false, mail: server) }
+        let (ana, ben) = try await pair(world)
+        let address = try #require(ben.carriers.mailing?.address)
+        await ben.setOnline(false)
+        let before = await ben.heard(from: ana)
+        try await ana.say(String(repeating: "x", count: 60 * 1024), to: ben)
+        #expect(try await eventually { server.held(for: address) > 0 })
+        await ana.setOnline(false)
+        await ben.setOnline(true)
+        try await ben.limitPages(1)
+        await ben.carriers.courier.catchUp()
+        #expect(server.held(for: address) > 0)
+        try await ben.limitPages(1_000_000)
+        await ben.carriers.courier.catchUp()
+        #expect(await ben.heard(from: ana) > before)
+        #expect(server.held(for: address) == 0)
+        server.stop()
+    }
+
+    @Test func anAccountStaysUntilItsReplacementExists() async throws {
+        let server = try await TestMail.start()
+        let isRefusing = Mutex(false)
+        let world = World(schemas: [KeptParcels.schema]) { parts in
+            Carriers(parts, keeping: false, mail: server) { _ throws(MailError) in
+                if isRefusing.withLock({ $0 }) { throw .unreachable }
+            }
+        }
+        let (ana, ben) = try await pair(world)
+        let mailing = try #require(ben.carriers.mailing)
+        let address = try #require(mailing.address)
+        isRefusing.withLock { $0 = true }
+        await #expect(throws: BurrowError.unreachable) { try await mailing.replaceAccount() }
+        #expect(mailing.address == address)
+        #expect(await ana.knownMail(of: ben) == address)
+        isRefusing.withLock { $0 = false }
+        #expect(try await mailing.replaceAccount() != address)
+        server.stop()
+    }
+
     @Test func mailThatDoesNotOpenIsDeletedUnread() async throws {
         let server = try await TestMail.start()
         let world = World(schemas: [KeptParcels.schema]) { Carriers($0, keeping: false, mail: server) }
@@ -68,6 +112,10 @@ struct MailingTests {
 }
 
 extension World.Node {
+    func limitPages(_ count: Int) async throws {
+        try await engine.database { db in _ = try Int.fetchOne(db, sql: "PRAGMA max_page_count = \(count)") }
+    }
+
     func knows(mailOf other: World.Node) async -> Bool {
         guard let address = other.carriers.mailing?.address else { return false }
         return await knownMail(of: other) == address

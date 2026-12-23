@@ -247,7 +247,7 @@ extension SyncEngine {
             if asking { sessions[session.id]?.asking.insert(scope) }
             return
         }
-        if let holdings = try? database({ db in try db.holdings(scope) }) { session.send(asking ? .want(scope, holdings) : .holdings(scope, holdings)) }
+        if let holdings = try? reading({ db in try db.holdings(scope) }) { session.send(asking ? .want(scope, holdings) : .holdings(scope, holdings)) }
         sendHeads(of: scope, through: session)
     }
 
@@ -280,7 +280,7 @@ extension SyncEngine {
     }
 
     func forgetUnknownReports() async {
-        for scope in (try? database({ db in try db.knownScopes() })) ?? [] {
+        for scope in (try? reading({ db in try db.knownScopes() })) ?? [] {
             let members = Set(await membership.devices(in: scope).map(\.peer.device))
             try? database { db in try db.forgetReports(in: scope, except: members.union(db.loggedAuthors(in: scope))) }
         }
@@ -301,14 +301,14 @@ extension SyncEngine {
             sessions[id]?.waiting.insert(scope)
             return
         }
-        let positions = (try? database { db in try db.authors(in: scope).map { ($0, try db.log(scope, $0).contiguous) } }) ?? []
+        let positions = (try? reading { db in try db.authors(in: scope).map { ($0, try db.log(scope, $0).contiguous) } }) ?? []
         var budget = SyncFrame.sendBudget
         var batch: [SignedEntry] = []
         var size = 0
         for (author, mine) in positions {
             var theirs = known[author] ?? 0
             while theirs < mine, budget > 0 {
-                let page = (try? database { db in try db.page(scope, author, after: theirs, through: mine, limit: SyncFrame.pageSize) }) ?? []
+                let page = (try? reading { db in try db.page(scope, author, after: theirs, through: mine, limit: SyncFrame.pageSize) }) ?? []
                 guard !page.isEmpty else {
                     theirs = mine
                     break

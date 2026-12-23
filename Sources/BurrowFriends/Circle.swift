@@ -52,6 +52,11 @@ package final class CircleSnapshot: FriendCircle {
 
     package func friends() -> Set<PersonID> { current.friends }
 
+    package func acquaintances() -> Set<PersonID> {
+        let state = current
+        return state.blocked.union(state.bonds.keys)
+    }
+
     package func refuses(_ person: PersonID) -> Bool { current.blocked.contains(person) }
 }
 

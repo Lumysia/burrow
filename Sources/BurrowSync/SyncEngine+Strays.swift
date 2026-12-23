@@ -47,7 +47,7 @@ extension SyncEngine {
     private func isLevel(with session: SyncSession, in scope: LogScope) async -> Bool {
         let devices = await membership.devices(in: scope)
         guard let known = sessions[session.id]?.known[scope] else { return false }
-        return (try? database { db in
+        return (try? reading { db in
             try devices.allSatisfy { device in
                 let mine = try db.log(scope, device.peer.device)
                 return mine.forked || mine.contiguous >= min(known[device.peer.device] ?? 0, device.lastSequence ?? .max)
@@ -62,7 +62,7 @@ extension SyncEngine {
             sessions[session.id]?.owed[scope] = Array((owed + ids.prefix(Self.strayLimit)).suffix(Self.headLimit))
             return
         }
-        let found = (try? database { db in
+        let found = (try? reading { db in
             try ids.prefix(Self.headLimit).compactMap { id -> SignedEntry? in
                 if let stray = try db.stray(id, in: scope) { return stray }
                 guard let dot = graph.place(of: id, in: scope), let signed = try db.storedEntry(scope, dot.device, dot.sequence)?.signed else { return nil }
@@ -79,7 +79,7 @@ extension SyncEngine {
     }
 
     private func keep(stray signed: SignedEntry, in scope: LogScope, devices: [ScopeDevice]) throws {
-        guard let graph, let body = signed.decoded(), body.scope == scope, case .message(let payload) = body.content,
+        guard let graph, let body = signed.decoded(), body.scope == scope, case .message = body.content,
               let id = graph.id(of: body), graph.place(of: id, in: scope) == nil,
               let author = devices.first(where: { $0.peer.device == body.author }), signed.isSigned(by: author.verifyingKey)
         else { return }
@@ -87,7 +87,7 @@ extension SyncEngine {
         try database { db in
             if let stored = try db.storedEntry(scope, body.author, body.sequence), stored.signed.digest != signed.digest { try db.markForked(scope, body.author) }
             try db.keepStray(signed, body, id: id)
-            try deliver(payload, of: body, by: author.peer.person, db)
+            try deliver(body, by: author.peer.person, db)
         }
     }
 }

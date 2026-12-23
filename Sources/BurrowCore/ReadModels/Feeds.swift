@@ -21,6 +21,7 @@ public final class MomentFeed {
     public private(set) var hasOlder = true
     public private(set) var isLoadingOlder = false
     @ObservationIgnored private var oldestPaged: Moment?
+    @ObservationIgnored private var changes = PageChanges<Moment>()
     @ObservationIgnored private let loadPage: PageLoader
 
     package init(loadPage: @escaping PageLoader) {
@@ -31,18 +32,21 @@ public final class MomentFeed {
         guard hasOlder, !isLoadingOlder else { return }
         isLoadingOlder = true
         defer { isLoadingOlder = false }
+        changes.begin()
         let page = try await loadPage(oldestPaged, Self.pageSize)
         hasOlder = page.hasOlder
         oldestPaged = page.moments.max(by: Self.newestFirst) ?? oldestPaged
-        merge(page.moments)
+        merge(changes.applied(to: page.moments))
     }
 
     package func apply(_ moment: Moment) {
+        if isLoadingOlder { changes.note(moment) }
         if hasOlder, let oldestPaged, Self.newestFirst(oldestPaged, moment) { return }
         merge([moment])
     }
 
     package func forget(_ moment: MomentID) {
+        if isLoadingOlder { changes.noteRemoval(of: moment) }
         moments.removeAll { $0.id == moment }
     }
 

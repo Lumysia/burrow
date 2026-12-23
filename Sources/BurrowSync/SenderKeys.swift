@@ -81,11 +81,13 @@ package enum Handover: Hashable, Sendable {
     case notTaken
 }
 
+package typealias ParcelReceiver = @Sendable (SealedParcel) async throws(BurrowError) -> Void
+
 package protocol Carrier: Sendable {
     var route: CarrierRoute { get }
     var delay: Duration { get }
     var openings: AsyncStream<Void> { get }
-    func start(receiving: @escaping @Sendable (SealedParcel) async -> Bool) async
+    func start(receiving: @escaping ParcelReceiver) async
     func carry(_ parcel: SealedParcel, to device: PeerDevice) async -> Handover
     func collect() async
 }
@@ -112,7 +114,7 @@ extension SyncEngine {
             let (key, statement, isNew) = try currentSenderKey(scope, readers: readers, basis: basis)
             if isNew { stated.append(scope) }
             let lacking = try lacking(peer, in: scope, route: route, windows: windows)
-            let holdings = try database { db in try db.holdings(scope) }
+            let holdings = try reading { db in try db.holdings(scope) }
             let additional = Self.additionalData(statement: statement.digest, recipientKey: sealing.digest)
             guard let sealed = try? sealing.seal(key.seed, for: .senderKey, authenticating: additional) else { continue }
             keys.append(SealedSenderKey(statement: statement, recipient: peer.device, recipientKey: sealing.digest, sealed: sealed))
@@ -172,7 +174,7 @@ extension SyncEngine {
 
     private func lacking(_ peer: PeerDevice, in scope: LogScope, route: CarrierRoute, windows: ReaderWindows?) throws(BurrowError) -> [SignedEntry] {
         let handedThrough = handed[route]?[peer.device]?[scope] ?? [:]
-        return try database { db in
+        return try reading { db in
             try db.authors(in: scope).filter { $0 != peer.device }.flatMap { author in
                 let reported = try db.reports(scope, author)[peer.device]?.contiguous ?? 0
                 return try db.entries(scope, author, after: max(reported, handedThrough[author] ?? 0), through: try db.log(scope, author).contiguous)
@@ -181,16 +183,26 @@ extension SyncEngine {
         }
     }
 
-    package func receive(_ sealed: SealedParcel) async -> Bool {
-        guard let opening = await membership.openingKey(for: sealed.recipientKey),
+    @discardableResult
+    package func receive(_ sealed: SealedParcel) async throws(BurrowError) -> Bool {
+        guard let opening = try await membership.openingKey(for: sealed.recipientKey),
               let bytes = try? opening.open(sealed.sealed, for: .parcel, authenticating: Data()),
               let signed = try? Wire.decode(SignedParcel.self, from: bytes, limit: SignedParcel.maximumBytes),
               let parcel = signed.decoded(), parcel.recipientKey == sealed.recipientKey
         else { return false }
         let devices = await scopes(of: parcel)
         guard let sender = devices.values.lazy.flatMap(\.self).first(where: { $0.peer.device == parcel.sender }), signed.isSigned(by: sender.verifyingKey) else { return false }
-        await receive(parcel, devices: devices)
+        try await receive(parcel, devices: devices)
         return true
+    }
+
+    private func readable<T>(_ body: () throws(BurrowError) -> T?) throws(BurrowError) -> T? {
+        do {
+            return try body()
+        } catch {
+            if case .store(.unwritable) = error { throw error }
+            return nil
+        }
     }
 
     private func scopes(of parcel: Parcel) async -> [LogScope: [ScopeDevice]] {
@@ -202,13 +214,15 @@ extension SyncEngine {
         return scopes
     }
 
-    private func receive(_ parcel: Parcel, devices: [LogScope: [ScopeDevice]]) async {
+    private func receive(_ parcel: Parcel, devices: [LogScope: [ScopeDevice]]) async throws(BurrowError) {
         for sealed in parcel.keys where sealed.recipient == me.peer.device {
-            await accept(sealed, from: parcel.sender, devices: devices)
+            try await accept(sealed, from: parcel.sender, devices: devices)
         }
         var touched = Set<LogScope>()
         for envelope in parcel.envelopes {
-            guard let row = try? database({ db in try Row.fetchOne(db, sql: "SELECT seed, scope, author FROM sync_sender_keys WHERE id = ?", arguments: [Wire.encode(envelope.key)]) }),
+            guard let row = try readable({ () throws(BurrowError) -> Row? in
+                      try reading { db in try Row.fetchOne(db, sql: "SELECT seed, scope, author FROM sync_sender_keys WHERE id = ?", arguments: [Wire.encode(envelope.key)]) }
+                  }),
                   let key = try? EnvelopeKey(seed: row["seed"]),
                   let keyScope = try? Wire.decode(LogScope.self, from: row["scope"], limit: 1024),
                   let scopeDevices = devices[keyScope], (try? DeviceID(bytes: row["author"])) == parcel.sender,
@@ -221,7 +235,7 @@ extension SyncEngine {
                 _ = await record(holdings, in: scope, from: parcel.sender)
             case .entry(let signed):
                 guard let scope = signed.decoded()?.scope, scope == keyScope else { continue }
-                if let scope = try? receive(signed, devices: scopeDevices) {
+                if let scope = try readable({ () throws(BurrowError) -> LogScope? in try receive(signed, devices: scopeDevices) }) {
                     touched.insert(scope)
                     owedReceipts.insert(parcel.sender)
                 }
@@ -232,15 +246,17 @@ extension SyncEngine {
         await refreshHistory()
     }
 
-    private func accept(_ sealed: SealedSenderKey, from sender: DeviceID, devices: [LogScope: [ScopeDevice]]) async {
+    private func accept(_ sealed: SealedSenderKey, from sender: DeviceID, devices: [LogScope: [ScopeDevice]]) async throws(BurrowError) {
         guard let body = sealed.statement.decoded(), case .senderKey(let id, let readers) = body.content, readers.contains(me.peer.device),
               body.author == sender, let author = devices[body.scope]?.first(where: { $0.peer.device == sender }),
               sealed.statement.isSigned(by: author.verifyingKey),
-              let opening = await membership.openingKey(for: sealed.recipientKey),
+              let opening = try await membership.openingKey(for: sealed.recipientKey),
               let seed = try? opening.open(sealed.sealed, for: .senderKey, authenticating: Self.additionalData(statement: sealed.statement.digest, recipientKey: sealed.recipientKey)),
               let key = try? EnvelopeKey(seed: seed), key.digest == id
         else { return }
-        try? database { db in try storeSenderKey(id: id, seed: seed, scope: body.scope, author: body.author, readers: readers, created: body.time.milliseconds, db) }
+        _ = try readable { () throws(BurrowError) -> Void? in
+            try database { db in try storeSenderKey(id: id, seed: seed, scope: body.scope, author: body.author, readers: readers, created: body.time.milliseconds, db) }
+        }
     }
 
     private func currentSenderKey(_ scope: LogScope, readers: [DeviceID], basis: Digest?) throws(BurrowError) -> (EnvelopeKey, SignedEntry, Bool) {
@@ -262,8 +278,9 @@ extension SyncEngine {
     }
 
     private func statement(of encodedID: Data, _ scope: LogScope, _ db: Database) throws -> SignedEntry? {
-        let position = try db.log(scope, me.peer.device)
-        for signed in try db.entries(scope, me.peer.device, after: 0, through: position.contiguous).reversed() {
+        let newestFirst = try Data.fetchCursor(db, sql: "SELECT signed FROM sync_entries WHERE scope = ? AND author = ? AND applied = 1 ORDER BY sequence DESC", arguments: [scope.key, me.peer.device.bytes])
+        while let bytes = try newestFirst.next() {
+            let signed = try Wire.decode(SignedEntry.self, from: bytes, limit: SignedEntry.maximumBytes)
             if case .senderKey(let id, _) = signed.decoded()?.content, try Wire.encode(id) == encodedID { return signed }
         }
         return nil

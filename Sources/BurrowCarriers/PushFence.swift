@@ -44,19 +44,36 @@ package struct PushFence: Sendable {
         return addresses
     }
 
+    static let reservedIPv4: [(prefix: [UInt8], bits: Int)] = [
+        ([0, 0, 0, 0], 8), ([10, 0, 0, 0], 8), ([100, 64, 0, 0], 10), ([127, 0, 0, 0], 8), ([169, 254, 0, 0], 16), ([172, 16, 0, 0], 12),
+        ([192, 0, 0, 0], 24), ([192, 0, 2, 0], 24), ([192, 88, 99, 0], 24), ([192, 168, 0, 0], 16), ([198, 18, 0, 0], 15),
+        ([198, 51, 100, 0], 24), ([203, 0, 113, 0], 24), ([224, 0, 0, 0], 3),
+    ]
+    static let reservedIPv6: [(prefix: [UInt8], bits: Int)] = [
+        ([0x20, 0x01, 0x00, 0x00], 23), ([0x20, 0x01, 0x0D, 0xB8], 32), ([0x20, 0x02, 0x00, 0x00], 16), ([0x3F, 0xFF, 0x00, 0x00], 20),
+    ]
+    static let translated: [[UInt8]] = [
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF],
+        [0x00, 0x64, 0xFF, 0x9B, 0, 0, 0, 0, 0, 0, 0, 0],
+    ]
+
     static func isPublic(_ address: [UInt8]) -> Bool {
         switch address.count {
         case 4:
-            let (a, b) = (address[0], address[1])
-            return !(a == 0 || a == 10 || a == 127 || a >= 224
-                || (a == 100 && b & 0xC0 == 64) || (a == 169 && b == 254)
-                || (a == 172 && b & 0xF0 == 16) || (a == 192 && b == 168))
+            return !reservedIPv4.contains { address.begins(with: $0.prefix, bits: $0.bits) }
         case 16:
-            if address[0..<10].allSatisfy({ $0 == 0 }) && address[10] == 0xFF && address[11] == 0xFF { return isPublic(Array(address[12...])) }
-            if address.dropLast().allSatisfy({ $0 == 0 }) { return false }
-            return !(address[0] & 0xFE == 0xFC || (address[0] == 0xFE && address[1] & 0xC0 == 0x80) || address[0] == 0xFF)
+            if translated.contains(where: address.starts(with:)) { return isPublic(Array(address[12...])) }
+            return address[0] & 0xE0 == 0x20 && !reservedIPv6.contains { address.begins(with: $0.prefix, bits: $0.bits) }
         default:
             return false
         }
+    }
+}
+
+private extension [UInt8] {
+    func begins(with prefix: [UInt8], bits: Int) -> Bool {
+        let (whole, rest) = bits.quotientAndRemainder(dividingBy: 8)
+        guard prefix[..<whole] == self[..<whole] else { return false }
+        return rest == 0 || (self[whole] ^ prefix[whole]) >> (8 - rest) == 0
     }
 }

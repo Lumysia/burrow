@@ -141,6 +141,7 @@ package actor Chats {
         else { return false }
         let chat = payload.flatMap { ChatKinds.decoded(ChatMessage.self, $0, ChatKinds.message) }
         guard payload == nil || chat != nil else { return false }
+        let time = time.shown(at: now())
         let key: StatementArguments = [scope.key, dot.device.bytes, Int64(dot.sequence)]
         let taken: NoteTaken
         do {

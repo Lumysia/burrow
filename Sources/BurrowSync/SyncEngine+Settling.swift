@@ -54,11 +54,11 @@ extension SyncEngine {
             let scope = LogScope.own(me.peer.person)
             return sessions.values.contains { state in
                 guard state.session.peer.person == me.peer.person, let known = state.known[scope] else { return false }
-                let held = (try? database { db in try known.keys.map { ($0, try db.log(scope, $0).contiguous) } }) ?? []
+                let held = (try? reading { db in try known.keys.map { ($0, try db.log(scope, $0).contiguous) } }) ?? []
                 return held.allSatisfy { author, contiguous in contiguous >= known[author, default: 0] }
             }
         case .held(let device, let author, let sequence, let scope):
-            let reports = (try? database { db in try db.reports(scope, author) }) ?? [:]
+            let reports = (try? reading { db in try db.reports(scope, author) }) ?? [:]
             return (reports[device]?.contiguous ?? 0) >= sequence
         }
     }

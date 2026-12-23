@@ -32,7 +32,7 @@ package actor Courier {
         try await engine.register(CarrierKinds.all)
         let engine = engine
         for carrier in carriers.values {
-            await carrier.start { sealed in await engine.receive(sealed) }
+            await carrier.start { sealed async throws(BurrowError) in try await engine.receive(sealed) }
             let openings = carrier.openings
             let route = carrier.route
             watchers.append(Task { [weak self] in

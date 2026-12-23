@@ -14,6 +14,10 @@ package struct HybridTime: Hashable, Comparable, Sendable, Codable {
 
     package var date: Date { Date(timeIntervalSince1970: Double(milliseconds) / 1000) }
 
+    package func shown(at now: UInt64) -> HybridTime {
+        milliseconds <= now || milliseconds - now <= HybridClock.maximumLead ? self : HybridTime(milliseconds: now, counter: counter, device: device)
+    }
+
     package static func < (lhs: Self, rhs: Self) -> Bool {
         (lhs.milliseconds, lhs.counter, lhs.device) < (rhs.milliseconds, rhs.counter, rhs.device)
     }
@@ -24,7 +28,7 @@ package enum ClockError: Error, Equatable {
 }
 
 package final class HybridClock: Sendable {
-    package static let maximumLead: UInt64 = 24 * 60 * 60 * 1000
+    package static let maximumLead: UInt64 = 5 * 60 * 1000
 
     private let device: DeviceID
     private let wall: @Sendable () -> UInt64
@@ -48,6 +52,10 @@ package final class HybridClock: Sendable {
             }
             return HybridTime(milliseconds: last.milliseconds, counter: last.counter, device: device)
         }
+    }
+
+    package func shown(_ remote: HybridTime) -> HybridTime {
+        remote.shown(at: wall())
     }
 
     package func witness(_ remote: HybridTime) throws(ClockError) {

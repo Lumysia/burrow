@@ -121,6 +121,7 @@ public final class ConversationView {
     public private(set) var isLoadingOlder = false
     @ObservationIgnored private var oldestPaged: Message?
     @ObservationIgnored private var forgotten: Set<MessageID> = []
+    @ObservationIgnored private var changes = PageChanges<Message>()
     private let list: ChatList
     private let history: HistoryStatus
     @ObservationIgnored private let loadPage: PageLoader
@@ -144,13 +145,15 @@ public final class ConversationView {
         guard hasOlder, !isLoadingOlder else { return }
         isLoadingOlder = true
         defer { isLoadingOlder = false }
+        changes.begin()
         let page = try await loadPage(oldestPaged, Self.pageSize)
         hasOlder = page.hasOlder
         oldestPaged = page.messages.min(by: Message.chronological) ?? oldestPaged
-        merge(page.messages)
+        merge(changes.applied(to: page.messages))
     }
 
     package func apply(_ message: Message) {
+        if isLoadingOlder { changes.note(message) }
         if hasOlder, let oldestPaged, Message.chronological(message, oldestPaged) { return }
         merge([message])
     }

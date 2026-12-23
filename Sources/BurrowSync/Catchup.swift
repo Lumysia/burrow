@@ -15,7 +15,7 @@ extension SyncEngine {
     func refreshHistory() async {
         var gaps: [HistoryGap] = []
         var stillFetching: [LogScope: [DeviceID: UInt64]] = [:]
-        for scope in (try? database({ db in try db.knownScopes() })) ?? [] {
+        for scope in (try? reading({ db in try db.knownScopes() })) ?? [] {
             guard let visible = scope.scope(for: me.peer.person) else { continue }
             let others = await membership.devices(in: scope).filter { $0.isActive && $0.peer.device != me.peer.device }
             let views = (try? database { db in
