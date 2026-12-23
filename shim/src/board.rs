@@ -6,11 +6,7 @@ use std::{
 
 use data_encoding::{Encoding, Specification};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
-use futures_util::{
-    StreamExt,
-    future::join_all,
-    stream::FuturesUnordered,
-};
+use futures_util::{StreamExt, future::join_all};
 use nostr::prelude::{
     EventBuilder, FinalizeEvent, FinalizeUnsignedEvent, Filter, Keys, Kind, SingleLetterTag, SingleThreadPow, Tag, Timestamp,
 };
@@ -21,11 +17,11 @@ use url::Url;
 use crate::{
     ShimError,
     proxy::Proxy,
+    reading::{Answering, collect},
     relay_line::RelayLine,
 };
 
 pub(crate) const WAIT: Duration = Duration::from_secs(8);
-const GRACE: Duration = Duration::from_secs(1);
 const MAX_PACKET: usize = 1000;
 const SIGNATURE: usize = 64;
 const STAMP: usize = 8;
@@ -79,6 +75,7 @@ fn nostr_keys(secret: &[u8]) -> Result<Keys, ShimError> {
 struct Server {
     text: String,
     url: Url,
+    answering: Answering,
 }
 
 fn servers(texts: &[String], schemes: &[&str]) -> Result<Vec<Server>, ShimError> {
@@ -88,7 +85,7 @@ fn servers(texts: &[String], schemes: &[&str]) -> Result<Vec<Server>, ShimError>
             Url::parse(text)
                 .ok()
                 .filter(|url| schemes.contains(&url.scheme()) && url.host_str().is_some())
-                .map(|url| Server { text: text.clone(), url })
+                .map(|url| Server { text: text.clone(), url, answering: Answering::default() })
                 .ok_or_else(|| ShimError::invalid(format!("not a server address: {text}")))
         })
         .collect()
@@ -178,14 +175,18 @@ impl Pkarr {
     pub async fn get(&self, public: Vec<u8>) -> Vec<Found> {
         let Ok(public) = verifying_key(&public) else { return Vec::new() };
         let Ok(key) = VerifyingKey::from_bytes(&public) else { return Vec::new() };
-        join_all(self.relays.iter().filter_map(|relay| address(&relay.url, &public)).map(|url| async {
-            let response = self.client.get(url).send().await.ok().filter(|response| response.status().is_success())?;
-            read_packet(&key, &response.bytes().await.ok()?)
-        }))
-        .await
-        .into_iter()
-        .flatten()
-        .collect()
+        let readings = self.relays.iter().filter_map(|relay| Some((relay, address(&relay.url, &public)?))).map(|(relay, url)| {
+            let request = self.client.get(url).send();
+            relay.answering.read(async move {
+                let response = request.await.ok()?;
+                if response.status() == reqwest::StatusCode::NOT_FOUND {
+                    return Some(Vec::new());
+                }
+                let response = response.error_for_status().ok()?;
+                Some(vec![read_packet(&key, &response.bytes().await.ok()?)?])
+            })
+        });
+        collect(readings.collect()).await
     }
 
     pub async fn probe(&self) -> Vec<Probe> {
@@ -309,21 +310,18 @@ impl Nostr {
 
     pub async fn query(&self, filter: NostrFilter) -> Result<Vec<NostrEvent>, ShimError> {
         let filter = nostr_filter(&filter)?;
-        let mut answers = self.relays.iter().map(|relay| relay.query(&filter)).collect::<FuturesUnordered<_>>();
+        let readings = self.relays.iter().map(|relay| {
+            let (asked, filter) = (relay.clone(), filter.clone());
+            relay.answering.read(async move {
+                let events = asked.query(&filter).await?;
+                Some(events.into_iter().filter(|event| event.verify().is_ok() && event.content.len() <= MAX_CONTENT).collect())
+            })
+        });
         let mut seen = std::collections::HashSet::new();
-        let mut events = Vec::new();
-        let mut settled = None;
-        while let Some(answer) = match settled {
-            None => answers.next().await,
-            Some(at) => tokio::time::timeout_at(at, answers.next()).await.ok().flatten(),
-        } {
-            events.extend(answer.into_iter().filter(|event| event.verify().is_ok() && event.content.len() <= MAX_CONTENT && seen.insert(event.id)));
-            if settled.is_none() && !events.is_empty() {
-                settled = Some(tokio::time::Instant::now() + GRACE);
-            }
-        }
-        Ok(events
+        Ok(collect(readings.collect())
+            .await
             .into_iter()
+            .filter(|event| seen.insert(event.id))
             .map(|event| NostrEvent {
                 id: event.id.to_hex(),
                 author: event.pubkey.to_bytes().to_vec(),

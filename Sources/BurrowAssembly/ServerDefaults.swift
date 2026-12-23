@@ -14,7 +14,7 @@ package struct ServerDefaults: Sendable {
     package static var standard: ServerDefaults {
         ServerDefaults(servers: [
             .relays: RelayServer.defaults,
-            .nostrRelays: ["wss://nos.lol", "wss://relay.primal.net", "wss://nostr.mom", "wss://offchain.pub"].compactMap(URL.init(string:)),
+            .nostrRelays: ["wss://nos.lol", "wss://relay.primal.net", "wss://nostr.mom", "wss://relay.snort.social"].compactMap(URL.init(string:)),
             .pkarrRelays: ["https://pkarr.pubky.app", "https://pkarr.pubky.org"].compactMap(URL.init(string:)),
         ])
     }

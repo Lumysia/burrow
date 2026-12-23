@@ -46,6 +46,7 @@ package final class MemoryBoards: FindingBoards {
             }
             if !held { put.resume() }
         }
+        guard reachable.withLock({ $0 }) else { throw .unreachable }
         records.withLock { records in
             if (records[slot.secret]?.sequence ?? .min) < sequence { records[slot.secret] = BoardRecord(sequence: sequence, value: value) }
         }

@@ -48,6 +48,7 @@ struct BoardTests {
         let start = ContinuousClock.now
         try await boards.put(Data("here".utf8), sequence: 1, at: slot)
         #expect(await boards.get(slot).map(\.sequence) == [1])
+        #expect(await boards.get(BoardSlot(secret: Data(repeating: 12, count: 32))) == [])
         #expect(ContinuousClock.now - start < .seconds(4))
         await net.stop()
     }

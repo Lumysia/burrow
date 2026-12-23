@@ -14,6 +14,7 @@ use url::Url;
 use crate::{
     board::WAIT,
     proxy::{self, Proxy, Stream},
+    reading::Answering,
 };
 
 const IDLE: Duration = Duration::from_secs(30);
@@ -94,6 +95,7 @@ async fn serve(mut socket: Socket, mut requests: mpsc::UnboundedReceiver<Request
 
 pub(crate) struct RelayLine {
     pub(crate) name: String,
+    pub(crate) answering: Answering,
     url: Url,
     proxy: Option<Proxy>,
     tls: tokio_rustls::TlsConnector,
@@ -103,7 +105,7 @@ pub(crate) struct RelayLine {
 
 impl RelayLine {
     pub(crate) fn new(name: String, url: Url, proxy: Option<Proxy>, tls: tokio_rustls::TlsConnector) -> Self {
-        Self { name, url, proxy, tls, line: tokio::sync::Mutex::new(None), reads: Semaphore::new(MAX_READS) }
+        Self { name, answering: Answering::default(), url, proxy, tls, line: tokio::sync::Mutex::new(None), reads: Semaphore::new(MAX_READS) }
     }
 
     pub(crate) async fn publish(&self, event: &Event) -> bool {
@@ -111,15 +113,17 @@ impl RelayLine {
         matches!(timeout(WAIT, answered).await.ok().flatten().as_deref(), Some([RelayMessage::Ok { status: true, .. }]))
     }
 
-    pub(crate) async fn query(&self, filter: &Filter) -> Vec<Event> {
+    pub(crate) async fn query(&self, filter: &Filter) -> Option<Vec<Event>> {
         let id = SubscriptionId::generate();
         let (key, text) = (id.to_string(), ClientMessage::req(id, vec![filter.clone()]).as_json());
         let answered = async {
             let _reading = self.reads.acquire().await.ok()?;
             self.ask(key, text).await
         };
-        let answer = timeout(WAIT, answered).await.ok().flatten().unwrap_or_default();
-        answer.into_iter().filter_map(|message| if let RelayMessage::Event { event, .. } = message { Some(event.into_owned()) } else { None }).collect()
+        let answer = timeout(WAIT, answered).await.ok().flatten()?;
+        let complete = matches!(answer.last(), Some(RelayMessage::EndOfStoredEvents(_)));
+        let events: Vec<_> = answer.into_iter().filter_map(|message| if let RelayMessage::Event { event, .. } = message { Some(event.into_owned()) } else { None }).collect();
+        (complete || !events.is_empty()).then_some(events)
     }
 
     pub(crate) async fn is_reachable(&self) -> bool {

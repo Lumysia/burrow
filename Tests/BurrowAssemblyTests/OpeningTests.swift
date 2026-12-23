@@ -353,6 +353,26 @@ struct OpeningTests {
         await ben.close()
         await place.stop()
     }
+
+    @Test func devicesThatCloseAndOpenAgainInOneAppAreWhereTheyWereBefore() async throws {
+        let place = try await Place.start()
+        let mac = try await place.create("Ana")
+        let phone = try await place.link("Bea", to: mac)
+        let before = (try whereabouts(of: mac), try whereabouts(of: phone))
+        #expect(!before.0.isEmpty && !before.1.isEmpty)
+        await phone.close()
+        await mac.close()
+        guard case .ready(let macAgain) = try await place.open("Ana"), case .ready(let phoneAgain) = try await place.open("Bea") else { throw BurrowError.invalid }
+        #expect(try whereabouts(of: macAgain) == before.0)
+        #expect(try whereabouts(of: phoneAgain) == before.1)
+        await phoneAgain.close()
+        await macAgain.close()
+        await place.stop()
+    }
+
+    private func whereabouts(of burrow: Burrow) throws -> Set<String> {
+        Set(try #require(burrow.network as? NetworkArea).network.address.direct)
+    }
 }
 
 func until(_ timeout: Duration = .seconds(30), _ condition: @Sendable () async throws -> Bool) async throws {
