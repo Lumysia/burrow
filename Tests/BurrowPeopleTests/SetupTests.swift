@@ -67,6 +67,44 @@ struct SetupTests {
         #expect(try await eventually { try await mac.labels()[phone.peer.device] == "Phone" })
     }
 
+    @Test(.timeLimit(.minutes(1))) func aDeviceThatConnectsAndSaysNothingDoesNotHoldUpLinking() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let link = newcomer(named: "Phone")
+        var newSteps = link.steps.makeAsyncIterator()
+        guard case .showCode(let code) = try await newSteps.next() else { Issue.record("no code"); return }
+        let silent = world.network.node(for: PeerDevice(person: .random(), device: .random()))
+        let held = try await silent.link(to: link.offer.peer).open(LinkOffer.channel)
+        let scanning = ExistingDeviceLink(people: mac.people, code: code, network: world.network.node(for: mac.peer))
+        let shown = try await words(scanning.steps)
+        guard case .compare(let seen) = try await newSteps.next() else { Issue.record("no words"); return }
+        #expect(seen == shown)
+        await held.close()
+        await scanning.cancel()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theWordsAreNotDecidedBeforeTheNewDeviceAnswers() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let list = try await mac.list()
+        let node = world.network.node(for: mac.peer)
+        for honest in [true, false] {
+            let link = newcomer(named: "Phone")
+            let offer = link.offer
+            let channel = try await node.link(to: offer.peer).open(LinkOffer.channel)
+            var messages = channel.messages.makeAsyncIterator()
+            let scanning = Randomness.bytes(LinkOffer.numberBytes)
+            try await channel.send(LinkFrame.hello(proof: offer.proof(for: list), commitment: offer.commitment(to: scanning), list: list, address: nil).encoded())
+            guard case .answer(let answer) = try await LinkFrame.next(from: &messages) else { Issue.record("no answer"); return }
+            try await channel.send(LinkFrame.reveal(honest ? scanning : Randomness.bytes(LinkOffer.numberBytes)).encoded())
+            if honest {
+                #expect(try await words(link.steps) == offer.words(for: list, scanning: scanning, shown: answer))
+                #expect(offer.words(for: list, scanning: scanning, shown: answer) != offer.words(for: list, scanning: scanning, shown: Randomness.bytes(LinkOffer.numberBytes)))
+            } else {
+                await #expect(throws: BurrowError.closed) { _ = try await LinkFrame.next(from: &messages) }
+            }
+            await link.cancel()
+        }
+    }
+
     @Test func aCodeNamingOneOfThePersonsOwnDevicesIsRefused() async throws {
         let mac = try await world.founder(named: "Mac")
         let tablet = try await world.joining(mac, named: "Tablet")
