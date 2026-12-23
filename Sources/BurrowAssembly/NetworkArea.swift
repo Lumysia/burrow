@@ -29,9 +29,10 @@ final class NetworkArea: NetworkControl {
     }
 
     func update(_ options: NetworkOptions) async throws(BurrowError) {
+        guard SystemProxy.url(for: options.proxy)?.isProxyAddress ?? true else { throw .invalid }
+        try await doorbell.setTarget(options.pushURL)
         try book.setOptions(options)
         try await mailing.setEnabled(options.mail)
-        try await doorbell.setTarget(options.pushURL)
     }
 
     func probe(_ url: URL, for list: ServerList, token: String?) async -> ProbeResult {
@@ -39,6 +40,7 @@ final class NetworkArea: NetworkControl {
     }
 
     func add(_ url: URL, to list: ServerList, token: String?) async throws(BurrowError) {
+        guard list.accepts(url) else { throw .invalid }
         let urls = try book.servers(list)
         if !urls.contains(url) { try book.setServers(urls + [url], for: list) }
         try book.setToken(token, for: url)
@@ -62,6 +64,6 @@ final class NetworkArea: NetworkControl {
 
     func check() async -> NetworkReport {
         let choice = try? book.choice()
-        return await NetworkCheck.report(relays: choice?.relays ?? [], proxy: choice?.proxy, network: network, boards: boards)
+        return await NetworkCheck.report(relays: choice?.relays ?? [], proxy: choice?.proxy, network: network, boards: boards, refused: choice?.refused ?? [:])
     }
 }

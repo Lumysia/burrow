@@ -2,34 +2,81 @@ import BurrowCore
 import BurrowNetwork
 import BurrowPeople
 import Foundation
+import GRDB
 import Synchronization
 
 struct DeviceSetup: Setup {
-    let place: Place
+    let configuration: BurrowConfiguration
+    let defaults: ServerDefaults
 
     func create(_ profile: Profile, deviceName: String) async throws(BurrowError) -> NewIdentity {
-        let created = try LocalPerson.create(at: place.now())
-        guard let root = created.person.root else { throw .invalid }
-        let burrow = try await place.start(created.person, list: created.list, deviceName: deviceName)
-        try await burrow.identity.updateProfile(profile)
+        let root = RootKey.generate()
+        let burrow = try await start(root, deviceName: deviceName) { burrow throws(BurrowError) in try await burrow.identity.updateProfile(profile) }
         return NewIdentity(burrow: burrow, recoveryPhrase: root.phrase)
     }
 
     func link(deviceName: String) -> any Linking {
-        JoiningLink(place: place, deviceName: deviceName)
+        JoiningLink(configuration: configuration, defaults: defaults, deviceName: deviceName)
     }
 
     func recover(_ phrase: RecoveryPhrase, deviceName: String) async throws(BurrowError) -> Burrow {
-        let recovered = try LocalPerson.recover(RootKey(phrase), at: place.now())
-        return try await place.start(recovered.person, list: recovered.list, deviceName: deviceName)
+        try await start(RootKey(phrase), deviceName: deviceName)
+    }
+
+    private func start(_ root: RootKey, deviceName: String, finishing: (Burrow) async throws(BurrowError) -> Void = { _ in }) async throws(BurrowError) -> Burrow {
+        let place = try Place.forSetup(configuration, defaults: defaults)
+        let burrow: Burrow
+        do {
+            let (person, list) = try LocalPerson.recover(root, at: place.now())
+            try place.setUnfinished(true)
+            burrow = try await place.start(person, list: list, deviceName: deviceName)
+        } catch {
+            place.store.close()
+            throw error
+        }
+        do {
+            try await finishing(burrow)
+            try place.setUnfinished(false)
+        } catch {
+            await burrow.close()
+            throw error
+        }
+        return burrow
     }
 }
 
 extension Place {
+    static let setupSchema = Schema(owner: "assembly setup", statements: ["CREATE TABLE assembly_setup (unfinished INTEGER NOT NULL)"])
+
+    func person() throws(BurrowError) -> LocalPerson? {
+        guard try !isUnfinished() else { return nil }
+        return try LocalPerson.load(from: store, secrets: secrets)
+    }
+
+    func isUnfinished() throws(BurrowError) -> Bool {
+        do { return try store.read { db in try Bool.fetchOne(db, sql: "SELECT unfinished FROM assembly_setup") } ?? false } catch { throw .store(.unreadable(String(describing: error))) }
+    }
+
+    func setUnfinished(_ unfinished: Bool) throws(BurrowError) {
+        do {
+            try store.write { db in
+                try db.execute(sql: "DELETE FROM assembly_setup")
+                try db.execute(sql: "INSERT INTO assembly_setup (unfinished) VALUES (?)", arguments: [unfinished])
+            }
+        } catch {
+            throw .store(.unreadable(String(describing: error)))
+        }
+    }
+
     func start(_ person: LocalPerson, list: SignedDeviceList, deviceName: String, knowing known: [PeerDevice: DeviceAddress] = [:]) async throws(BurrowError) -> Burrow {
         try person.save(list, in: store, secrets: secrets)
         let burrow = try await Node.open(person, at: self, knowing: known)
-        try await burrow.identity.renameDevice(person.peer.device, to: deviceName, color: nil)
+        do {
+            try await burrow.identity.renameDevice(person.peer.device, to: deviceName, color: nil)
+        } catch {
+            await burrow.close()
+            throw error
+        }
         return burrow
     }
 }
@@ -39,13 +86,20 @@ final class JoiningLink: Linking {
     private let current = Mutex<(link: NewDeviceLink, network: IrohNetwork)?>(nil)
     private let work = Mutex<Task<Void, Never>?>(nil)
 
-    init(place: Place, deviceName: String) {
+    init(configuration: BurrowConfiguration, defaults: ServerDefaults, deviceName: String) {
         let (steps, output) = AsyncThrowingStream<LinkingStep, any Error>.makeStream()
         self.steps = steps
         work.withLock { work in
             work = Task {
                 do {
-                    let burrow = try await self.join(place: place, deviceName: deviceName, output: output)
+                    let place = try Place.forSetup(configuration, defaults: defaults)
+                    let burrow: Burrow
+                    do {
+                        burrow = try await self.join(place: place, deviceName: deviceName, output: output)
+                    } catch {
+                        place.store.close()
+                        throw error
+                    }
                     output.yield(.catchingUp)
                     _ = await burrow.settled(within: Self.firstSync)
                     guard !Task.isCancelled else {

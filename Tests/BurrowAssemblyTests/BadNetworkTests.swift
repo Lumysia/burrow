@@ -1,0 +1,94 @@
+@testable import BurrowAssembly
+import BurrowCore
+import Foundation
+import GRDB
+import Testing
+
+@Suite(.serialized, .timeLimit(.minutes(3)))
+struct BadNetworkTests {
+    typealias Place = OpeningTests.Place
+
+    static let notServers: [(ServerList, String)] = [(.nostrRelays, "https://relay.example"), (.relays, "relay.example"), (.pkarrRelays, "ftp://x"), (.relays, "https://relay.example:99999")]
+
+    @Test func whatOpeningCannotUseIsRefusedWhenItIsSet() async throws {
+        let place = try await Place.start()
+        let ana = try await place.create("Ana")
+        for (list, text) in Self.notServers {
+            let url = try #require(URL(string: text))
+            await #expect(throws: BurrowError.invalid) { try await ana.network.add(url, to: list, token: nil) }
+            #expect(await ana.network.settings().servers[list]?.map(\.url).contains(url) == false)
+        }
+        let notAProxy = NetworkOptions(proxy: .http(try #require(URL(string: "ftp://nowhere"))), localDiscovery: false, mail: false)
+        await #expect(throws: BurrowError.invalid) { try await ana.network.update(notAProxy) }
+        #expect(await ana.network.settings().options.proxy == .none)
+        await ana.close()
+        guard case .ready(let again) = try await place.open("Ana") else { Issue.record("not ready"); return }
+        await again.close()
+        await place.stop()
+    }
+
+    @Test func storedAddressesThatAreNoServersAreSkippedAndReported() async throws {
+        let place = try await Place.start()
+        let ana = try await place.create("Ana")
+        let book = try #require(ana.network as? NetworkArea).book
+        for (list, text) in Self.notServers { try book.setServers(try book.servers(list) + [try #require(URL(string: text))], for: list) }
+        await ana.close()
+
+        guard case .ready(let again) = try await place.open("Ana") else { Issue.record("not ready"); return }
+        let health = Dictionary(await again.network.check().items.map { ($0.name, $0.health) }, uniquingKeysWith: { first, _ in first })
+        for (_, text) in Self.notServers { #expect(health[text] == .failing("not a server address")) }
+        #expect(health["Relay \(place.net.relayURL.absoluteString)"] == .working)
+        await again.close()
+        await place.stop()
+    }
+
+    @Test func networkSettingsThatDoNotOpenAreResetWithoutOpening() async throws {
+        let place = try await Place.start()
+        let ana = try await place.create("Ana")
+        let me = ana.identity.me
+        try #require(ana.network as? NetworkArea).book.setOptions(NetworkOptions(proxy: .http(try #require(URL(string: "ftp://nowhere")))))
+        await ana.close()
+        await #expect(throws: BurrowError.invalid) { try await place.open("Ana") }
+
+        try Burrow.resetNetwork(place.configuration("Ana"))
+        guard case .ready(let again) = try await place.open("Ana") else { Issue.record("not ready"); return }
+        #expect(again.identity.me == me)
+        #expect(await again.network.settings().options.proxy == .none)
+        await again.close()
+        await place.stop()
+    }
+
+    @Test func anIdentityWhoseCreationFailedIsNotKeptWithoutItsPhrase() async throws {
+        let place = try await Place.start()
+        let notAProxy = Proxy.http(try #require(URL(string: "ftp://nowhere")))
+        await #expect(throws: BurrowError.self) { try await place.create("Ana", proxy: notAProxy) }
+        guard case .needsSetup(let setup) = try await place.open("Ana") else { Issue.record("an identity nobody has the phrase of was kept"); return }
+        let ana = try await setup.create(Profile(name: "Ana"), deviceName: "Ana's Mac").burrow
+        #expect(await MainActor.run { ana.identity.devices.all.map(\.name) } == ["Ana's Mac"])
+        await ana.close()
+        await #expect(throws: BurrowError.notAllowed) { try await setup.create(Profile(name: "Ben"), deviceName: "Ben's Mac") }
+        guard case .ready(let again) = try await place.open("Ana") else { Issue.record("not ready"); return }
+        #expect(await again.identity.myProfile().name == "Ana")
+        await again.close()
+        await place.stop()
+    }
+
+    @Test func anOpeningThatFailedLeavesNothingRunning() async throws {
+        let place = try await Place.start()
+        let ana = try await place.create("Ana")
+        let before = Set(try #require(ana.network as? NetworkArea).network.address.direct)
+        #expect(!before.isEmpty)
+        await ana.close()
+
+        let database = try DatabaseQueue(path: place.configuration("Ana").identityFolder.appending(path: "burrow.sqlite").path)
+        try await database.write { db in try db.execute(sql: "ALTER TABLE sync_kinds RENAME TO misplaced") }
+        await #expect(throws: BurrowError.self) { try await place.open("Ana") }
+
+        try await database.write { db in try db.execute(sql: "ALTER TABLE misplaced RENAME TO sync_kinds") }
+        try database.close()
+        guard case .ready(let again) = try await place.open("Ana") else { Issue.record("not ready"); return }
+        #expect(Set(try #require(again.network as? NetworkArea).network.address.direct) == before)
+        await again.close()
+        await place.stop()
+    }
+}

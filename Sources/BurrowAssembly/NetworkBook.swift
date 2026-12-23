@@ -9,6 +9,7 @@ struct NetworkChoice: Sendable {
     let tokens: [String: String]
     let proxy: URL?
     let dhtBootstrap: [String]
+    let refused: [ServerList: [URL]]
 
     var endpoint: EndpointSettings {
         EndpointSettings(relays: relays, proxy: proxy)
@@ -37,13 +38,26 @@ struct NetworkBook: Sendable {
 
     func choice() throws(BurrowError) -> NetworkChoice {
         let options = try options()
-        return NetworkChoice(
-            options: options,
-            servers: Dictionary(uniqueKeysWithValues: try ServerList.allCases.map { list throws(BurrowError) in (list, try servers(list)) }),
-            tokens: try tokens(),
-            proxy: SystemProxy.url(for: options.proxy),
-            dhtBootstrap: defaults.dhtBootstrap
-        )
+        let proxy = SystemProxy.url(for: options.proxy)
+        guard proxy?.isProxyAddress ?? true else { throw .invalid }
+        var servers: [ServerList: [URL]] = [:]
+        var refused: [ServerList: [URL]] = [:]
+        for list in ServerList.allCases {
+            let urls = Dictionary(grouping: try self.servers(list), by: list.accepts)
+            servers[list] = urls[true]
+            refused[list] = urls[false]
+        }
+        if servers[.relays] == nil { servers[.relays] = defaults.servers[.relays] }
+        for (list, urls) in refused { Trace(.relays).problem("\(list.rawValue): \(urls.count) skipped, not a server address") }
+        return NetworkChoice(options: options, servers: servers, tokens: try tokens(), proxy: proxy, dhtBootstrap: defaults.dhtBootstrap, refused: refused)
+    }
+
+    func reset() throws(BurrowError) {
+        try write { db in
+            try db.execute(sql: "DELETE FROM assembly_options")
+            try db.execute(sql: "DELETE FROM assembly_servers")
+        }
+        do { try secrets.delete(Self.tokensSecret) } catch { throw .store(.unreadable("secrets")) }
     }
 
     func options() throws(BurrowError) -> NetworkOptions {
