@@ -26,6 +26,8 @@ jobs:
     container: swift:6.4-noble
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/cache@v6
         id: shim
         with:
@@ -34,7 +36,7 @@ jobs:
       - if: steps.shim.outputs.cache-hit != 'true'
         run: |
           apt-get update && apt-get install -y curl build-essential
-          curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          .github/scripts/install-rustup.sh
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - if: steps.shim.outputs.cache-hit != 'true'
         run: |
@@ -52,13 +54,13 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/cache@v6
         id: shim
         with:
           path: shim/build/BurrowShimFFI.xcframework
           key: shim-apple-${{ hashFiles('shim/**', 'Sources/BurrowShim/**', '!shim/build/**', '!shim/target/**') }}
-      - if: steps.shim.outputs.cache-hit != 'true'
-        run: command -v rustup || curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
       - if: steps.shim.outputs.cache-hit != 'true'
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
@@ -77,6 +79,8 @@ jobs:
     container: swift:6.4-noble
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           name: shim-linux
@@ -97,6 +101,8 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           name: shim-apple
@@ -122,6 +128,8 @@ jobs:
     container: swift:6.4-noble
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           name: shim-linux
