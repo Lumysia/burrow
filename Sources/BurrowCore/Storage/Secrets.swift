@@ -23,7 +23,6 @@ package protocol SecretStore: Sendable {
     func read(_ name: String) throws(SecretError) -> Data?
     func write(_ secret: Data, as name: String) throws(SecretError)
     func delete(_ name: String) throws(SecretError)
-    /// Deletes every secret in this store's namespace.
     func deleteAll() throws(SecretError)
 }
 

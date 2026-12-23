@@ -5,8 +5,6 @@ package protocol PartialWriting: Sendable {
     func place(_ data: Data, at offsets: [UInt64]) throws(BurrowError)
 }
 
-/// The partial file of one download, open for writing until the download ends, so each chunk is
-/// one positioned write.
 package final class PartialFile: PartialWriting {
     private let descriptor: Int32
 
