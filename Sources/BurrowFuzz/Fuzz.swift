@@ -9,6 +9,8 @@ import BurrowSync
 import Foundation
 
 enum FuzzTarget {
+    nonisolated(unsafe) private static let bench = ProjectionBench()
+
     static func run(_ data: Data) {
         roundTrip(Suite.self, data)
         roundTrip(PersonID.self, data)
@@ -79,8 +81,9 @@ enum FuzzTarget {
         roundTrip(ChannelHeader.self, data)
         roundTrip([String: [PersonID: Set<String>]].self, data)
         roundTrip([Int: [Double?]].self, data)
-        roundTrip(Int128.self, data)
+        roundTrip([Int64].self, data)
         if let time = roundTrip(HybridTime.self, data) { witness(time) }
+        bench.run(data)
     }
 
     @discardableResult

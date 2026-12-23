@@ -59,11 +59,15 @@ extension SyncEngine {
         for gap in gaps {
             guard case .fetching(let from, let count, let size) = gap.state else { continue }
             source = source ?? from
-            received += count
-            total = total.flatMap { sum in size.map { sum + $0 } }
+            received = saturatedSum(received, count)
+            total = total.flatMap { sum in size.map { saturatedSum(sum, $0) } }
         }
         if let source { return .fetching(from: source, received: received, total: total) }
         if gaps.contains(where: { $0.state == .waitingForSource }) { return .waitingForSource }
         return gaps.first { if case .missing = $0.state { true } else { false } }?.state ?? .complete
+    }
+    private static func saturatedSum(_ first: Int, _ second: Int) -> Int {
+        let (sum, overflow) = first.addingReportingOverflow(second)
+        return overflow ? .max : sum
     }
 }

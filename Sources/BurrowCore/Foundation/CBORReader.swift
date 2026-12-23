@@ -10,7 +10,8 @@ import SwiftCBOR
 /// Wire only ever writes text-string map keys, so this reader refuses every
 /// other key before anything is inserted. It also refuses tags, indefinite
 /// lengths, undefined and other simple values, checks every length against the
-/// bytes that are left, and limits nesting to `Wire.maximumDepth`.
+/// bytes that are left, limits nesting to `Wire.maximumDepth` and the number of
+/// items to what the caller allows, and refuses integers a signed 64-bit one can't hold.
 ///
 /// It does not check that the encoding is canonical; `Wire.decode` does that by
 /// encoding the result again and comparing the bytes.
@@ -21,14 +22,16 @@ struct CBORReader {
 
     private let bytes: [UInt8]
     private var offset = 0
+    private var items: Int
 
-    private init(_ data: Data) {
+    private init(_ data: Data, items: Int) {
         bytes = [UInt8](data)
+        self.items = items
     }
 
     /// The single item that makes up all of `data`.
-    static func item(from data: Data) throws(Failure) -> CBOR {
-        var reader = CBORReader(data)
+    static func item(from data: Data, items: Int) throws(Failure) -> CBOR {
+        var reader = CBORReader(data, items: items)
         let item = try reader.item(depth: 0)
         guard reader.offset == reader.bytes.count else { throw .malformed }
         return item
@@ -64,6 +67,12 @@ struct CBORReader {
         }
     }
 
+    private mutating func integer(_ info: UInt8) throws(Failure) -> UInt64 {
+        let value = try argument(info)
+        guard value <= UInt64(Int64.max) else { throw .malformed }
+        return value
+    }
+
     /// A length that must fit in what is left, given each element takes at least `minimum` bytes.
     private mutating func length(_ info: UInt8, minimum: Int = 1) throws(Failure) -> Int {
         let length = try argument(info)
@@ -72,14 +81,15 @@ struct CBORReader {
     }
 
     private mutating func item(depth: Int) throws(Failure) -> CBOR {
-        guard depth <= Wire.maximumDepth else { throw .malformed }
+        items -= 1
+        guard depth <= Wire.maximumDepth, items >= 0 else { throw .malformed }
         let initial = try byte()
         let info = initial & 0x1f
         switch initial >> 5 {
         case 0:
-            return .unsignedInt(try argument(info))
+            return .unsignedInt(try integer(info))
         case 1:
-            return .negativeInt(try argument(info))
+            return .negativeInt(try integer(info))
         case 2:
             return .byteString(Array(try take(try length(info))))
         case 3:
@@ -87,7 +97,6 @@ struct CBORReader {
         case 4:
             let count = try length(info)
             var items: [CBOR] = []
-            items.reserveCapacity(count)
             for _ in 0..<count {
                 items.append(try item(depth: depth + 1))
             }
@@ -95,7 +104,6 @@ struct CBORReader {
         case 5:
             let count = try length(info, minimum: 2)
             var map: [CBOR: CBOR] = [:]
-            map.reserveCapacity(count)
             for _ in 0..<count {
                 // Text strings hash consistently with their equality, so this
                 // lookup is sound; any other key type is refused before insertion.

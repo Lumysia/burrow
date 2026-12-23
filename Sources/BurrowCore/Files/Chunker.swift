@@ -122,6 +122,6 @@ package enum Chunker {
     }
 
     package static func list(_ bytes: Data) -> ChunkList? {
-        try? Wire.decode(ChunkList.self, from: bytes, limit: max(bytes.count, 1))
+        try? Wire.decode(ChunkList.self, from: bytes, limit: max(bytes.count, 1), items: 8 + bytes.count / 8)
     }
 }

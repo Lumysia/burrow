@@ -103,6 +103,7 @@ public struct AppData: Sendable {
     }
 
     public func raise<Key>(_ key: Key, to value: UInt64, in kind: MaximumRecords<Key>) async throws(BurrowError) {
+        guard Int64(exactly: value) != nil else { throw .invalid }
         try await apply(.raise(key: identified(key, for: kind), to: value), to: kind)
     }
 

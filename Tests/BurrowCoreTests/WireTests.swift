@@ -53,6 +53,12 @@ struct WireTests {
         #expect(throws: WireError.unencodable) { try Wire.encode(chain) }
     }
 
+    @Test func aFrameHoldsALimitedNumberOfItems() throws {
+        let many = [UInt32](repeating: 0, count: Wire.maximumItems - 1)
+        #expect(try Wire.decode([UInt32].self, from: Wire.encode(many), limit: .max).count == many.count)
+        #expect(throws: WireError.malformed) { try Wire.decode([UInt32].self, from: Wire.encode(many + [0]), limit: .max) }
+    }
+
     @Test func onlyTheCanonicalEncodingIsAccepted() throws {
         let canonical = try Wire.encode(signature)
         #expect(try Wire.decode(Signature.self, from: canonical, limit: 8192) == signature)

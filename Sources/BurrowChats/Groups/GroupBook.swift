@@ -18,7 +18,7 @@ package final class GroupBook: LogProjection, GroupRoster {
     static let invite = KindDescriptor(name: "burrow.group-invite", category: .message(version: 1), maximumBytes: SignedDeviceList.maximumBytes + 1024, retention: .forever)
     static let muted = KindDescriptor(name: "burrow.group-muted", category: .record(.addRemoveSet, .own), maximumBytes: 64, retention: .forever)
     static let secret = KindDescriptor(name: "burrow.group-secret", category: .message(version: 1), maximumBytes: 32, retention: .forever)
-    static let kinds = [change, invite, muted, secret]
+    package static let kinds = [change, invite, muted, secret]
     static let nodeBytes = max(change.maximumBytes, PeopleKinds.rootChange.maximumBytes) + 1024
 
     let me: PersonID

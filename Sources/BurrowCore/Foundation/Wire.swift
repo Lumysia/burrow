@@ -9,6 +9,7 @@ package enum WireError: Error, Sendable, Equatable {
 
 package enum Wire {
     package static let maximumDepth = 64
+    package static let maximumItems = 1 << 18
     static var options: CBOROptions { CBOROptions(maximumDepth: maximumDepth, rejectDuplicateMapKeys: true) }
 
     package static func encode(_ value: some Encodable) throws(WireError) -> Data {
@@ -27,10 +28,10 @@ package enum Wire {
         }
     }
 
-    package static func decode<Value: Decodable>(_ type: Value.Type, from data: Data, limit: Int) throws(WireError) -> Value {
+    package static func decode<Value: Decodable>(_ type: Value.Type, from data: Data, limit: Int, items: Int = maximumItems) throws(WireError) -> Value {
         guard data.count <= limit else { throw .tooLarge(limit: limit) }
         do {
-            let item = try CBORReader.item(from: data)
+            let item = try CBORReader.item(from: data, items: items)
             guard Self.same(item.encode(options: options), data) else { throw WireError.malformed }
             return try ItemDecoder.value(type, from: item)
         } catch {

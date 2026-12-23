@@ -22,7 +22,7 @@ package final class FileScopes: Sendable {
     let changes: AsyncStream<Void>
     private let changed: AsyncStream<Void>.Continuation
 
-    init() {
+    package init() {
         (changes, changed) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
