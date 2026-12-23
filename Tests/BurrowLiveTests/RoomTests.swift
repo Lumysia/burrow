@@ -6,11 +6,13 @@ import Synchronization
 import Testing
 
 final class RoomView: Sendable {
+    let room: any Room
     let messages = Mutex<[RoomPacket]>([])
     let datagrams = Mutex<[RoomPacket]>([])
     let members = Mutex<[RoomMember]>([])
 
     init(_ room: any Room) {
+        self.room = room
         let (messages, datagrams, members) = (room.messages, room.datagrams, room.members)
         Task { for await packet in messages { self.messages.withLock { $0.append(packet) } } }
         Task { for await packet in datagrams { self.datagrams.withLock { $0.append(packet) } } }

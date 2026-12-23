@@ -28,4 +28,6 @@ package enum LiveFrame: Hashable, Sendable, Codable {
     package static let maximumBytes = (16 << 20) - 4
     package static let messageLimit = maximumBytes - overhead
     package static let datagramLimit = 64 * 1024
+    package static let openingBytes = 1024
+    package static let nameBytes = 128
 }

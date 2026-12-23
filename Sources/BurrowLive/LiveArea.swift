@@ -79,7 +79,7 @@ package final class LiveArea: Live, StatusEngine {
     }
 
     package nonisolated func entries(of kind: KindName) -> AsyncStream<[StatusEntry<Data>]> {
-        let (stream, continuation) = AsyncStream<[StatusEntry<Data>]>.makeStream()
+        let (stream, continuation) = AsyncStream<[StatusEntry<Data>]>.makeStream(bufferingPolicy: .bufferingNewest(1))
         let board = board
         let task = Task {
             let changes = await board.watch()

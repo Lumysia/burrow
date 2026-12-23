@@ -31,7 +31,7 @@ package final class RoomGuest: JoinedRoom {
             do {
                 for try await bytes in session.messages {
                     guard let frame = try? Wire.decode(RoomFrame.self, from: bytes, limit: LiveFrame.maximumBytes) else { continue }
-                    self?.handle(frame)
+                    await self?.handle(frame)
                 }
             } catch {
                 lost = true
@@ -41,11 +41,12 @@ package final class RoomGuest: JoinedRoom {
         Task { [weak self] in
             for await datagram in session.datagrams {
                 guard let self, let (slot, payload) = RoomFrame.split(datagram), let sender = device(at: slot) else { continue }
-                inbox.deliver(RoomPacket(from: sender, bytes: payload), datagram: true)
+                inbox.deliver(datagram: RoomPacket(from: sender, bytes: payload))
             }
         }
         Task { [weak self] in
             for await paths in session.paths { self?.connected(!paths.isEmpty) }
+            self?.inbox.recheck()
         }
     }
 
@@ -58,7 +59,17 @@ package final class RoomGuest: JoinedRoom {
             throw error
         }
         let guest = RoomGuest(room: content.room, host: content.host, session: session, gone: gone)
-        try await guest.seated()
+        let seated = await withTaskCancellationHandler { () async -> Result<Void, BurrowError> in
+            do throws(BurrowError) {
+                try await guest.seated()
+                return .success(())
+            } catch {
+                return .failure(error)
+            }
+        } onCancel: {
+            Task { await guest.leave() }
+        }
+        try seated.get()
         return guest
     }
 
@@ -126,12 +137,13 @@ package final class RoomGuest: JoinedRoom {
         slot == RoomFrame.host ? host : state.withLock { $0.seats.first { $0.slot == slot }?.device }
     }
 
-    private func handle(_ frame: RoomFrame) {
+    private func handle(_ frame: RoomFrame) async {
         switch frame {
         case .say(let slot, let bytes):
             guard let sender = device(at: slot) else { return }
-            inbox.deliver(RoomPacket(from: sender, bytes: bytes), datagram: false)
+            await inbox.deliver(RoomPacket(from: sender, bytes: bytes), through: session)
         case .roster(let you, let seats):
+            guard seats.count <= RoomFrame.seats else { return }
             let arrivals = state.withLock { state in
                 state.seats = seats
                 state.seated = state.seated || seats.contains { $0.slot == you }

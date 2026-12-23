@@ -195,10 +195,8 @@ package actor StatusBoard {
     private func take(_ item: StatusItem, from peer: PeerDevice) {
         var slots = theirs[peer] ?? [:]
         if let value = item.value, item.ttl > 0 {
-            guard slots[item.slot] != nil || slots.count < Self.itemsPerDevice,
-                  slots.values.reduce(value.count) { $0 + $1.value.count } <= Self.bytesPerDevice
-            else { return }
             slots[item.slot] = Theirs(value: value, expires: .now + item.lifetime, updated: Date())
+            guard slots.count <= Self.itemsPerDevice, slots.reduce(0, { $0 + $1.key.kind.rawValue.utf8.count + $1.key.key.utf8.count + $1.value.value.count }) <= Self.bytesPerDevice else { return }
         } else {
             guard slots.removeValue(forKey: item.slot) != nil else { return }
         }

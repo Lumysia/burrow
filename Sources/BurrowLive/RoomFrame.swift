@@ -71,6 +71,7 @@ package enum RoomFrame: Hashable, Sendable, Codable {
 
     static let host: UInt16 = 0
     static let everyone: UInt16 = .max
+    static let seats = 1024
     static let headerBytes = 2
     static let datagramLimit = LiveFrame.datagramLimit - headerBytes
     static let messageLimit = LiveFrame.messageLimit - 64
