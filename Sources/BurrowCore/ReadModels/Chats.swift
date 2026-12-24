@@ -122,14 +122,17 @@ public final class ConversationView {
     @ObservationIgnored private var oldestPaged: Message?
     @ObservationIgnored private var forgotten: Set<MessageID> = []
     @ObservationIgnored private var changes = PageChanges<Message>()
+    @ObservationIgnored private var isPageOutdated = false
     private let list: ChatList
     private let history: HistoryStatus
+    @ObservationIgnored private let refresh: @Sendable () async -> Void
     @ObservationIgnored private let loadPage: PageLoader
 
-    package init(scope: Scope, list: ChatList, history: HistoryStatus, loadPage: @escaping PageLoader) {
+    package init(scope: Scope, list: ChatList, history: HistoryStatus, refresh: @escaping @Sendable () async -> Void = {}, loadPage: @escaping PageLoader) {
         self.scope = scope
         self.list = list
         self.history = history
+        self.refresh = refresh
         self.loadPage = loadPage
     }
 
@@ -145,11 +148,18 @@ public final class ConversationView {
         guard hasOlder, !isLoadingOlder else { return }
         isLoadingOlder = true
         defer { isLoadingOlder = false }
+        isPageOutdated = false
         changes.begin()
         let page = try await loadPage(oldestPaged, Self.pageSize)
         hasOlder = page.hasOlder
         oldestPaged = page.messages.min(by: Message.chronological) ?? oldestPaged
         merge(changes.applied(to: page.messages, reaching: isInReach))
+        if isPageOutdated { await refresh() }
+    }
+
+    package func messagesToRefresh() -> [Message] {
+        isPageOutdated = isLoadingOlder
+        return messages
     }
 
     package func apply(_ message: Message) {

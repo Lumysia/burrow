@@ -113,6 +113,7 @@ struct GroupTests {
         let (benID, cyID) = (ben.peer.person, cy.peer.person)
         let sent = try await ana.conversations.send(Draft(.text("summit at noon")), to: scope)
         let view = await ana.conversations.open(scope)
+        try await view.loadOlder()
         @Sendable func shown() async -> MessageReceipts? { await MainActor.run { view.messages.first { $0.id == sent }?.receipts } }
         try await until { try await ana.message(sent)?.receipts.delivered == [benID, cyID] }
         #expect(try await ana.message(sent)?.receipts.awaited == [benID, cyID])
@@ -144,6 +145,7 @@ struct GroupTests {
         let scope = Scope.group(id)
         let sent = try await ana.conversations.send(Draft(.text("bring rope")), to: scope)
         let view = await ana.conversations.open(scope)
+        try await view.loadOlder()
         @Sendable func shown() async -> MessageReceipts? { await MainActor.run { view.messages.first { $0.id == sent }?.receipts } }
         try await until { await ben.item(scope)?.unread == 1 }
         try await ben.conversations.markRead(in: scope)

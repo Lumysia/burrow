@@ -206,8 +206,9 @@ package actor Chats {
     func refresh(_ scope: LogScope) async {
         guard let visible = visible(scope) else { return }
         guard let view = views[visible] else { return await summarize(scope) }
-        let ids = await MainActor.run { view.messages.map(\.id) }
-        let before = await MainActor.run { Dictionary(view.messages.map { ($0.id, $0) }, uniquingKeysWith: { $1 }) }
+        let messages = await view.messagesToRefresh()
+        let ids = messages.map(\.id)
+        let before = Dictionary(messages.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
         guard let rows = try? read({ db in try ids.compactMap { id in try StoredMessage.fetch(scope, Dot(device: id.author, sequence: id.sequence), db) } }) else { return }
         let present = Set(rows.map(\.dot))
         let missing = ids.filter { !present.contains(Dot(device: $0.author, sequence: $0.sequence)) }
@@ -303,7 +304,7 @@ package actor Chats {
         let logScope = LogScope(scope, me: me.person)
         let (list, history) = (list, history)
         let view = await MainActor.run {
-            ConversationView(scope: scope, list: list, history: history) { [weak self] before, limit throws(BurrowError) in
+            ConversationView(scope: scope, list: list, history: history, refresh: { [weak self] in await self?.refresh(logScope) }) { [weak self] before, limit throws(BurrowError) in
                 guard let self else { throw .closed }
                 return try await self.page(in: logScope, before: before, limit: limit)
             }
