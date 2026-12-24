@@ -31,8 +31,8 @@ public struct FakeScenario: Sendable {
     public static var sample: FakeScenario {
         let now = Date()
         let me = PersonID.random()
-        let mac = Device(id: .random(), name: "Studio Mac", color: "teal", isThisDevice: true, isKeeper: false, lastSeen: now)
-        let phone = Device(id: .random(), name: "Pocket Phone", color: "orange", isThisDevice: false, isKeeper: true, lastSeen: now.addingTimeInterval(-300))
+        let mac = Device(id: .random(), name: "Studio Mac", color: "teal", isThisDevice: true, isKeeper: false, presence: .online(nil))
+        let phone = Device(id: .random(), name: "Pocket Phone", color: "orange", isThisDevice: false, isKeeper: true, presence: .offline(lastSeen: now.addingTimeInterval(-300)))
         let mira = Person(id: .random(), profile: Profile(name: "Mira"), relation: .friend, presence: .online(Activity(payload: Data("Racing League".utf8))))
         let tomas = Person(id: .random(), profile: Profile(name: "Tomas"), relation: .friend, nickname: "Tom", presence: .offline(lastSeen: now.addingTimeInterval(-3_600)))
         let juno = Person(id: .random(), profile: Profile(name: "Juno"), relation: .friend, isMuted: true, presence: .online(nil))

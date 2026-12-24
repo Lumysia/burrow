@@ -137,7 +137,7 @@ Shapes: `chat-message`, `chat-change`, `receipt`, `chat-cutoff`, `message-mark`,
 | Item | `kind` and `key` name the slot; no `value` clears it; `ttl` is milliseconds until it expires, at most a day. Every item from a device goes when its channel closes |
 | Readers | a kind with readers `own` goes to own devices only, `ownAndFriends` also to friends; a status kind can't have `ownFriendsAndGroups` |
 | Presence | kind `burrow.presence` (status, own and friends, 90 s, sent again every 45 s), key empty, value `presence-status`: the app's activity bytes and the ticket of an all-friends room |
-| Kinds | `burrow.presence-settings` (record, latest per key, own; `hidden` to a CBOR bool), `burrow.last-seen` (record, per device, own; an array of `seen-device`: when this device last saw each own or friend device, ms) |
+| Kinds | `burrow.presence-settings` (record, latest per key, own; `hidden` to a CBOR bool), `burrow.last-seen` (record, per device, own; an array of `seen-device`: when this device last saw each own or friend device, and itself at the time of writing, ms) |
 
 ## Groups
 

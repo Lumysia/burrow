@@ -314,7 +314,7 @@ Sync learns who is in a scope only through `Membership` (`Sources/BurrowSync/Mem
 | Joining any room returns once the host's first roster names the guest | Friend and public rooms join the same way, and a denial surfaces as `.notAllowed` from `join` |
 | A public room's id is the digest of the key that announces it | Anyone can copy a room's id and ticket, so the last announcement for an id could replace the room or its details. Naming the room by its announcer proves who may announce it without a signature that wouldn't fit in an announcement. |
 | A datagram too big for the current path is sent reliably on the channel's stream instead of failing | The path's datagram size changes with the path (relay vs direct); a send that worked a second ago must not start throwing |
-| Last seen is a per-device record of the person: each device writes when it last saw each own or friend device, at most once a minute and when it stops, and readers take the newest | Any of my devices that saw a friend counts, at one signed entry a minute at most |
+| Last seen is a per-device record of the person: each device writes when it last saw each own or friend device and itself, at most once a minute and when it stops, and readers take the newest; the device list shows own devices from it | Any of my devices that saw a friend counts, at one signed entry a minute at most |
 
 ## Network
 

@@ -94,7 +94,7 @@ final class Node: Lifecycle {
         await engine.project(into: chats.projection)
         await engine.project(into: chats.momentProjection)
         let strangers = Strangers.relayOnly(choice.relays, proxy: choice.proxy, board: try await announcements(choice))
-        let live = LiveArea(me: peer, router: router, engine: engine, circle: circle, hub: hub, directory: directory, addresses: addresses, strangers: strangers, now: now)
+        let live = LiveArea(me: peer, router: router, engine: engine, circle: circle, people: people, hub: hub, directory: directory, addresses: addresses, strangers: strangers, now: now)
         shutdown.add { await live.close() }
         let keeping = Keeping(me: peer, network: router.network(for: [KeepFrame.channel]), circle: membership.circle, keys: opening, kept: KeptParcels(store: store, now: now), delay: .seconds(3))
         shutdown.add { keeping.close() }

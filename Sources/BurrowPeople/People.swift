@@ -25,6 +25,7 @@ package actor People {
     private(set) var leaveWait: Duration = .seconds(10)
     var presented: [PersonID: Digest] = [:]
     var reportedForks: Set<DeviceID> = []
+    private var presences: [DeviceID: Presence] = [:]
 
     package init(person: LocalPerson, secrets: any SecretStore, book: DeviceBook, ends: EndBook, opening: OpeningKeys, engine: SyncEngine, membership: PeopleMembership, hub: EventHub, devices: DeviceList, now: @escaping @Sendable () -> UInt64) {
         me = person.peer
@@ -289,13 +290,19 @@ package actor People {
         leaveWait = limit
     }
 
+    package func show(_ presences: [DeviceID: Presence]) async {
+        guard presences != self.presences else { return }
+        self.presences = presences
+        await showDevices()
+    }
+
     package func showDevices() async {
         guard let listing = try? book.listing(of: me.person) else { return }
         let labels: [Data: Data]
         if case .latest(let values) = try? await engine.state(of: PeopleKinds.deviceLabel.name) { labels = values } else { labels = [:] }
         let rows = listing.devices.map { device in
             let label = labels[device.id.bytes].flatMap { try? Wire.decode(DeviceLabel.self, from: $0, limit: PeopleKinds.deviceLabel.maximumBytes) }
-            return Device(id: device.id, name: label?.name ?? "", color: label?.color, isThisDevice: device.id == me.device, isKeeper: device.id == listing.keeper)
+            return Device(id: device.id, name: label?.name ?? "", color: label?.color, isThisDevice: device.id == me.device, isKeeper: device.id == listing.keeper, presence: presences[device.id] ?? .offline(lastSeen: nil))
         }
         let list = devices
         await MainActor.run { list.update(rows) }

@@ -1,5 +1,6 @@
 import BurrowCore
 import BurrowFriends
+import BurrowPeople
 import BurrowSync
 import Foundation
 
@@ -11,9 +12,9 @@ package final class LiveArea: Live, StatusEngine {
     let publicRooms: PublicRooms
     let engine: SyncEngine
 
-    package init(me: PeerDevice, router: ChannelRouter, engine: SyncEngine, circle: Circle, hub: EventHub, directory: FriendDirectory, addresses: FriendAddresses, strangers: Strangers, timing: LiveTiming = LiveTiming(), now: @escaping @Sendable () -> UInt64) {
+    package init(me: PeerDevice, router: ChannelRouter, engine: SyncEngine, circle: Circle, people: People, hub: EventHub, directory: FriendDirectory, addresses: FriendAddresses, strangers: Strangers, timing: LiveTiming = LiveTiming(), now: @escaping @Sendable () -> UInt64) {
         board = StatusBoard(me: me, network: router.network(for: [StatusItem.channel]), circle: circle)
-        presences = Presences(me: me, board: board, engine: engine, circle: circle, hub: hub, directory: directory, now: now)
+        presences = Presences(me: me, board: board, engine: engine, circle: circle, hub: hub, directory: directory, people: people, now: now)
         channels = LiveChannels(me: me, network: router.network(for: [LiveFrame.channel]), circle: circle, timing: timing)
         rooms = FriendRooms(me: me, channels: channels, presences: presences, addresses: addresses, hub: hub)
         publicRooms = PublicRooms(strangers: strangers, hub: hub, timing: timing, now: now)

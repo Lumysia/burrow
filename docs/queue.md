@@ -14,7 +14,6 @@ Known gaps, most likely to matter first.
 - `AppData.of(_:)` reads a friend's records from the pair scope only; a group member who isn't a friend shares `ownFriendsAndGroups` records through the roster scope, which it doesn't read.
 - A link code's short code is three words for display only; typing it instead of scanning needs a board lookup.
 - If the keeper stops between applying a held note and writing its raised end note, that raise waits for another held note: notes are handled as they arrive, not replayed on start.
-- `Device.lastSeen` isn't filled yet; the times are in `burrow.last-seen` (`Presences`), `DeviceList` doesn't read them.
 - Hiding and last seen don't follow a root move (`FriendKinds.moved`).
 - A removed device learns it was removed but keeps its data and keeps writing locally; peers refuse what it writes.
 - A hostile peer can report a huge `highest` in its holdings and keep a gap "waiting" forever.
