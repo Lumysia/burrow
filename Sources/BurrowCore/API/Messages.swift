@@ -118,6 +118,24 @@ public enum MessageStatus: Hashable, Sendable {
     case read
 }
 
+public struct MessageReceipts: Hashable, Sendable {
+    public var read: Set<PersonID>
+    public var readAt: [PersonID: Date]
+    public var delivered: Set<PersonID>
+    public var awaited: Set<PersonID>
+    public var unshared: Set<PersonID>
+
+    public init(read: Set<PersonID> = [], readAt: [PersonID: Date] = [:], delivered: Set<PersonID> = [], awaited: Set<PersonID> = [], unshared: Set<PersonID> = []) {
+        self.read = read
+        self.readAt = readAt
+        self.delivered = delivered
+        self.awaited = awaited
+        self.unshared = unshared
+    }
+
+    public var isReadByAll: Bool { !read.isEmpty && awaited.isEmpty }
+}
+
 public struct Message: Identifiable, Hashable, Sendable {
     public let id: MessageID
     public let sender: PersonID
@@ -127,7 +145,7 @@ public struct Message: Identifiable, Hashable, Sendable {
     public var replyTo: MessageID?
     public var isEdited: Bool
     public var delivery: Delivery?
-    public var readBy: Set<PersonID>
+    public var receipts: MessageReceipts
     public var isRead: Bool
     public var arrival: Arrival
 
@@ -140,7 +158,7 @@ public struct Message: Identifiable, Hashable, Sendable {
         replyTo: MessageID? = nil,
         isEdited: Bool = false,
         delivery: Delivery? = nil,
-        readBy: Set<PersonID> = [],
+        receipts: MessageReceipts = MessageReceipts(),
         isRead: Bool,
         arrival: Arrival = .live
     ) {
@@ -152,14 +170,14 @@ public struct Message: Identifiable, Hashable, Sendable {
         self.replyTo = replyTo
         self.isEdited = isEdited
         self.delivery = delivery
-        self.readBy = readBy
+        self.receipts = receipts
         self.isRead = isRead
         self.arrival = arrival
     }
 
     public var status: MessageStatus? {
         guard let delivery else { return nil }
-        if !readBy.isEmpty { return .read }
+        if !receipts.read.isEmpty { return .read }
         switch delivery {
         case .local: return .sending
         case .held(let holder): return .held(holder)

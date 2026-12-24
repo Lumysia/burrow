@@ -50,8 +50,8 @@ extension Chats {
             let marks: [LogKey: UInt64] = Self.decoded(values, kind)
             touched = Set(marks.filter { noted[$0.key] != $0.value }.map(\.key.scope))
             noted = marks
-        case (ChatKinds.settings.name, .latest(let values)):
-            readReceipts = values[ChatKinds.readReceipts].flatMap { try? Wire.decode(Bool.self, from: $0, limit: 16) } ?? true
+        case (ChatKinds.receiptSharing.name, .latest):
+            readReceipts = Self.sharesReceipts(state)
             touched = []
         default:
             touched = []

@@ -15,7 +15,7 @@ final class ProjectionBench {
         if case .message(let version, _) = kind.category { (kind.name, version) } else { nil }
     }
 
-    private let store = try! Store.inMemory(schemas: [ChatProjection.schema, ChatProjection.keptSchema, MomentProjection.schema, FileService.schema, GroupBook.schema, EndBook.schema, EndBook.headSchema])
+    private let store = try! Store.inMemory(schemas: ChatProjection.schemas + [MomentProjection.schema, FileService.schema, GroupBook.schema, EndBook.schema, EndBook.headSchema])
 
     func run(_ data: Data) {
         for kind in Self.kinds {

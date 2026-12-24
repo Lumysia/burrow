@@ -70,9 +70,12 @@ package struct ReaderWindows: Hashable, Sendable {
             self.closed = closed
         }
 
+        func covers(_ dot: Dot) -> Bool {
+            dot.sequence > from[dot.device] ?? 0 && through.map { dot.sequence <= $0[dot.device] ?? 0 } ?? true
+        }
+
         func contains(_ entry: EntryBody) -> Bool {
-            entry.sequence > from[entry.author] ?? 0 && through.map { entry.sequence <= $0[entry.author] ?? 0 } ?? true
-                && !(entry.basis.map(closed.contains) ?? false)
+            covers(Dot(device: entry.author, sequence: entry.sequence)) && !(entry.basis.map(closed.contains) ?? false)
         }
     }
 
@@ -80,6 +83,10 @@ package struct ReaderWindows: Hashable, Sendable {
 
     package init(periods: [Period]) {
         self.periods = periods
+    }
+
+    package func covers(_ dot: Dot) -> Bool {
+        periods.contains { $0.covers(dot) }
     }
 
     package func allows(_ entry: EntryBody) -> Bool {

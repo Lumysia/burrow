@@ -51,6 +51,12 @@ package final class ChatProjection: LogProjection {
         "CREATE TABLE chat_noted (scope BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, sender BLOB NOT NULL, time INTEGER NOT NULL, body BLOB NOT NULL, PRIMARY KEY (scope, author, sequence)) WITHOUT ROWID",
     ])
 
+    package static let readTimesSchema = Schema(owner: "chats read times", statements: [
+        "CREATE TABLE chat_read_times (scope BLOB NOT NULL, reader BLOB NOT NULL, author BLOB NOT NULL, sequence INTEGER NOT NULL, exact INTEGER NOT NULL, time INTEGER NOT NULL, PRIMARY KEY (scope, reader, author, sequence, exact)) WITHOUT ROWID",
+    ])
+
+    package static let schemas = [schema, keptSchema, readTimesSchema]
+
     static let forApp = "app_kind IN (SELECT kind FROM chat_app_kinds)"
     static let shown = "deleted = 0 AND cleared = 0 AND NOT \(forApp)"
     static let unread = "mine = 0 AND read = 0 AND \(shown)"
@@ -88,19 +94,28 @@ package final class ChatProjection: LogProjection {
             try reindex(message.scope, change.target, db)
         case ChatKinds.receipt.name:
             guard let receipt = ChatKinds.decoded(Receipt.self, message.payload, ChatKinds.receipt) else { return }
+            let time = Int64(clamping: message.shownTime.milliseconds)
             for mark in receipt.through {
                 try db.execute(sql: "INSERT INTO chat_receipts (scope, reader, author, through) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET through = max(through, excluded.through)", arguments: [
                     message.scope.key, message.author.bytes, mark.device.bytes, Int64(clamping: mark.sequence),
                 ])
+                try noteReadTime(of: mark, exact: false, in: message.scope, by: message.author, at: time, db)
             }
             for dot in receipt.beyond {
                 try db.execute(sql: "INSERT OR IGNORE INTO chat_receipts_beyond (scope, reader, author, sequence) VALUES (?, ?, ?, ?)", arguments: [
                     message.scope.key, message.author.bytes, dot.device.bytes, Int64(clamping: dot.sequence),
                 ])
+                try noteReadTime(of: dot, exact: true, in: message.scope, by: message.author, at: time, db)
             }
         default:
             break
         }
+    }
+
+    private func noteReadTime(of dot: Dot, exact: Bool, in scope: LogScope, by reader: PersonID, at time: Int64, _ db: Database) throws {
+        try db.execute(sql: "INSERT INTO chat_read_times (scope, reader, author, sequence, exact, time) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET time = min(time, excluded.time)", arguments: [
+            scope.key, reader.bytes, dot.device.bytes, Int64(clamping: dot.sequence), exact, time,
+        ])
     }
 
     package func registered(_ kinds: [KindDescriptor], _ db: Database) throws {
