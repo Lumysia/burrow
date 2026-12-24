@@ -31,7 +31,7 @@ struct PagingTests {
 
     static let device = DeviceID.random()
     static let person = PersonID.random()
-    static let moments = (0..<4).map { _ in MomentID.random() }
+    static let moments = (0..<10).map { _ in MomentID.random() }
 
     @Test func aMessageChangedWhileItsPageLoadsKeepsTheChange() async throws {
         let gate = Gate()
@@ -66,5 +66,60 @@ struct PagingTests {
         gate.open()
         try await loading.value
         #expect(feed.moments.map(\.text) == ["after", "first"])
+    }
+
+    @Test(arguments: [true, false]) func whatArrivesWhileAPageLoadsIsShownOnceThePageReachesIt(hasOlder: Bool) async throws {
+        let gate = Gate()
+        let (newest, oldest) = (message(9, "newest"), message(3, "oldest"))
+        let view = ConversationView(scope: .own, list: ChatList(directory: FriendDirectory(me: Self.person)), history: HistoryStatus()) { before, _ in
+            guard before != nil else { return MessagePage(messages: [newest], hasOlder: true) }
+            await gate.wait()
+            return MessagePage(messages: [oldest], hasOlder: hasOlder)
+        }
+        try await view.loadOlder()
+        let loading = Task { try await view.loadOlder() }
+        await reached(gate)
+        view.apply(message(5, "between"))
+        view.apply(message(1, "beyond"))
+        view.apply(message(6, "gone"))
+        view.forget(message(6, "gone").id)
+        #expect(view.messages.map(\.content) == [.text("newest")])
+        gate.open()
+        try await loading.value
+        #expect(view.messages.map(\.content) == (hasOlder ? [] : [.text("beyond")]) + [.text("oldest"), .text("between"), .text("newest")])
+    }
+
+    @Test(arguments: [true, false]) func aPostThatArrivesWhileAPageLoadsIsShownOnceThePageReachesIt(hasOlder: Bool) async throws {
+        let gate = Gate()
+        let (newest, oldest) = (moment(9, "newest"), moment(3, "oldest"))
+        let feed = MomentFeed { before, _ in
+            guard before != nil else { return MomentPage(moments: [newest], hasOlder: true) }
+            await gate.wait()
+            return MomentPage(moments: [oldest], hasOlder: hasOlder)
+        }
+        try await feed.loadOlder()
+        let loading = Task { try await feed.loadOlder() }
+        await reached(gate)
+        feed.apply(moment(5, "between"))
+        feed.apply(moment(1, "beyond"))
+        feed.apply(moment(6, "gone"))
+        feed.forget(moment(6, "gone").id)
+        gate.open()
+        try await loading.value
+        #expect(feed.moments.map(\.text) == ["newest", "between", "oldest"] + (hasOlder ? [] : ["beyond"]))
+    }
+
+    @Test func postsOfTheSameMomentPageInTheOrderTheStoreKeepsThem() async throws {
+        let stored = Self.moments.sorted(by: >).map { Moment(id: $0, author: Self.person, postedAt: Date(timeIntervalSince1970: 1), text: "") }
+        let feed = MomentFeed { before, _ in
+            let start = before.flatMap { anchor in stored.firstIndex { $0.id == anchor.id } }.map { $0 + 1 } ?? 0
+            let end = min(stored.count, start + 4)
+            return MomentPage(moments: Array(stored[start..<end]), hasOlder: end < stored.count)
+        }
+        for loaded in [4, 8, 10] {
+            try await feed.loadOlder()
+            #expect(feed.moments == Array(stored.prefix(loaded)))
+        }
+        #expect(!feed.hasOlder)
     }
 }

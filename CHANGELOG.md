@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- A message or post that arrived while an older page was loading, and belonged between what was shown and that page, was missing until the chat or feed was opened again. Posts from the same millisecond now page in one order, so none is skipped. Nothing to do.
 - `close()` ends the progress of every file fetch, waiting and paused ones too, and every list of public rooms; before, code waiting for them waited for ever. What a fetch already got stays, so asking for the same file again after opening goes on from there. Nothing to do.
 - Reading many messages at once after a history was cleared, more than about 150, told nobody they were read: the receipt was over its size limit. It goes out in parts now. Nothing to do.
 - A database read that fails while a chat, a post or the kept attachments are brought up to date leaves them as they are; before, the chat showed empty, the post disappeared, and every kept attachment was deleted and fetched again. Nothing to do.

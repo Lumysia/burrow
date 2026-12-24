@@ -36,13 +36,17 @@ public final class MomentFeed {
         let page = try await loadPage(oldestPaged, Self.pageSize)
         hasOlder = page.hasOlder
         oldestPaged = page.moments.max(by: Self.newestFirst) ?? oldestPaged
-        merge(changes.applied(to: page.moments))
+        merge(changes.applied(to: page.moments, reaching: isInReach))
     }
 
     package func apply(_ moment: Moment) {
         if isLoadingOlder { changes.note(moment) }
-        if hasOlder, let oldestPaged, Self.newestFirst(oldestPaged, moment) { return }
-        merge([moment])
+        if isInReach(moment) { merge([moment]) }
+    }
+
+    private func isInReach(_ moment: Moment) -> Bool {
+        guard hasOlder, let oldestPaged else { return true }
+        return !Self.newestFirst(oldestPaged, moment)
     }
 
     package func forget(_ moment: MomentID) {
@@ -56,8 +60,8 @@ public final class MomentFeed {
         moments = byID.values.sorted(by: Self.newestFirst)
     }
 
-    private static func newestFirst(_ lhs: Moment, _ rhs: Moment) -> Bool {
-        lhs.postedAt != rhs.postedAt ? lhs.postedAt > rhs.postedAt : lhs.id < rhs.id
+    package static func newestFirst(_ lhs: Moment, _ rhs: Moment) -> Bool {
+        lhs.postedAt != rhs.postedAt ? lhs.postedAt > rhs.postedAt : lhs.id > rhs.id
     }
 }
 
