@@ -27,6 +27,12 @@ extension World.Node {
         }.filter { $0.kind == kind.name }
     }
 
+    func whileUnreadable(_ table: String, _ act: () async -> Void) async throws {
+        try await fileService.store.write { db in try db.execute(sql: "ALTER TABLE \(table) RENAME TO unreadable") }
+        await act()
+        try await fileService.store.write { db in try db.execute(sql: "ALTER TABLE unreadable RENAME TO \(table)") }
+    }
+
     func items() async -> [ChatListItem] {
         await MainActor.run { conversations.list.items }
     }

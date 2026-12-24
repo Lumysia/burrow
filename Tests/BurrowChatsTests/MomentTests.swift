@@ -224,6 +224,16 @@ struct MomentTests {
         await #expect(throws: BurrowError.self) { try await ana.moments.post("Ridge at dawn", attachments: [], to: .friends([ben.peer.person, cy.peer.person])) }
         #expect(try await ana.payloads(of: MomentKinds.post).isEmpty)
     }
+
+    @Test func aPostThatCantBeReadStaysInTheFeed() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let id = try await ana.moments.post("the pier", attachments: [], to: .friends([ben.peer.person]))
+        try await until { try await ana.moment(id) != nil }
+        try await ana.whileUnreadable("moment_posts") { await ana.chats.showMoment(id) }
+        #expect(await MainActor.run { ana.moments.feed.moments.map(\.id) } == [id])
+    }
 }
 
 private extension Sequence {

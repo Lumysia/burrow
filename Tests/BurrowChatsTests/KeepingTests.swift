@@ -131,4 +131,20 @@ struct KeepingTests {
         let crossed = (await latest(shown)?.downloaded ?? 0) + (await latest(keeper)?.downloaded ?? 0)
         #expect(crossed == photo.file.size)
     }
+
+    @Test
+    func keptFilesStayWhenTheWantedOnesCantBeRead() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        await ben.files.keepAttachments(Self.photos())
+        let photo = try await send("quay.jpg", seed: 41, from: ana, to: ben)
+        try await until { await holds(ben, photo.file) }
+
+        try await ben.whileUnreadable(FileList.chats.rawValue) {
+            await ben.fileService.keepUp()
+            await ben.files.keepAttachments(Self.photos())
+        }
+        #expect(await holds(ben, photo.file))
+    }
 }

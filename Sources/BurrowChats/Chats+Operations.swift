@@ -113,7 +113,9 @@ extension Chats {
         guard readReceipts else { return }
         for (scope, receipt) in receipts where scope != .own(me.person) {
             guard await canWrite(scope) else { continue }
-            _ = try await engine.append(try ChatKinds.payload(ChatKinds.receipt, Receipt(through: receipt.through.sorted(), beyond: receipt.beyond.sorted())), to: scope)
+            for payload in try Receipt(through: receipt.through.sorted(), beyond: receipt.beyond.sorted()).payloads() {
+                _ = try await engine.append(payload, to: scope)
+            }
         }
     }
 
