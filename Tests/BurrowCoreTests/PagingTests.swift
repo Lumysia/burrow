@@ -52,6 +52,23 @@ struct PagingTests {
         #expect(loader.messages.map(\.content) == [.text("first"), .text("after"), .text("newest")])
     }
 
+    @Test(arguments: [true, false]) func aPageReadBeforeARefreshIsRefreshedOnceShown(refreshesWhileLoading: Bool) async throws {
+        let gate = Gate()
+        let page = [message(1, "before")]
+        let refreshes = Mutex(0)
+        let view = ConversationView(scope: .own, list: ChatList(directory: FriendDirectory(me: Self.person)), history: HistoryStatus(), refresh: { refreshes.withLock { $0 += 1 } }) { _, _ in
+            await gate.wait()
+            return MessagePage(messages: page, hasOlder: false)
+        }
+        let loading = Task { try await view.loadOlder() }
+        await reached(gate)
+        if refreshesWhileLoading { #expect(view.messagesToRefresh().isEmpty) }
+        gate.open()
+        try await loading.value
+        #expect(refreshes.withLock(\.self) == (refreshesWhileLoading ? 1 : 0))
+        #expect(view.messagesToRefresh().map(\.content) == [.text("before")])
+    }
+
     @Test func aPostChangedOrRemovedWhileItsPageLoadsStaysThatWay() async throws {
         let gate = Gate()
         let page = [moment(3, "gone"), moment(2, "before"), moment(1, "first")]

@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- A message read or delivered while its chat is opening shows as read or delivered. It could stay at the earlier state until something else happened in the chat.
 - `Moments.share(_:with:)` shows a moment you posted to more of your friends, such as one you added since, with its date, comments and likes; `Moments.posts(by:)` gives every kept moment of a person. To let new friends see earlier moments, call `share` for each of your posts meant for everyone when a friend is added. A device with an older version shows a moment shared this way at the time it arrived.
 - **Breaking** `Message.readBy` becomes `Message.receipts` (`MessageReceipts`): who read your message and, for receipts that arrive from now on, when (`readAt`); whose devices hold it (`delivered`); who it still waits for (`awaited`: members who could read it and share receipts); and who doesn't share receipts (`unshared`). `isReadByAll` says nobody is awaited, so a group can show "read by everyone" instead of "read" after the first reader. Read `receipts.read` where you read `readBy`. Whether a person shares receipts now reaches their friends and groups; `setReadReceipts` is used as before.
 - A message or post that arrived while an older page was loading, and belonged between what was shown and that page, was missing until the chat or feed was opened again. Posts from the same millisecond now page in one order, so none is skipped. Nothing to do.
