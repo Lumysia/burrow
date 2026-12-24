@@ -39,6 +39,11 @@ struct GroupRuleTests {
         try fake.changeMyRole(to: .reader, in: night.id)
         await #expect(throws: BurrowError.notAllowed) { try await moments.comment("nice", on: posted) }
         await #expect(throws: BurrowError.notAllowed) { _ = try await moments.post("again", attachments: [], to: .group(night.id)) }
+        await #expect(throws: BurrowError.notAllowed) { try await moments.share(posted, with: [mira.id]) }
+        let note = try await moments.post("Low tide", attachments: [], to: .friends([mira.id]))
+        await #expect(throws: BurrowError.notAllowed) { try await moments.share(note, with: [kai.id]) }
+        try await moments.share(note, with: [juno.id])
+        #expect(try await moments.posts(by: fake.me).first { $0.id == note }?.audience == .friends([mira.id, juno.id]))
         await #expect(throws: BurrowError.tooLarge(limit: Limits.textBytes)) { _ = try await moments.post(String(repeating: "a", count: Limits.textBytes + 1), attachments: [], to: .friends([mira.id])) }
     }
 }

@@ -68,6 +68,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 ## Moments
 
 - `post` to `.friends` needs each person to be a friend, to `.group` a role of member or above; at most 16 KiB of text and 16 attachments (4 on a comment, which may have no text when it has an attachment); a moment is kept 30 days. A post can carry the app's own `payload` (an `AppPayload`, at most 4 KiB, `Limits.momentPayloadBytes`), which Burrow delivers with the moment without reading it, as it does an app message. Each friend in the audience learns only that they can see it; `audience` is filled for your own moments and group moments.
+- `share(_:with:)` lets more of your friends see a moment you posted to friends: it keeps its id, date, comments and likes, and arrives as `momentChanged`, not `momentPosted`. People who can already see it are skipped, so calling it again does nothing. Your friends who commented or liked earlier are then seen by the added ones too. `posts(by:)` gives every kept moment of a person, newest first, without paging the feed.
 - Comments and likes are seen by everyone who can see the moment, including people who aren't your friends, so screens say so where people post, comment and like. Commenting and liking a group moment needs member or above. Only the author deletes a moment.
 
 ## Message status

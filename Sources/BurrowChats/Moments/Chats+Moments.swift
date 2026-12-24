@@ -32,11 +32,14 @@ extension Chats {
         }
         let salt = MomentKinds.salt()
         guard let id = MomentKinds.id(author: me.person, salt: salt) else { throw .invalid }
-        let payload = try ChatKinds.payload(MomentKinds.post, MomentPost(salt: salt, text: text, attachments: try await attach(attachments), payload: app))
+        let payload = try ChatKinds.payload(MomentKinds.post, MomentPost(salt: salt, text: text, attachments: try await attach(attachments), payload: app, postedAt: nil))
         _ = try await engine.commit(scopes.sorted { $0.key.lexicographicallyPrecedes($1.key) }.map { Post(payload, to: $0) })
         return id
     }
 
+    package func posts(by person: PersonID) async throws(BurrowError) -> [Moment] {
+        try moments(where: "m.author = ?", [person.bytes], limit: .max)
+    }
     package func deleteMoment(_ id: MomentID) async throws(BurrowError) {
         try await change(id, .delete)
     }
@@ -66,11 +69,11 @@ extension Chats {
     private func change(_ id: MomentID, _ action: MomentAction) async throws(BurrowError) {
         guard let moment = try moments(where: "m.id = ?", [id.bytes]).first else { throw .notFound }
         if action == .delete, moment.author != me.person { throw .notAllowed }
-        let payload = try ChatKinds.payload(MomentKinds.change, MomentChange(moment: id, action: action))
+        let payload = try ChatKinds.payload(MomentKinds.change, MomentChange(moment: id, action: action, madeAt: nil))
         var scopes: [LogScope] = []
         for scope in try audience(of: id) where try await mayPost(scope) { scopes.append(scope) }
         guard !scopes.isEmpty else { throw .notAllowed }
-        for scope in scopes { _ = try await engine.append(payload, to: scope) }
+        _ = try await engine.commit(scopes.map { Post(payload, to: $0) })
     }
 
     func audience(of moment: MomentID) throws(BurrowError) -> [LogScope] {
@@ -82,13 +85,17 @@ extension Chats {
 
     func takeMoment(_ logged: LoggedMessage) async {
         guard let id = Self.moment(of: logged) else { return }
-        if logged.payload.kind != MomentKinds.post.name {
+        if logged.payload.kind != MomentKinds.post.name || Self.isSharedLater(logged) {
             hub.publish(.momentChanged(id))
         } else if logged.arrival == .live, (try? isFirstPost(logged, of: id)) == true, let moment = try? moments(where: "m.id = ?", [id.bytes]).first {
             hub.publish(.momentPosted(moment))
         }
         await showMoment(id)
         await copyOwed(id)
+    }
+
+    private static func isSharedLater(_ logged: LoggedMessage) -> Bool {
+        ChatKinds.decoded(MomentPost.self, logged.payload, MomentKinds.post)?.postedAt != nil
     }
 
     private func isFirstPost(_ logged: LoggedMessage, of id: MomentID) throws(BurrowError) -> Bool {
@@ -121,11 +128,17 @@ extension Chats {
         guard let author = try? read({ db in try Data.fetchOne(db, sql: "SELECT author FROM moment_posts WHERE id = ?", arguments: [id.bytes]) }), author == me.person.bytes,
               let audience = try? audience(of: id).filter({ if case .pair = $0 { true } else { false } }), audience.count > 1
         else { return }
+        for scope in audience where await canWrite(scope) {
+            guard let owed = try? myChanges(to: id, missingIn: scope, madeOn: me.device), !owed.isEmpty else { continue }
+            _ = try? await engine.commit(owed.map { Post($0, to: scope) })
+        }
+        guard let moment = try? moments(where: "m.id = ?", [id.bytes]).first else { return }
         let owed = (try? read { db -> [(target: LogScope, scope: LogScope, dot: Dot, person: PersonID)] in
-            let rows = try Row.fetchAll(db, sql: "SELECT scope, device, sequence, person FROM moment_changes WHERE moment = ? AND copier IS NULL AND via = scope AND person != ? AND action != 'delete'", arguments: [id.bytes, me.person.bytes])
+            let rows = try Row.fetchAll(db, sql: "SELECT scope, device, sequence, person, change FROM moment_changes WHERE moment = ? AND copier IS NULL AND via = scope AND person != ? AND action != 'delete'", arguments: [id.bytes, me.person.bytes])
             return try rows.flatMap { row -> [(target: LogScope, scope: LogScope, dot: Dot, person: PersonID)] in
                 guard let scope = try? Wire.decode(LogScope.self, from: row["scope"], limit: 1024), audience.contains(scope),
-                      let device = try? DeviceID(bytes: row["device"]), let person = try? PersonID(bytes: row["person"])
+                      let device = try? DeviceID(bytes: row["device"]), let person = try? PersonID(bytes: row["person"]),
+                      let change = try? Wire.decode(MomentChange.self, from: row["change"], limit: MomentKinds.change.maximumBytes), moment.stillHolds(change, by: person)
                 else { return [] }
                 let dot = Dot(device: device, sequence: UInt64(row["sequence"] as Int64))
                 return try audience.filter { target in
