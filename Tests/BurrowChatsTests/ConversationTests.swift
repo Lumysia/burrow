@@ -344,4 +344,46 @@ struct ConversationTests {
         try await until { try await ana.message(next)?.status == .read }
         #expect(try await ana.message(old)?.status != .read)
     }
+
+    @Test func readingManyMessagesAfterAClearTellsTheSenderAboutAll() async throws {
+        let (ana, ben) = try await friends()
+        let scope = Scope.pair(ana.peer.person)
+        let old = try await ana.conversations.send(Draft(.text("old")), to: .pair(ben.peer.person))
+        try await until { await ben.item(scope)?.unread == 1 }
+        try await ben.conversations.clear(scope)
+        world.advance(seconds: 10)
+        var sent: [MessageID] = []
+        for number in 0..<170 { sent.append(try await ana.conversations.send(Draft(.text("\(number)")), to: .pair(ben.peer.person))) }
+        try await until { await ben.item(scope)?.unread == 170 }
+        try await ben.conversations.markRead(in: scope)
+        let (first, last) = (sent[0], sent[169])
+        try await until { try await ana.message(last)?.status == .read }
+        try await until { try await ana.message(first)?.status == .read }
+        #expect(try await ana.message(old)?.status != .read)
+    }
+
+    @Test func aReceiptOverItsSizeLimitGoesOutInParts() throws {
+        let devices = (0..<200).map { _ in DeviceID.random() }
+        let receipt = Receipt(through: devices.map { Dot(device: $0, sequence: 1 << 40) }.sorted(), beyond: (0..<500).map { Dot(device: devices[0], sequence: $0) })
+        let payloads = try receipt.payloads()
+        #expect(payloads.count > 1 && payloads.allSatisfy { $0.bytes.count <= ChatKinds.receipt.maximumBytes })
+        let parts = payloads.compactMap { ChatKinds.decoded(Receipt.self, $0, ChatKinds.receipt) }
+        #expect(parts.flatMap(\.through) == receipt.through)
+        #expect(parts.flatMap(\.beyond) == receipt.beyond)
+        #expect(try Receipt(through: [], beyond: [receipt.beyond[0]]).payloads().count == 1)
+    }
+
+    @Test func aRefreshThatCantReadLeavesTheChatAsItIs() async throws {
+        let (ana, ben) = try await friends()
+        let scope = Scope.pair(ana.peer.person)
+        let id = try await ana.conversations.send(Draft(.text("first")), to: .pair(ben.peer.person))
+        try await until { try await ben.messages(scope).map(\.content) == [.text("first")] }
+        let view = await ben.conversations.open(scope)
+        let shown = LogScope(scope, me: ben.peer.person)
+
+        try await ben.whileUnreadable("chat_messages") { await ben.chats.refresh(shown) }
+        #expect(await MainActor.run { view.messages.map(\.content) } == [.text("first")])
+        try await ana.conversations.edit(id, to: .text("second"))
+        try await until { await MainActor.run { view.messages.map(\.content) } == [.text("second")] }
+    }
 }

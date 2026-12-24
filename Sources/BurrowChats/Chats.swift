@@ -198,7 +198,7 @@ package actor Chats {
         guard let view = views[visible] else { return await summarize(scope) }
         let ids = await MainActor.run { view.messages.map(\.id) }
         let before = await MainActor.run { Dictionary(view.messages.map { ($0.id, $0) }, uniquingKeysWith: { $1 }) }
-        let rows = (try? read { db in try ids.compactMap { id in try StoredMessage.fetch(scope, Dot(device: id.author, sequence: id.sequence), db) } }) ?? []
+        guard let rows = try? read({ db in try ids.compactMap { id in try StoredMessage.fetch(scope, Dot(device: id.author, sequence: id.sequence), db) } }) else { return }
         let present = Set(rows.map(\.dot))
         let missing = ids.filter { !present.contains(Dot(device: $0.author, sequence: $0.sequence)) }
         await MainActor.run { for id in missing { view.forget(id) } }

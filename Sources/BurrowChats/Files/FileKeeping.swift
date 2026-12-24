@@ -17,11 +17,11 @@ extension FileService {
 
     package func keepAttachments(_ keeping: AttachmentKeeping?) {
         self.keeping = keeping
-        keep(keeping.map(wantedFiles) ?? [])
+        if keeping == nil { keep([]) } else { keepUp() }
     }
 
     func keepUp() {
-        if let keeping { keep(wantedFiles(keeping)) }
+        if let keeping, let wanted = try? wantedFiles(keeping) { keep(wanted) }
     }
 
     private func keep(_ wanted: [FileRef]) {
@@ -56,9 +56,9 @@ extension FileService {
         return rows.compactMap { row in (try? FileID(bytes: row["file"])).map { FileRef(id: $0, size: UInt64(row["size"] as Int64)) } }
     }
 
-    private func wantedFiles(_ keeping: AttachmentKeeping) -> [FileRef] {
+    private func wantedFiles(_ keeping: AttachmentKeeping) throws(BurrowError) -> [FileRef] {
         let lists = FileList.allCases.map { "SELECT file, size, media, time, original FROM \($0.rawValue) WHERE size <= ?1" }.joined(separator: " UNION ALL ")
-        return (try? read { db in
+        return try read { db in
             var wanted: [FileRef] = []
             var seen: Set<Data> = []
             var space: UInt64 = 0
@@ -72,7 +72,7 @@ extension FileService {
                 wanted.append(FileRef(id: file, size: size))
             }
             return wanted
-        }) ?? []
+        }
     }
 
     private func heldElsewhere(_ file: FileID, _ db: Database) throws -> Bool {

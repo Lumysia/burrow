@@ -74,6 +74,16 @@ package struct ChatCutoff: Hashable, Sendable, Codable {
 package struct Receipt: Hashable, Sendable, Codable {
     package let through: [Dot]
     package let beyond: [Dot]
+
+    func payloads() throws(BurrowError) -> [AppPayload] {
+        do {
+            return [try ChatKinds.payload(ChatKinds.receipt, self)]
+        } catch .tooLarge where through.count > 1 || beyond.count > 1 {
+            let (first, rest) = (through.count / 2, beyond.count / 2)
+            return try Receipt(through: Array(through[..<first]), beyond: Array(beyond[..<rest])).payloads()
+                + Receipt(through: Array(through[first...]), beyond: Array(beyond[rest...])).payloads()
+        }
+    }
 }
 
 package enum ChatKinds {

@@ -111,9 +111,9 @@ extension Chats {
 
     func showMoment(_ id: MomentID) async {
         guard let feed else { return }
-        let moment = try? moments(where: "m.id = ?", [id.bytes]).first
+        guard let found = try? moments(where: "m.id = ?", [id.bytes]) else { return }
         await MainActor.run {
-            if let moment { feed.apply(moment) } else { feed.forget(id) }
+            if let moment = found.first { feed.apply(moment) } else { feed.forget(id) }
         }
     }
 
