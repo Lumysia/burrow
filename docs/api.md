@@ -11,7 +11,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 - Opening throws `.invalid` when the proxy isn't a proxy address, rather than going online without it. With `.system`, a proxy script the system names is run too; if it can't be read, `check()` lists `System proxy` as failing. `Burrow.resetNetwork(_:)` puts the network options and server lists of a closed identity back to the ones the app passes and the defaults, so settings that don't open never lock an identity out.
 - `fileRoots` names the folders files may be added in place from and fetched into (`FileLocation`).
 - `Burrow.forget(_:)` removes a closed identity from this device without opening it or going online: its folder and every secret under its name. It refuses (`notAllowed`) on a keeper that still has other devices, like `forgetThisDevice`; an app with several identities uses it to drop one that isn't open. The result is `false` when the main device still lists this device, which then has to be removed there.
-- `close()` stops everything; open again to continue. `catchUp()` retries every friend and device now, for when the app comes to the foreground.
+- `close()` stops everything and ends every stream, the progress of unfinished file fetches too; what they already got stays. Open again and ask again to continue. `catchUp()` retries every friend and device now, for when the app comes to the foreground.
 - `FakeBurrow.open(needsSetup:)` gives the same shapes in memory, for previews and tests.
 
 ## Devices
