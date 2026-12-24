@@ -29,15 +29,17 @@ package final class MomentProjection: LogProjection {
         switch message.payload.kind {
         case MomentKinds.post.name:
             guard let post = ChatKinds.decoded(MomentPost.self, message.payload, MomentKinds.post), let id = MomentKinds.id(author: message.author, salt: post.salt) else { return }
+            let time = message.shownTime.moved(backTo: post.postedAt)
             try db.execute(sql: "INSERT OR IGNORE INTO moment_posts (id, author, time, body, origin) VALUES (?, ?, ?, ?, ?)", arguments: [
-                id.bytes, message.author.bytes, Int64(clamping: message.shownTime.milliseconds), message.payload.bytes, try Wire.encode(MessageMark(scope: message.scope, dot: message.dot)),
+                id.bytes, message.author.bytes, Int64(clamping: time.milliseconds), message.payload.bytes, try Wire.encode(MessageMark(scope: message.scope, dot: message.dot)),
             ])
             try db.execute(sql: "INSERT OR IGNORE INTO moment_scopes (moment, scope) VALUES (?, ?)", arguments: [id.bytes, message.scope.key])
-            for attachment in post.attachments { try files.offer(attachment, in: message.scope, at: message.shownTime, listedIn: .moments, db) }
+            for attachment in post.attachments { try files.offer(attachment, in: message.scope, at: time, listedIn: .moments, db) }
         case MomentKinds.change.name:
             guard let change = ChatKinds.decoded(MomentChange.self, message.payload, MomentKinds.change) else { return }
-            try insert(change, via: message.scope, scope: message.scope, dot: message.dot, person: message.author, copier: nil, time: message.shownTime, db)
-            try offerFiles(of: change, in: message.scope, at: message.shownTime, db)
+            let time = message.shownTime.moved(backTo: change.madeAt)
+            try insert(change, via: message.scope, scope: message.scope, dot: message.dot, person: message.author, copier: nil, time: time, db)
+            try offerFiles(of: change, in: message.scope, at: time, db)
         case MomentKinds.copy.name:
             guard case .pair = message.scope,
                   let copy = ChatKinds.decoded(MomentCopy.self, message.payload, MomentKinds.copy),
@@ -71,6 +73,13 @@ package final class MomentProjection: LogProjection {
         try db.execute(sql: "INSERT OR IGNORE INTO moment_changes (moment, via, scope, device, sequence, person, copier, time, counter, action, change) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", arguments: [
             change.moment.bytes, via.key, scope.key, dot.device.bytes, Int64(dot.sequence), person.bytes, copier?.bytes, Int64(clamping: time.milliseconds), Int64(time.counter), change.action.name, try Wire.encode(change),
         ])
+    }
+}
+
+extension HybridTime {
+    func moved(backTo original: UInt64?) -> HybridTime {
+        guard let original, original < milliseconds else { return self }
+        return HybridTime(milliseconds: original, counter: 0, device: device)
     }
 }
 

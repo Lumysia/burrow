@@ -116,6 +116,22 @@ extension FakeBurrow: Moments {
         return moment.id
     }
 
+    public func posts(by person: PersonID) async throws(BurrowError) -> [Moment] {
+        moments.values.filter { $0.author == person }.sorted(by: MomentFeed.newestFirst)
+    }
+
+    public func share(_ id: MomentID, with people: Set<PersonID>) async throws(BurrowError) {
+        guard var moment = moments[id] else { throw .notFound }
+        guard moment.author == me, case .friends(let readers)? = moment.audience else { throw .notAllowed }
+        let added = people.subtracting(readers).subtracting([me])
+        for person in added where !isFriend(person) { throw .notAllowed }
+        guard !added.isEmpty else { return }
+        moment.audience = .friends(readers.union(added))
+        moments[id] = moment
+        feed.apply(moment)
+        hub.publish(.momentChanged(id))
+    }
+
     public func delete(_ moment: MomentID) async throws(BurrowError) {
         guard moments[moment]?.author == me else { throw .notAllowed }
         moments[moment] = nil

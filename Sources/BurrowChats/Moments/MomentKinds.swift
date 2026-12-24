@@ -8,6 +8,7 @@ package struct MomentPost: Hashable, Sendable, Codable {
     package let text: String
     package let attachments: [Attachment]
     package let payload: AppPayload?
+    package let postedAt: UInt64?
 }
 
 package enum MomentAction: Hashable, Sendable, Codable {
@@ -20,6 +21,7 @@ package enum MomentAction: Hashable, Sendable, Codable {
 package struct MomentChange: Hashable, Sendable, Codable {
     package let moment: MomentID
     package let action: MomentAction
+    package let madeAt: UInt64?
 }
 
 package struct MomentCopy: Hashable, Sendable, Codable {

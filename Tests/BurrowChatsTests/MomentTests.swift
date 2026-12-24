@@ -71,6 +71,79 @@ struct MomentTests {
     }
 
     @Test
+    func aMomentSharedLaterReachesTheNewFriendAsItWasPosted() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        try await world.befriend(ben, ana)
+        let photo = Data((0..<90_000).map { UInt8(truncatingIfNeeded: $0 &* 13) })
+        try photo.write(to: ana.folder.appending(path: "tide.jpg"))
+        let draft = AttachmentDraft(source: .inPlace(FileLocation(root: "app", path: "tide.jpg")), name: "tide.jpg", mediaType: "image/jpeg")
+        let shared = try await ana.moments.post("Low tide", attachments: [draft], to: .friends([ben.peer.person]))
+        let kept = try await ana.moments.post("Only Ben", attachments: [], to: .friends([ben.peer.person]))
+        try await until { try await ben.moment(shared) != nil }
+        for text in ["Wow", "Oops"] {
+            world.advance(seconds: 1)
+            try await ben.moments.comment(text, on: shared)
+        }
+        try await until { try await ana.moment(shared)?.comments.count == 2 }
+        let oops = try #require(try await ben.moment(shared)?.comments.last)
+        try await ben.moments.deleteComment(oops.id, on: shared)
+        world.advance(seconds: 1)
+        try await ana.moments.comment("Thanks", on: shared)
+        try await ana.moments.setLiked(true, shared)
+        try await until { try await ana.moment(shared)?.comments.map(\.text) == ["Wow", "Thanks"] }
+
+        world.advance(days: 2)
+        try await world.befriend(cy, ana)
+        await #expect(throws: BurrowError.notAllowed) { try await ben.moments.share(shared, with: [cy.peer.person]) }
+        try await ana.moments.share(shared, with: [ben.peer.person, cy.peer.person])
+        try await until { try await cy.moment(shared)?.comments.map(\.text) == ["Wow", "Thanks"] }
+        let (original, arrived) = (try #require(try await ana.moment(shared)), try #require(try await cy.moment(shared)))
+        #expect(arrived.postedAt == original.postedAt && arrived.comments == original.comments && arrived.likes == [ana.peer.person])
+        #expect(original.audience == .friends([ben.peer.person, cy.peer.person]))
+        let fetch = cy.files.fetch(try #require(arrived.attachments.first).file, to: FileLocation(root: "app", path: "tide.jpg"))
+        #expect(try await finished(fetch, within: .seconds(10))?.state == .done)
+        let copies = try await cy.payloads(of: MomentKinds.copy).compactMap { ChatKinds.decoded(MomentCopy.self, $0, MomentKinds.copy) }
+        let copied = copies.compactMap { MomentProjection.verified($0, copiedBy: ana.peer.person)?.change.action }
+        #expect(copied.contains { if case .comment(_, "Wow", _, _) = $0 { true } else { false } })
+        #expect(!copied.contains { if case .comment(_, "Oops", _, _) = $0 { true } else { false } })
+
+        let entries = try await ana.payloads(of: MomentKinds.post).count
+        try await ana.moments.share(shared, with: [cy.peer.person])
+        #expect(try await ana.payloads(of: MomentKinds.post).count == entries)
+        #expect(try await cy.moment(kept) == nil)
+
+        _ = try await ana.moments.post("New", attachments: [], to: .friends([cy.peer.person]))
+        for await event in cy.events {
+            guard case .momentPosted(let moment) = event else { continue }
+            #expect(moment.text == "New")
+            break
+        }
+        try await ana.moments.delete(shared)
+        try await until { try await cy.moment(shared) == nil }
+    }
+
+    @Test
+    func aDeviceThatHadNotHeardOfTheNewReaderSendsThemItsChangesOnceItHas() async throws {
+        let ana = try await world.person(named: "Ana")
+        let tablet = try await world.device(of: ana)
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        for friend in [ben, cy] { try await world.befriend(friend, ana) }
+        let id = try await ana.moments.post("Low tide", attachments: [], to: .friends([ben.peer.person]))
+        try await until { try await tablet.moment(id) != nil }
+
+        await tablet.setOnline(false)
+        try await tablet.moments.comment("From the tablet", on: id)
+        try await ana.moments.share(id, with: [cy.peer.person])
+        try await until { try await cy.moment(id) != nil }
+        #expect(try await cy.moment(id)?.comments.isEmpty == true)
+        await tablet.setOnline(true)
+        try await until { try await cy.moment(id)?.comments.map(\.text) == ["From the tablet"] }
+    }
+
+    @Test
     func aCommentCanCarryFilesThatEveryReaderFetchesThroughTheAuthor() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

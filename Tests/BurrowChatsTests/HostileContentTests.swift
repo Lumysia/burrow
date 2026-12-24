@@ -64,7 +64,7 @@ struct HostileContentTests {
         try await world.befriend(mal.node, ana)
         let invented = try LocalPerson.create(at: world.now)
         let author = invented.person.peer.device
-        let change = MomentChange(moment: try #require(MomentKinds.id(author: mal.node.peer.person, salt: Data(count: 16))), action: .like(true))
+        let change = MomentChange(moment: try #require(MomentKinds.id(author: mal.node.peer.person, salt: Data(count: 16))), action: .like(true), madeAt: nil)
         let body = EntryBody(
             scope: LogScope(.pair(invented.person.peer.person), me: mal.node.peer.person), author: author, sequence: UInt64(Int64.max), previous: nil, basis: nil,
             time: HybridTime(milliseconds: world.now, counter: 0, device: author), content: .message(try ChatKinds.payload(MomentKinds.change, change))
