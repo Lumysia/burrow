@@ -173,7 +173,7 @@ public final class FakeBurrow: Sendable {
     }
 
     func pageOfMoments(before: Moment?, limit: Int) -> MomentPage {
-        let ordered = moments.values.sorted { $0.postedAt > $1.postedAt }
+        let ordered = moments.values.sorted(by: MomentFeed.newestFirst)
         let start = before.flatMap { anchor in ordered.firstIndex { $0.id == anchor.id }.map { $0 + 1 } } ?? 0
         let end = min(ordered.count, start + limit)
         return MomentPage(moments: Array(ordered[start..<end]), hasOlder: end < ordered.count)

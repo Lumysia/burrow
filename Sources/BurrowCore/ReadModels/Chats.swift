@@ -149,13 +149,17 @@ public final class ConversationView {
         let page = try await loadPage(oldestPaged, Self.pageSize)
         hasOlder = page.hasOlder
         oldestPaged = page.messages.min(by: Message.chronological) ?? oldestPaged
-        merge(changes.applied(to: page.messages))
+        merge(changes.applied(to: page.messages, reaching: isInReach))
     }
 
     package func apply(_ message: Message) {
         if isLoadingOlder { changes.note(message) }
-        if hasOlder, let oldestPaged, Message.chronological(message, oldestPaged) { return }
-        merge([message])
+        if isInReach(message) { merge([message]) }
+    }
+
+    private func isInReach(_ message: Message) -> Bool {
+        guard hasOlder, let oldestPaged else { return true }
+        return !Message.chronological(message, oldestPaged)
     }
 
     package func forget(_ message: MessageID) {
