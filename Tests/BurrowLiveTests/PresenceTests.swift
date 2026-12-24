@@ -51,6 +51,40 @@ struct PresenceTests {
         #expect(try await eventually { await tablet.presence(of: ben.peer.person) == .offline(lastSeen: signedOff) })
     }
 
+    @Test func myOtherDevicesShowWhatTheyAreDoingAndWhenTheyWereLastSeen() async throws {
+        let phone = try await world.person(named: "Ana")
+        let tablet = try await world.device(of: phone)
+        _ = try await tablet.network.link(to: phone.peer)
+        #expect(try await eventually { await tablet.presence(ofDevice: phone.peer) == .online(nil) })
+        #expect(await tablet.presence(ofDevice: tablet.peer) == .online(nil))
+
+        try await phone.live.setHiddenFromFriends(true)
+        try await phone.live.setActivity(Data("racing".utf8))
+        #expect(try await eventually { await tablet.presence(ofDevice: phone.peer) == .online(Activity(payload: Data("racing".utf8))) })
+        #expect(try await eventually { await phone.presence(ofDevice: phone.peer) == .online(Activity(payload: Data("racing".utf8))) })
+
+        let signedOff = Date(timeIntervalSince1970: TimeInterval(world.now) / 1000)
+        await phone.setOnline(false)
+        #expect(try await eventually { await tablet.presence(ofDevice: phone.peer) == .offline(lastSeen: signedOff) })
+    }
+
+    @Test func aDeviceTellsMyOtherDevicesWhenItWasLastUsedWhileTheyWereAway() async throws {
+        let phone = try await world.person(named: "Ana")
+        let tablet = try await world.device(of: phone)
+        _ = try await tablet.network.link(to: phone.peer)
+        #expect(try await eventually { await tablet.presence(ofDevice: phone.peer) == .online(nil) })
+        await tablet.setOnline(false)
+        #expect(try await eventually { await tablet.presence(ofDevice: phone.peer)?.isOnline == false })
+
+        world.advance(seconds: 600)
+        let lastUsed = Date(timeIntervalSince1970: TimeInterval(world.now) / 1000)
+        await phone.live.close()
+        await tablet.setOnline(true)
+        await phone.engine.catchUp()
+        await tablet.engine.catchUp()
+        #expect(try await eventually { await tablet.presence(ofDevice: phone.peer) == .offline(lastSeen: lastUsed) })
+    }
+
     @Test func theMostActiveDeviceSpeaksForThePerson() async throws {
         let phone = try await world.person(named: "Ana")
         let tablet = try await world.device(of: phone)

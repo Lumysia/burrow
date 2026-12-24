@@ -81,15 +81,15 @@ public struct Device: Identifiable, Hashable, Sendable {
     public var color: String?
     public var isThisDevice: Bool
     public var isKeeper: Bool
-    public var lastSeen: Date?
+    public var presence: Presence
 
-    public init(id: DeviceID, name: String, color: String? = nil, isThisDevice: Bool, isKeeper: Bool, lastSeen: Date? = nil) {
+    public init(id: DeviceID, name: String, color: String? = nil, isThisDevice: Bool, isKeeper: Bool, presence: Presence = .offline(lastSeen: nil)) {
         self.id = id
         self.name = name
         self.color = color
         self.isThisDevice = isThisDevice
         self.isKeeper = isKeeper
-        self.lastSeen = lastSeen
+        self.presence = presence
     }
 }
 

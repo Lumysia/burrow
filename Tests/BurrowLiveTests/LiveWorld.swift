@@ -21,7 +21,7 @@ struct LiveNode: WorldModule {
 extension World {
     static func live(_ live: Bool = false, timing: LiveTiming = LiveTiming(), strangers: Strangers = .memory()) -> World {
         World(live: live) { parts in
-            LiveNode(area: LiveArea(me: parts.local.peer, router: parts.router, engine: parts.engine, circle: parts.circle, hub: parts.hub, directory: parts.directory, addresses: parts.addresses, strangers: strangers, timing: timing, now: parts.now))
+            LiveNode(area: LiveArea(me: parts.local.peer, router: parts.router, engine: parts.engine, circle: parts.circle, people: parts.people, hub: parts.hub, directory: parts.directory, addresses: parts.addresses, strangers: strangers, timing: timing, now: parts.now))
         }
     }
 }
@@ -34,6 +34,11 @@ extension World.Node {
 
     func presence(of person: PersonID) async -> Presence? {
         await MainActor.run { directory.person(person)?.presence }
+    }
+
+    func presence(ofDevice device: PeerDevice) async -> Presence? {
+        let list = await people.devices
+        return await MainActor.run { list.all.first { $0.id == device.device }?.presence }
     }
 
     func statuses(_ kind: KindDescriptor) async -> [StatusEntry<Data>] {

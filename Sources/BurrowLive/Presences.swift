@@ -1,5 +1,6 @@
 import BurrowCore
 import BurrowFriends
+import BurrowPeople
 import BurrowSync
 import Foundation
 
@@ -15,22 +16,25 @@ package actor Presences {
     private let circle: Circle
     private let hub: EventHub
     private let directory: FriendDirectory
+    private let people: People
     private let now: @Sendable () -> UInt64
     private var status = PresenceStatus(payload: nil, room: nil)
     private var online: Set<PeerDevice> = []
+    private var ownActivities: [DeviceID: Activity?] = [:]
     private var shown: [PersonID: Presence] = [:]
     private var seenHere: [PeerDevice: UInt64] = [:]
     private var seenElsewhere: [PeerDevice: UInt64] = [:]
     private var flush: Task<Void, Never>?
     private var tasks: [Task<Void, Never>] = []
 
-    package init(me: PeerDevice, board: StatusBoard, engine: SyncEngine, circle: Circle, hub: EventHub, directory: FriendDirectory, now: @escaping @Sendable () -> UInt64) {
+    package init(me: PeerDevice, board: StatusBoard, engine: SyncEngine, circle: Circle, hub: EventHub, directory: FriendDirectory, people: People, now: @escaping @Sendable () -> UInt64) {
         self.me = me
         self.board = board
         self.engine = engine
         self.circle = circle
         self.hub = hub
         self.directory = directory
+        self.people = people
         self.now = now
     }
 
@@ -60,6 +64,7 @@ package actor Presences {
         await applySeen(try await engine.state(of: LiveKinds.lastSeen.name))
         await publish()
         await reshow(circle.state.friends)
+        await refresh([me.person])
     }
 
     package func close() async {
@@ -93,6 +98,7 @@ package actor Presences {
     private func publish() async {
         guard let bytes = try? Wire.encode(status) else { return }
         await board.publish(bytes, at: Self.slot, readers: .ownAndFriends, lifetime: Self.lifetime, renews: true)
+        await showOwnDevices()
     }
 
     private func applySettings(_ state: RecordState) async {
@@ -109,41 +115,62 @@ package actor Presences {
                 merged[seen.device] = max(merged[seen.device] ?? 0, seen.at)
             }
         }
-        if let bytes = values[me.device], seenHere.isEmpty {
-            for seen in (try? Wire.decode([SeenDevice].self, from: bytes, limit: LiveKinds.lastSeen.maximumBytes)) ?? [] { seenHere[seen.device] = seen.at }
+        if let bytes = values[me.device] {
+            for seen in (try? Wire.decode([SeenDevice].self, from: bytes, limit: LiveKinds.lastSeen.maximumBytes)) ?? [] where seen.device != me {
+                seenHere[seen.device] = max(seenHere[seen.device] ?? 0, seen.at)
+            }
         }
-        guard merged != seenElsewhere else { return }
-        seenElsewhere = merged
-        await reshow(Set(merged.keys.map(\.person)))
+        if merged != seenElsewhere {
+            seenElsewhere = merged
+            await reshow(Set(merged.keys.map(\.person)))
+        }
+        await showOwnDevices()
     }
 
     private func refresh(_ persons: Set<PersonID>) async {
         var changed: [PersonID: Presence] = [:]
-        for person in persons where person != me.person {
-            let devices = await board.devices(of: person)
-            var statuses: [(status: PresenceStatus, updated: Date)] = []
-            var live: Set<PeerDevice> = []
-            for device in devices {
-                guard let (bytes, updated) = await board.value(at: Self.slot, from: device),
-                      let status = try? Wire.decode(PresenceStatus.self, from: bytes, limit: LiveKinds.presence.maximumBytes)
-                else { continue }
-                statuses.append((status, updated))
-                live.insert(device)
+        for person in persons {
+            let statuses = await liveStatuses(of: person)
+            if person == me.person {
+                ownActivities = Dictionary(uniqueKeysWithValues: statuses.map { ($0.device.device, $0.status.activity) })
+                await showOwnDevices()
+                continue
             }
-            let at = now()
-            for device in online.filter({ $0.person == person }).subtracting(live) {
-                online.remove(device)
-                seenHere[device] = at
-                scheduleFlush()
-            }
-            online.formUnion(live)
-            let presence = statuses.isEmpty ? Presence.offline(lastSeen: lastSeen(of: person)) : .online(Self.mostActive(statuses))
+            let presence = statuses.isEmpty ? Presence.offline(lastSeen: lastSeen(of: person)) : .online(Self.mostActive(statuses.map { ($0.status, $0.updated) }))
             if shown[person] != presence {
                 shown[person] = presence
                 changed[person] = presence
             }
         }
         await show(changed)
+    }
+
+    private func liveStatuses(of person: PersonID) async -> [(device: PeerDevice, status: PresenceStatus, updated: Date)] {
+        var statuses: [(device: PeerDevice, status: PresenceStatus, updated: Date)] = []
+        for device in await board.devices(of: person) where device != me {
+            guard let (bytes, updated) = await board.value(at: Self.slot, from: device),
+                  let status = try? Wire.decode(PresenceStatus.self, from: bytes, limit: LiveKinds.presence.maximumBytes)
+            else { continue }
+            statuses.append((device, status, updated))
+        }
+        let live = Set(statuses.map(\.device))
+        let at = now()
+        for device in online.filter({ $0.person == person }).subtracting(live) {
+            online.remove(device)
+            seenHere[device] = at
+            scheduleFlush()
+        }
+        online.formUnion(live)
+        return statuses
+    }
+
+    private func showOwnDevices() async {
+        var rows: [DeviceID: Presence] = [me.device: .online(status.activity)]
+        for device in Set(seenHere.keys).union(seenElsewhere.keys) where device.person == me.person && device != me {
+            rows[device.device] = .offline(lastSeen: lastSeen(of: device))
+        }
+        for (device, activity) in ownActivities { rows[device] = .online(activity) }
+        await people.show(rows)
     }
 
     static func mostActive(_ statuses: [(status: PresenceStatus, updated: Date)]) -> Activity? {
@@ -174,6 +201,10 @@ package actor Presences {
         for (person, presence) in presences { hub.publish(.presenceChanged(person, presence)) }
     }
 
+    private func lastSeen(of device: PeerDevice) -> Date? {
+        [seenHere[device], seenElsewhere[device]].compactMap(\.self).max().map(Date.init(milliseconds:))
+    }
+
     private func lastSeen(of person: PersonID) -> Date? {
         let times = seenHere.filter { $0.key.person == person }.map(\.value) + seenElsewhere.filter { $0.key.person == person }.map(\.value)
         return times.max().map(Date.init(milliseconds:))
@@ -198,7 +229,7 @@ package actor Presences {
         let kept = seenHere.filter { $0.key.person == me.person || friends.contains($0.key.person) }
             .sorted { $0.value > $1.value }.prefix(Self.seenKept)
         seenHere = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
-        let list = kept.map { SeenDevice(device: $0.key, at: $0.value) }.sorted { ($0.device.person, $0.device.device) < ($1.device.person, $1.device.device) }
+        let list = ([SeenDevice(device: me, at: now())] + kept.map { SeenDevice(device: $0.key, at: $0.value) }).sorted { ($0.device.person, $0.device.device) < ($1.device.person, $1.device.device) }
         guard let bytes = try? Wire.encode(list) else { return }
         try? await engine.apply(.setOwn(bytes), to: LiveKinds.lastSeen.name)
     }
