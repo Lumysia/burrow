@@ -183,6 +183,33 @@ struct FileTests {
     }
 
     @Test
+    func closingEndsEveryFetchAndKeepsWhatAlreadyCame() async throws {
+        let (ana, ben, ref, _) = try await sharedFile(seed: 14)
+        await ana.setOnline(false)
+        let network = HeldNetwork(ben.router.network(for: []))
+        let service = FileService(me: ben.peer, store: await ben.fileService.store, membership: await ben.fileService.membership, network: network, roots: ["app": ben.folder], storage: ben.folder.appending(path: "held"), now: { 0 })
+        await service.start(membershipChanges: AsyncStream { $0.finish() })
+        func fetch(_ name: String) -> any FileFetch { service.fetch(ref, to: FileLocation(root: "app", path: name), route: .any) }
+        let running = fetch("running.bin")
+        for await _ in network.dialed { break }
+        let paused = fetch("paused.bin")
+        await paused.pause()
+        let behind = fetch("behind.bin")
+        try await until { await service.fetches.count == 3 }
+        let partial = FileService.partial(ben.folder.appending(path: "running.bin"), for: ref.id)
+        try Data([1]).write(to: partial)
+        let justAsked = fetch("asked.bin")
+        await service.close()
+        let late = fetch("late.bin")
+        let ends = [running, paused, behind, justAsked, late].map { Drain($0.progress) }
+        try await until { ends.allSatisfy(\.isOver) }
+        #expect(FileManager.default.fileExists(atPath: partial.path))
+        await paused.resume()
+        #expect(await service.fetches.isEmpty)
+        network.release()
+    }
+
+    @Test
     func aRefusedFetchGoesOnOnceItsHolderMayServeIt() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
@@ -414,6 +441,19 @@ final class HeldNetwork: Network {
         for await _ in gate {}
         return try result.get()
     }
+}
+
+final class Drain: Sendable {
+    private let over = Mutex(false)
+
+    init<Element: Sendable>(_ stream: AsyncStream<Element>) {
+        Task {
+            for await _ in stream {}
+            over.withLock { $0 = true }
+        }
+    }
+
+    var isOver: Bool { over.withLock { $0 } }
 }
 
 let progressSeen = ProgressLog()

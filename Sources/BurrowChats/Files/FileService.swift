@@ -86,6 +86,7 @@ package actor FileService {
     private var links: [PeerDevice: any Link] = [:]
     private var asked: [PeerDevice: [FileID]] = [:]
     private var watchers: [Task<Void, Never>] = []
+    private(set) var isClosed = false
     var keeping: AttachmentKeeping?
     var keptAtWork = 0
     var keptTurns: [CheckedContinuation<Bool, Never>] = []
@@ -115,10 +116,10 @@ package actor FileService {
         let links = network.links
         let scopeChanges = scopes.changes
         let askedFetches = askedFetches
+        Task { [weak self] in
+            for await job in askedFetches { await self?.begin(job) }
+        }
         watchers = [
-            Task { [weak self] in
-                for await job in askedFetches { await self?.begin(job) }
-            },
             Task { [weak self] in
                 for await link in links { await self?.adopt(link) }
             },
@@ -135,9 +136,11 @@ package actor FileService {
     }
 
     package func close() {
+        isClosed = true
+        asking.finish()
         for watcher in watchers { watcher.cancel() }
         watchers = []
-        for job in fetches.values { job.stop() }
+        for job in fetches.values { job.replaced() }
         fetches = [:]
         links = [:]
         asked = [:]

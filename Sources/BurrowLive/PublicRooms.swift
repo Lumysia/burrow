@@ -1,6 +1,7 @@
 import BurrowCore
 import BurrowNetwork
 import Foundation
+import Synchronization
 
 package struct RoomNotice: Hashable, Sendable, Codable {
     package let ticket: Data
@@ -141,6 +142,7 @@ package actor PublicRooms {
     private let now: @Sendable () -> UInt64
     private var hosted: [StrangerRoom] = []
     private var joined: [PersonID: OneTimeIdentity] = [:]
+    private let listings = Mutex<[UUID: AsyncStream<[PublicRoom]>.Continuation]?>([:])
 
     nonisolated var board: any RoomBoard { strangers.board }
 
@@ -185,6 +187,11 @@ package actor PublicRooms {
         let (rooms, identities) = (hosted, joined.values)
         hosted = []
         joined = [:]
+        let listed = listings.withLock { listings in
+            defer { listings = nil }
+            return listings ?? [:]
+        }
+        for listing in listed.values { listing.finish() }
         await withTaskGroup(of: Void.self) { group in
             for room in rooms { group.addTask { await room.close() } }
             for identity in identities { group.addTask { await identity.close() } }
@@ -199,9 +206,17 @@ package actor PublicRooms {
                 continuation.yield(await Self.rooms(in: topics, on: board))
                 try? await Task.sleep(for: every)
             }
-            continuation.finish()
         }
-        continuation.onTermination = { _ in task.cancel() }
+        let id = UUID()
+        continuation.onTermination = { [weak self] _ in
+            task.cancel()
+            self?.listings.withLock { _ = $0?.removeValue(forKey: id) }
+        }
+        let isOpen = listings.withLock { listings in
+            listings?[id] = continuation
+            return listings != nil
+        }
+        if !isOpen { continuation.finish() }
         return stream
     }
 

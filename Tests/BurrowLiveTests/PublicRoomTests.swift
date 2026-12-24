@@ -7,10 +7,16 @@ import Testing
 
 final class Listings: Sendable {
     let latest = Mutex<[PublicRoom]>([])
+    private let over = Mutex(false)
 
     init(_ stream: AsyncStream<[PublicRoom]>) {
-        Task { for await rooms in stream { self.latest.withLock { $0 = rooms } } }
+        Task {
+            for await rooms in stream { self.latest.withLock { $0 = rooms } }
+            self.over.withLock { $0 = true }
+        }
     }
+
+    var isOver: Bool { over.withLock { $0 } }
 
     var rooms: [PublicRoom] { latest.withLock { $0 } }
 }
@@ -59,6 +65,18 @@ struct PublicRoomTests {
         #expect(await atBen.ended() == .removed)
         await room.close()
         #expect(await PublicRooms.current([kart], on: cleo.live).isEmpty)
+    }
+
+    @Test func closingEndsTheListsOfRooms() async throws {
+        let world = World.live()
+        let ana = try await world.person(named: "Ana")
+        _ = try await ana.live.openPublicRoom(topics: [kart], details: Data(), guestLimit: 1)
+        let shown = Listings(ana.live.publicRooms(in: [kart]))
+        try await until { shown.rooms.count == 1 }
+        #expect(!shown.isOver)
+        await ana.live.close()
+        let late = Listings(ana.live.publicRooms(in: [kart]))
+        try await until { shown.isOver && late.isOver }
     }
 
     @Test func anUpdateReturnsOnlyOnceTheListShowsItThoughAPostWasStillGoingOut() async throws {

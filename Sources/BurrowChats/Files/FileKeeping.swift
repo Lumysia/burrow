@@ -25,6 +25,7 @@ extension FileService {
     }
 
     private func keep(_ wanted: [FileRef]) {
+        guard !isClosed else { return }
         let ids = Set(wanted.map(\.id))
         for (key, job) in fetches where job.kept && !ids.contains(key.file) {
             job.replaced()

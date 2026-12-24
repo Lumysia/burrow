@@ -6,11 +6,12 @@ import GRDB
 extension FileService {
     package nonisolated func fetch(_ file: FileRef, to destination: FileLocation, route: FetchRoute) -> any FileFetch {
         let job = FileFetchJob(file: file, destination: destination, route: route, service: self)
-        asking.yield(job)
+        if case .terminated = asking.yield(job) { job.replaced() }
         return job
     }
 
     func begin(_ job: FileFetchJob) {
+        guard !isClosed else { return job.replaced() }
         for (key, running) in fetches where key.destination == job.destination && running !== job {
             running.replaced()
             fetches[key] = nil
