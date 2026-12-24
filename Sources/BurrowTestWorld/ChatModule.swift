@@ -8,7 +8,7 @@ package protocol ChatHolder: WorldModule {
 }
 
 package struct ChatModule: ChatHolder {
-    package static let schemas = [ChatProjection.schema, ChatProjection.keptSchema, MomentProjection.schema, FileService.schema, GroupBook.schema]
+    package static let schemas = ChatProjection.schemas + [MomentProjection.schema, FileService.schema, GroupBook.schema]
 
     package let chats: Chats
     package let conversations: ConversationsArea

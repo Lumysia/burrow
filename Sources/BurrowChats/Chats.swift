@@ -59,6 +59,16 @@ package actor Chats {
                 for await _ in regroupings { await self?.regroup() }
             },
         ]
+        let sharing = engine.changes(ofOthers: ChatKinds.receiptSharing.name)
+        let regrouped = await engine.membershipChanges()
+        tasks += [
+            Task { [weak self] in
+                for await person in sharing { await self?.refresh(sharedWith: person) }
+            },
+            Task { [weak self] in
+                for await _ in regrouped { await self?.refreshGroups() }
+            },
+        ]
         for kind in ChatKinds.marks {
             let changes = engine.changes(of: kind.name)
             tasks.append(Task { [weak self] in
@@ -237,11 +247,12 @@ package actor Chats {
     func built(_ rows: [StoredMessage]) async -> [Message] {
         var holders: [LogKey: [DeviceID: UInt64]] = [:]
         var owners: [LogScope: [DeviceID: PersonID]] = [:]
+        var audiences: [LogScope: Audience] = [:]
         var messages: [Message] = []
         for row in rows {
             guard let scope = visible(row.scope) else { continue }
             var delivery: Delivery?
-            var readBy: Set<PersonID> = []
+            var receipts = MessageReceipts()
             if row.mine {
                 let key = LogKey(scope: row.scope, author: row.dot.device)
                 if owners[row.scope] == nil {
@@ -249,9 +260,8 @@ package actor Chats {
                 }
                 if holders[key] == nil { holders[key] = (try? await engine.holders(of: row.dot.device, in: row.scope)) ?? [:] }
                 delivery = Self.delivery(of: row, holders: holders[key] ?? [:], owners: owners[row.scope] ?? [:], carried: carried(row), me: me.person)
-                readBy = Set((try? read { db in
-                    try Data.fetchAll(db, sql: "SELECT reader FROM chat_receipts WHERE scope = ?1 AND author = ?2 AND through >= ?3 AND reader != ?4 UNION SELECT reader FROM chat_receipts_beyond WHERE scope = ?1 AND author = ?2 AND sequence = ?3 AND reader != ?4", arguments: [row.scope.key, row.dot.device.bytes, Int64(row.dot.sequence), me.person.bytes])
-                }).map { $0.compactMap { try? PersonID(bytes: $0) } } ?? [])
+                if audiences[row.scope] == nil { audiences[row.scope] = audience(of: row.scope) }
+                receipts = await self.receipts(of: row, holders: holders[key] ?? [:], owners: owners[row.scope] ?? [:], audience: &audiences[row.scope, default: Audience(windows: [:])])
             }
             let retracted = row.current.content == nil
             messages.append(Message(
@@ -263,7 +273,7 @@ package actor Chats {
                 replyTo: row.chat.replyTo.map { MessageID(scope: scope, author: $0.device, sequence: $0.sequence) },
                 isEdited: row.current.isEdited,
                 delivery: delivery,
-                readBy: readBy,
+                receipts: receipts,
                 isRead: row.read,
                 arrival: row.live ? .live : .backfill
             ))

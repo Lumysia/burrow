@@ -72,8 +72,11 @@ struct ReadModelTests {
         #expect(message.status == .held(.mutualFriend))
         message.delivery = .received
         #expect(message.status == .delivered)
-        message.readBy = [mira.id]
+        message.receipts = MessageReceipts(read: [mira.id], delivered: [mira.id])
         #expect(message.status == .read)
+        #expect(message.receipts.isReadByAll)
+        message.receipts.awaited = [.random()]
+        #expect(message.status == .read && !message.receipts.isReadByAll)
         message.delivery = nil
         #expect(message.status == nil)
         #expect(Delivery.received > .held(.ownDevice) && Delivery.held(.mail) > .local)

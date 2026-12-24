@@ -85,7 +85,8 @@ struct ConversationTests {
         #expect(try await eventually { await benTablet.item(scope)?.unread == 0 })
         #expect(try await eventually { try await ana.message(second)?.status == .read })
         #expect(try await ana.message(first)?.status == .read)
-        #expect(try await ana.message(second)?.readBy == [ben.peer.person])
+        #expect(try await ana.message(second)?.receipts.read == [ben.peer.person])
+        #expect(try await ana.message(second)?.receipts.isReadByAll == true)
 
         try await ben.conversations.setReadReceipts(false)
         #expect(try await eventually { await benTablet.chats.readReceipts == false })
@@ -95,6 +96,7 @@ struct ConversationTests {
         #expect(try await eventually { try await ana.message(third)?.status == .delivered })
         try await Task.sleep(for: .milliseconds(300))
         #expect(try await ana.message(third)?.status == .delivered)
+        #expect(try await ana.message(third)?.receipts.unshared == [ben.peer.person])
     }
 
     @Test

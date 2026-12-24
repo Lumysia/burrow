@@ -74,6 +74,8 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 
 `Message.status` is `nil` for other people's messages. Own messages go `sending` (only on this device), `held` (another of my devices, a mutual friend or a mail server took it; not a delivery and not a backup), `delivered` (one of their devices stored it), `read` (a receipt arrived, when receipts are on). Saved messages are `delivered` once stored.
 
+`Message.receipts` is empty for other people's messages. On your own: `read` holds everyone whose receipt covers it, `readAt` the time of the first receipt that did (missing for receipts stored before times were kept), `delivered` everyone with a device that holds it, readers included. The people expected to read are the other person of a pair, or the members of a group now whose membership covers the message (someone added later who can't read it, or who left, isn't expected). Of those not yet read, `unshared` have read receipts off and `awaited` are the rest; both change as people join, leave or switch receipts. `isReadByAll` is someone read it and nobody is awaited.
+
 ## App data
 
 - Register every kind at startup with `burrow.data.register(_:)`, before use; using an unregistered kind throws `.unregisteredKind`. Registering the same name with a different descriptor throws `.invalid`.

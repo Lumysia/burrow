@@ -120,7 +120,7 @@ extension Chats {
     }
 
     package func setReadReceipts(_ enabled: Bool) async throws(BurrowError) {
-        try await applyMark(.set(key: ChatKinds.readReceipts, value: try Wire.encode(enabled)), ChatKinds.settings)
+        try await applyMark(.set(key: ChatKinds.readReceipts, value: try Wire.encode(enabled)), ChatKinds.receiptSharing)
     }
 
     package func search(_ text: String, in scope: Scope?) async throws(BurrowError) -> [Message] {

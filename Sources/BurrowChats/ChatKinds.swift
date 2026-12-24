@@ -95,10 +95,10 @@ package enum ChatKinds {
     package static let deleted = KindDescriptor(name: "burrow.deleted-message", category: .record(.growOnlySet, .own), maximumBytes: 256, retention: .forever)
     package static let cleared = KindDescriptor(name: "burrow.chat-cleared", category: .record(.latestPerKey, .own), maximumBytes: Limits.kindBytes, retention: .forever)
     package static let hidden = KindDescriptor(name: "burrow.chat-hidden", category: .record(.latestPerKey, .own), maximumBytes: Limits.kindBytes, retention: .forever)
-    package static let settings = KindDescriptor(name: "burrow.chat-settings", category: .record(.latestPerKey, .own), maximumBytes: 64, retention: .forever)
+    package static let receiptSharing = KindDescriptor(name: "burrow.receipt-sharing", category: .record(.latestPerKey, .ownFriendsAndGroups), maximumBytes: 64, retention: .forever)
 
-    package static let all = [message, change, receipt, read, readBeyond, deleted, cleared, hidden, settings, HeldMark.kind, NotedMark.kind]
-    package static let marks = [read, readBeyond, deleted, cleared, hidden, settings, HeldMark.kind, NotedMark.kind]
+    package static let all = [message, change, receipt, read, readBeyond, deleted, cleared, hidden, receiptSharing, HeldMark.kind, NotedMark.kind]
+    package static let marks = [read, readBeyond, deleted, cleared, hidden, receiptSharing, HeldMark.kind, NotedMark.kind]
     static let readReceipts = Data("read-receipts".utf8)
 
     static func payload(_ kind: KindDescriptor, _ value: some Encodable) throws(BurrowError) -> AppPayload {

@@ -18,7 +18,8 @@ struct Place: Sendable {
 
     static let schemas = [
         SyncTables.schema, StrayEntries.schema, DeviceBook.schema, EndBook.schema, EndBook.headSchema, OpeningKeys.schema, LocalPerson.schema, UnsavedPhrase.schema, People.requestSchema,
-        ChatProjection.schema, ChatProjection.keptSchema, MomentProjection.schema, FileService.schema, GroupBook.schema,
+    ] + ChatProjection.schemas + [
+        MomentProjection.schema, FileService.schema, GroupBook.schema,
         KeptParcels.schema, NoteBook.schema, KeptAddresses.schema,
         NetworkBook.schema, setupSchema,
     ]

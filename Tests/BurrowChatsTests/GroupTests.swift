@@ -107,6 +107,53 @@ struct GroupTests {
     }
 
     @Test
+    func aGroupMessageSaysWhoReadItAndWhenAndWhoItStillWaitsFor() async throws {
+        let (ana, ben, cy, id) = try await threeInAGroup()
+        let scope = Scope.group(id)
+        let (benID, cyID) = (ben.peer.person, cy.peer.person)
+        let sent = try await ana.conversations.send(Draft(.text("summit at noon")), to: scope)
+        let view = await ana.conversations.open(scope)
+        @Sendable func shown() async -> MessageReceipts? { await MainActor.run { view.messages.first { $0.id == sent }?.receipts } }
+        try await until { try await ana.message(sent)?.receipts.delivered == [benID, cyID] }
+        #expect(try await ana.message(sent)?.receipts.awaited == [benID, cyID])
+        #expect(try await ana.message(sent)?.status == .delivered)
+
+        world.advance(seconds: 60)
+        let readAt = Date(milliseconds: world.now)
+        try await until { await ben.item(scope)?.unread == 1 }
+        try await ben.conversations.markRead(in: scope)
+        try await until { await shown()?.read == [benID] }
+        let partly = try #require(await shown())
+        #expect(partly.readAt == [benID: readAt])
+        #expect(partly.awaited == [cyID] && partly.unshared.isEmpty && !partly.isReadByAll)
+
+        try await cy.conversations.setReadReceipts(false)
+        try await until { await shown()?.unshared == [cyID] }
+        let silent = try #require(await shown())
+        #expect(silent.awaited.isEmpty && silent.isReadByAll && silent.read == [benID])
+
+        try await until { await cy.item(scope)?.unread == 1 }
+        try await cy.conversations.markRead(in: scope)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try await ana.message(sent)?.receipts.read == [benID])
+    }
+
+    @Test
+    func aMessageNoLongerWaitsForSomeoneWhoLeft() async throws {
+        let (ana, ben, cy, id) = try await threeInAGroup()
+        let scope = Scope.group(id)
+        let sent = try await ana.conversations.send(Draft(.text("bring rope")), to: scope)
+        let view = await ana.conversations.open(scope)
+        @Sendable func shown() async -> MessageReceipts? { await MainActor.run { view.messages.first { $0.id == sent }?.receipts } }
+        try await until { await ben.item(scope)?.unread == 1 }
+        try await ben.conversations.markRead(in: scope)
+        try await until { await shown()?.awaited == [cy.peer.person] }
+        try await cy.groups.leave(id)
+        try await until { await shown()?.isReadByAll == true }
+        #expect(await shown()?.read == [ben.peer.person])
+    }
+
+    @Test
     func aNewcomerGetsNothingFromBeforeItsAddAndARemovedMemberNothingAfter() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
