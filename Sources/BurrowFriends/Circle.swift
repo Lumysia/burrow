@@ -64,6 +64,7 @@ package actor Circle {
     package let me: PeerDevice
     let people: People
     let engine: SyncEngine
+    let membership: PeopleMembership
     let hub: EventHub
     package let directory: FriendDirectory
     package nonisolated let snapshot = CircleSnapshot()
@@ -80,6 +81,7 @@ package actor Circle {
         me = membership.me
         self.people = people
         self.engine = engine
+        self.membership = membership
         self.hub = hub
         self.directory = directory
         self.now = now
@@ -114,12 +116,14 @@ package actor Circle {
                         await self?.show([person])
                     case .identityConflict(let person): await self?.show([person])
                     case .devicesChanged: await self?.checkOwnDevices()
+                    case .groupChanged: await self?.showGroupPeople()
                     default: break
                     }
                 }
             },
         ]
         await refresh()
+        await showGroupPeople()
         try await takeOwnMove()
         await followMoves()
         if await people.isKeeper {
@@ -324,33 +328,47 @@ package actor Circle {
         var gone: [PersonID] = []
         for person in persons where person != me.person {
             let relation = state.relation(of: person)
-            guard relation != .none else {
+            let profile = await profile(of: person, in: state)
+            guard relation != .none || profile != nil else {
                 gone.append(person)
                 continue
             }
             let identity = (try? await people.identity(of: person)) ?? .trusted
-            rows.append(Person(id: person, profile: await profile(of: person, in: state), relation: relation, nickname: state.nicknames[person], isMuted: state.muted.contains(person), identity: identity))
+            rows.append(Person(id: person, profile: profile ?? Profile(name: ""), relation: relation, nickname: state.nicknames[person], isMuted: state.muted.contains(person), identity: identity))
         }
         let directory = directory
         await MainActor.run {
             for person in gone { directory.forget(person) }
             for row in rows {
                 var row = row
-                if let shown = directory.person(row.id) { row.presence = shown.presence }
+                if row.relation != .none, let shown = directory.person(row.id) { row.presence = shown.presence }
                 directory.update(row)
             }
         }
     }
 
-    func profile(of person: PersonID, in state: CircleState) async -> Profile {
+    private func showGroupPeople() async {
+        await show(membership.groupPeople)
+    }
+
+    func profile(of person: PersonID, in state: CircleState) async -> Profile? {
+        let relation = state.relation(of: person)
+        if relation == .friend, let profile = await pairProfile(of: person) { return profile }
+        if let profile = await groupProfile(of: person) { return profile }
+        guard relation != .none else { return nil }
         if let profile = await pairProfile(of: person) { return profile }
-        return state.bonds[person]?.profile ?? Profile(name: "")
+        return state.bonds[person]?.profile
     }
 
     func pairProfile(of person: PersonID) async -> Profile? {
-        let pair = LogScope(.pair(person), me: me.person)
-        guard case .latest(let values) = try? await engine.records(of: PeopleKinds.profile.name, rule: .latestPerKey, in: pair, of: person) else { return nil }
-        return values[Data()].flatMap { Self.decoded(Profile.self, $0, PeopleKinds.profile) }
+        await PeopleKinds.profile(of: person, in: LogScope(.pair(person), me: me.person), from: engine)
+    }
+
+    private func groupProfile(of person: PersonID) async -> Profile? {
+        for roster in membership.rosters(naming: person) {
+            if let profile = await PeopleKinds.profile(of: person, in: roster, from: engine), !profile.name.isEmpty { return profile }
+        }
+        return nil
     }
 
     func myProfile() async -> Profile {

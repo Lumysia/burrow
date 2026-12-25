@@ -87,7 +87,7 @@ import Testing
         })
     }
 
-    @Test func anAppUpdateMayGrowLimitsButNotChangeRuleOrReaders() async throws {
+    @Test func anAppUpdateMayGrowLimitsAndReadersButNotNarrowThemOrChangeTheRule() async throws {
         let world = World()
         let phone = try await world.device(of: world.person())
         try await phone.data.register([settings])
@@ -101,7 +101,11 @@ import Testing
         #expect(try await updated.data.values(in: grown) == ["theme": "dark"])
         let changed = try await updated.restarted()
         await #expect(throws: BurrowError.invalid) { try await changed.data.register([RecordSet<String>("settings", readers: .own, maximumBytes: 64)]) }
-        await #expect(throws: BurrowError.invalid) { try await changed.data.register([LatestRecords<String, String>("settings", readers: .ownAndFriends, maximumBytes: 64)]) }
+        let shared = LatestRecords<String, String>("settings", readers: .ownAndFriends, maximumBytes: 4096)
+        try await changed.data.register([shared])
+        #expect(try await changed.data.values(in: shared) == ["theme": "dark"])
+        let narrowed = try await changed.restarted()
+        await #expect(throws: BurrowError.invalid) { try await narrowed.data.register([grown]) }
         await #expect(throws: BurrowError.invalid) { try await changed.data.register([StatusKind<String>("mood", readers: .ownFriendsAndGroups, expiry: .seconds(60), maximumBytes: 64)]) }
         await #expect(throws: BurrowError.unregisteredKind("other")) {
             try await changed.data.set("x", for: "y", in: LatestRecords<String, String>("other", readers: .own, maximumBytes: 64))

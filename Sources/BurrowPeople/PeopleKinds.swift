@@ -60,7 +60,7 @@ package enum PeopleKinds {
     package static let deviceRequest = KindDescriptor(name: "burrow.device-request", category: .message(version: 1), maximumBytes: 4096, retention: .days(7))
     package static let keeperHandover = KindDescriptor(name: "burrow.keeper-handover", category: .message(version: 1), maximumBytes: 4096, retention: .days(30))
 
-    package static let profile = KindDescriptor(name: "burrow.profile", category: .record(.latestPerKey, .ownAndFriends), maximumBytes: 16 * 1024, retention: .forever)
+    package static let profile = KindDescriptor(name: "burrow.profile", category: .record(.latestPerKey, .ownFriendsAndGroups), maximumBytes: 16 * 1024, retention: .forever)
 
     package static let rootChange = KindDescriptor(name: "burrow.root-change", category: .message(version: 1), maximumBytes: SignedRootChange.maximumBytes, retention: .forever)
 
@@ -69,7 +69,15 @@ package enum PeopleKinds {
 
 extension PeopleKinds {
     package static func ownProfile(in state: RecordState?) -> Profile {
-        guard case .latest(let values)? = state, let bytes = values[Data()], let profile = try? Wire.decode(Profile.self, from: bytes, limit: profile.maximumBytes) else { return Profile(name: "") }
-        return profile
+        shownProfile(in: state) ?? Profile(name: "")
+    }
+
+    package static func profile(of person: PersonID, in scope: LogScope, from engine: SyncEngine) async -> Profile? {
+        shownProfile(in: try? await engine.records(of: profile.name, rule: .latestPerKey, in: scope, of: person))
+    }
+
+    private static func shownProfile(in state: RecordState?) -> Profile? {
+        guard case .latest(let values)? = state, let bytes = values[Data()] else { return nil }
+        return try? Wire.decode(Profile.self, from: bytes, limit: profile.maximumBytes)
     }
 }

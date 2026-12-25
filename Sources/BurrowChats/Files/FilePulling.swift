@@ -196,7 +196,7 @@ extension FileService {
     func sources(of file: FileID) async -> [PeerDevice] {
         let scopes = (try? read { db in try Data.fetchAll(db, sql: "SELECT scope FROM file_scopes WHERE file = ?", arguments: [file.bytes]) })?.compactMap { try? Wire.decode(LogScope.self, from: $0, limit: 1024) } ?? []
         var peers: [PeerDevice] = []
-        for scope in [LogScope.own(me.person)] + scopes {
+        for scope in [LogScope.own(me.person)] + scopes + scopesPicturing(file) {
             for device in await membership.devices(in: scope) where device.isActive && device.peer != me && !peers.contains(device.peer) {
                 peers.append(device.peer)
             }

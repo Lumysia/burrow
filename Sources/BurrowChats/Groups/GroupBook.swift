@@ -222,6 +222,16 @@ package final class GroupBook: LogProjection, GroupRoster, EntryGraph {
         graph(group)?.windows(of: person) ?? ReaderWindows(periods: [])
     }
 
+    package func rosterWindows(of person: PersonID, in group: GroupID) -> ReaderWindows? {
+        person == me ? nil : graph(group)?.rosterWindows(of: person)
+    }
+
+    package func named() -> [GroupID: Set<PersonID>] {
+        known.withLock { known in
+            Set(known.graphs.keys).union(known.arriving.keys).reduce(into: [:]) { named, group in named[group] = known.graph(group)?.named }
+        }
+    }
+
     func secrets(of group: GroupID) -> GroupSecrets {
         guard let graph = graph(group) else { return GroupSecrets(safe: [], uncovered: nil) }
         let written = known.withLock { $0.secrets[group] ?? [] }.sorted { $1.precedes($0) }
