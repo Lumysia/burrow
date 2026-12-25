@@ -20,6 +20,11 @@ package enum UnsavedPhrase {
 }
 
 extension People {
+    package func phrase() throws(BurrowError) -> RecoveryPhrase {
+        guard isKeeper, let root else { throw .notAllowed }
+        return root.phrase
+    }
+
     package func unsavedPhrase() throws(BurrowError) -> RecoveryPhrase? {
         guard let root, try book.store.reading({ db in try UnsavedPhrase.isExpected(of: root.person, db) }) else { return nil }
         return root.phrase

@@ -69,6 +69,10 @@ package final class PeopleArea: Identity {
         try await people.replaceRoot()
     }
 
+    package func recoveryPhrase() async throws(BurrowError) -> RecoveryPhrase {
+        try await people.phrase()
+    }
+
     package func unsavedRecoveryPhrase() async throws(BurrowError) -> RecoveryPhrase? {
         try await people.unsavedPhrase()
     }

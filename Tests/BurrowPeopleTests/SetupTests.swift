@@ -202,11 +202,13 @@ struct SetupTests {
         await #expect(throws: BurrowError.notAllowed) { try await mac.people.handOver(to: phone.peer.device) }
         try await mac.people.confirmPhraseSaved()
         #expect(try await mac.people.unsavedPhrase() == nil)
-        #expect(await mac.people.root?.phrase == phrase)
+        #expect(try await mac.people.phrase() == phrase)
+        await #expect(throws: BurrowError.notAllowed) { _ = try await phone.people.phrase() }
     }
 
     @Test func theKeeperHandsItsRootToAnotherDevice() async throws {
         let mac = try await world.founder(named: "Mac")
+        let phrase = try await mac.people.phrase()
         let phone = try await world.joining(mac, named: "Phone")
         try await world.meet([mac, phone])
         #expect(try await eventually { await mac.membership.sealingKey(of: phone.peer) != nil })
@@ -216,6 +218,8 @@ struct SetupTests {
         #expect(try await eventually { await mac.people.root == nil })
         #expect(try mac.secrets.read(LocalPerson.rootSecret) == nil)
         #expect(try phone.secrets.read(LocalPerson.rootSecret) != nil)
+        #expect(try await phone.people.phrase() == phrase)
+        await #expect(throws: BurrowError.notAllowed) { _ = try await mac.people.phrase() }
         await #expect(throws: BurrowError.notAllowed) { try await mac.people.remove(phone.peer.device) }
         try await phone.people.remove(mac.peer.device)
         #expect(try await phone.list().listing?.devices.map(\.id) == [phone.peer.device])
