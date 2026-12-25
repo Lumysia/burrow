@@ -35,6 +35,7 @@ package actor FriendAddresses: AddressBook {
     private var publisher: Task<Void, Never>?
     private var watcher: Task<Void, Never>?
     private var current: DeviceAddress?
+    private var lastSequence: Int64 = 0
     private var source: (any AddressSource)?
     package nonisolated let learned: AsyncStream<PeerDevice>
     private let announceLearned: AsyncStream<PeerDevice>.Continuation
@@ -93,6 +94,8 @@ package actor FriendAddresses: AddressBook {
 
     package func publish(from source: any AddressSource) {
         self.source = source
+        let address = source.address
+        if address.isDialable { current = address }
         publisher?.cancel()
         publisher = Task { [weak self] in
             var address = source.address
@@ -220,7 +223,7 @@ package actor FriendAddresses: AddressBook {
 
     private func publishUntilStored(_ address: DeviceAddress) async {
         var wait = Self.firstRetry
-        while await !publish(address), !Task.isCancelled {
+        while !Task.isCancelled, await !publish(address) {
             try? await Task.sleep(for: wait)
             wait = min(wait * 2, Self.republish)
         }
@@ -229,7 +232,7 @@ package actor FriendAddresses: AddressBook {
     @discardableResult
     private func publish(_ address: DeviceAddress) async -> Bool {
         current = address
-        let sequence = Int64(now())
+        let sequence = nextSequence()
         var local: [LocalEntry] = []
         let stored = await withTaskGroup(of: Bool.self) { group in
             for (slot, salt) in await ownSlots() {
@@ -244,12 +247,19 @@ package actor FriendAddresses: AddressBook {
             return stored
         }
         await lan?.announce(local)
-        await retire(groupSecrets.subtracting(await groups?.publishing() ?? []), sequence: sequence + 1)
+        await retire(groupSecrets.subtracting(await groups?.publishing() ?? []))
         return stored
     }
 
-    private func retire(_ secrets: Set<Data>, sequence: Int64) async {
+    private func nextSequence() -> Int64 {
+        lastSequence = max(Int64(now()), lastSequence + 1)
+        return lastSequence
+    }
+
+    private func retire(_ secrets: Set<Data>) async {
+        guard !secrets.isEmpty else { return }
         groupSecrets.subtract(secrets)
+        let sequence = nextSequence()
         let today = FindingSlot.day(at: now())
         let card = AddressCard(device: me, address: DeviceAddress(endpoint: Data(), relays: [], direct: []), salt: nil)
         for secret in secrets {

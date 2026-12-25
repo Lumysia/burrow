@@ -12,6 +12,18 @@ import Testing
 struct FindingTests {
     let world = World()
 
+    @Test func theAddressIsThereToPublishAgainFromTheStart() async throws {
+        let ana = try await world.person(named: "Ana")
+        let addresses = await world.resolver(for: ana)
+        let address = DeviceAddress(endpoint: ana.peer.device.bytes, relays: ["https://relay.example.org/"], direct: [])
+        func started(_ addresses: isolated FriendAddresses) -> DeviceAddress? {
+            addresses.publish(from: FixedAddress(address: address))
+            return addresses.thisAddress
+        }
+        #expect(await started(addresses) == address)
+        await addresses.close()
+    }
+
     @Test func friendsFindEachOthersDevicesOnTheBoardsAndStrangersDont() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
@@ -245,7 +257,7 @@ struct FindingTests {
         let source = MovingAddress(bare)
         world.boards.holdPuts(true)
         await ana.addresses.publish(from: source)
-        try await until { await ana.addresses.thisAddress == bare }
+        try await until { world.boards.heldPuts > 0 }
         world.boards.holdPuts(false)
         world.advance(seconds: 1)
         source.move(to: relayed)
@@ -255,6 +267,20 @@ struct FindingTests {
         source.move(to: DeviceAddress(endpoint: ana.peer.device.bytes, relays: [], direct: []))
         try await Task.sleep(for: .milliseconds(100))
         #expect(await ben.addresses.cards(at: slots).first?.address == relayed)
+    }
+
+    @Test func ofTwoAddressesInOneMillisecondTheBoardsKeepTheNewer() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let slots = [FindingSlot.code(try await ana.area.friendCode(), day: FindingSlot.day(at: world.now))]
+        let first = DeviceAddress(endpoint: ana.peer.device.bytes, relays: ["https://first.example.org/"], direct: [])
+        let second = DeviceAddress(endpoint: ana.peer.device.bytes, relays: ["https://second.example.org/"], direct: [])
+        let source = MovingAddress(first)
+        world.advance(seconds: 1)
+        await ana.addresses.publish(from: source)
+        try #require(try await eventually { await ben.addresses.cards(at: slots).first?.address == first })
+        source.move(to: second)
+        #expect(try await eventually { await ben.addresses.cards(at: slots).first?.address == second })
     }
 
     @Test func anAddressTheBoardsDidNotTakeIsPutAgainUntilTheyDo() async throws {
