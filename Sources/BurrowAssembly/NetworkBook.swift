@@ -64,16 +64,18 @@ struct NetworkBook: Sendable {
     }
 
     func options() throws(BurrowError) -> NetworkOptions {
-        if let kept = try secrets.reading(Self.optionsSecret) { return try decoded(kept) }
-        guard let old = try store.reading({ db in try Data.fetchOne(db, sql: "SELECT options FROM assembly_options") }) else { return initial }
-        let options = try decoded(old)
-        try setOptions(options)
+        let kept = try secrets.reading(Self.optionsSecret)
+        guard let old = try store.reading({ db in try Data.fetchOne(db, sql: "SELECT options FROM assembly_options") }) else {
+            return try kept.map(decoded) ?? initial
+        }
+        let options = try decoded(kept ?? old)
+        if kept == nil { try setOptions(options) }
+        try store.erasing { db in try db.execute(sql: "DELETE FROM assembly_options") }
         return options
     }
 
     func setOptions(_ options: NetworkOptions) throws(BurrowError) {
         try secrets.writing(encoded(options), as: Self.optionsSecret)
-        try store.erasing { db in try db.execute(sql: "DELETE FROM assembly_options") }
     }
 
     func servers(_ list: ServerList) throws(BurrowError) -> [URL] {

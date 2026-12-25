@@ -43,6 +43,7 @@ extension StoreError {
 
 package final class Store: Sendable {
     static let fileName = "burrow.sqlite"
+    private static let overwritesDeletedVersion = 1
 
     private let database: any DatabaseWriter
     private let accesses = DispatchGroup()
@@ -53,7 +54,7 @@ package final class Store: Sendable {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
             try Self.excludeFromBackup(folder)
-            try self.init(database: DatabasePool(path: folder.appending(path: Self.fileName).path), schemas: schemas)
+            try self.init(database: DatabasePool(path: folder.appending(path: Self.fileName).path, configuration: Self.configuration), schemas: schemas)
         } catch let error as StoreError {
             throw error
         } catch {
@@ -63,7 +64,7 @@ package final class Store: Sendable {
 
     package static func inMemory(schemas: [Schema]) throws(StoreError) -> Store {
         do {
-            return try Store(database: DatabaseQueue(), schemas: schemas)
+            return try Store(database: DatabaseQueue(configuration: configuration), schemas: schemas)
         } catch let error as StoreError {
             throw error
         } catch {
@@ -73,8 +74,9 @@ package final class Store: Sendable {
 
     private init(database: any DatabaseWriter, schemas: [Schema]) throws {
         self.database = database
+        Self.overwriteEarlierDeletions(database)
         try database.write { db in try Self.open(schemas, db) }
-        Self.emptyLog(database)
+        try? Self.emptyLog(database)
     }
 
     package func read<T>(_ body: (Database) throws -> T) throws -> T {
@@ -87,17 +89,15 @@ package final class Store: Sendable {
 
     package func erase(_ body: (Database) throws -> Void) throws {
         try access {
-            try database.write { db in
-                try db.execute(sql: "PRAGMA secure_delete = ON")
-                try body(db)
-            }
-            Self.emptyLog(database)
+            try database.write(body)
+            try Self.emptyLog(database)
         }
     }
 
     package func close() {
         isClosed.withLock { $0 = true }
         accesses.wait()
+        try? Self.emptyLog(database)
         try? database.close()
     }
 
@@ -110,8 +110,22 @@ package final class Store: Sendable {
         return try body()
     }
 
-    private static func emptyLog(_ database: any DatabaseWriter) {
-        _ = try? database.writeWithoutTransaction { db in try db.checkpoint(.truncate) }
+    private static var configuration: Configuration {
+        var configuration = Configuration()
+        configuration.prepareDatabase { db in try db.execute(sql: "PRAGMA secure_delete = ON") }
+        return configuration
+    }
+
+    private static func emptyLog(_ database: any DatabaseWriter) throws {
+        _ = try database.barrierWriteWithoutTransaction { db in try db.checkpoint(.truncate) }
+    }
+
+    private static func overwriteEarlierDeletions(_ database: any DatabaseWriter) {
+        try? database.barrierWriteWithoutTransaction { db in
+            guard try Int.fetchOne(db, sql: "PRAGMA user_version") != overwritesDeletedVersion else { return }
+            try db.execute(sql: "VACUUM")
+            try db.execute(sql: "PRAGMA user_version = \(overwritesDeletedVersion)")
+        }
     }
 
     private static func open(_ schemas: [Schema], _ db: Database) throws {

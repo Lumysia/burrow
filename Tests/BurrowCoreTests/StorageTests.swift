@@ -68,6 +68,53 @@ struct StorageTests {
         }
     }
 
+    func filesHolding(_ text: String) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { try Data(contentsOf: $0).range(of: Data(text.utf8)) != nil }.map(\.lastPathComponent)
+    }
+
+    @Test func whatIsErasedLeavesEveryFileThoughAReadIsUnderWay() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try Store(folder: folder, schemas: [schema])
+        try store.write { try $0.execute(sql: "INSERT INTO notes (body) VALUES ('correct-horse')") }
+        #expect(try filesHolding("correct-horse") == ["burrow.sqlite-wal"])
+        let watcher = try DatabaseQueue(path: folder.appending(path: "burrow.sqlite").path)
+        let (reading, started) = AsyncStream<Void>.makeStream()
+        let reader = Task.detached {
+            try store.read { db in
+                let held = try Int.fetchOne(db, sql: "SELECT count(*) FROM notes")
+                started.finish()
+                while try watcher.read({ try Int.fetchOne($0, sql: "SELECT count(*) FROM notes") }) != 0 { Thread.sleep(forTimeInterval: 0.001) }
+                return held
+            }
+        }
+        for await _ in reading {}
+        try store.erase { try $0.execute(sql: "DELETE FROM notes") }
+        #expect(try filesHolding("correct-horse").isEmpty)
+        #expect(try await reader.value == 1)
+        try watcher.close()
+        store.close()
+    }
+
+    @Test func whatAnOlderVersionDeletedIsGoneFromTheFileOnceOpened() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Store(folder: folder, schemas: [schema]).close()
+        let old = try DatabaseQueue(path: folder.appending(path: "burrow.sqlite").path)
+        try old.writeWithoutTransaction { db in
+            try db.execute(sql: "PRAGMA secure_delete = OFF")
+            try db.execute(sql: "PRAGMA user_version = 0")
+            try db.execute(sql: "INSERT INTO notes (body) VALUES ('correct-horse'), ('kept')")
+            try db.execute(sql: "DELETE FROM notes WHERE body = 'correct-horse'")
+            try db.checkpoint(.truncate)
+        }
+        try old.close()
+        try #require(try filesHolding("correct-horse") == ["burrow.sqlite"])
+        let store = try Store(folder: folder, schemas: [schema])
+        #expect(try filesHolding("correct-horse").isEmpty)
+        #expect(try store.read { try String.fetchAll($0, sql: "SELECT body FROM notes") } == ["kept"])
+        store.close()
+    }
+
     @Test func aStoreFromBeforeOwnersIsRefused() throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
