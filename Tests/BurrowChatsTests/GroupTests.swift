@@ -76,7 +76,7 @@ struct GroupTests {
         _ = try await ben.conversations.send(Draft(.text("rope check at six")), to: .group(id))
         try await until { try await texts(cy, id) == ["rope check at six"] }
         #expect(await cy.item(.group(id))?.title == .group("Climbing"))
-        #expect(await cy.item(.group(id))?.lastSender == .stranger(shortCode: ben.peer.person.shortCode))
+        #expect(await cy.item(.group(id))?.lastSender == .known("Ben"))
     }
 
     @Test
@@ -296,6 +296,63 @@ struct GroupTests {
         let fetch = cy.files.fetch(picture, to: FileLocation(root: "app", path: "hike.jpg"))
         #expect(try await finished(fetch)?.state == .done)
         #expect(try Data(contentsOf: cy.folder.appending(path: "hike.jpg")) == bytes)
+    }
+
+    func name(of person: World.Node, at node: World.Node) async -> PersonName {
+        await MainActor.run { node.directory.name(of: person.peer.person) }
+    }
+
+    @Test
+    func membersWhoAreNotFriendsSeeEachOthersNameAndPictureOnlyInTheirGroups() async throws {
+        let (ana, ben, cy, id) = try await threeInAGroup()
+        try await until { await name(of: ben, at: cy) == .known("Ben") }
+        try await until { await name(of: cy, at: ben) == .known("Cy") }
+        #expect(await MainActor.run { cy.directory.friends.map(\.id) } == [ana.peer.person])
+        #expect(await cy.relation(of: ben.peer.person) == Relation.none)
+
+        let bytes = FileTests.noise(40_000, seed: 4)
+        try bytes.write(to: ben.folder.appending(path: "ben.jpg"))
+        let picture = try await ben.files.add(.inPlace(FileLocation(root: "app", path: "ben.jpg")), readers: .messageReaders)
+        try await ben.people.setProfile(Profile(name: "Benno", avatar: picture))
+        for node in [ana, cy] {
+            try await until { await MainActor.run { node.directory.person(ben.peer.person)?.profile } == Profile(name: "Benno", avatar: picture) }
+            let fetch = node.files.fetch(picture, to: FileLocation(root: "app", path: "ben.jpg"))
+            #expect(try await finished(fetch)?.state == .done)
+            #expect(try Data(contentsOf: node.folder.appending(path: "ben.jpg")) == bytes)
+        }
+
+        try await ana.groups.remove(cy.peer.person, from: id)
+        for node in [ben, cy] { try await until { await role(of: cy, at: node, in: id) == nil } }
+        try await ben.people.setProfile(Profile(name: "Ben again"))
+        try await cy.people.setProfile(Profile(name: "Cyrus"))
+        for node in [ana, ben] { _ = try await node.conversations.send(Draft(.text("only us")), to: .group(id)) }
+        try await until { await ana.name(of: ben.peer.person) == "Ben again" }
+        try await until { await ana.name(of: cy.peer.person) == "Cyrus" }
+        await cy.engine.catchUp()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(await name(of: ben, at: cy) == .known("Benno"))
+        #expect(await name(of: cy, at: ben) == .known("Cy"))
+        #expect(await !ben.fileService.mayServe(picture.id, to: cy.peer))
+        let removal = try #require(try await written(by: ana, in: .roster(id)).last { if case .message? = $0.decoded()?.content { true } else { false } })
+        let renamed = try #require(try await written(by: ben, in: .roster(id)).last { if case .record(PeopleKinds.profile.name, _, _, _)? = $0.decoded()?.content { true } else { false } })
+        let open = try #require(await ben.people.membership.windows(of: cy.peer.person, in: .roster(id)))
+        #expect(open.allows(removal) && !open.allows(renamed))
+
+        try await ana.groups.add(cy.peer.person, as: .member, to: id)
+        try await until { await name(of: ben, at: cy) == .known("Ben again") }
+        try await until { await name(of: cy, at: ben) == .known("Cyrus") }
+    }
+
+    @Test
+    func aNewcomerLearnsTheNamesOfMembersWhoAreOffline() async throws {
+        let (ana, ben, _, id) = try await threeInAGroup()
+        let dan = try await world.person(named: "Dan")
+        try await world.befriend(dan, ana)
+        try await until { await name(of: ben, at: ana) == .friend("Ben") }
+        try await until { try await ana.engine.records(of: PeopleKinds.profile.name, rule: .latestPerKey, in: .roster(id), of: ben.peer.person) != .latest([:]) }
+        await ben.setOnline(false)
+        try await ana.groups.add(dan.peer.person, as: .member, to: id)
+        try await until { await name(of: ben, at: dan) == .known("Ben") }
     }
 
     @Test

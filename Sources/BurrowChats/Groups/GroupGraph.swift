@@ -145,6 +145,13 @@ struct GroupGraph: Sendable {
         })
     }
 
+    func rosterWindows(of person: PersonID) -> ReaderWindows? {
+        let ends = absences.filter { $0.person == person }.map(\.limit.change)
+        guard !ends.isEmpty else { return nil }
+        let read = nodes.indices.filter { index in ends.contains { sees($0, index) } }.map { nodes[$0].change.dot }
+        return ReaderWindows(periods: [.init(from: [:], through: Dictionary(read.map { ($0.device, $0.sequence) }, uniquingKeysWith: max))])
+    }
+
     func membershipChanges(outside basis: Digest?) -> [LoggedChange] {
         let basis = basis.flatMap { indices[$0] }
         return ruling.order.filter { index in basis.map { !sees($0, index) } ?? true }.map { nodes[$0].change }.filter { change in

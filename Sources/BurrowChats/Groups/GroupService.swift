@@ -35,6 +35,8 @@ package actor GroupService: GroupFinding {
         try await engine.register(GroupBook.kinds)
         let messages = await engine.messages()
         let muted = engine.changes(of: GroupBook.muted.name)
+        let ownProfile = engine.changes(of: PeopleKinds.profile.name)
+        let profiles = engine.changes(ofOthers: PeopleKinds.profile.name)
         watchers = [
             Task { [weak self] in
                 for await message in messages {
@@ -45,6 +47,12 @@ package actor GroupService: GroupFinding {
             },
             Task { [weak self] in
                 for await _ in muted { await self?.showAll() }
+            },
+            Task { [weak self] in
+                for await _ in ownProfile { await self?.offerPictures(sharedWith: nil) }
+            },
+            Task { [weak self] in
+                for await person in profiles { await self?.offerPictures(sharedWith: person) }
             },
         ]
         for group in book.groups() { await settled(group) }
@@ -142,9 +150,23 @@ package actor GroupService: GroupFinding {
         for group in Set(book.groups()).union(await MainActor.run { Array(directory.groups.keys) }) { await show(group) }
     }
 
+    private func offerPictures(sharedWith person: PersonID?) async {
+        for group in person.map(book.groups(sharedWith:)) ?? book.groups() { await offerPictures(of: group) }
+    }
+
+    private func offerPictures(of group: GroupID) async {
+        let state = book.current(group)
+        guard state.members[me.person] != nil else { return await files.offer(pictures: [], in: .group(group)) }
+        var pictures = Set([state.avatar?.id].compactMap(\.self))
+        for person in state.members.keys {
+            if let avatar = await PeopleKinds.profile(of: person, in: .roster(group), from: engine)?.avatar { pictures.insert(avatar.id) }
+        }
+        await files.offer(pictures: pictures, in: .group(group))
+    }
+
     private func show(_ group: GroupID) async {
         let state = book.current(group)
-        if let avatar = state.avatar, state.members[me.person] != nil { try? await files.carry(avatar, in: .group(group)) }
+        await offerPictures(of: group)
         let muted: Bool
         if case .set(let elements) = try? await engine.state(of: GroupBook.muted.name) { muted = elements.contains(group.bytes) } else { muted = false }
         let outdated = book.outdated()[group]

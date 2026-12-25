@@ -96,3 +96,4 @@ Known gaps, most likely to matter first.
 - The macOS test run froze once in CI with no time limit firing and its output still buffered; the cause is unknown, and the workflow now samples a test process that outlives its step.
 - A `.days(n)` retention on an app's message kind does nothing: app messages are logged as `burrow.chat`, and `applyRetention` looks up that kind, not the payload's.
 - A friend's logs have no disk quota: a limit that stops a flood within a day would also stop an honest long history from reaching a new device. Blocking the person ends it; showing an app how much each person's logs take would let the user see it.
+- A profile picture that is also sent as an attachment is refused to friends outside that conversation, since a file a conversation names is served only there.

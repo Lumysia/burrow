@@ -192,7 +192,7 @@ package actor Presences {
         let directory = directory
         await MainActor.run {
             for (person, presence) in presences {
-                guard var row = directory.person(person), row.presence != presence else { continue }
+                guard var row = directory.person(person), row.relation != .none, row.presence != presence else { continue }
                 row.presence = presence
                 directory.update(row)
             }

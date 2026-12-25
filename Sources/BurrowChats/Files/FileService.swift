@@ -24,9 +24,8 @@ package final class FileScopes: Sendable {
         (changes, changed) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
-    func link(_ file: FileID, to scope: LogScope, _ db: Database) throws {
-        try db.execute(sql: "INSERT OR IGNORE INTO file_scopes (file, scope) VALUES (?, ?)", arguments: [file.bytes, scope.key])
-        if db.changesCount > 0 { db.afterNextTransaction { [changed] _ in changed.yield() } }
+    func pictureScopesChanged() {
+        changed.yield()
     }
 
     func offer(_ attachment: Attachment, in scope: LogScope, at time: HybridTime, listedIn list: FileList, _ db: Database) throws {
@@ -93,6 +92,7 @@ package actor FileService {
     var downloading: [FileID: FileFetchJob] = [:]
     var behind: [FileID: [FileFetchJob]] = [:]
     package nonisolated let scopes = FileScopes()
+    private var pictures: [LogScope: Set<FileID>] = [:]
     nonisolated let asking: AsyncStream<FileFetchJob>.Continuation
     private let askedFetches: AsyncStream<FileFetchJob>
 
@@ -209,8 +209,14 @@ package actor FileService {
         return base.appending(path: location.path)
     }
 
-    package func carry(_ file: FileRef, in scope: LogScope) throws(BurrowError) {
-        try write { db in try scopes.link(file.id, to: scope, db) }
+    package func offer(pictures files: Set<FileID>, in scope: LogScope) {
+        guard pictures[scope, default: []] != files else { return }
+        pictures[scope] = files.isEmpty ? nil : files
+        scopes.pictureScopesChanged()
+    }
+
+    func scopesPicturing(_ file: FileID) -> [LogScope] {
+        pictures.filter { $0.value.contains(file) }.keys.sorted { $0.key.lexicographicallyPrecedes($1.key) }
     }
 
     package func add(_ source: FileSource, readers: FileReaders) throws(BurrowError) -> FileRef {
@@ -335,6 +341,7 @@ package actor FileService {
              try Data.fetchAll(db, sql: "SELECT scope FROM file_scopes WHERE file = ?", arguments: [file.bytes]))
         }), readers != 0 else { return false }
         let shared = Set(await membership.scopes(sharedWith: peer.person).map(\.key))
+        if scopesPicturing(file).contains(where: { shared.contains($0.key) }) { return true }
         if scopes.isEmpty { return shared.contains(LogScope(.pair(peer.person), me: me.person).key) }
         return scopes.contains(where: shared.contains)
     }

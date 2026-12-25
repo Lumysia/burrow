@@ -8,10 +8,20 @@ public enum MergeRule: String, Hashable, Sendable, Codable, CaseIterable {
     case maximum
 }
 
-public enum Readers: String, Hashable, Sendable, Codable {
+public enum Readers: String, Hashable, Comparable, Sendable, Codable, CaseIterable {
     case own
     case ownAndFriends
     case ownFriendsAndGroups
+
+    public static func < (lhs: Self, rhs: Self) -> Bool { lhs.reach < rhs.reach }
+
+    private var reach: Int {
+        switch self {
+        case .own: 0
+        case .ownAndFriends: 1
+        case .ownFriendsAndGroups: 2
+        }
+    }
 }
 
 public enum Retention: Hashable, Sendable, Codable {

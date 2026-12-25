@@ -66,6 +66,8 @@ package protocol GroupRoster: Sendable {
     func moved(from group: GroupID) -> [PersonID]
     func basis(of group: GroupID) -> Digest?
     func windows(of person: PersonID, in group: GroupID) -> ReaderWindows?
+    func rosterWindows(of person: PersonID, in group: GroupID) -> ReaderWindows?
+    func named() -> [GroupID: Set<PersonID>]
 }
 
 package final class RosterReader: Sendable {
@@ -117,8 +119,21 @@ package struct PeopleMembership: Membership {
     }
 
     package func windows(of person: PersonID, in scope: LogScope) async -> ReaderWindows? {
-        guard case .group(let group) = scope else { return nil }
-        return roster.current?.windows(of: person, in: group)
+        switch scope {
+        case .group(let group): roster.current?.windows(of: person, in: group)
+        case .roster(let group): roster.current?.rosterWindows(of: person, in: group)
+        case .own, .pair: nil
+        }
+    }
+
+    package var groupPeople: Set<PersonID> {
+        (roster.current?.named() ?? [:]).values.reduce(into: Set()) { $0.formUnion($1) }.subtracting([me.person])
+    }
+
+    package func rosters(naming person: PersonID) -> [LogScope] {
+        let shared = roster.current?.groups(sharedWith: person) ?? []
+        let past = (roster.current?.named() ?? [:]).filter { $0.value.contains(person) && !shared.contains($0.key) }.keys.sorted()
+        return (shared + past).map(LogScope.roster)
     }
 
     package func scopes(for readers: Readers) async -> [LogScope] {
