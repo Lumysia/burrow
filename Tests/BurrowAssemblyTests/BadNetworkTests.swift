@@ -69,6 +69,9 @@ struct BadNetworkTests {
         #expect(try book.options() == options)
         #expect(try book.store.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM assembly_options") } == 0)
         #expect(try book.options() == options)
+        try book.store.write { try $0.execute(sql: "INSERT INTO assembly_options (options) VALUES (?)", arguments: [bytes]) }
+        #expect(try book.options() == options)
+        #expect(try book.store.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM assembly_options") } == 0)
         await ana.close()
         let folder = place.configuration("Ana").identityFolder
         for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) where file.lastPathComponent.hasPrefix("burrow.sqlite") {
