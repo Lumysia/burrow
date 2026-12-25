@@ -151,6 +151,71 @@ struct FileTests {
     }
 
     @Test
+    func aFetchedFileThatMovedIsReusedOnceItsNewPlaceIsKnown() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let manager = FileManager.default
+        var versions: [Data] = [Self.noise(2_000_000, seed: 61)]
+        for place in [500_000, 1_500_000] {
+            var next = versions[0]
+            next.replaceSubrange(place..<place + 10, with: Data(repeating: 0, count: 40))
+            versions.append(next)
+        }
+        var refs: [FileRef] = []
+        for (index, bytes) in versions.enumerated() {
+            try bytes.write(to: ana.folder.appending(path: "v\(index)"))
+            refs.append(try await ana.files.add(.inPlace(FileLocation(root: "app", path: "v\(index)")), readers: .messageReaders))
+        }
+        #expect(try await finished(ben.files.fetch(refs[0], to: FileLocation(root: "app", path: "download")))?.state == .done)
+        try manager.moveItem(at: ben.folder.appending(path: "download"), to: ben.folder.appending(path: "kept"))
+
+        let unaware = try await finished(ben.files.fetch(refs[1], to: FileLocation(root: "app", path: "first")))
+        #expect(unaware?.reusedLocally == 0)
+        try manager.removeItem(at: ben.folder.appending(path: "first"))
+
+        #expect(await ben.files.moved(refs[0], to: FileLocation(root: "app", path: "kept")))
+        let last = try await finished(ben.files.fetch(refs[2], to: FileLocation(root: "app", path: "second")))
+        let aware = try #require(last)
+        #expect(aware.reusedLocally > UInt64(versions[2].count) * 7 / 10)
+        #expect(aware.reusedLocally + aware.downloaded == UInt64(versions[2].count))
+        #expect(try Data(contentsOf: ben.folder.appending(path: "second")) == versions[2])
+    }
+
+    @Test
+    func aMoveIsRefusedForAFileThatIsNotTheOneKnown() async throws {
+        let ana = try await world.person(named: "Ana")
+        try Self.noise(300_000, seed: 62).write(to: ana.folder.appending(path: "part"))
+        let here = FileLocation(root: "app", path: "part"), there = FileLocation(root: "app", path: "moved")
+        let ref = try await ana.files.add(.inPlace(here), readers: .ownDevices)
+        #expect(await !ana.files.moved(ref, to: there))
+        let other = ana.folder.appending(path: "moved")
+        try Self.noise(300_000, seed: 63).write(to: other)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: other.path)
+        #expect(await !ana.files.moved(ref, to: there))
+        #expect(await !ana.files.moved(FileRef(of: Data("other".utf8)), to: here))
+        #expect(await ana.files.moved(ref, to: here))
+    }
+
+    @Test
+    func aFetchThatWaitedStillCountsWhatItReused() async throws {
+        let (ana, ben, file, bytes) = try await sharedFile(seed: 64)
+        var near = bytes
+        near.replaceSubrange(700_000..<700_010, with: Data(repeating: 0, count: 40))
+        try near.write(to: ben.folder.appending(path: "near.bin"))
+        _ = try await ben.files.add(.inPlace(FileLocation(root: "app", path: "near.bin")), readers: .ownDevices)
+        world.network.setRoute(.relay("https://relay.example"), between: ana.peer, and: ben.peer)
+        let fetch = ben.files.fetch(file, to: FileLocation(root: "app", path: "big.bin"), route: .directOnly)
+        #expect(try await eventually { await latest(fetch)?.state == .waitingForDirectPath })
+        await fetch.allowRelay()
+        let last = try await finished(fetch)
+        let done = try #require(last)
+        #expect(done.reusedLocally > UInt64(bytes.count) / 2)
+        #expect(done.reusedLocally + done.downloaded == UInt64(bytes.count))
+        #expect(try Data(contentsOf: ben.folder.appending(path: "big.bin")) == bytes)
+    }
+
+    @Test
     func addingAFileWhoseSizeAndDateAreUnchangedReusesItsEntry() async throws {
         let ana = try await world.person(named: "Ana")
         let path = ana.folder.appending(path: "image.bin")

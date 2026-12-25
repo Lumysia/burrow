@@ -341,7 +341,7 @@ final class FakeFetch: FileFetch {
     private let paused = Mutex(false)
     private let relayOnly: Mutex<Bool>
 
-    init(file: FileRef, relayOnly: Bool, copy: @escaping @Sendable () async -> Bool) {
+    init(file: FileRef, relayOnly: Bool, reused: @escaping @Sendable () async -> UInt64, copy: @escaping @Sendable () async -> Bool) {
         self.file = file
         self.relayOnly = Mutex(relayOnly)
         let (progress, updates) = AsyncStream<FileProgress>.makeStream()
@@ -350,14 +350,16 @@ final class FakeFetch: FileFetch {
             $0 = Task { [weak self] in
                 if self?.isRelayOnly == true { updates.yield(FileProgress(total: file.size, reusedLocally: 0, downloaded: 0, state: .waitingForDirectPath)) }
                 while self?.isRelayOnly == true { try? await Task.sleep(for: .milliseconds(100)) }
+                let reused = await reused()
+                let fetched = file.size - reused
                 let steps: UInt64 = 4
                 for step in 1...steps {
                     while self?.isPaused == true { try? await Task.sleep(for: .milliseconds(100)) }
                     try? await Task.sleep(for: .milliseconds(150))
-                    updates.yield(FileProgress(total: file.size, reusedLocally: 0, downloaded: file.size * step / steps, heldFromStart: file.size * step / steps, state: .running(sources: 1)))
+                    updates.yield(FileProgress(total: file.size, reusedLocally: reused, downloaded: fetched * step / steps, heldFromStart: file.size * step / steps, state: .running(sources: 1)))
                 }
                 let copied = await copy()
-                updates.yield(FileProgress(total: file.size, reusedLocally: 0, downloaded: copied ? file.size : 0, state: copied ? .done : .failed(.notFound)))
+                updates.yield(FileProgress(total: file.size, reusedLocally: copied ? reused : 0, downloaded: copied ? fetched : 0, state: copied ? .done : .failed(.notFound)))
                 updates.finish()
             }
         }

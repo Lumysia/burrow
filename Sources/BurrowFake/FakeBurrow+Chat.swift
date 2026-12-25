@@ -193,15 +193,30 @@ extension FakeBurrow: Files {
             storedFiles[file.id] = kept
         } else {
             storedFiles[file.id] = url
+            placedFiles[file.id] = url
         }
         return file
     }
 
     public nonisolated func fetch(_ file: FileRef, to destination: FileLocation, route: FetchRoute) -> any FileFetch {
         FakeFetch(file: file, relayOnly: route == .directOnly && relayOnlyFiles.withLock { $0 }) { [weak self] in
+            await self?.heldAlready(of: file) ?? 0
+        } copy: { [weak self] in
             guard let self, let source = await storedFiles[file.id], let target = try? await resolve(destination) else { return false }
-            return (try? FileManager.default.copyItem(at: source, to: target)) != nil
+            guard (try? FileManager.default.copyItem(at: source, to: target)) != nil else { return false }
+            await placed(file, at: target)
+            return true
         }
+    }
+
+    private func placed(_ file: FileRef, at url: URL) {
+        placedFiles[file.id] = url
+    }
+
+    private func heldAlready(of file: FileRef) -> UInt64 {
+        guard let source = storedFiles[file.id], let wanted = try? Chunker.chunks(of: source) else { return 0 }
+        let held = placedFiles.values.reduce(into: Set<Data>()) { held, url in held.formUnion(((try? Chunker.chunks(of: url)) ?? []).map(\.hash)) }
+        return wanted.filter { held.contains($0.hash) }.reduce(0) { $0 + UInt64($1.size) }
     }
 
     func resolve(_ location: FileLocation) throws(BurrowError) -> URL {
@@ -209,8 +224,16 @@ extension FakeBurrow: Files {
         return root.appending(path: location.path)
     }
 
+    public func moved(_ file: FileRef, to location: FileLocation) async -> Bool {
+        guard placedFiles[file.id] != nil, let url = try? resolve(location), FileManager.default.fileExists(atPath: url.path) else { return false }
+        if storedFiles[file.id] == placedFiles[file.id] { storedFiles[file.id] = url }
+        placedFiles[file.id] = url
+        return true
+    }
+
     public func stopOffering(_ file: FileRef) async {
         storedFiles[file.id] = nil
+        placedFiles[file.id] = nil
     }
 
     public func setStorageLimit(_ bytes: UInt64?) async throws(BurrowError) {

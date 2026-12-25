@@ -34,6 +34,7 @@ public final class FakeBurrow: Sendable {
     var serverTokens: [ServerList: [URL: String]] = [:]
     var mailAddress: String? = "a1b2c3@chatmail.example.net"
     var storedFiles: [FileID: URL] = [:]
+    var placedFiles: [FileID: URL] = [:]
     let copiedFiles = FileManager.default.temporaryDirectory.appending(path: "burrow-fake-\(UUID().uuidString)")
     public var fileRoots: [String: URL] = [:]
     var storageLimit: UInt64?
