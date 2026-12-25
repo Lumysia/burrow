@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- `Identity.recoveryPhrase()` gives the recovery phrase again on the main device, at any time; on another device it throws `.notAllowed`. Ask for the device owner before showing it. Apps with their own `Identity` have to add it.
 - Members of a group see each other's name and picture in it, friends or not, also of members who are offline; before, a member who wasn't a friend was a short code. They are in `FriendDirectory` with relation `.none`, so check `relation` where you took a row for a friend, and show their picture as you show a friend's. Someone who left no longer follows the group's names. A name arrives once that person's devices have this version. A record or status kind may now be registered again with more readers.
 - A message read or delivered while its chat is opening shows as read or delivered. It could stay at the earlier state until something else happened in the chat.
 - `Moments.share(_:with:)` shows a moment you posted to more of your friends, such as one you added since, with its date, comments and likes; `Moments.posts(by:)` gives every kept moment of a person. To let new friends see earlier moments, call `share` for each of your posts meant for everyone when a friend is added. A device with an older version shows a moment shared this way at the time it arrived.

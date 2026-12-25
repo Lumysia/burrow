@@ -63,8 +63,13 @@ extension FakeBurrow: Identity {
     }
 
     public func replaceRootKey() async throws(BurrowError) -> RecoveryPhrase {
-        let phrase = RecoveryPhrase(root: Randomness.bytes(RecoveryPhrase.rootByteCount))
+        phrase = RecoveryPhrase(root: Randomness.bytes(RecoveryPhrase.rootByteCount))
         unsavedPhrase = phrase
+        return phrase
+    }
+
+    public func recoveryPhrase() async throws(BurrowError) -> RecoveryPhrase {
+        guard deviceEntries.contains(where: { $0.id == thisDevice && $0.isKeeper }) else { throw .notAllowed }
         return phrase
     }
 
