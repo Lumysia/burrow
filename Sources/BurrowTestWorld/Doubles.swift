@@ -32,6 +32,8 @@ package final class MemoryBoards: FindingBoards {
 
     package func holdPuts(_ on: Bool) { holding.withLock { $0.on = on } }
 
+    package var heldPuts: Int { holding.withLock { $0.held.count } }
+
     package func releaseHeldPuts() {
         for put in holding.withLock({ state in defer { state.held = [] }; return state.held }) { put.resume() }
     }
