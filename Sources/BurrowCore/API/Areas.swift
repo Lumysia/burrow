@@ -147,6 +147,7 @@ public protocol Live: Sendable {
 public protocol Files: Sendable {
     func add(_ source: FileSource, readers: FileReaders) async throws(BurrowError) -> FileRef
     func fetch(_ file: FileRef, to destination: FileLocation, route: FetchRoute) -> any FileFetch
+    func moved(_ file: FileRef, to location: FileLocation) async -> Bool
     func stopOffering(_ file: FileRef) async
     func setStorageLimit(_ bytes: UInt64?) async throws(BurrowError)
     func keepAttachments(_ keeping: AttachmentKeeping?) async

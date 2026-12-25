@@ -131,3 +131,5 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 - **Breaking** Files added in place and fetch destinations are `FileLocation(root:path:)` under roots the app names in `BurrowConfiguration.fileRoots`, instead of absolute URLs.
 - A record kind's merge rule and readers can't change under the same name, even across app updates; `maximumBytes`, message versions and retention can (docs/api.md, App data).
 - **Breaking** Record keys and set elements match by Unicode NFC and treat -0.0 as 0.0, and dictionaries with non-string keys (`Int` included) encode as sorted pair arrays.
+- `Files.moved(_:to:)` tells Burrow where a file it knows lies after your app renamed it, without reading it again. Call it after moving a fetched file out of its download folder: until now its chunks were never reused by later fetches. Your own types that implement `Files` need the new method.
+- A fetch that finds many chunks on the device shows them as it goes instead of all at once, and counts them as reused also after it waited for a source.

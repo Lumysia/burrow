@@ -299,6 +299,20 @@ package actor FileService {
         (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date)?.timeIntervalSince1970
     }
 
+    package func moved(_ file: FileRef, to location: FileLocation) -> Bool {
+        guard location.root != Self.storedRoot, let url = try? resolve(location), let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              (attributes[.size] as? NSNumber)?.uint64Value == file.size, let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 else { return false }
+        let isKnown = try? write { db in
+            try db.execute(sql: "UPDATE file_entries SET root = ?, path = ?, offered = 1 WHERE file = ? AND size = ? AND modified = ? AND stored = 0", arguments: [
+                location.root, location.path, file.id.bytes, Int64(clamping: file.size), modified,
+            ])
+            return db.changesCount > 0
+        }
+        guard isKnown == true else { return false }
+        offered(file.id)
+        return true
+    }
+
     package func stopOffering(_ file: FileRef) {
         guard let entry = try? read({ db in try Row.fetchOne(db, sql: "SELECT root, path, stored FROM file_entries WHERE file = ?", arguments: [file.id.bytes]) }) else { return }
         if entry["stored"] as Bool, let url = try? resolve(FileLocation(root: entry["root"], path: entry["path"])) { try? FileManager.default.removeItem(at: url) }

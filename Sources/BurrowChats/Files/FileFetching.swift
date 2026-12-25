@@ -36,6 +36,8 @@ extension FileService {
         url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).\(file).partial")
     }
 
+    static let lookedAtOnce = 32 * 1024 * 1024
+
     enum Attempt {
         case done, waiting, behind
     }
@@ -159,11 +161,20 @@ extension FileService {
         let feeds = feeds(of: job)
         do {
             let written = ReadableFile(partial)
+            var unseen = 0
             for (hash, spot) in parts {
+                unseen += spot.size
+                if unseen >= Self.lookedAtOnce {
+                    unseen = 0
+                    job.found(reused: reused, downloaded: downloaded, sources: sources.count)
+                    await Task.yield()
+                    if Task.isCancelled { return true }
+                }
                 if let written, written.hasData(at: spot.offset, size: spot.size), Self.verified(hash, at: spot, in: written) {
-                    downloaded += UInt64(spot.size)
+                    if job.hasReused(hash) { reused += UInt64(spot.size) } else { downloaded += UInt64(spot.size) }
                 } else if let data = local(hash), data.count == spot.size {
                     try writer.place(data, at: [spot.offset])
+                    job.reused(hash)
                     reused += UInt64(spot.size)
                 } else if let data = Self.fed(hash, at: spot, from: feeds) {
                     try writer.place(data, at: [spot.offset])

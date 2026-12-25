@@ -25,6 +25,7 @@ package final class FileFetchJob: FileFetch {
         var watching = false
         var feeds: [FileLocation] = []
         var notWhole: Set<FedFile> = []
+        var reused: Set<Data> = []
     }
 
     init(file: FileRef, destination: FileLocation, route: FetchRoute, service: FileService, kept: Bool = false) {
@@ -107,6 +108,23 @@ package final class FileFetchJob: FileFetch {
 
     func failedWholeCheck(_ file: FedFile) {
         state.withLock { _ = $0.notWhole.insert(file) }
+    }
+
+    func reused(_ hash: Data) {
+        state.withLock { _ = $0.reused.insert(hash) }
+    }
+
+    func hasReused(_ hash: Data) -> Bool {
+        state.withLock { $0.reused.contains(hash) }
+    }
+
+    func found(reused: UInt64, downloaded: UInt64, sources: Int) {
+        guard state.withLock({ reused + downloaded > $0.progress.reusedLocally + $0.progress.downloaded }) else { return }
+        update { progress in
+            progress.reusedLocally = reused
+            progress.downloaded = downloaded
+            progress.state = .running(sources: sources)
+        }
     }
 
     func mayUse(_ route: NetworkPath.Route?, of source: PeerDevice) -> Bool {
