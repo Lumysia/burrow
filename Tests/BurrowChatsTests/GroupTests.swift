@@ -76,7 +76,7 @@ struct GroupTests {
         _ = try await ben.conversations.send(Draft(.text("rope check at six")), to: .group(id))
         try await until { try await texts(cy, id) == ["rope check at six"] }
         #expect(await cy.item(.group(id))?.title == .group("Climbing"))
-        #expect(await cy.item(.group(id))?.lastSender == .known("Ben"))
+        try await until { await cy.item(.group(id))?.lastSender == .known("Ben") }
     }
 
     @Test

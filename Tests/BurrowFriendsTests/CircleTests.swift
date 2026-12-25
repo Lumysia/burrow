@@ -42,6 +42,22 @@ struct CircleTests {
         #expect(await ana.people.admits(ben.peer, signer: ben.people.signer.verifyingKey, credential: credential))
     }
 
+    @Test func aSlowerLookAtManyPeopleNeverPutsBackAnOlderName() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let others = (0..<100).map { _ in PersonID.random() }
+        for other in others { try await ana.engine.apply(.insert(other.bytes), to: FriendKinds.blocked.name) }
+        try await until { await ana.relation(of: others[99]) == .blocked }
+        for name in (0..<10).map({ "Ben \($0)" }) {
+            let slower = Task { await ana.circle.show(Set(others + [ben.peer.person])) }
+            try await ben.people.setProfile(Profile(name: name))
+            try await until { await ana.name(of: ben.peer.person) == name }
+            await slower.value
+            #expect(await ana.name(of: ben.peer.person) == name)
+        }
+    }
+
     @Test func nicknamesAndMutesFollowThePersonToEveryDevice() async throws {
         let ana = try await world.person(named: "Ana")
         let tablet = try await world.device(of: ana)

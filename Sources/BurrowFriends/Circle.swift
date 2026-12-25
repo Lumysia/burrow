@@ -71,6 +71,7 @@ package actor Circle {
     let now: @Sendable () -> UInt64
     private var watchers: [Task<Void, Never>] = []
     private var refreshing: Task<Void, Never>?
+    private var showing: Task<Void, Never>?
     private var watching: [UUID: AsyncStream<Set<PersonID>>.Continuation] = [:]
     private var findingWatching: [UUID: AsyncStream<Void>.Continuation] = [:]
     private var changing = false
@@ -323,6 +324,16 @@ package actor Circle {
     }
 
     package func show(_ persons: Set<PersonID>) async {
+        let previous = showing
+        let next = Task {
+            await previous?.value
+            await updateRows(of: persons)
+        }
+        showing = next
+        await next.value
+    }
+
+    private func updateRows(of persons: Set<PersonID>) async {
         let state = snapshot.current
         var rows: [Person] = []
         var gone: [PersonID] = []
