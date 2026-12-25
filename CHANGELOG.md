@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- On Linux, a server that hung up while Burrow was writing to it could end the whole app (signal 13, SIGPIPE). It is now a failed connection like any other. An app that sets its own SIGPIPE handling before opening keeps it. Nothing to do.
 - A proxy password that moved from the database to the secret store could stay readable in the database's files. It is gone from them now, and so is anything else that was deleted. The first open with this version rewrites the database once, which takes a moment and some free space when it is large. Nothing to do.
 - A person's or group member's new name or picture could be replaced on screen by the earlier one when many people were brought up to date at the same moment, until something about them changed again. Nothing to do.
 - `Identity.recoveryPhrase()` gives the recovery phrase again on the main device, at any time; on another device it throws `.notAllowed`. Ask for the device owner before showing it. Apps with their own `Identity` have to add it.

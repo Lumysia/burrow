@@ -187,6 +187,7 @@ extension DeviceAddress {
 
 extension ProxyBridge {
     static func started(for proxy: URL?) async throws(ChannelError) -> ProxyBridge? {
+        ClosedPeer.isAnError()
         guard let proxy else { return nil }
         do {
             return try await ProxyBridge.start(upstream: proxy.absoluteString)

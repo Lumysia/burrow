@@ -40,7 +40,13 @@ final class HTTPSink: Sendable {
                 }
                 if let end = request.range(of: Data("\r\n\r\n".utf8)) { bodies.withLock { $0.append(request[end.upperBound...]) } }
                 let response = Array("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
-                _ = write(connection, response, response.count)
+                #if canImport(Glibc)
+                _ = send(connection, response, response.count, Int32(MSG_NOSIGNAL))
+                #else
+                var quiet: Int32 = 1
+                setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &quiet, socklen_t(MemoryLayout.size(ofValue: quiet)))
+                _ = send(connection, response, response.count, 0)
+                #endif
                 close(connection)
             }
         }

@@ -41,6 +41,18 @@ struct BoardTests {
         }
     }
 
+    @Test func aRelayThatHangsUpWhileItIsWrittenToIsAnErrorAndNotTheEndOfTheProcess() async throws {
+        let relay = HangingUpRelay()
+        let boards = try await Boards.start(BoardSettings(mainlineDHT: false, nostrRelays: [relay.url], pkarrRelays: []))
+        for sequence in 1...20 {
+            await #expect(throws: BoardError.unreachable) {
+                try await boards.put(Data("x".utf8), sequence: Int64(sequence), at: BoardSlot(secret: Data(repeating: 13, count: 32)))
+            }
+        }
+        #expect(relay.hangUps >= 20)
+        relay.stop()
+    }
+
     @Test func aRelayThatNeverAnswersHoldsUpNeitherAPutNorARead() async throws {
         let net = try await TestBoards.start()
         let boards = try await Boards.start(net.settings(only: [.nostr], withMuteRelay: true))
