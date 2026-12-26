@@ -4,7 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
-- Friends' devices, and your own, find and reach each other with Wi-Fi on but no network and no internet: chats, rooms and channels go straight from device to device. Apple devices only; the Info.plist keys for local discovery cover it. Friends on one network without internet are also found at once instead of after the boards' time limits, and one who comes back into reach is dialed at once. Nothing to do.
+- Friends' devices, and your own, find and reach each other with Wi-Fi on but no network and no internet, also when only one of them is without: chats, rooms and channels go straight from device to device. Apple devices only; the Info.plist keys for local discovery cover it. Friends on one network without internet are also found at once instead of after the boards' time limits, and one who comes back into reach is dialed at once. Nothing to do.
 - Invite links read again and rooms opened in the first moment after `Burrow.open` could lack this device's address, so the other side had to find it first. Of two address changes in the same millisecond, the boards now keep the newer. Nothing to do.
 - On Linux, a server that hung up while Burrow was writing to it could end the whole app (signal 13, SIGPIPE). It is now a failed connection like any other. An app that sets its own SIGPIPE handling before opening keeps it. Nothing to do.
 - A proxy password that moved from the database to the secret store could stay readable in the database's files. It is gone from them now, and so is anything else that was deleted. The first open with this version rewrites the database once, which takes a moment and some free space when it is large. Nothing to do.

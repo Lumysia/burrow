@@ -23,7 +23,7 @@ package actor BonjourNetwork: LocalNetwork {
     private var monitors: [NWInterface.InterfaceType: NWPathMonitor] = [:]
     private var joined: [NWInterface.InterfaceType: Bool] = [:]
     private var settle: Task<Void, Never>?
-    private var peerToPeer: Bool?
+    private var looksPeerToPeer: Bool?
     private var announced: [LocalEntry] = []
     private var port: UInt16?
     private var adverts: [String: Advert] = [:]
@@ -49,7 +49,6 @@ package actor BonjourNetwork: LocalNetwork {
     package func announce(_ entries: [LocalEntry], answeringAt port: UInt16?) {
         announced = entries
         self.port = port
-        watchNetworks()
         advertise()
     }
 
@@ -64,7 +63,7 @@ package actor BonjourNetwork: LocalNetwork {
     }
 
     package func route(to name: String) async -> String? {
-        guard peerToPeer == true, let sighting = sighted[name] else { return nil }
+        guard looksPeerToPeer == true, let sighting = sighted[name] else { return nil }
         if let route = routes[name] { return await route.address() }
         guard let route = LoopbackRoute(to: sighting.endpoint, onFailure: { [weak self] route in
             Task { await self?.routeFailed(name, route) }
@@ -85,7 +84,7 @@ package actor BonjourNetwork: LocalNetwork {
         for monitor in monitors.values { monitor.cancel() }
         monitors = [:]
         joined = [:]
-        peerToPeer = nil
+        looksPeerToPeer = nil
         announced = []
         advertise()
         browser?.cancel()
@@ -121,19 +120,17 @@ package actor BonjourNetwork: LocalNetwork {
         guard !monitors.isEmpty, joined.count == monitors.count else { return }
         let wanted = !joined.values.contains(true)
         settle?.cancel()
-        guard peerToPeer != nil else { return use(peerToPeer: wanted) }
+        guard looksPeerToPeer != nil else { return look(peerToPeer: wanted) }
         settle = Task {
             try? await Task.sleep(for: Self.settling)
-            if !Task.isCancelled { use(peerToPeer: wanted) }
+            if !Task.isCancelled { look(peerToPeer: wanted) }
         }
     }
 
-    func use(peerToPeer wanted: Bool) {
-        guard wanted != peerToPeer else { return }
+    func look(peerToPeer wanted: Bool) {
+        guard wanted != looksPeerToPeer else { return }
         Trace(.link).note("nearby: \(wanted ? "on no network, also looking device to device" : "on a network, looking there")")
-        peerToPeer = wanted
-        adverts.keys.forEach(retire)
-        advertise()
+        looksPeerToPeer = wanted
         browse()
         tellWatchers()
     }
@@ -147,13 +144,12 @@ package actor BonjourNetwork: LocalNetwork {
     private func advertise() {
         let names = Set(announced.map(\.name))
         adverts.keys.filter { !names.contains($0) }.forEach(retire)
-        guard let peerToPeer else { return }
         for entry in announced where retiring[entry.name] == nil {
             if let advert = adverts[entry.name] {
                 guard advert.entry != entry else { continue }
                 adverts[entry.name]?.entry = entry
                 advert.listener.service = Self.service(entry)
-            } else if let listener = try? NWListener(using: Self.parameters(peerToPeer: peerToPeer)) {
+            } else if let listener = try? NWListener(using: Self.parameters(peerToPeer: true)) {
                 adverts[entry.name] = Advert(listener: listener, entry: entry)
                 listener.service = Self.service(entry)
                 listener.newConnectionHandler = { [weak self] connection in
@@ -192,8 +188,8 @@ package actor BonjourNetwork: LocalNetwork {
     private func browse() {
         browser?.cancel()
         browser = nil
-        guard let peerToPeer else { return }
-        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: Self.serviceType, domain: nil), using: Self.parameters(peerToPeer: peerToPeer))
+        guard let looksPeerToPeer else { return }
+        let browser = NWBrowser(for: .bonjourWithTXTRecord(type: Self.serviceType, domain: nil), using: Self.parameters(peerToPeer: looksPeerToPeer))
         self.browser = browser
         let id = ObjectIdentifier(browser)
         browser.browseResultsChangedHandler = { [weak self] results, _ in

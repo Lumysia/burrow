@@ -39,7 +39,8 @@ Known gaps, most likely to matter first.
 - Fork reports are kept in memory, so a restart reports a forked device again.
 
 - `BonjourNetwork`'s announcing and looking have no automated test (Linux CI has no Network.framework, and macOS runners may block multicast), nor has device-to-device Wi-Fi, which takes two real devices; check both in a signed app build. Linux has no LAN discovery.
-- Two devices on one Wi-Fi that keeps its clients apart and has no internet (a plane's portal, a hotel) don't find each other, because device-to-device Wi-Fi is off while a network is up; leaving that network makes it work.
+- Two devices that are both on a network but can't reach each other through it, with no internet (a plane's portal, a hotel), don't find each other, because neither looks from device to device; one of them leaving its network makes it work. A sure sign of "no internet" would close it: iroh's `home_relay_status` through the shim.
+- What being found over device-to-device Wi-Fi does to latency and battery on a device that plays over ordinary Wi-Fi is not measured.
 - A link whose network disappears is noticed after up to 30 s (`IrohNetwork.idleTimeout`), and only then replaced by one from device to device.
 - Two devices of a person writing a door or code card in the same millisecond leave one of them on the boards at random; a finder that reaches an offline device tries again later.
 - The held pointers are in memory; after a restart a device passes on only its own until links bring it others'.
