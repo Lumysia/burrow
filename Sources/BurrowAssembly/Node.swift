@@ -108,7 +108,7 @@ final class Node: Lifecycle {
         await engine.project(into: notes.book)
         try await engine.rebuild()
         let keeper = LinkKeeper(network: network)
-        let reach = Reach(membership: membership, keeper: keeper, events: hub.subscribe(), learned: addresses.learned, lost: router.lost, written: await engine.written(), source: network) {
+        let reach = Reach(membership: membership, keeper: keeper, events: hub.subscribe(), learned: addresses.learned, lost: router.lost, written: await engine.written(), source: network, cutOffs: await lan?.cutOffs()) {
             await Node.catchUp(engine: engine, talk: talk, courier: courier, notes: notes)
         }
         shutdown.add { await reach.stop() }

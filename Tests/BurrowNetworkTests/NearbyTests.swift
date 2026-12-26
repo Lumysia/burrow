@@ -1,5 +1,6 @@
 import BurrowCore
 @testable import BurrowNetwork
+import BurrowShim
 import Foundation
 import Testing
 
@@ -16,6 +17,23 @@ struct NearbyTests {
         await bob.close()
         hop.stop()
         route.stop()
+    }
+
+    @Test func aDeviceThatLostItsNetworksLeavesTheLinksThatWentOverThem() async throws {
+        let alice = try await bareDevice()
+        let bob = try await bareDevice(knowing: alice.address)
+        let left = try await bob.link(to: alice.device.peer)
+        await bob.leaveLostLinks()
+        #expect(try await bob.link(to: alice.device.peer) as AnyObject !== left as AnyObject)
+        await alice.close()
+        await bob.close()
+    }
+
+    @Test func onlyALinkWithALoopbackPathOutlivesTheNetworks() {
+        func path(_ address: String, relay: String? = nil) -> PathInfo { PathInfo(relay: relay, address: address, selected: true, rttMicros: 1) }
+        #expect(IrohLink.isCarriedNearby([path("Ip(192.0.2.4:7000)"), path("Ip(127.0.0.1:40092)")]))
+        #expect(!IrohLink.isCarriedNearby([path("Ip(192.0.2.4:7000)")]))
+        #expect(!IrohLink.isCarriedNearby([path("Relay(http://127.0.0.1/)", relay: "http://127.0.0.1/")]))
     }
 
     #if canImport(Network)

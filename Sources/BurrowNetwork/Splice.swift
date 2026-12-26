@@ -43,7 +43,7 @@ final class LoopbackRoute: Sendable {
 
     func address() async -> String? {
         for await _ in ready {}
-        return bound.withLock { $0 }.map { "127.0.0.1:\($0)" }
+        return bound.withLock { $0 }.map { "\(Loopback.host):\($0)" }
     }
 
     func lead(to endpoint: NWEndpoint) { self.endpoint.withLock { $0 = endpoint } }

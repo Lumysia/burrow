@@ -24,12 +24,16 @@ package actor BonjourNetwork: LocalNetwork {
     private var joined: [NWInterface.InterfaceType: Bool] = [:]
     private var settle: Task<Void, Never>?
     private var looksPeerToPeer: Bool?
+    private var anyNetwork: NWPathMonitor?
+    private var cutOff: Task<Void, Never>?
+    private var cutOffWatchers: [UUID: AsyncStream<Void>.Continuation] = [:]
     private var announced: [LocalEntry] = []
     private var port: UInt16?
     private var adverts: [String: Advert] = [:]
     private var retiring: [String: NWListener] = [:]
     private var browser: NWBrowser?
     private var sighted: [String: Sighting] = [:]
+    private var seenOver: [String] = []
     private var watchers: [UUID: AsyncStream<[LocalEntry]>.Continuation] = [:]
     private var routes: [String: LoopbackRoute] = [:]
     private var arrivals: [ObjectIdentifier: Splice] = [:]
@@ -79,8 +83,20 @@ package actor BonjourNetwork: LocalNetwork {
         tellWatchers()
     }
 
+    package func cutOffs() -> AsyncStream<Void> {
+        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let id = UUID()
+        cutOffWatchers[id] = continuation
+        continuation.onTermination = { [weak self] _ in Task { await self?.forgetCutOffWatcher(id) } }
+        watchNetworks()
+        return stream
+    }
+
     package func stop() {
         settle?.cancel()
+        cutOff?.cancel()
+        anyNetwork?.cancel()
+        anyNetwork = nil
         for monitor in monitors.values { monitor.cancel() }
         monitors = [:]
         joined = [:]
@@ -96,10 +112,16 @@ package actor BonjourNetwork: LocalNetwork {
         arrivals = [:]
         for watcher in watchers.values { watcher.finish() }
         watchers = [:]
+        for watcher in cutOffWatchers.values { watcher.finish() }
+        cutOffWatchers = [:]
     }
 
     private func forgetWatcher(_ id: UUID) {
         watchers[id] = nil
+    }
+
+    private func forgetCutOffWatcher(_ id: UUID) {
+        cutOffWatchers[id] = nil
     }
 
     private func watchNetworks() {
@@ -112,6 +134,23 @@ package actor BonjourNetwork: LocalNetwork {
             }
             monitors[type] = monitor
             monitor.start(queue: queue)
+        }
+        let anyNetwork = NWPathMonitor()
+        anyNetwork.pathUpdateHandler = { [weak self] path in
+            let isUp = path.status == .satisfied
+            self?.assumeIsolated { $0.anyNetwork(isUp: isUp) }
+        }
+        self.anyNetwork = anyNetwork
+        anyNetwork.start(queue: queue)
+    }
+
+    private func anyNetwork(isUp: Bool) {
+        cutOff?.cancel()
+        guard !isUp else { return }
+        cutOff = Task {
+            try? await Task.sleep(for: Self.settling)
+            guard !Task.isCancelled else { return }
+            for watcher in cutOffWatchers.values { watcher.yield() }
         }
     }
 
@@ -129,7 +168,7 @@ package actor BonjourNetwork: LocalNetwork {
 
     func look(peerToPeer wanted: Bool) {
         guard wanted != looksPeerToPeer else { return }
-        Trace(.link).note("nearby: \(wanted ? "on no network, also looking device to device" : "on a network, looking there")")
+        Trace(.link).note("nearby: \(wanted ? "on no network, also looking device to device, its radio \(Self.radio)" : "on a network, looking there")")
         looksPeerToPeer = wanted
         browse()
         tellWatchers()
@@ -214,7 +253,24 @@ package actor BonjourNetwork: LocalNetwork {
         }
     }
 
+    private static var radio: String {
+        var list: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&list) == 0, let list else { return "unknown" }
+        defer { freeifaddrs(list) }
+        let radio = sequence(first: list, next: \.pointee.ifa_next).first { String(cString: $0.pointee.ifa_name) == "awdl0" }
+        guard let flags = radio?.pointee.ifa_flags else { return "missing" }
+        return "\(flags & UInt32(IFF_UP) != 0 ? "up" : "down"), \(flags & UInt32(IFF_RUNNING) != 0 ? "running" : "idle")"
+    }
+
+    private func noteSeen(_ results: Set<NWBrowser.Result>) {
+        let ways = Set(results.flatMap { $0.interfaces.map(\.name) }).sorted()
+        guard ways != seenOver else { return }
+        seenOver = ways
+        Trace(.link).note("nearby: \(results.count) announced, over \(ways.isEmpty ? "nothing" : ways.joined(separator: " "))")
+    }
+
     private func saw(_ results: Set<NWBrowser.Result>) {
+        noteSeen(results)
         sighted = results.reduce(into: [:]) { seen, result in
             guard case .service(let name, _, _, _) = result.endpoint, case .bonjour(let record) = result.metadata, let value = Self.value(record) else { return }
             seen[name] = Sighting(endpoint: result.endpoint, entry: LocalEntry(name: name, value: value))
