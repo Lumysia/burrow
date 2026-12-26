@@ -1127,6 +1127,8 @@ public protocol EndpointProtocol: AnyObject, Sendable {
     
     func id()  -> Data
     
+    func localPort()  -> UInt16?
+    
 }
 open class Endpoint: EndpointProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -1276,6 +1278,15 @@ open func id() -> Data  {
     return try!  FfiConverterData.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_burrow_shim_fn_method_endpoint_id(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
+open func localPort() -> UInt16?  {
+    return try!  FfiConverterOptionUInt16.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_endpoint_local_port(
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
@@ -3293,6 +3304,30 @@ public func FfiConverterTypeShimError_lift(_ buf: RustBuffer) throws -> ShimErro
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionUInt16: FfiConverterRustBuffer {
+    typealias SwiftType = UInt16?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterUInt16.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterUInt16.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionUInt32: FfiConverterRustBuffer {
     typealias SwiftType = UInt32?
 
@@ -4015,6 +4050,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_endpoint_id() != 43540) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_endpoint_local_port() != 54639) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_inbox_close() != 6572) {

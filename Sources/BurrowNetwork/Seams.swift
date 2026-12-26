@@ -23,6 +23,7 @@ package protocol DeviceDirectory: Sendable {
 
 package protocol AddressSource: Sendable {
     var address: DeviceAddress { get }
+    var localPort: UInt16? { get }
     func addressChanged(from known: DeviceAddress, within limit: Duration) async -> DeviceAddress
 }
 

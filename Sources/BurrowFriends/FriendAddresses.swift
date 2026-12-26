@@ -30,7 +30,9 @@ package actor FriendAddresses: AddressBook {
     private var listener: Task<Void, Never>?
     private var known: [PeerDevice: Known] = [:]
     private var held: [Data: BoardPointer] = [:]
-    private var kept: [PersonID?: [BoardPointer]] = [:]
+    private var kept: [PersonID: [BoardPointer]] = [:]
+    private var sighted: [LocalEntry] = []
+    private var nearby: [PeerDevice: DeviceAddress] = [:]
     private var findingWatcher: Task<Void, Never>?
     private var publisher: Task<Void, Never>?
     private var watcher: Task<Void, Never>?
@@ -66,11 +68,14 @@ package actor FriendAddresses: AddressBook {
             for await _ in changes { await self?.publishAgain() }
         }
         findingWatcher = Task { [weak self] in
-            for await _ in findings { await self?.readKept() }
+            for await _ in findings {
+                await self?.readKept()
+                await self?.readSighted()
+            }
         }
-        if let found = lan?.found() {
+        if let sightings = await lan?.sightings() {
             listener = Task { [weak self] in
-                for await entry in found { await self?.heard(entry) }
+                for await entries in sightings { await self?.heard(entries) }
             }
         }
     }
@@ -87,9 +92,43 @@ package actor FriendAddresses: AddressBook {
         if Set(await groups?.publishing() ?? []) != groupSecrets { await publishAgain() }
     }
 
-    private func heard(_ entry: LocalEntry) async {
-        guard let locator = Base32.decode(entry.name), locator.count == 32 else { return }
-        await take([BoardPointer(locator: locator, sequence: Int64(now()), value: entry.value)], from: nil)
+    private func heard(_ entries: [LocalEntry]) async {
+        sighted = entries
+        await readSighted()
+    }
+
+    private func readSighted() async {
+        guard let circle else { return }
+        let entries = sighted
+        let wanted = entries.isEmpty ? [:] : await wantedSlots(circle)
+        var reached: [PeerDevice: DeviceAddress] = [:]
+        for entry in entries {
+            guard let locator = Base32.decode(entry.name), let (slot, peer) = wanted[locator],
+                  let card = slot.open(entry.value), card.device == peer
+            else { continue }
+            if card.address.isDialable, known[peer]?.address != card.address {
+                accept(BoardPointer(locator: locator, sequence: Int64(now()), value: entry.value), card, for: peer, asked: peer)
+            }
+            if let route = await lan?.route(to: entry.name) {
+                reached[peer] = DeviceAddress(endpoint: card.address.endpoint, relays: [], direct: [route])
+            } else if card.address.isDialable {
+                reached[peer] = card.address
+            }
+        }
+        guard entries == sighted else { return }
+        let before = nearby
+        nearby = reached
+        for (peer, address) in reached where before[peer] != address {
+            Trace(.link).note("nearby \(peer.logCode): in reach")
+            announceLearned.yield(peer)
+        }
+    }
+
+    @discardableResult
+    private func accept(_ pointer: BoardPointer, _ card: AddressCard, for peer: PeerDevice, asked: PeerDevice? = nil) -> Bool {
+        guard learn(card.address, for: peer, sequence: pointer.sequence, asked: asked) else { return false }
+        if (held[pointer.locator]?.sequence ?? .min) < pointer.sequence { held[pointer.locator] = pointer }
+        return true
     }
 
     package func publish(from source: any AddressSource) {
@@ -101,10 +140,8 @@ package actor FriendAddresses: AddressBook {
             var address = source.address
             var putting: Task<Void, Never>?
             while !Task.isCancelled {
-                if address.isDialable {
-                    putting?.cancel()
-                    putting = Task { [address] in await self?.publishUntilStored(address) }
-                }
+                putting?.cancel()
+                putting = Task { [address] in await self?.publishUntilStored(address) }
                 address = await source.addressChanged(from: address, within: Self.republish)
             }
             putting?.cancel()
@@ -146,6 +183,7 @@ package actor FriendAddresses: AddressBook {
         func say(_ address: DeviceAddress?) {
             if let address, told.insert(address).inserted { tell.yield(address) }
         }
+        say(nearby[peer])
         say(known[peer]?.address)
         if let learned = known[peer]?.learned, ContinuousClock.now - learned < trusted {
             try? await Task.sleep(for: headStart)
@@ -191,6 +229,10 @@ package actor FriendAddresses: AddressBook {
         known[peer]?.address
     }
 
+    func nearbyAddress(of peer: PeerDevice) -> DeviceAddress? {
+        nearby[peer]
+    }
+
     @discardableResult
     package func learn(_ address: DeviceAddress, for peer: PeerDevice, sequence: Int64, asked: PeerDevice? = nil) -> Bool {
         guard sequence <= Int64(now() + FindingSlot.dayMilliseconds) else { return false }
@@ -218,7 +260,7 @@ package actor FriendAddresses: AddressBook {
     }
 
     package func publishAgain() async {
-        if let current { await publish(current) }
+        if let address = current ?? source?.address { await publish(address) }
     }
 
     private func publishUntilStored(_ address: DeviceAddress) async {
@@ -231,14 +273,16 @@ package actor FriendAddresses: AddressBook {
 
     @discardableResult
     private func publish(_ address: DeviceAddress) async -> Bool {
-        current = address
         let sequence = nextSequence()
-        var local: [LocalEntry] = []
+        let cards = await ownSlots().compactMap { slot, salt in
+            slot.seal(AddressCard(device: me, address: address, salt: salt)).map { (slot: slot, value: $0, isPassedOn: salt == nil) }
+        }
+        await lan?.announce(cards.filter(\.slot.isFinding).map { LocalEntry(name: Base32.encode($0.slot.locator), value: $0.value) }, answeringAt: source?.localPort)
+        guard address.isDialable else { return true }
+        current = address
         let stored = await withTaskGroup(of: Bool.self) { group in
-            for (slot, salt) in await ownSlots() {
-                guard let value = slot.seal(AddressCard(device: me, address: address, salt: salt)) else { continue }
-                if salt == nil { held[slot.locator] = BoardPointer(locator: slot.locator, sequence: sequence, value: value) }
-                if slot.isFinding { local.append(LocalEntry(name: Base32.encode(slot.locator), value: value)) }
+            for (slot, value, isPassedOn) in cards {
+                if isPassedOn { held[slot.locator] = BoardPointer(locator: slot.locator, sequence: sequence, value: value) }
                 let boards = boards
                 group.addTask { (try? await boards.put(value, sequence: sequence, at: slot.board)) != nil }
             }
@@ -246,7 +290,6 @@ package actor FriendAddresses: AddressBook {
             for await taken in group { stored = stored && taken }
             return stored
         }
-        await lan?.announce(local)
         await retire(groupSecrets.subtracting(await groups?.publishing() ?? []))
         return stored
     }
@@ -315,8 +358,8 @@ package actor FriendAddresses: AddressBook {
         return Array(held.values.sorted { $0.sequence > $1.sequence }.prefix(Self.pointersPerLink))
     }
 
-    package func take(_ pointers: [BoardPointer], from sender: PersonID?) async {
-        kept[sender] = Array(((sender == nil ? kept[sender] ?? [] : []) + pointers.prefix(Self.pointersPerLink)).suffix(Self.pointersPerLink))
+    package func take(_ pointers: [BoardPointer], from sender: PersonID) async {
+        kept[sender] = Array(pointers.prefix(Self.pointersPerLink))
         await readKept()
     }
 
@@ -325,7 +368,7 @@ package actor FriendAddresses: AddressBook {
         let wanted = await wantedSlots(circle)
         let friends = circle.state.friends.union([me.person])
         for (sender, pointers) in kept {
-            if let sender, !friends.contains(sender) {
+            if !friends.contains(sender) {
                 kept[sender] = nil
             } else {
                 kept[sender] = unread(pointers, wanted)
@@ -352,8 +395,7 @@ package actor FriendAddresses: AddressBook {
         pointers.filter { pointer in
             guard let (slot, peer) = wanted[pointer.locator] else { return true }
             guard let card = slot.open(pointer.value), card.device == peer else { return false }
-            guard learn(card.address, for: peer, sequence: pointer.sequence) else { return false }
-            if (held[pointer.locator]?.sequence ?? .min) < pointer.sequence { held[pointer.locator] = pointer }
+            accept(pointer, card, for: peer)
             return false
         }
     }

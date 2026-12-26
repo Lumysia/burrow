@@ -3,7 +3,7 @@ members = ["bundle", "testnet"]
 
 [package]
 name = "burrow-shim"
-version = "0.1.8"
+version = "0.1.9"
 edition = "2024"
 license = "MPL-2.0"
 description = "The byte-moving layer under Burrow's Swift network module: iroh endpoints, boards and mail"

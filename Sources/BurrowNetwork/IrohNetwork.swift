@@ -58,6 +58,8 @@ package final class IrohNetwork: Network, AddressSource {
 
     package var address: DeviceAddress { DeviceAddress(endpoint.address()) }
 
+    package var localPort: UInt16? { endpoint.localPort() }
+
     package func addressChanged(from known: DeviceAddress, within limit: Duration) async -> DeviceAddress {
         DeviceAddress(await endpoint.addressChanged(known: known.shim, withinMs: UInt64(limit / .milliseconds(1))))
     }

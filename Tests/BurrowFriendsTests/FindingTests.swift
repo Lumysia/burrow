@@ -123,6 +123,44 @@ struct FindingTests {
         #expect(try await eventually { await fresh.address(of: ana.peer)?.endpoint == ana.peer.device.bytes })
     }
 
+    @Test func friendsWithNoNetworkAtAllFindEachOtherDeviceToDevice() async throws {
+        let (ana, _, fresh) = try await nearby()
+        let bare = DeviceAddress(endpoint: ana.peer.device.bytes, relays: [], direct: [])
+        world.boards.holdPuts(true)
+        world.boards.delayMisses(.seconds(30))
+        let known = await fresh.cachedAddress(of: ana.peer)
+        await ana.addresses.publish(from: FixedAddress(address: bare, localPort: 20_000))
+        var learned = fresh.learned.makeAsyncIterator()
+        #expect(await learned.next() == ana.peer)
+        #expect(await fresh.addresses(of: ana.peer).first { _ in true } == DeviceAddress(endpoint: bare.endpoint, relays: [], direct: ["127.0.0.1:20000"]))
+        #expect(await fresh.cachedAddress(of: ana.peer) == known)
+        world.boards.releaseHeldPuts()
+    }
+
+    @Test func aFriendBackInReachIsDialedAgainThoughNothingAboutThemChanged() async throws {
+        let (ana, lan, fresh) = try await nearby()
+        let source = FixedAddress(address: DeviceAddress(endpoint: ana.peer.device.bytes, relays: [], direct: []), localPort: 20_000)
+        var learned = fresh.learned.makeAsyncIterator()
+        for _ in 0..<2 {
+            await ana.addresses.publish(from: source)
+            #expect(await learned.next() == ana.peer)
+            await lan.stop()
+            try await until { await fresh.nearbyAddress(of: ana.peer) == nil }
+        }
+    }
+
+    private func nearby() async throws -> (World.Node, MemoryLan.Node, FriendAddresses) {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        #expect(try await eventually { await ben.circle.finding(of: ana.peer.person) != nil })
+        let node = try #require(await ana.addresses.lan as? MemoryLan.Node)
+        await node.stop()
+        let fresh = FriendAddresses(me: ben.peer, boards: world.boards, lan: MemoryLan.Node(world.lan)) { [world] in world.now }
+        await fresh.attach(ben.circle)
+        return (ana, node, fresh)
+    }
+
     @Test func aLookupReadsAllItsSlotsAtOnce() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
@@ -308,6 +346,7 @@ final class MovingAddress: AddressSource {
     }
 
     var address: DeviceAddress { state.withLock { $0.address } }
+    var localPort: UInt16? { nil }
 
     func move(to address: DeviceAddress) {
         let waiting = state.withLock { state in

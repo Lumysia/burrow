@@ -7,11 +7,11 @@ import Darwin
 private let datagramSocket = SOCK_DGRAM
 #endif
 
-final class OneWayRoute: Sendable {
+final class LoopbackHop: Sendable {
     let port: UInt16
     private let descriptor: Int32
 
-    init?(to target: UInt16) {
+    init?(to target: UInt16, answers: Bool) {
         let descriptor = socket(AF_INET, datagramSocket, 0)
         guard descriptor >= 0 else { return nil }
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -25,7 +25,7 @@ final class OneWayRoute: Sendable {
         }
         self.descriptor = descriptor
         port = UInt16(bigEndian: here.sin_port)
-        Thread.detachNewThread { Self.pass(descriptor, to: target) }
+        Thread.detachNewThread { Self.pass(descriptor, to: target, answers: answers) }
     }
 
     func stop() {
@@ -40,10 +40,11 @@ final class OneWayRoute: Sendable {
         return address
     }
 
-    private static func pass(_ descriptor: Int32, to target: UInt16) {
+    private static func pass(_ descriptor: Int32, to target: UInt16, answers: Bool) {
         let size = socklen_t(MemoryLayout<sockaddr_in>.size)
         var packet = [UInt8](repeating: 0, count: 1 << 16)
-        var there = loopback(target)
+        let there = loopback(target)
+        var asker: sockaddr_in?
         while true {
             var sender = sockaddr_in()
             var length = size
@@ -51,8 +52,10 @@ final class OneWayRoute: Sendable {
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { recvfrom(descriptor, &packet, packet.count, 0, $0, &length) }
             }
             guard count > 0 else { break }
-            guard UInt16(bigEndian: sender.sin_port) != target else { continue }
-            _ = withUnsafePointer(to: &there) { pointer in
+            let isAnswer = UInt16(bigEndian: sender.sin_port) == target
+            if !isAnswer { asker = sender }
+            guard var next = isAnswer ? (answers ? asker : nil) : there else { continue }
+            _ = withUnsafePointer(to: &next) { pointer in
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { sendto(descriptor, packet, count, 0, $0, size) }
             }
         }
