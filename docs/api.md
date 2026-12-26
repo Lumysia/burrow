@@ -33,7 +33,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 - Logging: Burrow writes one line per step (`requests`, `relays`, `delivery`, `sync`) with short codes, outcomes and milliseconds, never content or keys. Without a sink they go to the system log under subsystem `burrow` on Apple platforms and nowhere on Linux; `BurrowLog.send(to:)` routes them into the app's own log instead.
 - After a fresh start, friends come back as requests (`friendRequestReceived`) once they find the new device; accepting one brings back what that friend still holds of your conversations.
 - A friend's `changed(to:)` identity becomes a friendship with the new person when you confirm it (`confirmIdentity(of:)`); the old one disappears from the directory.
-- LAN discovery on Apple platforms needs `NSLocalNetworkUsageDescription` and `_burrow._udp` in `NSBonjourServices` in the app's Info.plist; without them the system blocks it and friends are found through relays and boards only.
+- LAN discovery on Apple platforms needs `NSLocalNetworkUsageDescription` and `_burrow._udp` in `NSBonjourServices` in the app's Info.plist; without them the system blocks it and friends are found through relays and boards only. The same two keys cover devices with Wi-Fi on but no network, which find and reach each other directly; nothing else to call.
 - `friendCode()` waits until this device has the person's code: a device linked moments ago gets it with its first sync from another of the person's devices. It throws `closed` if Burrow closes first.
 - `resetFriendCode()` stops new requests through the old code only; friends stay. Invite uses count people, so two of your devices that are apart may each let one more in; every request still needs a yes.
 

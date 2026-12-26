@@ -233,7 +233,7 @@ private actor Lookups {
     }
 }
 
-private struct OpenDirectory: DeviceDirectory {
+struct OpenDirectory: DeviceDirectory {
     func credential() async -> Data { Data() }
 
     func admits(_ peer: PeerDevice, signer: VerifyingKey, credential: Data) async -> Bool { true }

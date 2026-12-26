@@ -80,7 +80,21 @@ extension AddressBook {
 package final class MemoryLan: Sendable {
     package init() {}
 
-    private let state = Mutex<(entries: [UUID: [LocalEntry]], watchers: [UUID: AsyncStream<LocalEntry>.Continuation])>(([:], [:]))
+    private struct State {
+        var entries: [UUID: [LocalEntry]] = [:]
+        var routes: [String: String] = [:]
+        var watchers: [UUID: AsyncStream<[LocalEntry]>.Continuation] = [:]
+    }
+
+    private let state = Mutex(State())
+
+    private func change(_ step: (inout State) -> Void) {
+        state.withLock { state in
+            step(&state)
+            let entries = state.entries.values.flatMap { $0 }
+            for watcher in state.watchers.values { watcher.yield(entries) }
+        }
+    }
 
     package final class Node: LocalNetwork {
         let id = UUID()
@@ -88,33 +102,33 @@ package final class MemoryLan: Sendable {
 
         package init(_ lan: MemoryLan) { self.lan = lan }
 
-        package func announce(_ entries: [LocalEntry]) async {
-            let watchers = lan.state.withLock { state in
+        package func announce(_ entries: [LocalEntry], answeringAt port: UInt16?) async {
+            lan.change { state in
+                for old in state.entries[id] ?? [] { state.routes[old.name] = nil }
                 state.entries[id] = entries
-                return Array(state.watchers.values)
+                if let port { for entry in entries { state.routes[entry.name] = "127.0.0.1:\(port)" } }
             }
-            for watcher in watchers { for entry in entries { watcher.yield(entry) } }
         }
 
-        package func found() -> AsyncStream<LocalEntry> {
-            let (stream, continuation) = AsyncStream<LocalEntry>.makeStream()
-            let existing = lan.state.withLock { state in
-                state.watchers[UUID()] = continuation
-                return state.entries.values.flatMap { $0 }
-            }
-            for entry in existing { continuation.yield(entry) }
+        package func sightings() async -> AsyncStream<[LocalEntry]> {
+            let (stream, continuation) = AsyncStream<[LocalEntry]>.makeStream()
+            lan.change { $0.watchers[UUID()] = continuation }
             return stream
         }
 
-        package func stop() async { lan.state.withLock { _ = $0.entries.removeValue(forKey: id) } }
+        package func route(to name: String) async -> String? { lan.state.withLock { $0.routes[name] } }
+
+        package func stop() async { lan.change { $0.entries[id] = nil } }
     }
 }
 
 package struct FixedAddress: AddressSource {
     package let address: DeviceAddress
+    package let localPort: UInt16?
 
-    package init(address: DeviceAddress) {
+    package init(address: DeviceAddress, localPort: UInt16? = nil) {
         self.address = address
+        self.localPort = localPort
     }
 
     package func addressChanged(from known: DeviceAddress, within limit: Duration) async -> DeviceAddress {

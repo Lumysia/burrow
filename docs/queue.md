@@ -38,7 +38,9 @@ Known gaps, most likely to matter first.
 - `forgetThisDevice` on an ordinary device doesn't ask the keeper to remove it; it stays listed until removed.
 - Fork reports are kept in memory, so a restart reports a forked device again.
 
-- `BonjourNetwork` has no automated test (Linux CI has no Network.framework, and macOS runners may block multicast); check it in the first signed app build on two devices on one Wi-Fi. Linux has no LAN discovery.
+- `BonjourNetwork`'s announcing and looking have no automated test (Linux CI has no Network.framework, and macOS runners may block multicast), nor has device-to-device Wi-Fi, which takes two real devices; check both in a signed app build. Linux has no LAN discovery.
+- Two devices on one Wi-Fi that keeps its clients apart and has no internet (a plane's portal, a hotel) don't find each other, because device-to-device Wi-Fi is off while a network is up; leaving that network makes it work.
+- A link whose network disappears is noticed after up to 30 s (`IrohNetwork.idleTimeout`), and only then replaced by one from device to device.
 - Two devices of a person writing a door or code card in the same millisecond leave one of them on the boards at random; a finder that reaches an offline device tries again later.
 - The held pointers are in memory; after a restart a device passes on only its own until links bring it others'.
 - On iOS, the first dial after the app wakes from a long suspension (an hour or more) often took about 48 s or failed: it started before the woken endpoint had its relay back, and later tries joined it. Later tries now start a fresh dial beside it (`dialAgain`), tested only with a stuck address lookup; whether it is enough on a real phone shows in the `burrow.link` trace (`trying again beside the first try`).

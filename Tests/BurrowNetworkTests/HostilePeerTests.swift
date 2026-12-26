@@ -12,7 +12,7 @@ struct HostilePeerTests {
         let bob = try await net.device()
         let direct = try #require(bob.network.address.direct.first { $0.contains(".") })
         let port = try #require(direct.split(separator: ":").last.flatMap { UInt16($0) })
-        let route = try #require(OneWayRoute(to: port))
+        let route = try #require(LoopbackHop(to: port, answers: false))
         let silent = try await net.device(addresses: OnlyAddress(DeviceAddress(endpoint: bob.network.address.endpoint, relays: [], direct: ["127.0.0.1:\(route.port)"])), dialLimit: .seconds(30))
         let peer = bob.peer
         let dialing = Task { try await silent.network.link(to: peer) }
