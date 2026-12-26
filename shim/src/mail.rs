@@ -95,16 +95,16 @@ pub async fn create_chatmail_account(relay: String, proxy: Option<String>) -> Re
 
 #[uniffi::export]
 pub fn seal_mail(from: String, to: String, key: Vec<u8>, payload: Vec<u8>, now: u64) -> Result<Vec<u8>, ShimError> {
-    let derivation = StringToKey::new_iterated(rand::rngs::OsRng, KEY_HASH, KEY_ROUNDS);
+    let derivation = StringToKey::new_iterated(&mut rand::rng(), KEY_HASH, KEY_ROUNDS);
     sealed(&from, &to, &key, payload, now, derivation)
 }
 
 fn sealed(from: &str, to: &str, key: &[u8], payload: Vec<u8>, now: u64, derivation: StringToKey) -> Result<Vec<u8>, ShimError> {
     let key = password(key)?;
-    let mut rng = rand::rngs::OsRng;
+    let mut rng = rand::rng();
     let mut builder = MessageBuilder::from_bytes("", payload).seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
     builder.encrypt_with_password(derivation, &key).map_err(ShimError::failed)?;
-    let armored = builder.to_armored_string(rng, ArmorOptions { headers: None, include_checksum: false }).map_err(ShimError::failed)?;
+    let armored = builder.to_armored_string(&mut rng, ArmorOptions { headers: None, include_checksum: false }).map_err(ShimError::failed)?;
     let boundary = data_encoding::HEXLOWER.encode(&random::<16>());
     let id = data_encoding::HEXLOWER.encode(&random::<16>());
     let domain = from.rsplit_once('@').map_or("localhost", |(_, domain)| domain);
@@ -381,6 +381,6 @@ mod tests {
     #[test]
     fn mail_that_asks_for_an_expensive_derivation_stays_closed() {
         assert_eq!(opened(StringToKey::Argon2 { salt: [1; 16], t: 1, p: 1, m_enc: 4 }), None);
-        assert_eq!(opened(StringToKey::new_iterated(rand::rngs::OsRng, KEY_HASH, 255)), None);
+        assert_eq!(opened(StringToKey::new_iterated(&mut rand::rng(), KEY_HASH, 255)), None);
     }
 }
