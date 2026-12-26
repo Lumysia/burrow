@@ -22,6 +22,8 @@ package final class TestNetwork: Sendable {
         self.relayURL = relayURL
     }
 
+    package static let dialLimit: Duration = .seconds(8)
+
     package static func start() async throws(TestNetworkError) -> TestNetwork {
         guard let relay = try? await LocalRelay.start(), let url = URL(string: relay.url()) else { throw .relayFailed }
         return TestNetwork(relay: relay, relayURL: url)
@@ -39,7 +41,7 @@ package final class TestNetwork: Sendable {
         return try await start(local, direct: true, addresses: addresses, dialLimit: dialLimit)
     }
 
-    package func device(_ local: LocalDevice, directory: any DeviceDirectory, addresses: (any AddressBook)? = nil, dialLimit: Duration = LinkProtocol.dialLimit) async throws(TestNetworkError) -> TestDevice {
+    package func device(_ local: LocalDevice, directory: any DeviceDirectory, addresses: (any AddressBook)? = nil, dialLimit: Duration = TestNetwork.dialLimit) async throws(TestNetworkError) -> TestDevice {
         try await start(local, direct: true, directory: directory, addresses: addresses, dialLimit: dialLimit)
     }
 
@@ -68,7 +70,7 @@ package final class TestNetwork: Sendable {
         await relay.stop()
     }
 
-    private func start(_ local: LocalDevice, direct: Bool, proxy: URL? = nil, directory: (any DeviceDirectory)? = nil, addresses: (any AddressBook)? = nil, dialLimit: Duration = LinkProtocol.dialLimit) async throws(TestNetworkError) -> TestDevice {
+    private func start(_ local: LocalDevice, direct: Bool, proxy: URL? = nil, directory: (any DeviceDirectory)? = nil, addresses: (any AddressBook)? = nil, dialLimit: Duration = TestNetwork.dialLimit) async throws(TestNetworkError) -> TestDevice {
         let settings = EndpointSettings(relays: [RelayServer(url: relayURL)], proxy: proxy, direct: direct, dialLimit: dialLimit)
         let network: IrohNetwork
         do {

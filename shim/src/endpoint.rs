@@ -84,7 +84,10 @@ impl Endpoint {
             .iter()
             .map(|relay| {
                 let url: RelayUrl = relay.url.parse().map_err(ShimError::invalid)?;
-                let base = RelayConfig::from(url);
+                let mut base = RelayConfig::from(url);
+                if base.url.scheme() == "http" {
+                    base.quic = None;
+                }
                 Ok(match &relay.token {
                     Some(token) => base.with_auth_token(token.clone()),
                     None => base,
