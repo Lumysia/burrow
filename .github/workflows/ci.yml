@@ -6,21 +6,43 @@ on:
     tags: ['v*']
     paths-ignore: ['**.md']
   pull_request:
+    types: [opened, synchronize, reopened, closed]
     paths-ignore: ['**.md']
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:
   BURROW_SHIM: source
 
 jobs:
+  gate:
+    name: still to test
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.tested.outputs.done != 'true' }}
+    steps:
+      - id: tested
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TREE: ${{ github.event.head_commit.tree_id }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?status=success&per_page=50" --jq '.workflow_runs[].head_commit.tree_id' | grep -x "$TREE" > /dev/null; then
+            echo "done=true" >> "$GITHUB_OUTPUT"
+          fi
+
   shim-linux:
     name: shim (Linux)
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     timeout-minutes: 30
     runs-on: ubuntu-latest
     container: swift:6.4-noble
@@ -48,29 +70,6 @@ jobs:
           name: shim-linux
           path: shim/build/BurrowShimFFI.artifactbundle
 
-  shim-apple:
-    name: shim (Apple)
-    timeout-minutes: 45
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/cache@v6
-        id: shim
-        with:
-          path: shim/build/BurrowShimFFI.xcframework
-          key: shim-apple-${{ hashFiles('shim/**', 'Sources/BurrowShim/**', 'Sources/BurrowTestShim/**', '!shim/build/**', '!shim/target/**') }}
-      - if: steps.shim.outputs.cache-hit != 'true'
-        run: |
-          export PATH="$HOME/.cargo/bin:$PATH"
-          shim/build.sh apple aarch64-apple-darwin aarch64-apple-ios-sim x86_64-apple-ios
-          git diff --exit-code Sources/BurrowShim Sources/BurrowTestShim
-      - uses: actions/upload-artifact@v7
-        with:
-          name: shim-apple
-          path: shim/build/BurrowShimFFI.xcframework
-
   linux:
     name: swift test (Linux)
     timeout-minutes: 45
@@ -96,17 +95,24 @@ jobs:
 
   apple:
     name: swift test (macOS) and iOS build
-    timeout-minutes: 45
-    needs: shim-apple
+    timeout-minutes: 60
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v8
+      - uses: actions/cache@v6
+        id: shim
         with:
-          name: shim-apple
           path: shim/build/BurrowShimFFI.xcframework
+          key: shim-apple-${{ hashFiles('shim/**', 'Sources/BurrowShim/**', 'Sources/BurrowTestShim/**', '!shim/build/**', '!shim/target/**') }}
+      - if: steps.shim.outputs.cache-hit != 'true'
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          shim/build.sh apple aarch64-apple-darwin aarch64-apple-ios-sim x86_64-apple-ios
+          git diff --exit-code Sources/BurrowShim Sources/BurrowTestShim
       - uses: actions/cache@v6
         with:
           path: .build
