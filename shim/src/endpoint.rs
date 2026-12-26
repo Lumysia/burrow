@@ -137,6 +137,10 @@ impl Endpoint {
         self.open().map_or_else(|| address(EndpointAddr::new(self.id)), |inner| address(inner.addr()))
     }
 
+    pub fn local_port(&self) -> Option<u16> {
+        self.open()?.bound_sockets().iter().find(|socket| socket.is_ipv4()).map(|socket| socket.port())
+    }
+
     pub async fn address_changed(&self, known: EndpointAddress, within_ms: u64) -> EndpointAddress {
         let Some(inner) = self.open() else { return known };
         let mut watcher = inner.watch_addr();
