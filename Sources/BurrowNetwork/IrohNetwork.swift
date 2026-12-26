@@ -89,6 +89,13 @@ package final class IrohNetwork: Network, AddressSource {
         }
     }
 
+    package func leaveLostLinks() async {
+        for link in await table.liveLinks() where !link.isCarriedNearby {
+            Trace(.link).note("link \(link.peer.logCode): left, this device lost its networks")
+            await link.close()
+        }
+    }
+
     package func dialAgain(_ peer: PeerDevice? = nil) async {
         await table.dialAgain(peer)
     }

@@ -12,10 +12,11 @@ final class Reach: Sendable {
     private let lost: AsyncStream<PeerDevice>
     private let written: AsyncStream<LogScope>
     private let source: IrohNetwork
+    private let cutOffs: AsyncStream<Void>?
     private let first: @Sendable () async -> Void
     private let tasks = Mutex<[Task<Void, Never>]>([])
 
-    init(membership: PeopleMembership, keeper: LinkKeeper, events: AsyncStream<BurrowEvent>, learned: AsyncStream<PeerDevice>, lost: AsyncStream<PeerDevice>, written: AsyncStream<LogScope>, source: IrohNetwork, first: @escaping @Sendable () async -> Void) {
+    init(membership: PeopleMembership, keeper: LinkKeeper, events: AsyncStream<BurrowEvent>, learned: AsyncStream<PeerDevice>, lost: AsyncStream<PeerDevice>, written: AsyncStream<LogScope>, source: IrohNetwork, cutOffs: AsyncStream<Void>?, first: @escaping @Sendable () async -> Void) {
         self.membership = membership
         self.keeper = keeper
         self.events = events
@@ -23,6 +24,7 @@ final class Reach: Sendable {
         self.lost = lost
         self.written = written
         self.source = source
+        self.cutOffs = cutOffs
         self.first = first
     }
 
@@ -55,6 +57,10 @@ final class Reach: Sendable {
                         let peers = Set(await membership.devices(in: scope).filter { $0.isActive && $0.peer != membership.me }.map(\.peer))
                         Task { await keeper.wake(peers) }
                     }
+                },
+                Task { [source, cutOffs] in
+                    guard let cutOffs else { return }
+                    for await _ in cutOffs { await source.leaveLostLinks() }
                 },
                 Task { [keeper, source] in
                     var known = source.address

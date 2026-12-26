@@ -47,6 +47,12 @@ final class IrohLink: Link {
 
     var paths: [NetworkPath] { state.withLock { $0.paths } }
 
+    var isCarriedNearby: Bool { Self.isCarriedNearby(connection.paths()) }
+
+    static func isCarriedNearby(_ paths: [PathInfo]) -> Bool {
+        paths.contains { $0.relay == nil && $0.address.contains(Loopback.host) }
+    }
+
     var isClosed: Bool { state.withLock { $0.closed } }
 
     func open(_ name: ChannelName) async throws(ChannelError) -> any Channel {

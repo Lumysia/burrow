@@ -11,9 +11,14 @@ package struct LocalEntry: Hashable, Sendable {
     }
 }
 
+enum Loopback {
+    static let host = "127.0.0.1"
+}
+
 package protocol LocalNetwork: Sendable {
     func announce(_ entries: [LocalEntry], answeringAt port: UInt16?) async
     func sightings() async -> AsyncStream<[LocalEntry]>
     func route(to name: String) async -> String?
+    func cutOffs() async -> AsyncStream<Void>
     func stop() async
 }

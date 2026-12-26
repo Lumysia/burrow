@@ -118,6 +118,8 @@ package final class MemoryLan: Sendable {
 
         package func route(to name: String) async -> String? { lan.state.withLock { $0.routes[name] } }
 
+        package func cutOffs() async -> AsyncStream<Void> { AsyncStream { $0.finish() } }
+
         package func stop() async { lan.change { $0.entries[id] = nil } }
     }
 }
