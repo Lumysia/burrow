@@ -72,6 +72,7 @@ package actor LiveSession {
     private var sinceAck = 0
     private var sinceAckBytes = 0
     private var roomWaiters: [CheckedContinuation<Void, Never>] = []
+    private var closingWaiters: [CheckedContinuation<Void, Never>] = []
     private var stall: Task<Void, Never>?
     private var grace: Task<Void, Never>?
     private var redialing: Task<Void, Never>?
@@ -135,6 +136,7 @@ package actor LiveSession {
         let generation = attach(channel, reading: false)
         attachment?.writer.post(.opened)
         goLive(peerReceived: 0)
+        resumeClosing()
         return generation
     }
 
@@ -275,6 +277,7 @@ package actor LiveSession {
     }
 
     package func close() async {
+        if !closed, dial == nil, generation == 0 { await withCheckedContinuation { closingWaiters.append($0) } }
         guard !closed else { return }
         if let attachment, case .live = attachment.phase {
             let farewell = Task { [timing] in
@@ -289,6 +292,11 @@ package actor LiveSession {
 
     func abandon() async {
         await finish(error: nil)
+    }
+
+    private func resumeClosing() {
+        for waiter in closingWaiters { waiter.resume() }
+        closingWaiters = []
     }
 
     private func carry(_ datagram: Data) {
@@ -416,6 +424,7 @@ package actor LiveSession {
         pathUpdates.finish()
         for waiter in roomWaiters { waiter.resume() }
         roomWaiters = []
+        resumeClosing()
         await ended(self)
     }
 }

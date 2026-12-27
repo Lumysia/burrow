@@ -207,6 +207,33 @@ struct HostileRoomTests {
         #expect(outcomes.dropLast().allSatisfy { $0 == .accepted } && outcomes.last == .full)
     }
 
+    @Test func aGuestDeniedBeforeItsChannelIsTakenUpStillHearsIt() async throws {
+        let ana = try LocalPerson.create(at: 1).person.peer
+        let ben = try LocalPerson.create(at: 1).person.peer
+        let network = MemoryNetwork()
+        var links = network.node(for: ana).links.makeAsyncIterator()
+        let guest = try await network.node(for: ben).link(to: ana).open(LiveFrame.channel)
+        var channels = try #require(await links.next()).incoming.makeAsyncIterator()
+        let atHost = try #require(await channels.next())
+        let content = RoomTicketContent(room: .random(), host: ana, address: nil)
+        let host = RoomHost(content: content, access: .inviteOnly, guestLimit: nil, approving: true, hub: EventHub(), address: { nil }) { _ in }
+        let session = LiveSession(id: Randomness.bytes(LiveFrame.idBytes), peer: ben, purpose: .room(ticket: content.ticket.bytes), timing: LiveTiming(), dial: nil) { _ in }
+        #expect(await host.admit(content.ticket, session: session) == .accepted)
+        var requests = host.requests.makeAsyncIterator()
+        let request = try #require(await requests.next())
+        let heard = Mutex<[Data]>([])
+        let listening = Task {
+            for try await bytes in guest.messages { heard.withLock { $0.append(bytes) } }
+        }
+        defer { listening.cancel() }
+        let denying = Task { await host.deny(request) }
+        try await Task.sleep(for: .milliseconds(100))
+        _ = await session.accept(on: atHost)
+        await denying.value
+        let expected = try [LiveFrame.opened, .message(1, Wire.encode(RoomFrame.removed)), .end].map { try Wire.encode($0) }
+        #expect(try await eventually { heard.withLock { $0 } == expected })
+    }
+
     @Test func blockingAMemberBlocksTheirOtherDevicesToo() async throws {
         let ana = try LocalPerson.create(at: 1).person.peer
         let other = PeerDevice(person: ana.person, device: try LocalPerson.create(at: 1).person.peer.device)

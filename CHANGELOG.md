@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- A room join that the host denied, or a public room closed, the instant the request arrived could leave the guest's `join` waiting for ever. It now ends as `.notAllowed` or `.unreachable` like any other.
 - A chat no longer says for ever that earlier messages are coming back. Entries of a removed device that this device will never take, because others kept more of its log than its signed end covers, are no gap any more; what only a removed device held, or a conversation you left, is `.missing` instead of `.waitingForSource`. `BackfillState.fetching` counts synced entries of every kind, not messages, so don't show its numbers as messages.
 - A message unsent in Saved Messages (`.own`) is gone from the chat and the chat list instead of staying as `.retracted`, also those unsent before. The first open with this version reads the chats again from the log. Nothing to do.
 - Friends' devices, and your own, find and reach each other with Wi-Fi on but no network and no internet, also when only one of them is without: chats, rooms and channels go straight from device to device. Apple devices only; the Info.plist keys for local discovery cover it. Friends on one network without internet are also found at once instead of after the boards' time limits, and one who comes back into reach is dialed at once. Nothing to do.
