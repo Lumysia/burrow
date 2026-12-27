@@ -129,10 +129,10 @@ jobs:
           key: windows-${{ hashFiles('Package.resolved') }}
       - run: |
           sqlite=$(cygpath -m "$PWD/vcpkg_installed/x64-windows-static-md")
-          swift build --build-tests -Xcc "-I$sqlite/include" -Xlinker "-LIBPATH:$sqlite/lib"
+          swift build --build-tests -Xcc "-I$sqlite/include" -Xswiftc "-L$sqlite/lib"
       - run: |
           sqlite=$(cygpath -m "$PWD/vcpkg_installed/x64-windows-static-md")
-          swift test --skip-build -Xcc "-I$sqlite/include" -Xlinker "-LIBPATH:$sqlite/lib"
+          swift test --skip-build -Xcc "-I$sqlite/include" -Xswiftc "-L$sqlite/lib"
         timeout-minutes: 25
 
   apple:
