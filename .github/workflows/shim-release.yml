@@ -36,6 +36,24 @@ jobs:
           name: shim-linux-${{ matrix.arch }}
           path: shim/build/BurrowShimFFI.artifactbundle
 
+  windows:
+    name: shim (Windows)
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: |
+          shim/build.sh windows
+          git diff --exit-code Sources/BurrowShim Sources/BurrowTestShim
+      - uses: actions/upload-artifact@v7
+        with:
+          name: shim-windows
+          path: shim/build/BurrowShimFFI.artifactbundle
+
   apple:
     name: shim (Apple)
     runs-on: macos-26
@@ -53,7 +71,7 @@ jobs:
           path: shim/build/BurrowShimFFI.xcframework.zip
 
   publish:
-    needs: [linux, apple]
+    needs: [linux, windows, apple]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -66,7 +84,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
-      - run: .github/scripts/merge-shim-bundles.py artifacts/shim-linux-* artifacts/BurrowShimFFI.artifactbundle
+      - run: .github/scripts/merge-shim-bundles.py artifacts/shim-linux-* artifacts/shim-windows artifacts/BurrowShimFFI.artifactbundle
       - run: |
           cd artifacts
           zip -qry BurrowShimFFI.artifactbundle.zip BurrowShimFFI.artifactbundle

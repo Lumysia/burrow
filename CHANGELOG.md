@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- Burrow builds and runs on Windows (x86_64, Swift 6.4, Visual Studio 2022, SQLite with FTS5, JSON and snapshots). As on Linux there is no Keychain and no nearby discovery, and the system proxy isn't read. The released shim has no Windows binary before the next `shim-v*` tag; build it with `shim/build.sh windows` and `BURROW_SHIM=source`.
 - Friends' devices, and your own, find and reach each other with Wi-Fi on but no network and no internet, also when only one of them is without: chats, rooms and channels go straight from device to device. Apple devices only; the Info.plist keys for local discovery cover it. Friends on one network without internet are also found at once instead of after the boards' time limits, and one who comes back into reach is dialed at once. Nothing to do.
 - A device that loses its last network reaches friends nearby within seconds instead of after 30. The log says which interfaces nearby devices are seen on, and with no network whether the device-to-device radio is up. Nothing to do.
 - Invite links read again and rooms opened in the first moment after `Burrow.open` could lack this device's address, so the other side had to find it first. Of two address changes in the same millisecond, the boards now keep the newer. Nothing to do.

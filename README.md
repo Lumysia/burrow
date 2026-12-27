@@ -16,7 +16,7 @@ Burrow started inside [NX2Apple Online](https://github.com/Lumysia/nx2apple-onli
 - `BurrowAssembly`: `Burrow.open(_:)`, which opens the real Burrow from a folder (see Opening a Burrow below).
 - `BurrowFake`: `FakeBurrow(.sample).burrow` is a working `Burrow` held in memory, with sample friends, groups and history, and controls to simulate what other people do (`receive`, `requestFriendship`, `setPresence`, `backfill`, ...).
 
-Requires iOS 26 or macOS 26 (CryptoKit's ML-DSA and X-Wing) with Xcode 26, or Linux with Swift 6.4 for an always-on device.
+Requires iOS 26 or macOS 26 (CryptoKit's ML-DSA and X-Wing) with Xcode 26, or Linux with Swift 6.4 for an always-on device. It also builds on Windows (x86_64) with Swift 6.4 and Visual Studio 2022; the Windows job in `.github/workflows/ci.yml` shows the SQLite it needs.
 
 ## Opening a Burrow
 
