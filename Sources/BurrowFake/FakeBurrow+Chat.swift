@@ -46,6 +46,7 @@ extension FakeBurrow: Conversations {
 
     public func retract(_ message: MessageID) async throws(BurrowError) {
         guard self.message(message)?.sender == me else { throw .notAllowed }
+        if message.scope == .own { return try await deleteForMe(message) }
         try change(message) { message in
             message.content = .retracted
             message.attachments = []

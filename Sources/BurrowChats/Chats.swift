@@ -137,7 +137,7 @@ package actor Chats {
     func announce(_ dot: Dot, in scope: LogScope, live: Bool) async {
         guard let visible = visible(scope), let stored = try? read({ db in try StoredMessage.fetch(scope, dot, db) }) else { return }
         let message = await show([stored], in: scope)[0]
-        guard dot.device != me.device, !stored.deleted else { return }
+        guard dot.device != me.device, !stored.isGone else { return }
         if stored.forApp { return hub.publish(.appMessageReceived(message, isFromMe: stored.mine)) }
         guard live else { return }
         if stored.note == .replacedNote { return hub.publish(.messageChanged(message)) }
@@ -192,7 +192,7 @@ package actor Chats {
     func show(_ rows: [StoredMessage], in scope: LogScope) async -> [Message] {
         let messages = await built(rows)
         if let visible = visible(scope), let view = views[visible] {
-            let gone = Set(zip(rows, messages).filter { row, _ in row.deleted || row.cleared || row.forApp }.map(\.1.id))
+            let gone = Set(zip(rows, messages).filter { row, _ in row.isGone || row.cleared || row.forApp }.map(\.1.id))
             await MainActor.run {
                 for message in messages {
                     if gone.contains(message.id) { view.forget(message.id) } else { view.apply(message) }
@@ -316,7 +316,7 @@ package actor Chats {
     package func messages(of kinds: Set<KindName>, in scope: Scope, newest limit: Int?) async throws(BurrowError) -> [Message] {
         let rows = try read { db in
             let stored = try Row.fetchCursor(db, sql: """
-                SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND deleted = 0 AND (cleared = 0 OR \(ChatProjection.forApp))
+                SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND gone = 0 AND (cleared = 0 OR \(ChatProjection.forApp))
                 AND app_kind IN (SELECT value FROM json_each(?)) ORDER BY time DESC, author DESC, sequence DESC
                 """, arguments: [LogScope(scope, me: me.person).key, String(decoding: try JSONEncoder().encode(kinds.map(\.rawValue)), as: UTF8.self)])
             var rows: [StoredMessage] = []

@@ -21,20 +21,19 @@ extension SyncEngine {
         return await settle(.held(by: device, author: me.peer.device, through: sequence, in: scope), within: limit)
     }
 
-    func resumeSettled() {
-        for (id, waiting) in settling where isReached(waiting.goal) {
-            settling[id] = nil
-            waiting.continuation.resume(returning: true)
+    func resumeSettled() async {
+        for (id, waiting) in settling where await isReached(waiting.goal) {
+            settling.removeValue(forKey: id)?.continuation.resume(returning: true)
         }
     }
 
     private func settle(_ goal: Settling.Goal, within limit: Duration) async -> Bool {
-        if isReached(goal) { return true }
         let id = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 settling[id] = Settling(goal: goal, continuation: continuation)
                 Task { [weak self] in
+                    await self?.resumeSettled()
                     try? await Task.sleep(for: limit)
                     await self?.stopWaiting(id)
                 }
@@ -48,14 +47,18 @@ extension SyncEngine {
         settling.removeValue(forKey: id)?.continuation.resume(returning: false)
     }
 
-    private func isReached(_ goal: Settling.Goal) -> Bool {
+    private func isReached(_ goal: Settling.Goal) async -> Bool {
         switch goal {
         case .syncedFromOwnDevices:
             let scope = LogScope.own(me.peer.person)
+            let devices = await membership.devices(in: scope)
             return sessions.values.contains { state in
                 guard state.session.peer.person == me.peer.person, let known = state.known[scope] else { return false }
-                let held = (try? reading { db in try known.keys.map { ($0, try db.log(scope, $0).contiguous) } }) ?? []
-                return held.allSatisfy { author, contiguous in contiguous >= known[author, default: 0] }
+                return (try? reading { db in
+                    try known.allSatisfy { author, through in
+                        try db.log(scope, author).contiguous >= min(through, db.furthest(of: author, in: scope, among: devices))
+                    }
+                }) ?? false
             }
         case .held(let device, let author, let sequence, let scope):
             let reports = (try? reading { db in try db.reports(scope, author) }) ?? [:]

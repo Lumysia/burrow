@@ -4,6 +4,8 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- A chat no longer says for ever that earlier messages are coming back. Entries of a removed device that this device will never take, because others kept more of its log than its signed end covers, are no gap any more; what only a removed device held, or a conversation you left, is `.missing` instead of `.waitingForSource`. `BackfillState.fetching` counts synced entries of every kind, not messages, so don't show its numbers as messages.
+- A message unsent in Saved Messages (`.own`) is gone from the chat and the chat list instead of staying as `.retracted`, also those unsent before. The first open with this version reads the chats again from the log. Nothing to do.
 - Friends' devices, and your own, find and reach each other with Wi-Fi on but no network and no internet, also when only one of them is without: chats, rooms and channels go straight from device to device. Apple devices only; the Info.plist keys for local discovery cover it. Friends on one network without internet are also found at once instead of after the boards' time limits, and one who comes back into reach is dialed at once. Nothing to do.
 - A device that loses its last network reaches friends nearby within seconds instead of after 30. The log says which interfaces nearby devices are seen on, and with no network whether the device-to-device radio is up. Nothing to do.
 - Invite links read again and rooms opened in the first moment after `Burrow.open` could lack this device's address, so the other side had to find it first. Of two address changes in the same millisecond, the boards now keep the newer. Nothing to do.

@@ -85,7 +85,7 @@ extension Chats {
     }
 
     private func mark(_ elements: Set<Data>, _ mark: Mark, _ kind: KindDescriptor) -> Set<LogScope> {
-        let column = mark == .read ? "read" : "deleted"
+        let column = mark == .read ? "read" : "gone"
         return (try? write { db in
             var touched = Set<LogScope>()
             for element in elements {

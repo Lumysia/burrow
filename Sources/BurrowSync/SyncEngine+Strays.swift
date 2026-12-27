@@ -50,7 +50,7 @@ extension SyncEngine {
         return (try? reading { db in
             try devices.allSatisfy { device in
                 let mine = try db.log(scope, device.peer.device)
-                return mine.forked || mine.contiguous >= min(known[device.peer.device] ?? 0, device.lastSequence ?? .max)
+                return try mine.forked || mine.contiguous >= min(known[device.peer.device] ?? 0, db.furthest(of: device.peer.device, in: scope, among: devices))
             }
         }) ?? false
     }

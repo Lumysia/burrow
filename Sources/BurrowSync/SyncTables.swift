@@ -67,6 +67,15 @@ extension Database {
         return (signed, row["applied"])
     }
 
+    func furthest(of author: DeviceID, in scope: LogScope, among devices: [ScopeDevice]) throws -> UInt64 {
+        let contiguous = try log(scope, author).contiguous
+        guard let device = devices.first(where: { $0.peer.device == author }) else { return contiguous }
+        guard let last = device.lastSequence else { return .max }
+        guard let end = device.end, end.sequence > contiguous else { return max(last, contiguous) }
+        let isRefuted = try storedEntry(scope, author, end.sequence).map { $0.signed.digest != end.head } ?? false
+        return isRefuted ? max(last, contiguous) : end.sequence
+    }
+
     func firstEntry(leadingTo end: LogEnd, above position: LogPosition, in scope: LogScope) throws -> UInt64? {
         let pruned = try pruned(scope, end.device)
         var (sequence, expected) = (end.sequence, end.head as Digest?)
