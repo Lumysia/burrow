@@ -121,8 +121,8 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: vcpkg_installed
-          key: vcpkg-sqlite3-fts5-snapshot
-      - run: '"$VCPKG_INSTALLATION_ROOT/vcpkg" install "sqlite3[core,fts5,snapshot]:x64-windows-static-md" --classic --x-install-root=vcpkg_installed'
+          key: vcpkg-sqlite3-fts5-json1-snapshot
+      - run: '"$VCPKG_INSTALLATION_ROOT/vcpkg" install "sqlite3[core,fts5,json1,snapshot]:x64-windows-static-md" --classic --x-install-root=vcpkg_installed'
       - uses: actions/cache@v6
         with:
           path: .build
