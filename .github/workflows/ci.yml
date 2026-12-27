@@ -98,7 +98,7 @@ jobs:
     needs: gate
     if: needs.gate.outputs.run == 'true'
     timeout-minutes: 60
-    runs-on: windows-latest
+    runs-on: windows-2022
     defaults:
       run:
         shell: bash
@@ -118,7 +118,6 @@ jobs:
         run: |
           shim/build.sh windows
           git diff --exit-code Sources/BurrowShim Sources/BurrowTestShim
-          cargo rustc --manifest-path shim/Cargo.toml --locked --release -p burrow-bundle --lib -- --print native-static-libs
       - uses: actions/cache@v6
         with:
           path: vcpkg_installed
