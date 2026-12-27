@@ -31,7 +31,7 @@ final class Crowd: Sendable {
             state.inside += 1
             if state.inside == size { state.gathered = true }
         }
-        while !gathered, ContinuousClock.now < deadline { usleep(1_000) }
+        while !gathered, ContinuousClock.now < deadline { Thread.sleep(forTimeInterval: 0.001) }
         state.withLock { $0.inside -= 1 }
     }
 }

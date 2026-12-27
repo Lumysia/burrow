@@ -6,20 +6,20 @@ package protocol PartialWriting: Sendable {
 }
 
 package final class PartialFile: PartialWriting {
-    private let descriptor: Int32
+    private let file: RawFile
 
     package init(_ url: URL) throws(BurrowError) {
-        descriptor = open(url.path, O_WRONLY | O_CLOEXEC)
-        guard descriptor >= 0 else { throw .storageFull }
+        guard let file = RawFile(url, writing: true) else { throw .storageFull }
+        self.file = file
     }
 
     deinit {
-        close(descriptor)
+        file.close()
     }
 
     package func place(_ data: Data, at offsets: [UInt64]) throws(BurrowError) {
         for offset in offsets {
-            let written = data.withUnsafeBytes { buffer in pwrite(descriptor, buffer.baseAddress, buffer.count, off_t(offset)) }
+            let written = data.withUnsafeBytes { file.write($0, at: offset) }
             guard written == data.count else { throw .storageFull }
         }
     }

@@ -2,7 +2,7 @@
 
 import PackageDescription
 
-#if os(Linux)
+#if os(Linux) || os(Windows)
 let shimArtifact = "BurrowShimFFI.artifactbundle"
 #else
 let shimArtifact = "BurrowShimFFI.xcframework"
@@ -74,6 +74,19 @@ let package = Package(
                 .linkedFramework("SystemConfiguration", .when(platforms: [.macOS, .iOS])),
                 .linkedFramework("Network", .when(platforms: [.macOS, .iOS])),
                 .linkedLibrary("resolv", .when(platforms: [.macOS, .iOS])),
+                .linkedLibrary("advapi32", .when(platforms: [.windows])),
+                .linkedLibrary("bcrypt", .when(platforms: [.windows])),
+                .linkedLibrary("crypt32", .when(platforms: [.windows])),
+                .linkedLibrary("dbghelp", .when(platforms: [.windows])),
+                .linkedLibrary("iphlpapi", .when(platforms: [.windows])),
+                .linkedLibrary("ncrypt", .when(platforms: [.windows])),
+                .linkedLibrary("ntdll", .when(platforms: [.windows])),
+                .linkedLibrary("ole32", .when(platforms: [.windows])),
+                .linkedLibrary("oleaut32", .when(platforms: [.windows])),
+                .linkedLibrary("secur32", .when(platforms: [.windows])),
+                .linkedLibrary("shell32", .when(platforms: [.windows])),
+                .linkedLibrary("userenv", .when(platforms: [.windows])),
+                .linkedLibrary("ws2_32", .when(platforms: [.windows])),
             ]
         ),
         .target(name: "BurrowTestShim", dependencies: ["BurrowShimFFI", "BurrowShim"]),

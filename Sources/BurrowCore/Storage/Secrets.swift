@@ -1,9 +1,4 @@
 import Foundation
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
 #if canImport(Security)
 import Security
 #endif
@@ -60,17 +55,10 @@ package struct FileSecrets: SecretStore {
         guard FileManager.default.createFile(atPath: temporary.path, contents: secret, attributes: [.posixPermissions: 0o600]) else {
             throw .unavailable("cannot create \(temporary.lastPathComponent)")
         }
-        guard Self.flush(temporary), rename(temporary.path, file.path) == 0, Self.flush(folder) else {
-            defer { try? FileManager.default.removeItem(at: temporary) }
-            throw .unavailable("cannot replace \(name): errno \(errno)")
+        guard RawFile.replace(file, with: temporary) else {
+            try? FileManager.default.removeItem(at: temporary)
+            throw .unavailable("cannot replace \(name)")
         }
-    }
-
-    private static func flush(_ url: URL) -> Bool {
-        let file = open(url.path, O_RDONLY)
-        guard file >= 0 else { return false }
-        defer { close(file) }
-        return fsync(file) == 0
     }
 
     package func delete(_ name: String) throws(SecretError) {

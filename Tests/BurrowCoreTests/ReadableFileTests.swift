@@ -14,9 +14,7 @@ struct ReadableFileTests {
 
     static func sparse(_ url: URL, bytes: UInt64) throws {
         #expect(FileManager.default.createFile(atPath: url.path, contents: nil))
-        let handle = try FileHandle(forWritingTo: url)
-        try handle.truncate(atOffset: bytes)
-        try handle.close()
+        #expect(RawFile.extend(url, to: bytes))
     }
 
     #if canImport(Darwin)

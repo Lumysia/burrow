@@ -93,6 +93,49 @@ jobs:
       - run: SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$(getconf _NPROCESSORS_ONLN) .github/scripts/test-side-by-side.sh
         timeout-minutes: 25
 
+  windows:
+    name: swift test (Windows)
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    timeout-minutes: 60
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: SwiftyLab/setup-swift@v1
+        with:
+          swift-version: "6.4"
+      - uses: actions/cache@v6
+        id: shim
+        with:
+          path: shim/build/BurrowShimFFI.artifactbundle
+          key: shim-windows-${{ hashFiles('shim/**', 'Sources/BurrowShim/**', 'Sources/BurrowTestShim/**', '!shim/build/**', '!shim/target/**') }}
+      - if: steps.shim.outputs.cache-hit != 'true'
+        run: |
+          shim/build.sh windows
+          git diff --exit-code Sources/BurrowShim Sources/BurrowTestShim
+          cargo rustc --manifest-path shim/Cargo.toml --locked --release -p burrow-bundle --lib -- --print native-static-libs
+      - uses: actions/cache@v6
+        with:
+          path: vcpkg_installed
+          key: vcpkg-sqlite3-fts5
+      - run: '"$VCPKG_INSTALLATION_ROOT/vcpkg" install "sqlite3[core,fts5]:x64-windows-static-md" --classic --x-install-root=vcpkg_installed'
+      - uses: actions/cache@v6
+        with:
+          path: .build
+          key: windows-${{ hashFiles('Package.resolved') }}
+      - run: |
+          sqlite=$(cygpath -m "$PWD/vcpkg_installed/x64-windows-static-md")
+          swift build --build-tests -Xcc "-I$sqlite/include" -Xlinker "-LIBPATH:$sqlite/lib"
+      - run: |
+          sqlite=$(cygpath -m "$PWD/vcpkg_installed/x64-windows-static-md")
+          swift test --skip-build -Xcc "-I$sqlite/include" -Xlinker "-LIBPATH:$sqlite/lib"
+        timeout-minutes: 25
+
   apple:
     name: swift test (macOS) and iOS build
     timeout-minutes: 60

@@ -145,12 +145,10 @@ extension FileService {
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             if !FileManager.default.fileExists(atPath: partial.path) { _ = FileManager.default.createFile(atPath: partial.path, contents: nil) }
-            let handle = try FileHandle(forWritingTo: partial)
-            try handle.truncate(atOffset: job.file.size)
-            try handle.close()
         } catch {
             throw .storageFull
         }
+        guard RawFile.extend(partial, to: job.file.size) else { throw .storageFull }
         let writer = try partials(partial)
         var offsets: [Data: [UInt64]] = [:]
         var order: [Data] = []

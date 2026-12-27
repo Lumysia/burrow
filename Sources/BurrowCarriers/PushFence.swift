@@ -3,6 +3,8 @@ import Foundation
 import Glibc
 #elseif canImport(Darwin)
 import Darwin
+#elseif os(Windows)
+import WinSDK
 #endif
 
 package struct PushFence: Sendable {
@@ -20,6 +22,11 @@ package struct PushFence: Sendable {
     }
 
     static func resolve(_ host: String) -> [[UInt8]] {
+        #if os(Windows)
+        var started = WSADATA()
+        guard WSAStartup(0x0202, &started) == 0 else { return [] }
+        defer { WSACleanup() }
+        #endif
         var hints = addrinfo()
         hints.ai_family = AF_UNSPEC
         var list: UnsafeMutablePointer<addrinfo>?
