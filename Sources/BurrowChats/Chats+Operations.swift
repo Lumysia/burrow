@@ -90,7 +90,7 @@ extension Chats {
             for author in Set(marks.map(\.device)) {
                 let key = LogKey(scope: logScope, author: author)
                 let arguments: StatementArguments = [key.scope.key, key.author.bytes]
-                let firstUnread = try Int64.fetchOne(db, sql: "SELECT MIN(sequence) FROM chat_messages WHERE scope = ? AND author = ? AND read = 0 AND deleted = 0 AND NOT \(ChatProjection.forApp)", arguments: arguments)
+                let firstUnread = try Int64.fetchOne(db, sql: "SELECT MIN(sequence) FROM chat_messages WHERE scope = ? AND author = ? AND read = 0 AND gone = 0 AND NOT \(ChatProjection.forApp)", arguments: arguments)
                 let last = try Int64.fetchOne(db, sql: "SELECT MAX(sequence) FROM chat_messages WHERE scope = ? AND author = ? AND note != \(NoteState.note.rawValue)", arguments: arguments) ?? 0
                 let known = try Int64.fetchOne(db, sql: "SELECT through FROM chat_read WHERE scope = ? AND author = ?", arguments: arguments) ?? 0
                 let through = UInt64(max(known, min(firstUnread.map { $0 - 1 } ?? last, last)))
@@ -128,7 +128,7 @@ extension Chats {
         guard !query.isEmpty else { return [] }
         let pattern = "%" + query.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_") + "%"
         let rows = try read { db -> [StoredMessage] in
-            var sql = "SELECT \(StoredMessage.columns.split(separator: ", ").map { "m." + $0 }.joined(separator: ", ")) FROM chat_search s JOIN chat_messages m ON m.scope = s.scope AND m.author = s.author AND m.sequence = s.sequence WHERE s.text LIKE ? ESCAPE '\\' AND m.deleted = 0 AND m.cleared = 0"
+            var sql = "SELECT \(StoredMessage.columns.split(separator: ", ").map { "m." + $0 }.joined(separator: ", ")) FROM chat_search s JOIN chat_messages m ON m.scope = s.scope AND m.author = s.author AND m.sequence = s.sequence WHERE s.text LIKE ? ESCAPE '\\' AND m.gone = 0 AND m.cleared = 0"
             var arguments: StatementArguments = [pattern]
             if let scope {
                 sql += " AND m.scope = ?"

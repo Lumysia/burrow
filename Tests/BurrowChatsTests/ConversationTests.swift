@@ -199,6 +199,25 @@ struct ConversationTests {
     }
 
     @Test
+    func unsendingASavedMessageLeavesNothingOnAnyDevice() async throws {
+        let ana = try await world.person(named: "Ana")
+        let laptop = try await world.device(of: ana)
+        let kept = try await ana.conversations.send(Draft(.text("kept")), to: .own)
+        let unsent = try await ana.conversations.send(Draft(.text("unsent")), to: .own)
+        let view = await laptop.conversations.open(.own)
+        #expect(try await eventually { try await laptop.messages(.own).map(\.id) == [kept, unsent] })
+        try await laptop.conversations.retract(unsent)
+        for device in [ana, laptop] {
+            #expect(try await eventually { try await device.messages(.own).map(\.id) == [kept] })
+            #expect(try await eventually { await device.item(.own)?.last?.id == kept })
+            #expect(try await device.conversations.search("unsent", in: .own).isEmpty)
+        }
+        #expect(await MainActor.run { view.messages.map(\.id) } == [kept])
+        let tablet = try await world.device(of: ana)
+        #expect(try await eventually { try await tablet.messages(.own).map(\.id) == [kept] })
+    }
+
+    @Test
     func historyOnANewDeviceArrivesQuietlyAndRead() async throws {
         let (ana, ben) = try await friends()
         _ = try await ana.conversations.send(Draft(.text("old news")), to: .pair(ben.peer.person))

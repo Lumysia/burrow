@@ -238,7 +238,7 @@ extension SyncEngine {
             await take(strays: entries, of: scope, from: session)
         }
         await refreshHistory()
-        resumeSettled()
+        await resumeSettled()
     }
 
     func sendHoldings(of scope: LogScope, through session: SyncSession, asking: Bool = false) {

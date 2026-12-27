@@ -59,7 +59,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 
 ## Conversations
 
-- `send` to `.pair` needs a friend, to `.group` a role of member or above; a reply must be in the same conversation. Only the sender edits or unsends; unsending is a request: someone who already got the message, or a changed app, may keep it, so screens say so.
+- `send` to `.pair` needs a friend, to `.group` a role of member or above; a reply must be in the same conversation. Only the sender edits or unsends; unsending is a request: someone who already got the message, or a changed app, may keep it, so screens say so. A message unsent in `.own` is gone from the conversation, as after `deleteForMe`; `messageChanged` still tells of it once.
 - `deleteForMe`, `clear` and `hide` follow the person to every device. `clear` and `hide` cover only messages the device held when they were used; a message that arrives later, even one sent earlier, shows, and brings a hidden chat back. `markRead(in:)` reads everything from others the conversation holds, not only what a view has loaded; it is shared with your devices, and with the conversation while read receipts are on (`setReadReceipts`, on by default, a setting of the person).
 - Messages of a kind registered with `reader: .app` are between apps: no chat, count, last message or `clear` touches them. The receiving device's own registration decides, so register kinds right after opening; a kind it hasn't registered is shown to the person. Which kinds are the app's is remembered between runs.
 - `messages(of:in:newest:)` gives the messages of the kinds asked for, oldest first, whoever reads them, and reads nothing else of the conversation. A retracted message is left out, and so is one `clear` or `deleteForMe` hid from the person.

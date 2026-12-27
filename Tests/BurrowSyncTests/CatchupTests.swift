@@ -410,6 +410,69 @@ import Testing
         await laptop.engine.membershipChanged()
         #expect(try await eventually { try await laptop.engine.database { db in try db.log(scope, phone.peer.device).contiguous } == 3 })
     }
+    @Test func whatADeviceWroteAfterItsLogEndedIsNoGapThoughOthersStillHoldIt() async throws {
+        let (world, devices) = try await person(devices: 3)
+        let (lost, laptop, phone) = (devices[0], devices[1], devices[2])
+        let scope = LogScope.own(lost.peer.person)
+        await phone.setOnline(false)
+        for number in 1...7 { try await write("\(number)", on: lost) }
+        await laptop.engine.catchUp()
+        #expect(try await eventually { try await laptop.engine.database { db in try db.log(scope, lost.peer.device).contiguous } == 7 })
+        await lost.setOnline(false)
+        world.remove(lost, pinned: [scope: 0])
+        await phone.setOnline(true)
+        #expect(try await eventually { try await phone.engine.database { db in try db.reports(scope, lost.peer.device)[laptop.peer.device]?.contiguous } == 7 })
+        await phone.engine.refreshHistory()
+        #expect(await states(phone).isEmpty)
+        #expect(await phone.engine.settledWithOwnDevices(within: .seconds(2)))
+    }
+
+    @Test func anEndThatDoesNotMatchWhatIsHeldLeavesNoGap() async throws {
+        let (world, devices) = try await person(devices: 3)
+        let (lost, laptop, phone) = (devices[0], devices[1], devices[2])
+        let scope = LogScope.own(lost.peer.person)
+        await phone.setOnline(false)
+        for number in 1...5 { try await write("\(number)", on: lost) }
+        await laptop.engine.catchUp()
+        #expect(try await eventually { try await laptop.engine.database { db in try db.log(scope, lost.peer.device).contiguous } == 5 })
+        let written = try await entries(of: lost, in: scope)
+        await lost.setOnline(false)
+        world.remove(lost, pinned: [scope: 0], ends: [scope: LogEnd(device: lost.peer.device, sequence: 5, head: written[1].digest)])
+        await phone.setOnline(true)
+        #expect(try await eventually { try await phone.engine.database { db in try db.highestStored(scope, lost.peer.device) } == 5 })
+        await phone.engine.refreshHistory()
+        #expect(await states(phone).isEmpty)
+    }
+
+    @Test func aGapOnlyARemovedDeviceCouldFillIsMissing() async throws {
+        let (world, devices) = try await person(devices: 3)
+        let (author, keeper, laptop) = (devices[0], devices[1], devices[2])
+        let scope = LogScope.own(author.peer.person)
+        for device in [author, keeper] { await device.setOnline(false) }
+        _ = await laptop.engine.record([Holding(author: author.peer.device, contiguous: 3, highest: 3)], in: scope, from: keeper.peer.device)
+        world.remove(author, pinned: [scope: 3])
+        await laptop.engine.catchUp()
+        #expect(await states(laptop) == [.waitingForSource])
+        world.remove(keeper, pinned: [:])
+        await laptop.engine.refreshHistory()
+        #expect(await states(laptop) == [.missing(.noDeviceKeptIt)])
+    }
+
+    @Test func aConversationThatEndedWaitsForNobody() async throws {
+        let world = World()
+        let (me, friend) = (try await world.device(of: world.person()), try await world.device(of: world.person()))
+        for device in [me, friend] { try await device.data.register([note]) }
+        world.befriend(me.peer.person, friend.peer.person)
+        let scope = LogScope(.pair(friend.peer.person), me: me.peer.person)
+        _ = await me.engine.record([Holding(author: friend.peer.device, contiguous: 2, highest: 2)], in: scope, from: friend.peer.device)
+        await friend.setOnline(false)
+        await me.engine.catchUp()
+        await me.engine.refreshHistory()
+        #expect(await states(me) == [.waitingForSource])
+        world.unfriend(me.peer.person, friend.peer.person)
+        await me.engine.membershipChanged()
+        #expect(await states(me) == [.missing(.noDeviceKeptIt)])
+    }
 }
 
 private final class Writes: Sendable {

@@ -7,20 +7,26 @@ struct LogView: Sendable {
     let stored: UInt64
     let reports: [DeviceID: Holding]
     let pruned: [(range: ClosedRange<UInt64>, unseen: Bool)]
+    let furthest: UInt64
 
-    var highestKnown: UInt64 { max(stored, reports.values.map(\.highest).max() ?? 0) }
+    var highestKnown: UInt64 { min(max(stored, reports.values.map(\.highest).max() ?? 0), furthest) }
 }
 
 extension SyncEngine {
     func refreshHistory() async {
         var gaps: [HistoryGap] = []
         var stillFetching: [LogScope: [DeviceID: UInt64]] = [:]
+        let shared = Set(await membership.scopes())
         for scope in (try? reading({ db in try db.knownScopes() })) ?? [] {
             guard let visible = scope.scope(for: me.peer.person) else { continue }
-            let others = await membership.devices(in: scope).filter { $0.isActive && $0.peer.device != me.peer.device }
+            let devices = await membership.devices(in: scope)
+            let sources = shared.contains(scope) ? Set(devices.filter { $0.isActive && $0.peer.device != me.peer.device }.map(\.peer.device)) : []
             let views = (try? database { db in
                 try db.authors(in: scope).map { author in
-                    LogView(author: author, position: try db.log(scope, author), stored: try db.highestStored(scope, author), reports: try db.reports(scope, author), pruned: try db.pruned(scope, author))
+                    LogView(
+                        author: author, position: try db.log(scope, author), stored: try db.highestStored(scope, author), reports: try db.reports(scope, author),
+                        pruned: try db.pruned(scope, author), furthest: try db.furthest(of: author, in: scope, among: devices)
+                    )
                 }
             }) ?? []
             for view in views where view.author != me.peer.device && !view.position.forked {
@@ -29,13 +35,13 @@ extension SyncEngine {
                 }
                 let contiguous = view.position.contiguous
                 guard view.highestKnown > contiguous else { continue }
-                let holders = view.reports.filter { $0.key != me.peer.device && $0.value.contiguous > contiguous }
+                let holders = view.reports.filter { sources.contains($0.key) && $0.value.contiguous > contiguous }
                 let state: BackfillState
                 if let source = sessions.values.map(\.session.peer).sorted(by: { $0.device < $1.device }).first(where: { holders[$0.device] != nil }) {
                     let start = fetching[scope]?[view.author] ?? contiguous
                     stillFetching[scope, default: [:]][view.author] = start
                     state = .fetching(from: source, received: Int(clamping: contiguous - min(start, contiguous)), total: Int(clamping: view.highestKnown - min(start, contiguous)))
-                } else if !holders.isEmpty || !others.allSatisfy({ view.reports[$0.peer.device] != nil }) {
+                } else if !holders.isEmpty || !sources.allSatisfy({ view.reports[$0] != nil }) {
                     state = .waitingForSource
                 } else {
                     state = .missing(.noDeviceKeptIt)
