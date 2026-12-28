@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- `RecoveryPhrase.person` says whose phrase it is without opening anything or going online. An app with several identities checks it before `Setup.recover`, which starts a new device list and so shuts out every device the person still has.
 - A room join that the host denied, or a public room closed, the instant the request arrived could leave the guest's `join` waiting for ever. It now ends as `.notAllowed` or `.unreachable` like any other.
 - A chat no longer says for ever that earlier messages are coming back. Entries of a removed device that this device will never take, because others kept more of its log than its signed end covers, are no gap any more; what only a removed device held, or a conversation you left, is `.missing` instead of `.waitingForSource`. `BackfillState.fetching` counts synced entries of every kind, not messages, so don't show its numbers as messages.
 - A message unsent in Saved Messages (`.own`) is gone from the chat and the chat list instead of staying as `.retracted`, also those unsent before. The first open with this version reads the chats again from the log. Nothing to do.

@@ -25,9 +25,3 @@ package struct RootKey: Sendable {
 
     package var person: PersonID { verifyingKey.person }
 }
-
-extension VerifyingKey {
-    package var person: PersonID {
-        try! PersonID(bytes: suite.digest(.personID, mlDSA, ed25519).bytes)
-    }
-}
