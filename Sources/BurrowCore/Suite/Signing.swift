@@ -47,6 +47,8 @@ package struct VerifyingKey: Hashable, Sendable, Codable {
 
     package var digest: Digest { suite.digest(.verifyingKeyID, mlDSA, ed25519) }
 
+    package var person: PersonID { try! PersonID(bytes: suite.digest(.personID, mlDSA, ed25519).bytes) }
+
     package func isValidSignature(_ signature: Signature, for message: Data, purpose: Purpose) -> Bool {
         guard signature.suite == suite, (try? suite.check()) != nil,
               let mlDSAKey = try? MLDSA65.PublicKey(rawRepresentation: mlDSA),

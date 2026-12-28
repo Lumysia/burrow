@@ -68,6 +68,10 @@ extension FakeBurrow: Identity {
         return phrase
     }
 
+    func keep(_ phrase: RecoveryPhrase) {
+        self.phrase = phrase
+    }
+
     public func recoveryPhrase() async throws(BurrowError) -> RecoveryPhrase {
         guard deviceEntries.contains(where: { $0.id == thisDevice && $0.isKeeper }) else { throw .notAllowed }
         return phrase

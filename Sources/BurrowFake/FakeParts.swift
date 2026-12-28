@@ -395,6 +395,10 @@ struct FakeSetup: Setup {
     }
 
     func recover(_ phrase: RecoveryPhrase, deviceName: String) async throws(BurrowError) -> Burrow {
-        await FakeBurrow().burrow
+        var scenario = FakeScenario.fresh("", deviceName: deviceName)
+        scenario.me = phrase.person
+        let fake = await FakeBurrow(scenario)
+        await fake.keep(phrase)
+        return await fake.burrow
     }
 }

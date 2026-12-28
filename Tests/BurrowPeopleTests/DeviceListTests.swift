@@ -18,6 +18,7 @@ struct DeviceListTests {
         #expect(list.verified()?.devices == [phone])
         #expect(list.verified()?.person == root.person)
         #expect(RootKey(root.phrase).person == root.person)
+        #expect(root.phrase.person == root.person)
 
         let stranger = RootKey.generate()
         let forged = SignedDeviceList(body: list.body, root: stranger.verifyingKey, signature: stranger.signer.sign(list.body, for: .deviceList))

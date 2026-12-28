@@ -29,6 +29,8 @@ public struct RecoveryPhrase: Hashable, Sendable, CustomStringConvertible {
         Bits.joining(words.map { RecoveryWords.index[$0]! }, bitsEach: Self.bitsPerWord).prefix(Self.rootByteCount)
     }
 
+    public var person: PersonID { try! SigningKey(seed: root).verifyingKey.person }
+
     public var text: String { words.joined(separator: " ") }
 
     public var description: String { "RecoveryPhrase(\(words.count) words)" }
