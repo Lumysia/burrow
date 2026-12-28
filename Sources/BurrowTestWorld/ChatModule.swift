@@ -1,6 +1,7 @@
 import BurrowChats
 import BurrowCore
 import BurrowSync
+import BurrowTestSupport
 import Foundation
 
 package protocol ChatHolder: WorldModule {
@@ -18,12 +19,13 @@ package struct ChatModule: ChatHolder {
     package let groups: GroupsArea
     package let moments: MomentsArea
     package let engine: SyncEngine
-    package let folder: URL
+    package var folder: URL { temporary.url.appending(path: "app") }
+    private let temporary: TemporaryFolder
 
     package var chat: ChatModule { self }
 
     package init(_ parts: NodeParts) async throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "burrow-chats-\(UUID().uuidString)")
+        let temporary = TemporaryFolder("burrow-chats"), folder = temporary.url
         try FileManager.default.createDirectory(at: folder.appending(path: "app"), withIntermediateDirectories: true)
         fileService = FileService(me: parts.local.peer, store: parts.store, membership: parts.membership, network: parts.router.network(for: [FileFrame.channel]), roots: ["app": folder.appending(path: "app")], storage: folder.appending(path: "burrow"), now: parts.now)
         let (history, list) = await MainActor.run { (HistoryStatus(), ChatList(directory: parts.directory)) }
@@ -41,7 +43,7 @@ package struct ChatModule: ChatHolder {
         groups = GroupsArea(service: groupService)
         moments = MomentsArea(chats: chats, feed: await chats.momentFeed())
         engine = parts.engine
-        self.folder = folder.appending(path: "app")
+        self.temporary = temporary
     }
 
     package func start() async throws {

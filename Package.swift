@@ -49,7 +49,7 @@ let package = Package(
                 .product(name: "SwiftCBOR", package: "SwiftCBOR"),
             ]
         ),
-        .target(name: "BurrowFake", dependencies: ["BurrowCore"]),
+        .target(name: "BurrowFake", dependencies: ["BurrowCore", "BurrowTestSupport"]),
         .target(name: "BurrowTestSupport", dependencies: ["BurrowCore"]),
         .executableTarget(name: "BurrowFuzz", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowChats", "BurrowLive", "BurrowCarriers", "BurrowNetwork"]),
         .target(name: "BurrowSync", dependencies: ["BurrowCore", .product(name: "GRDB", package: "GRDB.swift")]),
