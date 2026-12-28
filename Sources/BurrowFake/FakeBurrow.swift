@@ -1,4 +1,5 @@
 import BurrowCore
+import BurrowTestSupport
 import Foundation
 import Synchronization
 
@@ -36,7 +37,8 @@ public final class FakeBurrow: Sendable {
     var mailAddress: String? = "a1b2c3@chatmail.example.net"
     var storedFiles: [FileID: URL] = [:]
     var placedFiles: [FileID: URL] = [:]
-    let copiedFiles = FileManager.default.temporaryDirectory.appending(path: "burrow-fake-\(UUID().uuidString)")
+    private let temporary = TemporaryFolder("burrow-fake")
+    var copiedFiles: URL { temporary.url }
     public var fileRoots: [String: URL] = [:]
     var storageLimit: UInt64?
     public internal(set) var attachmentKeeping: AttachmentKeeping?
