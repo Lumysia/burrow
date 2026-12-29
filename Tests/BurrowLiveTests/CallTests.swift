@@ -81,6 +81,19 @@ struct CallTests {
         #expect(try await eventually { rings.value.isEmpty && tabletRings.value.isEmpty })
     }
 
+    @Test func onlyAFriendsDeviceThatDoesntAnswerIsRungThroughTheDoorbell() async throws {
+        let world = World.live()
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let tablet = try await world.device(of: ben)
+        try await until { await tablet.relation(of: ana.peer.person) == .friend }
+        await tablet.setOnline(false)
+        let line = try await ana.live.calls.join(.pair(ben.peer.person))
+        #expect(try await eventually { ana.rung == [tablet.peer] })
+        await line.leave()
+    }
+
     @Test func joiningOnAnotherDeviceMovesTheCall() async throws {
         let world = World.live()
         let ana = try await world.person(named: "Ana")

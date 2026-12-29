@@ -7,6 +7,7 @@ import Synchronization
 
 package final class CallBoard: Calls {
     package static let people = 8
+    static let answer: Duration = .seconds(2)
 
     private struct Caller {
         let line: MediaLine
@@ -43,9 +44,10 @@ package final class CallBoard: Calls {
     private let timing: LiveTiming
     private let now: @Sendable () -> UInt64
     private let dial: @Sendable (PeerDevice) async -> (any LinkChannel)?
+    private let ring: @Sendable (PeerDevice) async -> Void
     private let state = Mutex(State())
 
-    init(me: PeerDevice, membership: PeopleMembership, conversations: any Conversations, engine: SyncEngine, hub: EventHub, directory: FriendDirectory, timing: LiveTiming, now: @escaping @Sendable () -> UInt64, dial: @escaping @Sendable (PeerDevice) async -> (any LinkChannel)?) {
+    init(me: PeerDevice, membership: PeopleMembership, conversations: any Conversations, engine: SyncEngine, hub: EventHub, directory: FriendDirectory, timing: LiveTiming, now: @escaping @Sendable () -> UInt64, ring: @escaping @Sendable (PeerDevice) async -> Void, dial: @escaping @Sendable (PeerDevice) async -> (any LinkChannel)?) {
         self.me = me
         self.membership = membership
         self.conversations = conversations
@@ -53,6 +55,7 @@ package final class CallBoard: Calls {
         self.timing = timing
         self.now = now
         self.dial = dial
+        self.ring = ring
         ringer = Ringer(me: me.person, conversations: conversations, engine: engine, hub: hub, directory: directory, now: now)
     }
 
@@ -116,6 +119,10 @@ package final class CallBoard: Calls {
             end(voice)
             throw error
         }
+        Task { [weak self] in
+            guard (try? await Task.sleep(for: Self.answer)) != nil else { return }
+            await self?.ringSilent(for: voice)
+        }
         return voice
     }
 
@@ -140,6 +147,7 @@ package final class CallBoard: Calls {
         }
         guard taken.isIn else { return line.finish(with: .refused) }
         taken.replaced?.finish()
+        line.post(.people([]))
         if let moved = taken.moved { end(moved) }
         ringer.look(at: scope)
         await keepMembers()
@@ -183,6 +191,16 @@ package final class CallBoard: Calls {
     fileprivate func leave(_ voice: CallVoice) async {
         guard let scope = end(voice) else { return }
         await ringer.settle(scope)
+    }
+
+    private func ringSilent(for voice: CallVoice) async {
+        let silent = state.withLock { state -> [PeerDevice] in
+            guard let mine = state.mine, mine.voice === voice else { return [] }
+            return mine.legs.filter { $0.key.person != me.person && !$0.value.isAnswered }.map(\.key)
+        }
+        await withTaskGroup(of: Void.self) { group in
+            for device in silent { group.addTask { [ring] in await ring(device) } }
+        }
     }
 
     private func isCalling(_ scope: Scope) -> Bool {

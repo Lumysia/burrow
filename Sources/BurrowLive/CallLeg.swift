@@ -9,6 +9,7 @@ final class CallLeg: Sendable {
         var line: MediaLine?
         var isMuted: Bool
         var isEnded = false
+        var isAnswered = false
         var running: Task<Void, Never>?
     }
 
@@ -28,6 +29,8 @@ final class CallLeg: Sendable {
         let running = Task { await run() }
         state.withLock { $0.running = running }
     }
+
+    var isAnswered: Bool { state.withLock { $0.isAnswered } }
 
     func retry() {
         wake.yield()
@@ -82,7 +85,11 @@ final class CallLeg: Sendable {
         let line = MediaLine(channel)
         defer {
             line.finish()
-            state.withLock { if $0.line === line { $0.line = nil } }
+            state.withLock { state in
+                guard state.line === line else { return }
+                state.line = nil
+                state.isAnswered = false
+            }
         }
         let isOpen = state.withLock { state in
             guard !state.isEnded else { return false }
@@ -93,7 +100,11 @@ final class CallLeg: Sendable {
         guard isOpen else { return }
         do {
             for try await bytes in channel.messages {
-                if case .refused = try? Wire.decode(MediaFrame.self, from: bytes, limit: MediaFrame.maximumBytes) { return }
+                switch try? Wire.decode(MediaFrame.self, from: bytes, limit: MediaFrame.maximumBytes) {
+                case .people: state.withLock { if $0.line === line { $0.isAnswered = true } }
+                case .refused: return
+                default: break
+                }
             }
         } catch {}
     }

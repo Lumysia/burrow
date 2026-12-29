@@ -229,10 +229,11 @@ Shapes: `chunk-info`, `chunk-list`, `file-frame` in [wire.cddl](wire.cddl).
 | Fact | Value |
 |---|---|
 | Channel | a device in a call opens a `media` channel to every active device of the conversation's people, its own included, and opens it again when it ends (250 ms, doubling to 30 s, at once when a link comes up). `hello` has place `conversation`: the pair or group scope and `joined`, when this device joined in ms. The open channel says it is in the call; closing it leaves |
-| Letting in | the receiver answers `refused` and closes unless the scope is one it shares with that person and the device is active in it, and checks again on each membership change. It takes the channel whether or not it is in the call itself |
+| Letting in | the receiver answers an empty `people` when it takes the channel, and `refused` with a close unless the scope is one it shares with that person and the device is active in it, and checks again on each membership change. It takes the channel whether or not it is in the call itself |
 | Voice | the same datagram as in a room, slot 0, sent only to devices whose own channel is open; more than 75 frames a second (30 at once) are dropped |
 | One device | when another device of the same person joined later (`joined`, then device id), this one leaves. A device joining after one it knows of takes a later `joined` |
 | Start | who joins a call nobody is in sends a `burrow.chat` message with app payload kind `burrow.call`, version 1, bytes: a CBOR uint, the ms until which it rings (60 s ahead; a later one counts as 60 s) |
+| Doorbell | who sent the start rings each device of the others that hasn't answered `people` within 2 s, for a call |
 | Answered | own record `burrow.calls-answered` (maximum): key the CBOR `log-scope`, value 5 s past the end of the ringing that was declined or joined; a start that ends before it doesn't ring |
 
 ## Links
