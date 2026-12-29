@@ -2,14 +2,14 @@
 
 A friends circle with no servers, as a Swift package. Each person is a key made on their own device, with several devices per person, and friends reach each other directly: friend requests, presence and profiles, messages with attachments, groups, moments and rooms for playing together, all end to end encrypted with post-quantum hybrid keys. Apps use it through one public API, and any app's own data rides along by registering its kinds.
 
-Burrow started inside [NX2Apple Online](https://github.com/Lumysia/nx2apple-online) and lives on its own so any app can use it.
+Burrow started inside [NX2Apple Online](https://github.com/potoo-app/nx2apple-online) and lives on its own so any app can use it.
 
-**Status:** rebuilt in Swift and working between devices: identities and devices, friends, chats, groups, moments, files, presence, rooms and offline delivery through mutual friends and mail, plus an in-memory implementation of the whole API for app screens and tests. The earlier Rust implementation is on the [`rust`](https://github.com/Lumysia/burrow/tree/rust) branch (last release `v0.51.4`), and the two don't talk to each other.
+**Status:** rebuilt in Swift and working between devices: identities and devices, friends, chats, groups, moments, files, presence, rooms and offline delivery through mutual friends and mail, plus an in-memory implementation of the whole API for app screens and tests. The earlier Rust implementation is on the [`rust`](https://github.com/potoo-app/burrow/tree/rust) branch (last release `v0.51.4`), and the two don't talk to each other.
 
 ## Use
 
 ```swift
-.package(url: "https://github.com/Lumysia/burrow.git", branch: "main")
+.package(url: "https://github.com/potoo-app/burrow.git", branch: "main")
 ```
 
 - `BurrowCore`: the public API. A `Burrow` has one area per job (`identity`, `friends`, `groups`, `conversations`, `moments`, `live`, `files`, `data`, `network`), an ordered `events()` stream, and observable read models (`ChatList`, `ConversationView`, `FriendDirectory`, `DeviceList`, `MomentFeed`, `HistoryStatus`) that screens bind to directly.

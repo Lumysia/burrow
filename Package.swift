@@ -22,7 +22,7 @@ let shim: Target = {
     }
     return .binaryTarget(
         name: "BurrowShimFFI",
-        url: "https://github.com/Lumysia/burrow/releases/download/\(release.tag)/\(shimArtifact).zip",
+        url: "https://github.com/potoo-app/burrow/releases/download/\(release.tag)/\(shimArtifact).zip",
         checksum: checksum
     )
 }()
