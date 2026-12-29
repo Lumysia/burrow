@@ -112,6 +112,13 @@ actor LinkTable {
         }
     }
 
+    func startOver() -> [IrohLink] {
+        for dial in dials.values { dial.task.cancel() }
+        dials = [:]
+        defer { links = [:] }
+        return links.values.map(\.link)
+    }
+
     func closeAll() -> [IrohLink] {
         closed = true
         defer { links = [:] }
