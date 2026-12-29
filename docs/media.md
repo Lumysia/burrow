@@ -40,7 +40,7 @@ Burrow moves tracks and says who is in a call. The app records, draws and plays.
 | Choice | Why |
 |---|---|
 | WebRTC's audio part stays the fallback if ours sounds worse at 3-5 % loss on a phone | It brings a second connection stack |
-| Opus's in-band error correction is off | At 32 kbit/s Opus never adds it; it needs about 40. The listening test on a phone decides |
+| Opus's in-band error correction is off | At 32 kbit/s Opus never adds it, so it needs a higher rate. The listening test on a phone decides |
 
 ## Keys
 
