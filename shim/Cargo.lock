@@ -684,7 +684,7 @@ dependencies = [
 
 [[package]]
 name = "burrow-shim"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "async-imap",
  "async-smtp",
@@ -698,6 +698,7 @@ dependencies = [
  "n0-future",
  "n0-mainline",
  "n0-watcher",
+ "noq-proto",
  "nostr",
  "pgp",
  "rand 0.10.5",

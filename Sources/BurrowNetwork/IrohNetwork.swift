@@ -18,6 +18,7 @@ package final class IrohNetwork: Network, AddressSource {
     static let keepAlive: Duration = .seconds(5)
     static let idleTimeout: Duration = .seconds(30)
     static let answersAtOnce = 64
+    static let datagramQueue: UInt64 = 64 << 10
 
     private init(device: LocalDevice, endpoint: Endpoint, bridge: ProxyBridge?, directory: any DeviceDirectory, addresses: any AddressBook, dialLimit: Duration) {
         self.device = device
@@ -43,7 +44,9 @@ package final class IrohNetwork: Network, AddressSource {
             proxy: bridge,
             direct: settings.direct,
             keepAliveMs: UInt64(keepAlive / .milliseconds(1)),
-            idleTimeoutMs: UInt64(idleTimeout / .milliseconds(1))
+            idleTimeoutMs: UInt64(idleTimeout / .milliseconds(1)),
+            congestion: .bbr3,
+            datagramQueue: datagramQueue
         )
         let endpoint: Endpoint
         do {

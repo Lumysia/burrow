@@ -535,6 +535,22 @@ fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterInt32: FfiConverterPrimitive {
+    typealias FfiType = Int32
+    typealias SwiftType = Int32
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Int32 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: Int32, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
     typealias FfiType = UInt64
     typealias SwiftType = UInt64
@@ -667,6 +683,8 @@ public protocol ConnectionProtocol: AnyObject, Sendable {
     
     func keyingMaterial(label: Data, context: Data, length: UInt32) throws  -> Data
     
+    func load()  -> LoadInfo?
+    
     func maxDatagramSize()  -> UInt64?
     
     func `open`() async throws  -> MessageStream
@@ -677,9 +695,13 @@ public protocol ConnectionProtocol: AnyObject, Sendable {
     
     func receiveDatagram() async  -> Data?
     
+    func receiveFrame() async  -> Data?
+    
     func remoteId()  -> Data
     
     func sendDatagram(datagram: Data) throws 
+    
+    func sendFrame(frame: Data, priority: Int32, withinMs: UInt64) async throws  -> Bool
     
 }
 open class Connection: ConnectionProtocol, @unchecked Sendable {
@@ -800,6 +822,15 @@ open func keyingMaterial(label: Data, context: Data, length: UInt32)throws  -> D
 })
 }
     
+open func load() -> LoadInfo?  {
+    return try!  FfiConverterOptionTypeLoadInfo.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_connection_load(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
 open func maxDatagramSize() -> UInt64?  {
     return try!  FfiConverterOptionUInt64.lift(try! rustCall() {
         uniffiCallStatus in
@@ -868,6 +899,23 @@ open func receiveDatagram()async  -> Data?  {
         )
 }
     
+open func receiveFrame()async  -> Data?  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_connection_receive_frame(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
+            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
+            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionData.lift,
+            errorHandler: nil
+            
+        )
+}
+    
 open func remoteId() -> Data  {
     return try!  FfiConverterData.lift(try! rustCall() {
         uniffiCallStatus in
@@ -884,6 +932,22 @@ open func sendDatagram(datagram: Data)throws   {try rustCallWithError(FfiConvert
         FfiConverterData.lower(datagram),uniffiCallStatus
     )
 }
+}
+    
+open func sendFrame(frame: Data, priority: Int32, withinMs: UInt64)async throws  -> Bool  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_connection_send_frame(
+                        self.uniffiCloneHandle(),FfiConverterData.lower(frame),FfiConverterInt32.lower(priority),FfiConverterUInt64.lower(withinMs)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_i8,
+            completeFunc: ffi_burrow_shim_rust_future_complete_i8,
+            freeFunc: ffi_burrow_shim_rust_future_free_i8,
+            liftFunc: FfiConverterBool.lift,
+            errorHandler: FfiConverterTypeShimError_lift
+        )
 }
     
 
@@ -1682,6 +1746,8 @@ public protocol MessageStreamProtocol: AnyObject, Sendable {
     
     func send(message: Data, limit: UInt32) async throws 
     
+    func setPriority(priority: Int32) async 
+    
     func stopReceiving() 
     
 }
@@ -1784,6 +1850,23 @@ open func send(message: Data, limit: UInt32)async throws   {
             freeFunc: ffi_burrow_shim_rust_future_free_void,
             liftFunc: { $0 },
             errorHandler: FfiConverterTypeShimError_lift
+        )
+}
+    
+open func setPriority(priority: Int32)async   {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_messagestream_set_priority(
+                        self.uniffiCloneHandle(),FfiConverterInt32.lower(priority)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_void,
+            completeFunc: ffi_burrow_shim_rust_future_complete_void,
+            freeFunc: ffi_burrow_shim_rust_future_free_void,
+            liftFunc: { $0 },
+            errorHandler: nil
+            
         )
 }
     
@@ -2394,10 +2477,12 @@ public struct EndpointConfig {
     public var direct: Bool
     public var keepAliveMs: UInt64
     public var idleTimeoutMs: UInt64
+    public var congestion: Congestion
+    public var datagramQueue: UInt64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(secretKey: Data, alpn: Data, relays: [Relay], proxy: ProxyBridge?, direct: Bool, keepAliveMs: UInt64, idleTimeoutMs: UInt64) {
+    public init(secretKey: Data, alpn: Data, relays: [Relay], proxy: ProxyBridge?, direct: Bool, keepAliveMs: UInt64, idleTimeoutMs: UInt64, congestion: Congestion, datagramQueue: UInt64) {
         self.secretKey = secretKey
         self.alpn = alpn
         self.relays = relays
@@ -2405,6 +2490,8 @@ public struct EndpointConfig {
         self.direct = direct
         self.keepAliveMs = keepAliveMs
         self.idleTimeoutMs = idleTimeoutMs
+        self.congestion = congestion
+        self.datagramQueue = datagramQueue
     }
 
     
@@ -2429,7 +2516,9 @@ public struct FfiConverterTypeEndpointConfig: FfiConverterRustBuffer {
                 proxy: FfiConverterOptionTypeProxyBridge.read(from: &buf), 
                 direct: FfiConverterBool.read(from: &buf), 
                 keepAliveMs: FfiConverterUInt64.read(from: &buf), 
-                idleTimeoutMs: FfiConverterUInt64.read(from: &buf)
+                idleTimeoutMs: FfiConverterUInt64.read(from: &buf), 
+                congestion: FfiConverterTypeCongestion.read(from: &buf), 
+                datagramQueue: FfiConverterUInt64.read(from: &buf)
         )
     }
 
@@ -2441,6 +2530,8 @@ public struct FfiConverterTypeEndpointConfig: FfiConverterRustBuffer {
         FfiConverterBool.write(value.direct, into: &buf)
         FfiConverterUInt64.write(value.keepAliveMs, into: &buf)
         FfiConverterUInt64.write(value.idleTimeoutMs, into: &buf)
+        FfiConverterTypeCongestion.write(value.congestion, into: &buf)
+        FfiConverterUInt64.write(value.datagramQueue, into: &buf)
     }
 }
 
@@ -2569,6 +2660,80 @@ public func FfiConverterTypeFound_lift(_ buf: RustBuffer) throws -> Found {
 #endif
 @Sendable public func FfiConverterTypeFound_lower(_ value: Found) -> RustBuffer {
     return FfiConverterTypeFound.lower(value)
+}
+
+
+public struct LoadInfo: Equatable, Hashable {
+    public var rttMicros: UInt64
+    public var bitsPerSecond: UInt64?
+    public var windowBytes: UInt64
+    public var sentPackets: UInt64
+    public var sentBytes: UInt64
+    public var lostPackets: UInt64
+    public var datagramRoom: UInt64
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(rttMicros: UInt64, bitsPerSecond: UInt64?, windowBytes: UInt64, sentPackets: UInt64, sentBytes: UInt64, lostPackets: UInt64, datagramRoom: UInt64) {
+        self.rttMicros = rttMicros
+        self.bitsPerSecond = bitsPerSecond
+        self.windowBytes = windowBytes
+        self.sentPackets = sentPackets
+        self.sentBytes = sentBytes
+        self.lostPackets = lostPackets
+        self.datagramRoom = datagramRoom
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension LoadInfo: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLoadInfo: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LoadInfo {
+        return
+            try LoadInfo(
+                rttMicros: FfiConverterUInt64.read(from: &buf), 
+                bitsPerSecond: FfiConverterOptionUInt64.read(from: &buf), 
+                windowBytes: FfiConverterUInt64.read(from: &buf), 
+                sentPackets: FfiConverterUInt64.read(from: &buf), 
+                sentBytes: FfiConverterUInt64.read(from: &buf), 
+                lostPackets: FfiConverterUInt64.read(from: &buf), 
+                datagramRoom: FfiConverterUInt64.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: LoadInfo, into buf: inout [UInt8]) {
+        FfiConverterUInt64.write(value.rttMicros, into: &buf)
+        FfiConverterOptionUInt64.write(value.bitsPerSecond, into: &buf)
+        FfiConverterUInt64.write(value.windowBytes, into: &buf)
+        FfiConverterUInt64.write(value.sentPackets, into: &buf)
+        FfiConverterUInt64.write(value.sentBytes, into: &buf)
+        FfiConverterUInt64.write(value.lostPackets, into: &buf)
+        FfiConverterUInt64.write(value.datagramRoom, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLoadInfo_lift(_ buf: RustBuffer) throws -> LoadInfo {
+    return try FfiConverterTypeLoadInfo.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeLoadInfo_lower(_ value: LoadInfo) -> RustBuffer {
+    return FfiConverterTypeLoadInfo.lower(value)
 }
 
 
@@ -3115,6 +3280,72 @@ public func FfiConverterTypeRelay_lift(_ buf: RustBuffer) throws -> Relay {
 
 
 
+public enum Congestion: Equatable, Hashable {
+    
+    case cubic
+    case bbr3
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension Congestion: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeCongestion: FfiConverterRustBuffer {
+    typealias SwiftType = Congestion
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Congestion {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .cubic
+        
+        case 2: return .bbr3
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: Congestion, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .cubic:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .bbr3:
+            writeInt(&buf, Int32(2))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeCongestion_lift(_ buf: RustBuffer) throws -> Congestion {
+    return try FfiConverterTypeCongestion.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeCongestion_lower(_ value: Congestion) -> RustBuffer {
+    return FfiConverterTypeCongestion.lower(value)
+}
+
+
+
+
 public enum MailSecurity: Equatable, Hashable {
     
     case tls
@@ -3488,6 +3719,30 @@ fileprivate struct FfiConverterOptionTypeProxyBridge: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeProxyBridge.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeLoadInfo: FfiConverterRustBuffer {
+    typealias SwiftType = LoadInfo?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeLoadInfo.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeLoadInfo.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -4001,6 +4256,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_connection_keying_material() != 15601) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_burrow_shim_checksum_method_connection_load() != 53910) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_burrow_shim_checksum_method_connection_max_datagram_size() != 65338) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4016,10 +4274,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_connection_receive_datagram() != 12224) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_burrow_shim_checksum_method_connection_receive_frame() != 23712) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_burrow_shim_checksum_method_connection_remote_id() != 10549) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_connection_send_datagram() != 37622) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_connection_send_frame() != 3795) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_messagestream_finish() != 63777) {
@@ -4029,6 +4293,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_messagestream_send() != 22396) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_messagestream_set_priority() != 35316) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_messagestream_stop_receiving() != 28734) {

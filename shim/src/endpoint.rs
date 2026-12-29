@@ -7,17 +7,33 @@ use std::{
 use iroh::{
     EndpointAddr, PublicKey, RelayConfig, RelayMap, RelayUrl, SecretKey, TransportAddr, Watcher,
     endpoint::RelayStatus,
-    endpoint::{BindOpts, IdleTimeout, QuicTransportConfig, presets},
+    endpoint::{BindOpts, ControllerFactory, IdleTimeout, QuicTransportConfig, VarInt, presets},
 };
+use noq_proto::congestion::{Bbr3Config, CubicConfig};
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use tokio::task::JoinSet;
 
-use crate::{Connection, ProxyBridge, ShimError};
+use crate::{Connection, ProxyBridge, ShimError, connection::FRAMES_AT_ONCE};
 
 #[derive(uniffi::Record)]
 pub struct Relay {
     pub url: String,
     pub token: Option<String>,
+}
+
+#[derive(uniffi::Enum, Clone, Copy, Debug)]
+pub enum Congestion {
+    Cubic,
+    Bbr3,
+}
+
+impl Congestion {
+    fn factory(self) -> Arc<dyn ControllerFactory + Send + Sync> {
+        match self {
+            Self::Cubic => Arc::new(CubicConfig::default()),
+            Self::Bbr3 => Arc::new(Bbr3Config::default()),
+        }
+    }
 }
 
 #[derive(uniffi::Record)]
@@ -29,6 +45,8 @@ pub struct EndpointConfig {
     pub direct: bool,
     pub keep_alive_ms: u64,
     pub idle_timeout_ms: u64,
+    pub congestion: Congestion,
+    pub datagram_queue: u64,
 }
 
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
@@ -99,6 +117,9 @@ impl Endpoint {
         let transport = QuicTransportConfig::builder()
             .keep_alive_interval(Duration::from_millis(config.keep_alive_ms))
             .max_idle_timeout(Some(idle))
+            .congestion_controller_factory(config.congestion.factory())
+            .datagram_send_buffer_size(config.datagram_queue as usize)
+            .max_concurrent_uni_streams(VarInt::from_u32(FRAMES_AT_ONCE))
             .build();
         let builder = || -> Result<iroh::endpoint::Builder, ShimError> {
             let mut builder = iroh::Endpoint::builder(presets::Minimal)

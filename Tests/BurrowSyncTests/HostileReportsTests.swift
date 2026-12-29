@@ -113,7 +113,7 @@ struct HostileReportsTests {
 
 final class StuckLink: Link {
     let peer: PeerDevice
-    let incoming = AsyncStream<any Channel> { $0.finish() }
+    let incoming = AsyncStream<any LinkChannel> { $0.finish() }
     let channel: StuckChannel
 
     init(peer: PeerDevice) {
@@ -121,16 +121,18 @@ final class StuckLink: Link {
         channel = StuckChannel(peer: peer)
     }
 
-    func open(_ name: ChannelName) async throws(ChannelError) -> any Channel { channel }
+    func open(_ name: ChannelName) async throws(ChannelError) -> any LinkChannel { channel }
     func close() async {}
 }
 
-final class StuckChannel: Channel {
+final class StuckChannel: LinkChannel {
     let name = SyncFrame.channel
     let peer: PeerDevice
     let messages: AsyncThrowingStream<Data, any Error>
     let datagrams = AsyncStream<Data> { $0.finish() }
     let paths = AsyncStream<[NetworkPath]> { $0.finish() }
+    let frames = AsyncStream<Data> { $0.finish() }
+    let load: LinkLoad? = nil
     private let inbox: AsyncThrowingStream<Data, any Error>.Continuation
     private let state = Mutex<(open: Bool, waiting: [CheckedContinuation<Void, Never>], taken: UInt64)>((false, [], 0))
 
@@ -168,6 +170,8 @@ final class StuckChannel: Channel {
     }
 
     func sendDatagram(_ datagram: Data) throws(ChannelError) {}
+    func sendFrame(_ frame: Data, within limit: Duration) async throws(ChannelError) -> Bool { false }
+    func setPriority(_ priority: ChannelPriority) async {}
     func close() async { inbox.finish() }
 }
 

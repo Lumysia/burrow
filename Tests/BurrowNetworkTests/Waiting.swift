@@ -32,7 +32,7 @@ func firstMessage(_ channel: any Channel, within limit: Duration = .seconds(20))
     }
 }
 
-func firstChannel(_ links: AsyncStream<any Link>) async -> (any Channel)? {
+func firstChannel(_ links: AsyncStream<any Link>) async -> (any LinkChannel)? {
     guard let link = await first(links) else { return nil }
     return await first(link.incoming)
 }

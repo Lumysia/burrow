@@ -3,7 +3,7 @@ members = ["bundle", "testnet"]
 
 [package]
 name = "burrow-shim"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2024"
 license = "MPL-2.0"
 description = "The byte-moving layer under Burrow's Swift network module: iroh endpoints, boards and mail"
@@ -27,6 +27,7 @@ url = "2.5"
 webpki-roots = "1.0"
 mailparse = "0.19"
 pgp = { version = "0.23", default-features = false }
+noq-proto = { version = "1.7", default-features = false }
 rand = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
