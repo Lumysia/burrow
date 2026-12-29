@@ -1,8 +1,8 @@
 # Media: voice, calls and game sharing
 
-How live sound, pictures and controller input travel between devices. This is the design to build from; a part that code and tests come to state is deleted here. Voice in rooms is built up to the sound itself (`Room.joinVoice`, `docs/protocol.md`); the rest isn't.
+How live sound, pictures and controller input travel between devices. This is the design to build from; a part that code and tests come to state is deleted here. Voice in rooms (`Room.joinVoice`) and its sound (`BurrowVoice`) are built; the rest isn't.
 
-Burrow moves tracks and says who is in a call. The app records, draws and plays. The codec side of voice (Opus, jitter buffer, mixing) is a product of its own, `BurrowVoice`, so an app without calls doesn't carry it and Linux tests can run it.
+Burrow moves tracks and says who is in a call. The app records, draws and plays. The codec side of voice is `BurrowVoice`.
 
 ## What it is made of
 
@@ -39,8 +39,8 @@ Burrow moves tracks and says who is in a call. The app records, draws and plays.
 
 | Choice | Why |
 |---|---|
-| Opus 1.6 (BSD) from its source as a C target, 20 ms frames, 32 kbit/s, constant bitrate, no silence gaps | Packet sizes that follow speech leak it through encryption ([RFC 6562](https://www.rfc-editor.org/rfc/rfc6562)). Muted sends nothing |
-| Our own jitter buffer over Opus's loss concealment, tested against recorded loss and delay | WebRTC brings a second connection stack. Its audio part stays the fallback if ours sounds worse at 3-5 % loss |
+| WebRTC's audio part stays the fallback if ours sounds worse at 3-5 % loss on a phone | It brings a second connection stack |
+| Opus's in-band error correction is off | At 32 kbit/s Opus never adds it, so it needs a higher rate. The listening test on a phone decides |
 
 ## Keys
 

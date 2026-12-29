@@ -12,6 +12,7 @@ One Swift package (`Package.swift` at the root). Each work package is one module
 | `BurrowFake` | B1 | An in-memory implementation of the whole public API with simulation controls, for app UI work, previews and tests |
 | `BurrowTestSupport` | B1 | An in-memory network and temporary folders for other modules' tests (not a product) |
 | `BurrowTestWorld` | B5 | A multi-device world of people, friends and a channel router that later modules' tests plug into (not a product) |
+| `BurrowVoice`, `COpus` | B7 | The sound of voice: Opus from source, the jitter buffer, mixing |
 | `BurrowNetwork` | B2 | Connections, handshake, channels, boards, proxy, network check, the test network, the headless Linux device; builds `shim/` |
 | `BurrowSync` | B3 | The data registry, logs, records, sender keys, merge rules, catching up, the carrier interface |
 | `BurrowPeople`, `BurrowFriends`, `BurrowChats`, `BurrowLive`, `BurrowCarriers` | B4–B8 | People and devices; friends; conversations, groups, moments and files; presence, channels and rooms; offline carriers |

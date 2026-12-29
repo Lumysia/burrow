@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- New product `BurrowVoice`: `VoiceEncoder` turns recorded sound into the frames a `VoiceLine` sends, `VoiceMixer` turns received ones into sound. Add it to the app target only where there is voice.
 - Voice in rooms: `Room.joinVoice()` gives a `VoiceLine` that carries Opus frames between everyone in it, with who is there, muted or silenced; hosts get `silence(_:_:)` and `setVoiceAllowed(_:)`. Burrow doesn't record or play. Apps with their own `Room` types have to add the three.
 - After the app was suspended or the computer slept for more than 30 seconds, Burrow starts its network again instead of waiting for the old one to notice that its connections are gone, which could take 48 seconds on a phone. It happens by itself and at the start of `catchUp()`. Nothing to do.
 - A message written right before leaving the app gets off the device. Call `Burrow.handOver(within:)` when the app goes to the background, and after a reply from a notification, while you hold background time, and before `close()` when the app quits: it gives everything still waiting to mutual friends, mail and the boards at once instead of after 3 to 30 seconds, and returns when nothing waits any more or the time is up. `Conversations.unsent()` lists your messages that are still only on this device, oldest first in each chat, so you can say so. Apps with their own `Conversations` have to add it.

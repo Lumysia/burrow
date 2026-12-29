@@ -34,6 +34,7 @@ let package = Package(
         .library(name: "BurrowCore", targets: ["BurrowCore"]),
         .library(name: "BurrowFake", targets: ["BurrowFake"]),
         .library(name: "BurrowAssembly", targets: ["BurrowAssembly"]),
+        .library(name: "BurrowVoice", targets: ["BurrowVoice"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-crypto.git", from: "5.2.0"),
@@ -49,6 +50,22 @@ let package = Package(
                 .product(name: "SwiftCBOR", package: "SwiftCBOR"),
             ]
         ),
+        .target(
+            name: "COpus",
+            exclude: ["COPYING"],
+            cSettings: [
+                .define("OPUS_BUILD"),
+                .define("VAR_ARRAYS"),
+                .define("HAVE_LRINT"),
+                .define("HAVE_LRINTF"),
+                .define("PACKAGE_VERSION", to: "\"1.6.1\""),
+                .headerSearchPath("."),
+                .headerSearchPath("celt"),
+                .headerSearchPath("silk"),
+                .headerSearchPath("silk/float"),
+            ]
+        ),
+        .target(name: "BurrowVoice", dependencies: ["BurrowCore", "COpus"]),
         .target(name: "BurrowFake", dependencies: ["BurrowCore", "BurrowTestSupport"]),
         .target(name: "BurrowTestSupport", dependencies: ["BurrowCore"]),
         .executableTarget(name: "BurrowFuzz", dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowChats", "BurrowLive", "BurrowCarriers", "BurrowNetwork"]),
@@ -84,6 +101,7 @@ let package = Package(
             dependencies: ["BurrowCore", "BurrowSync", "BurrowPeople", "BurrowFriends", "BurrowChats", "BurrowLive", "BurrowNetwork", "BurrowTestSupport", .product(name: "SwiftCBOR", package: "SwiftCBOR")],
             resources: [.copy("Vectors")]
         ),
+        .testTarget(name: "BurrowVoiceTests", dependencies: ["BurrowCore", "BurrowVoice"]),
         .testTarget(name: "BurrowFakeTests", dependencies: ["BurrowCore", "BurrowFake"]),
         .testTarget(name: "BurrowPeopleTests", dependencies: ["BurrowCore", "BurrowNetwork", "BurrowPeople", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport"]),
         .testTarget(name: "BurrowFriendsTests", dependencies: ["BurrowCore", "BurrowFriends", "BurrowNetwork", "BurrowPeople", "BurrowSync", "BurrowTestNetwork", "BurrowTestSupport", "BurrowTestWorld"]),
