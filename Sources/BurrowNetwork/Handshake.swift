@@ -4,8 +4,8 @@ import Foundation
 import Synchronization
 
 package enum LinkProtocol {
-    package static let newest: UInt32 = 2
-    package static let oldest: UInt32 = 2
+    package static let newest: UInt32 = 3
+    package static let oldest: UInt32 = 3
     package static let messageLimit = 16 << 20
     static let alpn = Data("burrow/1".utf8)
     static let handshakeLimit = 256 << 10

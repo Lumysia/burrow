@@ -1,9 +1,12 @@
 @testable import BurrowCarriers
-import BurrowCore
+@testable import BurrowCore
+@testable import BurrowFriends
+@testable import BurrowPeople
 @testable import BurrowSync
 import BurrowTestNetwork
 import BurrowTestWorld
 import Foundation
+import Synchronization
 import Testing
 
 @Suite(.serialized, .timeLimit(.minutes(2)))
@@ -61,23 +64,165 @@ struct DoorbellTests {
         for sink in [refusing, first, second] { sink.stop() }
     }
 
-    @Test func aRingNobodyTookDoesNotStartTheQuietTime() async throws {
+    @Test func aRingNobodyTookIsTriedAgainAfterAMinuteThenTwoAndACallAtOnce() async throws {
         let sink = HTTPSink(status: 503)
         let (ana, ben) = try await friends(targets: [PushTarget(way: PushTarget.post, url: sink.url.absoluteString)])
+        var counts: [Int] = []
+        for wait in [0, 59, 1, 61, 59] {
+            ana.world.advance(seconds: UInt64(wait))
+            await ana.carriers.doorbell.ring(ben.peer)
+            counts.append(sink.received.count)
+        }
+        #expect(counts == [1, 1, 2, 2, 3])
+        await ana.carriers.doorbell.ring(ben.peer, for: .call)
+        #expect(sink.received.count == 4)
+        sink.stop()
+    }
+
+    @Test func aMessageAndACallThatBothFailAtOnceDoNotStartTheQuietTime() async throws {
+        let sink = HTTPSink(status: 503, manner: .late)
+        let (ana, ben) = try await friends(targets: [PushTarget(way: PushTarget.post, url: sink.url.absoluteString)])
+        async let message: Void = ana.carriers.doorbell.ring(ben.peer)
+        try await until { sink.received.count == 1 }
+        ana.world.advance(seconds: 1)
+        await ana.carriers.doorbell.ring(ben.peer, for: .call)
+        await message
+        ana.world.advance(seconds: 121)
         await ana.carriers.doorbell.ring(ben.peer)
+        #expect(sink.received.count == 3)
+        sink.stop()
+    }
+
+    @Test func aWayThatHoldsSomethingElseThanAnAddressIsSkipped() async throws {
+        struct Newer: Encodable {
+            let way = "seal"
+            let handle = Data(repeating: 7, count: 1300)
+        }
+        struct Mixed: Encodable {
+            let url: String
+            func encode(to encoder: any Encoder) throws {
+                var list = encoder.unkeyedContainer()
+                for _ in 0..<2 { try list.encode(Newer()) }
+                try list.encode(PushTarget(way: PushTarget.post, url: url))
+            }
+        }
+        let sink = HTTPSink()
+        let (ana, ben) = try await friends(record: Wire.encode(Mixed(url: sink.url.absoluteString)))
         await ana.carriers.doorbell.ring(ben.peer)
-        #expect(sink.received.count == 2)
+        #expect(sink.received.count == 1)
+        sink.stop()
+    }
+
+    @Test func aFriendNoMoreIsNotRungEvenWithAnAddressPutInASharedGroup() async throws {
+        let sink = HTTPSink()
+        let record = try Wire.encode([PushTarget(way: PushTarget.post, url: sink.url.absoluteString)])
+        let (ana, ben) = try await friends(record: record)
+        let group = try GroupID(bytes: Data(repeating: 9, count: 32))
+        ana.carriers.membership.roster.attach(SharedGroup(group: group, people: [ana.peer.person, ben.peer.person]))
+        let slot = RecordSlot(kind: PushTarget.kind.name, rule: .perDevice, scope: .roster(group), person: ben.peer.person)
+        try await ana.engine.database { db in
+            try Records.apply(.setOwn(record), at: Placement(dot: Dot(device: ben.peer.device, sequence: 1), time: HybridTime(milliseconds: 1, counter: 0, device: ben.peer.device), isCopy: false), in: slot, by: nil, db)
+        }
+        try await ana.circle.setBlocked(true, ben.peer.person)
+        for reason in [RingReason.waiting, .call] { await ana.carriers.doorbell.ring(ben.peer, for: reason) }
+        #expect(sink.received.isEmpty)
+        #expect(await ana.carriers.membership.record(PeopleKinds.receivingKey, of: ben.peer) == nil)
+        sink.stop()
+    }
+
+    @Test func aRingCarriesNothingFromTheOneBefore() async throws {
+        let sink = HTTPSink(status: 503)
+        let (ana, ben) = try await friends(targets: [PushTarget(way: PushTarget.post, url: sink.url.absoluteString)])
+        for _ in 0..<2 { await ana.carriers.doorbell.ring(ben.peer, for: .call) }
+        #expect(sink.heads.count == 2)
+        #expect(sink.heads.allSatisfy { !$0.lowercased().contains("cookie:") })
+        sink.stop()
+    }
+
+    @Test func aRingIsTakenOnceTheStatusIsThereHoweverMuchFollows() async throws {
+        let sink = HTTPSink(manner: .endless)
+        let (ana, ben) = try await friends(targets: [PushTarget(way: PushTarget.post, url: sink.url.absoluteString)])
+        let start = ContinuousClock.now
+        await ana.carriers.doorbell.ring(ben.peer)
+        #expect(ContinuousClock.now - start < .seconds(5))
+        await ana.carriers.doorbell.ring(ben.peer)
+        #expect(sink.received.count == 1)
+        sink.stop()
+    }
+
+    @Test func aPushServerThatStaysSilentHoldsUpNoParcel() async throws {
+        let sink = HTTPSink(manner: .silent)
+        let (ana, ben) = try await friends(targets: [PushTarget(way: PushTarget.post, url: sink.url.absoluteString)])
+        let carrier = CountingCarrier()
+        let courier = Courier(me: ana.peer, engine: ana.engine, membership: ana.carriers.membership, carriers: [carrier], doorbell: ana.carriers.doorbell)
+        await ben.setOnline(false)
+        for _ in 0..<60 { try await ana.say(String(repeating: "a long one ", count: 5000), to: ben) }
+        try await courier.start()
+        try await until(.seconds(20)) { carrier.taken.withLock { $0.count } >= 2 }
+        let taken = carrier.taken.withLock { $0 }
+        #expect(taken[1] - taken[0] < carrier.delay / 2)
+        #expect(try await eventually { sink.received.count == 1 })
+        await courier.close()
+        sink.stop()
+    }
+
+    @Test func handingOverWaitsForTheRing() async throws {
+        let sink = HTTPSink()
+        let (ana, ben) = try await friends(targets: [PushTarget(way: PushTarget.post, url: sink.url.absoluteString)])
+        let courier = Courier(me: ana.peer, engine: ana.engine, membership: ana.carriers.membership, carriers: [CountingCarrier()], doorbell: ana.carriers.doorbell)
+        await ben.setOnline(false)
+        try await ana.say("on my way out", to: ben)
+        await courier.handOver()
+        #expect(sink.received.count == 1)
         sink.stop()
     }
 
     private func friends(targets: [PushTarget]) async throws -> (World.Node, World.Node) {
+        try await friends(record: Wire.encode(targets))
+    }
+
+    private func friends(record: Data) async throws -> (World.Node, World.Node) {
         let world = World(schemas: [KeptParcels.schema]) { Carriers($0, keeping: false) }
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
+        for node in [ana, ben] { try await node.engine.register([note]) }
         try await world.befriend(ana, ben)
-        try await ben.engine.apply(.setOwn(Wire.encode(targets)), to: PushTarget.kind.name)
+        try await ben.engine.apply(.setOwn(record), to: PushTarget.kind.name)
         await ana.engine.catchUp()
         try await until { await ana.carriers.knowsDoorbell(of: ben) }
         return (ana, ben)
     }
+}
+
+private final class CountingCarrier: Carrier {
+    let route = CarrierRoute("counting")
+    let delay = Duration.seconds(4)
+    let openings = AsyncStream<Void> { $0.finish() }
+    let taken = Mutex<[ContinuousClock.Instant]>([])
+
+    func start(receiving: @escaping ParcelReceiver) async {}
+
+    func carry(_ parcel: SealedParcel, to device: PeerDevice) async -> Handover {
+        taken.withLock { $0.append(.now) }
+        return .held(.mail)
+    }
+
+    func collect() async {}
+}
+
+private struct SharedGroup: GroupRoster {
+    let group: GroupID
+    let people: [PersonID]
+
+    func groups() -> [GroupID] { [group] }
+    func groups(sharedWith person: PersonID) -> [GroupID] { people.contains(person) ? [group] : [] }
+    func rosters(sharedWith person: PersonID) -> [GroupID] { groups(sharedWith: person) }
+    func members(of group: GroupID) -> [PersonID] { people }
+    func authors(of group: GroupID) -> [PersonID] { people }
+    func former(of group: GroupID) -> [PersonID: LogCut] { [:] }
+    func moved(from group: GroupID) -> [PersonID] { [] }
+    func basis(of group: GroupID) -> Digest? { nil }
+    func windows(of person: PersonID, in group: GroupID) -> ReaderWindows? { nil }
+    func rosterWindows(of person: PersonID, in group: GroupID) -> ReaderWindows? { nil }
+    func named() -> [GroupID: Set<PersonID>] { [group: Set(people)] }
 }
