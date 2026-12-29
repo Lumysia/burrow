@@ -295,9 +295,13 @@ struct ConversationTests {
         await ben.setOnline(false)
         let id = try await ana.conversations.send(Draft(.text("see you")), to: .pair(ben.peer.person))
         #expect(try await ana.message(id)?.status == .sending)
+        #expect(try await ana.conversations.unsent() == [id])
         let mark = HeldMark(scope: LogScope(.pair(ben.peer.person), me: ana.peer.person), author: id.author, heldBy: .mutualFriend)
         try await ana.engine.apply(.raise(key: try Wire.encode(mark), to: id.sequence), to: HeldMark.kind.name)
         try await until { try await ana.message(id)?.status == .held(.mutualFriend) }
+        #expect(try await ana.conversations.unsent().isEmpty)
+        let next = try await ana.conversations.send(Draft(.text("bring a coat")), to: .pair(ben.peer.person))
+        #expect(try await ana.conversations.unsent() == [next])
         await ben.setOnline(true)
         try await until { try await ana.message(id)?.status == .delivered }
     }

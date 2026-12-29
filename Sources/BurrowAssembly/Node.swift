@@ -33,6 +33,7 @@ final class Node: Lifecycle {
     private let talk: FriendTalk
     private let courier: Courier
     private let notes: Notes
+    private let chats: Chats
     private let shutdown: Shutdown
 
     static func open(_ person: LocalPerson, at place: Place, knowing known: [PeerDevice: DeviceAddress] = [:]) async throws(BurrowError) -> Burrow {
@@ -100,6 +101,7 @@ final class Node: Lifecycle {
         let keeping = Keeping(me: peer, network: router.network(for: [KeepFrame.channel]), circle: membership.circle, keys: opening, kept: KeptParcels(store: store, now: now), delay: .seconds(3))
         shutdown.add { keeping.close() }
         let mailing = Mailing(me: peer, engine: engine, membership: membership, secrets: place.secrets, enabled: choice.options.mail, proxy: choice.proxy)
+        shutdown.add { mailing.close() }
         let doorbell = Doorbell(me: peer, engine: engine, membership: membership, proxied: choice.proxy != nil, now: now)
         let courier = Courier(me: peer, engine: engine, membership: membership, carriers: [keeping, mailing], doorbell: doorbell)
         shutdown.add { await courier.close() }
@@ -108,11 +110,11 @@ final class Node: Lifecycle {
         await engine.project(into: notes.book)
         try await engine.rebuild()
         let keeper = LinkKeeper(network: network)
-        let reach = Reach(membership: membership, keeper: keeper, events: hub.subscribe(), learned: addresses.learned, lost: router.lost, written: await engine.written(), source: network, cutOffs: await lan?.cutOffs()) {
+        let reach = Reach(membership: membership, keeper: keeper, events: hub.subscribe(), learned: addresses.learned, lost: router.lost, written: await engine.written(), source: network, cutOffs: await lan?.cutOffs(), moved: { await Node.offerAgain(courier: courier, notes: notes) }) {
             await Node.catchUp(engine: engine, talk: talk, courier: courier, notes: notes)
         }
         shutdown.add { await reach.stop() }
-        let node = Node(network: network, keeper: keeper, engine: engine, circle: circle, talk: talk, courier: courier, notes: notes, shutdown: shutdown)
+        let node = Node(network: network, keeper: keeper, engine: engine, circle: circle, talk: talk, courier: courier, notes: notes, chats: chats, shutdown: shutdown)
         router.start()
         await engine.start()
         try await people.start()
@@ -145,7 +147,7 @@ final class Node: Lifecycle {
         )
     }
 
-    private init(network: IrohNetwork, keeper: LinkKeeper, engine: SyncEngine, circle: Circle, talk: FriendTalk, courier: Courier, notes: Notes, shutdown: Shutdown) {
+    private init(network: IrohNetwork, keeper: LinkKeeper, engine: SyncEngine, circle: Circle, talk: FriendTalk, courier: Courier, notes: Notes, chats: Chats, shutdown: Shutdown) {
         self.network = network
         self.keeper = keeper
         self.engine = engine
@@ -153,6 +155,7 @@ final class Node: Lifecycle {
         self.talk = talk
         self.courier = courier
         self.notes = notes
+        self.chats = chats
         self.shutdown = shutdown
     }
 
@@ -177,6 +180,35 @@ final class Node: Lifecycle {
         async let noted: Void = notes.catchUp()
         _ = await (synced, told, carried, noted)
     }
+
+    private static func offerAgain(courier: Courier, notes: Notes) async {
+        await courier.offerEverything()
+        await notes.offerUnstored()
+    }
+
+    func handOver(within limit: Duration) async {
+        let start = ContinuousClock.now
+        let deadline = start + limit
+        let before = await unsent()
+        let (over, end) = AsyncStream<Void>.makeStream()
+        Task { [talk, courier, notes] in
+            async let told: Void = talk.handOver()
+            async let carried: Void = courier.handOver()
+            async let noted: Void = notes.handOver()
+            _ = await (told, carried, noted)
+            end.finish()
+        }
+        let clock = Task {
+            try? await Task.sleep(until: deadline)
+            end.finish()
+        }
+        for await _ in over {}
+        clock.cancel()
+        while await unsent() > 0, ContinuousClock.now < deadline, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+        Trace(.delivery).note("handed over: \(before) messages were only here, \(await unsent()) still are after \(start.millisecondsSince) ms")
+    }
+
+    private func unsent() async -> Int { (try? await chats.unsent())?.count ?? 0 }
 
     func settled(within limit: Duration) async -> Bool {
         let settled = await engine.settledWithOwnDevices(within: limit)

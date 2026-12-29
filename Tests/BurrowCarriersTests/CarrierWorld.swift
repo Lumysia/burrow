@@ -18,7 +18,7 @@ struct Carriers: WorldModule {
     let kept: KeptParcels
     let keys: OpeningKeys
 
-    init(_ parts: NodeParts, policy: KeepingPolicy = KeepingPolicy(), delay: Duration = .milliseconds(200), keeping keeps: Bool = true, mail: TestMail? = nil, beforeAccount: @escaping @Sendable (URL?) throws(MailError) -> Void = { _ in }) {
+    init(_ parts: NodeParts, policy: KeepingPolicy = KeepingPolicy(), delay: Duration = .milliseconds(200), keeping keeps: Bool = true, mail: TestMail? = nil, other: (any Carrier)? = nil, beforeAccount: @escaping @Sendable (URL?) throws(MailError) -> Void = { _ in }) {
         kept = KeptParcels(store: parts.store, policy: policy, now: parts.now)
         keys = parts.membership.opening
         keeping = Keeping(me: parts.local.peer, network: parts.router.network(for: [KeepFrame.channel]), circle: parts.membership.circle, keys: parts.membership.opening, kept: kept, delay: delay)
@@ -30,7 +30,7 @@ struct Carriers: WorldModule {
         }
         doorbell = Doorbell(me: parts.local.peer, engine: parts.engine, membership: parts.membership, proxied: false, fence: .anyLocal, now: parts.now)
         membership = parts.membership
-        courier = Courier(me: parts.local.peer, engine: parts.engine, membership: parts.membership, carriers: (keeps ? [keeping] : []) + (mailing.map { [$0] } ?? []), doorbell: doorbell)
+        courier = Courier(me: parts.local.peer, engine: parts.engine, membership: parts.membership, carriers: (keeps ? [keeping] : []) + (mailing.map { [$0] } ?? []) + (other.map { [$0] } ?? []), doorbell: doorbell)
     }
 
     func knowsDoorbell(of other: World.Node) async -> Bool {

@@ -16,6 +16,7 @@ package actor Notes {
     private let delay: Duration
     private let now: @Sendable () -> UInt64
     private var waiting: [LogScope: Task<Void, Never>] = [:]
+    private var unstored: Set<LogScope> = []
     private var renewing: Set<LogScope> = []
     private var sequences: [LogScope: Int64] = [:]
     private var watchers: [Task<Void, Never>] = []
@@ -41,6 +42,7 @@ package actor Notes {
             Task { [weak self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: Self.republish)
+                    guard !Task.isCancelled else { return }
                     await self?.publishEverywhere()
                 }
             },
@@ -63,6 +65,17 @@ package actor Notes {
         }
         await publish(scopes)
         Trace(.delivery).note("notes catch-up: \(scopes.count) pairs, \(wanted.count) slots read, \(found.values.reduce(0) { $0 + $1.count }) sheets found in \(start.millisecondsSince) ms")
+    }
+
+    package func offerUnstored() async {
+        await publish(Array(unstored))
+    }
+
+    package func handOver() async {
+        let scopes = Array(unstored.union(waiting.keys))
+        for wait in waiting.values { wait.cancel() }
+        waiting = [:]
+        await publish(scopes)
     }
 
     package func close() {
@@ -146,13 +159,15 @@ package actor Notes {
         let day = FindingSlot.day(at: now())
         let sequence = max(Int64(clamping: now()), (sequences[scope] ?? 0) + 1)
         sequences[scope] = sequence
-        await withTaskGroup { [boards] group in
+        let isStored = await withTaskGroup(of: Bool.self) { [boards] group in
             for key in everyoneHasNewest ? [newest] : keys {
                 let slot = FindingSlot.note(key.secret, day: day)
                 guard let sealed = slot.seal(bytes) else { continue }
-                group.addTask { try? await boards.put(sealed, sequence: sequence, at: slot.board) }
+                group.addTask { (try? await boards.put(sealed, sequence: sequence, at: slot.board)) != nil }
             }
+            return await group.allSatisfy(\.self)
         }
+        if isStored { unstored.remove(scope) } else { unstored.insert(scope) }
     }
 
     private func slots(in scope: LogScope) async -> [(LogScope, FindingSlot)] {

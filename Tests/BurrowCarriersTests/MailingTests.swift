@@ -82,6 +82,51 @@ struct MailingTests {
         server.stop()
     }
 
+    @Test func aFirstStartOfflineGetsItsMailboxOnceTheNetworkIsBack() async throws {
+        let server = try await TestMail.start()
+        let isOffline = Mutex(true)
+        let world = World(schemas: [KeptParcels.schema]) { parts in
+            Carriers(parts, keeping: false, mail: server) { _ throws(MailError) in
+                if isOffline.withLock({ $0 }) { throw .unreachable }
+            }
+        }
+        let ana = try await world.person(named: "Ana")
+        try await Task.sleep(for: .milliseconds(300))
+        let mailing = try #require(ana.carriers.mailing)
+        #expect(mailing.address == nil)
+        isOffline.withLock { $0 = false }
+        await ana.carriers.courier.catchUp()
+        #expect(try await eventually(.seconds(3)) { mailing.address != nil })
+        server.stop()
+    }
+
+    @Test func handingOverMailsAtOnce() async throws {
+        let server = try await TestMail.start()
+        let world = World(schemas: [KeptParcels.schema]) { Carriers($0, delay: .seconds(600), keeping: false, mail: server) }
+        let (ana, ben) = try await pair(world)
+        let address = try #require(ben.carriers.mailing?.address)
+        await ben.setOnline(false)
+        try await ana.say("before the lift doors close", to: ben)
+        #expect(server.held(for: address) == 0)
+        await ana.carriers.courier.handOver()
+        #expect(server.held(for: address) == 1)
+        server.stop()
+    }
+
+    @Test func anAccountIsMadeOnAnotherServerWhenOneIsDown() async throws {
+        let up = MailLogin(address: "ana@b.example", login: "ana", password: "x", imap: MailHost(host: "b.example", port: 993, security: .tls), smtp: MailHost(host: "b.example", port: 465, security: .tls))
+        let asked = Mutex<[String]>([])
+        for _ in 0..<20 {
+            let login = try await Mailing.account(onOneOf: ["a.example", "b.example", "c.example"]) { relay throws(MailError) in
+                asked.withLock { $0.append(relay) }
+                guard relay == "b.example" else { throw .unreachable }
+                return up
+            }
+            #expect(login == up)
+        }
+        #expect(Set(asked.withLock { $0 }) == ["a.example", "b.example", "c.example"])
+    }
+
     @Test func mailThatDoesNotOpenIsDeletedUnread() async throws {
         let server = try await TestMail.start()
         let world = World(schemas: [KeptParcels.schema]) { Carriers($0, keeping: false, mail: server) }

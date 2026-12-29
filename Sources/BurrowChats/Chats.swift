@@ -299,6 +299,21 @@ package actor Chats {
         return [HeldBy.mutualFriend, .mail].first { (held[HeldMark(scope: row.scope, author: row.dot.device, heldBy: $0)] ?? 0) >= row.dot.sequence }.map(Delivery.held)
     }
 
+    package func unsent() async throws(BurrowError) -> [MessageID] {
+        var unsent: [MessageID] = []
+        for scope in await membership.scopes() {
+            guard let visible = visible(scope), visible != .own, await membership.devices(in: scope).contains(where: { $0.isActive && $0.peer.person != me.person }) else { continue }
+            let log = LogKey(scope: scope, author: me.device)
+            let holders = try await engine.holders(of: me.device, in: scope).filter { $0.key != me.device }.values
+            let marks = [HeldBy.mutualFriend, .mail].compactMap { held[HeldMark(scope: scope, author: me.device, heldBy: $0)] }
+            let through = (holders + marks + [noted[log] ?? 0]).max() ?? 0
+            unsent += try read { db in
+                try Int64.fetchAll(db, sql: "SELECT sequence FROM chat_messages WHERE scope = ? AND author = ? AND sequence > ? AND \(ChatProjection.shown) ORDER BY sequence", arguments: [scope.key, me.device.bytes, Int64(clamping: through)])
+            }.map { MessageID(scope: visible, author: me.device, sequence: UInt64($0)) }
+        }
+        return unsent
+    }
+
     package func open(_ scope: Scope) async -> ConversationView {
         if let view = views[scope] { return view }
         let logScope = LogScope(scope, me: me.person)

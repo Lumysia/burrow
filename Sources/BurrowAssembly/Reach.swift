@@ -13,10 +13,11 @@ final class Reach: Sendable {
     private let written: AsyncStream<LogScope>
     private let source: IrohNetwork
     private let cutOffs: AsyncStream<Void>?
+    private let moved: @Sendable () async -> Void
     private let first: @Sendable () async -> Void
     private let tasks = Mutex<[Task<Void, Never>]>([])
 
-    init(membership: PeopleMembership, keeper: LinkKeeper, events: AsyncStream<BurrowEvent>, learned: AsyncStream<PeerDevice>, lost: AsyncStream<PeerDevice>, written: AsyncStream<LogScope>, source: IrohNetwork, cutOffs: AsyncStream<Void>?, first: @escaping @Sendable () async -> Void) {
+    init(membership: PeopleMembership, keeper: LinkKeeper, events: AsyncStream<BurrowEvent>, learned: AsyncStream<PeerDevice>, lost: AsyncStream<PeerDevice>, written: AsyncStream<LogScope>, source: IrohNetwork, cutOffs: AsyncStream<Void>?, moved: @escaping @Sendable () async -> Void, first: @escaping @Sendable () async -> Void) {
         self.membership = membership
         self.keeper = keeper
         self.events = events
@@ -25,6 +26,7 @@ final class Reach: Sendable {
         self.written = written
         self.source = source
         self.cutOffs = cutOffs
+        self.moved = moved
         self.first = first
     }
 
@@ -62,13 +64,14 @@ final class Reach: Sendable {
                     guard let cutOffs else { return }
                     for await _ in cutOffs { await source.leaveLostLinks() }
                 },
-                Task { [keeper, source] in
+                Task { [keeper, source, moved] in
                     var known = source.address
                     while !Task.isCancelled {
                         let next = await source.addressChanged(from: known, within: .seconds(3600))
                         guard next != known else { continue }
                         known = next
                         await source.dialAgain()
+                        await moved()
                         await keeper.tryAllNow()
                     }
                 },
