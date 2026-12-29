@@ -11,7 +11,7 @@ final class HTTPSink: Sendable {
     private let listener: Int32
     private let bodies = Mutex<[Data]>([])
 
-    init() {
+    init(status: Int = 200) {
         #if canImport(Glibc)
         let listener = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
         #else
@@ -39,7 +39,7 @@ final class HTTPSink: Sendable {
                     if let end = request.range(of: Data("\r\n\r\n".utf8)), request.count >= end.upperBound + Self.contentLength(request[..<end.lowerBound]) { break }
                 }
                 if let end = request.range(of: Data("\r\n\r\n".utf8)) { bodies.withLock { $0.append(request[end.upperBound...]) } }
-                let response = Array("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+                let response = Array("HTTP/1.1 \(status) Answer\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
                 #if canImport(Glibc)
                 _ = send(connection, response, response.count, Int32(MSG_NOSIGNAL))
                 #else
