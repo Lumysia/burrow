@@ -19,7 +19,6 @@ Burrow moves tracks and says who is in a call. The app records, draws and plays.
 | Change | Why |
 |---|---|
 | Pictures get their own comparison of congestion controls before they ship | BBRv3 (`docs/design.md`) gives way above 2 % loss |
-| Files yield to calls: their streams get the lowest priority, and on every link of the device their pace falls while a call's delay rises above its floor and grows back when it doesn't. They never stop | A download to another device fills the same uplink, where priority can't help. Friends talk while one of them downloads the game, so stopping it would be wrong |
 
 ## Who sends to whom
 
