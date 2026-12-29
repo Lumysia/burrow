@@ -397,8 +397,9 @@ package actor FileService {
         ReadableFile(spot.url)?.read(at: spot.offset, size: spot.size)
     }
 
-    private func serve(_ channel: any Channel) async {
+    private func serve(_ channel: any LinkChannel) async {
         defer { Task { await channel.close() } }
+        await channel.setPriority(.background)
         do {
             for try await frame in channel.messages {
                 switch try? Wire.decode(FileFrame.self, from: frame, limit: FileFrame.maximumBytes) {

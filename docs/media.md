@@ -18,10 +18,7 @@ Burrow moves tracks and says who is in a call. The app records, draws and plays.
 
 | Change | Why |
 |---|---|
-| `EndpointConfig` names the congestion control; links use BBRv3 | In a simulated 8 Mbit/s link, voice beside a file took 55-236 ms (median) with Cubic and 26-32 ms with BBRv3. noq calls its BBRv3 experimental and it gives way above 2 % loss, so pictures get their own comparison before they ship |
-| The datagram queue is 64 KiB instead of 1 MiB | The queue is first in, first out for the whole link and drops the oldest when full. Voice and a room's game packets share it, so its length is the longest voice can wait there |
-| The shim sends and receives one-way frames (priority, deadline) and reports round trip, loss, rate and queue space per link | The picture's bitrate and the pace of files follow them |
-| Files yield to calls: their streams get the lowest priority, and on every link of the device their pace falls while a call's delay rises above its floor and grows back when it doesn't. They never stop | A download to another device fills the same uplink, where priority can't help. Friends talk while one of them downloads the game, so stopping it would be wrong |
+| Pictures get their own comparison of congestion controls before they ship | BBRv3 (`docs/design.md`) gives way above 2 % loss |
 
 ## Who sends to whom
 

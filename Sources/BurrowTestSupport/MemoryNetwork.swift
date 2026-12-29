@@ -105,8 +105,8 @@ package final class MemoryNode: Network {
 
 final class MemoryLink: Link {
     let peer: PeerDevice
-    let incoming: AsyncStream<any Channel>
-    private let accept: AsyncStream<any Channel>.Continuation
+    let incoming: AsyncStream<any LinkChannel>
+    private let accept: AsyncStream<any LinkChannel>.Continuation
     private let me: PeerDevice
     private weak let network: MemoryNetwork?
     private let state = Mutex<(other: MemoryLink?, channels: [MemoryChannel], closed: Bool)>((nil, [], false))
@@ -132,7 +132,7 @@ final class MemoryLink: Link {
         device == me ? self : state.withLock { $0.other } ?? self
     }
 
-    func open(_ name: ChannelName) async throws(ChannelError) -> any Channel {
+    func open(_ name: ChannelName) async throws(ChannelError) -> any LinkChannel {
         guard let other = state.withLock({ $0.closed ? nil : $0.other }) else { throw .closed }
         let (near, far) = MemoryChannel.pair(name: name, near: peer, far: me, route: network?.route(between: me, and: peer) ?? .direct)
         state.withLock { $0.channels.append(near) }
@@ -158,15 +158,18 @@ final class MemoryLink: Link {
     }
 }
 
-final class MemoryChannel: Channel {
+final class MemoryChannel: LinkChannel {
     let name: ChannelName
     let peer: PeerDevice
     let messages: AsyncThrowingStream<Data, any Error>
     let datagrams: AsyncStream<Data>
     let paths: AsyncStream<[NetworkPath]>
+    let frames: AsyncStream<Data>
+    let load: LinkLoad? = nil
     private let inbox: AsyncThrowingStream<Data, any Error>.Continuation
     private let datagramInbox: AsyncStream<Data>.Continuation
     private let pathUpdates: AsyncStream<[NetworkPath]>.Continuation
+    private let frameInbox: AsyncStream<Data>.Continuation
     private let other = Mutex<MemoryChannel?>(nil)
 
     private init(name: ChannelName, peer: PeerDevice, route: NetworkPath.Route) {
@@ -175,6 +178,7 @@ final class MemoryChannel: Channel {
         (messages, inbox) = AsyncThrowingStream.makeStream()
         (datagrams, datagramInbox) = AsyncStream.makeStream()
         (paths, pathUpdates) = AsyncStream.makeStream()
+        (frames, frameInbox) = AsyncStream.makeStream()
         carry(route)
     }
 
@@ -200,6 +204,14 @@ final class MemoryChannel: Channel {
         other.datagramInbox.yield(datagram)
     }
 
+    func sendFrame(_ frame: Data, within limit: Duration) async throws(ChannelError) -> Bool {
+        guard let other = other.withLock({ $0 }) else { throw .closed }
+        other.frameInbox.yield(frame)
+        return true
+    }
+
+    func setPriority(_ priority: ChannelPriority) async {}
+
     func close() async {
         let other = other.withLock { other in
             defer { other = nil }
@@ -208,6 +220,7 @@ final class MemoryChannel: Channel {
         inbox.finish()
         datagramInbox.finish()
         pathUpdates.finish()
+        frameInbox.finish()
         await other?.close()
     }
 }

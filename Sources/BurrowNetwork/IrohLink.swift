@@ -5,11 +5,11 @@ import Synchronization
 
 final class IrohLink: Link {
     let peer: PeerDevice
-    let incoming: AsyncStream<any Channel>
+    let incoming: AsyncStream<any LinkChannel>
     let role: Role
     let version: UInt32
     private let connection: Connection
-    private let accept: AsyncStream<any Channel>.Continuation
+    private let accept: AsyncStream<any LinkChannel>.Continuation
     private let state = Mutex(State())
 
     private struct State {
@@ -37,6 +37,7 @@ final class IrohLink: Link {
     func start(onClose: @escaping @Sendable (IrohLink) async -> Void) {
         Task { await acceptChannels() }
         Task { await receiveDatagrams() }
+        Task { await receiveFrames() }
         Task { await followPaths() }
         Task {
             _ = await connection.closed()
@@ -55,7 +56,7 @@ final class IrohLink: Link {
 
     var isClosed: Bool { state.withLock { $0.closed } }
 
-    func open(_ name: ChannelName) async throws(ChannelError) -> any Channel {
+    func open(_ name: ChannelName) async throws(ChannelError) -> any LinkChannel {
         guard let tag = state.withLock({ state -> UInt32? in
             guard !state.closed else { return nil }
             defer { state.nextTag &+= 2 }
@@ -112,10 +113,22 @@ final class IrohLink: Link {
 
     private func receiveDatagrams() async {
         while let datagram = await connection.receiveDatagram() {
-            guard datagram.count >= IrohChannel.tagBytes else { continue }
-            let tag = datagram.prefix(IrohChannel.tagBytes).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
-            state.withLock { $0.channels[tag] }?.deliver(datagram.dropFirst(IrohChannel.tagBytes))
+            guard let (channel, payload) = addressed(datagram) else { continue }
+            channel.deliver(datagram: payload)
         }
+    }
+
+    private func receiveFrames() async {
+        while let frame = await connection.receiveFrame() {
+            guard let (channel, payload) = addressed(frame) else { continue }
+            channel.deliver(frame: payload)
+        }
+    }
+
+    private func addressed(_ tagged: Data) -> (IrohChannel, Data)? {
+        guard tagged.count >= IrohChannel.tagBytes else { return nil }
+        let tag = tagged.prefix(IrohChannel.tagBytes).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        return state.withLock { $0.channels[tag] }.map { ($0, tagged.dropFirst(IrohChannel.tagBytes)) }
     }
 
     private func followPaths() async {
@@ -137,6 +150,18 @@ final class IrohLink: Link {
         }
         accept.finish()
         for channel in channels { channel.linkEnded() }
+    }
+}
+
+extension LinkLoad {
+    init(_ load: LoadInfo) {
+        self.init(
+            roundTrip: .microseconds(Int64(clamping: load.rttMicros)),
+            bitsPerSecond: load.bitsPerSecond,
+            packetsSent: load.sentPackets,
+            packetsLost: load.lostPackets,
+            datagramRoom: Int(clamping: load.datagramRoom)
+        )
     }
 }
 

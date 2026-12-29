@@ -58,10 +58,39 @@ public protocol Channel: Sendable {
     func close() async
 }
 
+package enum ChannelPriority: Int32, Sendable {
+    case background = -1
+    case normal = 0
+    case media = 1
+}
+
+package struct LinkLoad: Hashable, Sendable {
+    package let roundTrip: Duration
+    package let bitsPerSecond: UInt64?
+    package let packetsSent: UInt64
+    package let packetsLost: UInt64
+    package let datagramRoom: Int
+
+    package init(roundTrip: Duration, bitsPerSecond: UInt64?, packetsSent: UInt64, packetsLost: UInt64, datagramRoom: Int) {
+        self.roundTrip = roundTrip
+        self.bitsPerSecond = bitsPerSecond
+        self.packetsSent = packetsSent
+        self.packetsLost = packetsLost
+        self.datagramRoom = datagramRoom
+    }
+}
+
+package protocol LinkChannel: Channel {
+    var frames: AsyncStream<Data> { get }
+    var load: LinkLoad? { get }
+    func sendFrame(_ frame: Data, within limit: Duration) async throws(ChannelError) -> Bool
+    func setPriority(_ priority: ChannelPriority) async
+}
+
 package protocol Link: Sendable {
     var peer: PeerDevice { get }
-    var incoming: AsyncStream<any Channel> { get }
-    func open(_ name: ChannelName) async throws(ChannelError) -> any Channel
+    var incoming: AsyncStream<any LinkChannel> { get }
+    func open(_ name: ChannelName) async throws(ChannelError) -> any LinkChannel
     func close() async
 }
 

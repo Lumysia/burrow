@@ -5,7 +5,10 @@ use iroh::{
     endpoint::{ConnectionError, PathEventStream, ReadExactError, RecvStream, SendStream, VarInt},
 };
 use n0_future::StreamExt;
-use tokio::sync::{Mutex, Semaphore};
+use tokio::{
+    sync::{Mutex, Semaphore},
+    task::JoinSet,
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::ShimError;
@@ -19,6 +22,19 @@ pub struct PathInfo {
     pub rtt_micros: u64,
 }
 
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct LoadInfo {
+    pub rtt_micros: u64,
+    pub bits_per_second: Option<u64>,
+    pub window_bytes: u64,
+    pub sent_packets: u64,
+    pub sent_bytes: u64,
+    pub lost_packets: u64,
+    pub datagram_room: u64,
+}
+
+pub(crate) const FRAMES_AT_ONCE: u32 = 32;
+const FRAME_BYTES: usize = 1 << 20;
 const ARRIVING_BYTES: usize = 32 << 20;
 const SMALL_BYTES: usize = 64 << 10;
 const LAST_WORDS: Duration = Duration::from_secs(1);
@@ -28,12 +44,13 @@ pub struct Connection {
     inner: iroh::endpoint::Connection,
     path_events: Mutex<PathEventStream>,
     arriving: Arc<Semaphore>,
+    frames: Mutex<JoinSet<Option<Vec<u8>>>>,
 }
 
 impl Connection {
     pub(crate) fn new(inner: iroh::endpoint::Connection) -> Self {
         let path_events = Mutex::new(inner.path_events());
-        Self { inner, path_events, arriving: Arc::new(Semaphore::new(ARRIVING_BYTES)) }
+        Self { inner, path_events, arriving: Arc::new(Semaphore::new(ARRIVING_BYTES)), frames: Default::default() }
     }
 }
 
@@ -63,6 +80,64 @@ impl Connection {
 
     pub fn max_datagram_size(&self) -> Option<u64> {
         self.inner.max_datagram_size().map(|size| size as u64)
+    }
+
+    pub async fn send_frame(&self, frame: Bytes, priority: i32, within_ms: u64) -> Result<bool, ShimError> {
+        let Bytes(frame) = frame;
+        if frame.len() > FRAME_BYTES {
+            return Err(ShimError::TooLarge { limit: FRAME_BYTES as u64 });
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(within_ms);
+        let Ok(opened) = tokio::time::timeout_at(deadline, self.inner.open_uni()).await else { return Ok(false) };
+        let mut send = opened.map_err(ShimError::closed)?;
+        let _ = send.set_priority(priority);
+        let sent = tokio::time::timeout_at(deadline, async {
+            send.write_chunk(frame.into()).await.ok()?;
+            send.finish().ok()?;
+            send.stopped().await.ok()
+        })
+        .await;
+        match sent {
+            Ok(Some(refused)) => Ok(refused.is_none()),
+            Ok(None) if self.inner.close_reason().is_some() => Err(ShimError::closed("the connection ended")),
+            Ok(None) => Ok(false),
+            Err(_) => {
+                let _ = send.reset(VarInt::from_u32(0));
+                Ok(false)
+            }
+        }
+    }
+
+    pub async fn receive_frame(&self) -> Option<Bytes> {
+        let mut frames = self.frames.lock().await;
+        loop {
+            tokio::select! {
+                Some(done) = frames.join_next() => {
+                    if let Ok(Some(frame)) = done {
+                        return Some(Bytes(frame));
+                    }
+                }
+                arrived = self.inner.accept_uni() => {
+                    let mut arrived = arrived.ok()?;
+                    frames.spawn(async move { arrived.read_to_end(FRAME_BYTES).await.ok() });
+                }
+            }
+        }
+    }
+
+    pub fn load(&self) -> Option<LoadInfo> {
+        let paths = self.inner.paths();
+        let path = paths.iter().find(|path| path.is_selected())?.stats();
+        let total = self.inner.stats();
+        Some(LoadInfo {
+            rtt_micros: path.rtt.as_micros() as u64,
+            bits_per_second: path.bandwidth_estimate,
+            window_bytes: path.cwnd,
+            sent_packets: total.sent_packets,
+            sent_bytes: total.sent_bytes,
+            lost_packets: total.lost_packets,
+            datagram_room: self.inner.datagram_send_buffer_space() as u64,
+        })
     }
 
     pub fn keying_material(&self, label: Vec<u8>, context: Vec<u8>, length: u32) -> Result<Vec<u8>, ShimError> {
@@ -171,6 +246,10 @@ impl MessageStream {
 
     pub async fn receive(&self, limit: u32) -> Result<Option<Bytes>, ShimError> {
         self.unread.run_until_cancelled(self.next(limit)).await.unwrap_or(Ok(None))
+    }
+
+    pub async fn set_priority(&self, priority: i32) {
+        let _ = self.send.lock().await.set_priority(priority);
     }
 
     pub fn stop_receiving(&self) {

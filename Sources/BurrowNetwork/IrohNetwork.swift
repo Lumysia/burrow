@@ -23,6 +23,7 @@ package final class IrohNetwork: Network, AddressSource {
     static let keepAlive: Duration = .seconds(5)
     static let idleTimeout: Duration = .seconds(30)
     static let answersAtOnce = 64
+    static let datagramQueue: UInt64 = 64 << 10
 
     private init(device: LocalDevice, ground: Ground, directory: any DeviceDirectory, addresses: any AddressBook, settings: EndpointSettings) {
         self.device = device
@@ -245,7 +246,9 @@ private struct Ground: Sendable {
             proxy: bridge,
             direct: settings.direct,
             keepAliveMs: UInt64(IrohNetwork.keepAlive / .milliseconds(1)),
-            idleTimeoutMs: UInt64(IrohNetwork.idleTimeout / .milliseconds(1))
+            idleTimeoutMs: UInt64(IrohNetwork.idleTimeout / .milliseconds(1)),
+            congestion: .bbr3,
+            datagramQueue: IrohNetwork.datagramQueue
         )
         do {
             return Ground(endpoint: try await Endpoint.bind(config: config), bridge: bridge)
