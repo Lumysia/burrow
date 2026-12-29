@@ -167,14 +167,23 @@ public struct NetworkOptions: Hashable, Sendable, Codable {
     public var proxy: Proxy
     public var localDiscovery: Bool
     public var mail: Bool
-    public var pushURL: URL?
+    public var bells: [Bell]
 
-    public init(mainlineDHT: Bool = true, proxy: Proxy = .system, localDiscovery: Bool = true, mail: Bool = true, pushURL: URL? = nil) {
+    public init(mainlineDHT: Bool = true, proxy: Proxy = .system, localDiscovery: Bool = true, mail: Bool = true, bells: [Bell] = []) {
         self.mainlineDHT = mainlineDHT
         self.proxy = proxy
         self.localDiscovery = localDiscovery
         self.mail = mail
-        self.pushURL = pushURL
+        self.bells = bells
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        mainlineDHT = try values.decode(Bool.self, forKey: .mainlineDHT)
+        proxy = try values.decode(Proxy.self, forKey: .proxy)
+        localDiscovery = try values.decode(Bool.self, forKey: .localDiscovery)
+        mail = try values.decode(Bool.self, forKey: .mail)
+        bells = try values.decodeIfPresent([Bell].self, forKey: .bells) ?? []
     }
 }
 

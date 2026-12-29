@@ -30,7 +30,7 @@ final class NetworkArea: NetworkControl {
 
     func update(_ options: NetworkOptions) async throws(BurrowError) {
         guard await SystemProxy.route(for: options.proxy, reaching: book.defaults.servers[.relays]?.first).url?.isProxyAddress ?? true else { throw .invalid }
-        try await doorbell.setTarget(options.pushURL)
+        try await doorbell.set(options.bells)
         try book.setOptions(options)
         try await mailing.setEnabled(options.mail)
     }

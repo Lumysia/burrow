@@ -131,7 +131,7 @@ final class Node: Lifecycle {
         try await live.start()
         try await courier.start()
         try await notes.start()
-        try await doorbell.setTarget(choice.options.pushURL)
+        try await doorbell.set(choice.options.bells)
         reach.start()
         let waking = node.wakeUp()
         shutdown.add { waking.cancel() }
