@@ -5,12 +5,14 @@ import BurrowChats
 @testable import BurrowSync
 import BurrowTestWorld
 import Foundation
+import Synchronization
 import Testing
 
 private struct BellModule: ChatHolder {
     static let schemas = ChatModule.schemas + BellBook.schemas
 
     let chat: ChatModule
+    let time = HandTime()
     let doorbell: Doorbell
     let courier: Courier
     let membership: PeopleMembership
@@ -18,7 +20,7 @@ private struct BellModule: ChatHolder {
     init(_ parts: NodeParts) async throws {
         chat = try await ChatModule(parts)
         membership = parts.membership
-        doorbell = Doorbell(me: parts.local.peer, engine: parts.engine, store: parts.store, membership: parts.membership, secrets: MemorySecrets(), proxied: false, fence: .anyLocal, now: parts.now)
+        doorbell = Doorbell(me: parts.local.peer, engine: parts.engine, store: parts.store, membership: parts.membership, secrets: MemorySecrets(), proxied: false, fence: .anyLocal, time: time.ringTime, now: parts.now)
         courier = Courier(me: parts.local.peer, engine: parts.engine, membership: parts.membership, carriers: [], doorbell: doorbell, grace: .milliseconds(300))
         await parts.engine.project(into: doorbell.bells.book)
     }
@@ -47,14 +49,67 @@ private struct Posted: Decodable {
     let bell: Data
 }
 
-private struct HoldingCarrier: Carrier {
+private final class HoldingCarrier: Carrier {
     let route = CarrierRoute("holding")
     let delay = Duration.zero
     let openings = AsyncStream<Void> { $0.finish() }
+    private let count = Mutex(0)
+
+    var carried: Int { count.withLock(\.self) }
 
     func start(receiving: @escaping ParcelReceiver) async {}
-    func carry(_ parcel: SealedParcel, to device: PeerDevice) async -> Handover { .held(.mutualFriend) }
+
+    func carry(_ parcel: SealedParcel, to device: PeerDevice) async -> Handover {
+        count.withLock { $0 += 1 }
+        return .held(.mutualFriend)
+    }
+
     func collect() async {}
+}
+
+private final class HandTime: Sendable {
+    private struct State {
+        var held: ContinuousClock.Instant?
+        var sleepers: [UUID: (until: ContinuousClock.Instant, wake: AsyncStream<Void>.Continuation)] = [:]
+    }
+
+    private let state = Mutex(State())
+
+    var ringTime: RingTime {
+        RingTime(now: { self.state.withLock(\.held) ?? .now }, sleep: { await self.sleep($0) })
+    }
+
+    var sleepers: Int { state.withLock(\.sleepers.count) }
+
+    func hold() {
+        state.withLock { $0.held = .now }
+    }
+
+    func advance(milliseconds: Int) {
+        state.withLock { state in
+            guard let now = state.held?.advanced(by: .milliseconds(milliseconds)) else { return }
+            state.held = now
+            for sleeper in state.sleepers.values where sleeper.until <= now { sleeper.wake.finish() }
+            state.sleepers = state.sleepers.filter { $0.value.until > now }
+        }
+    }
+
+    private func sleep(_ until: ContinuousClock.Instant) async {
+        let (stream, wake) = AsyncStream.makeStream(of: Void.self)
+        let id = UUID()
+        let isHeld = state.withLock { state in
+            guard let now = state.held else { return false }
+            if Task.isCancelled || until <= now { wake.finish() } else { state.sleepers[id] = (until, wake) }
+            return true
+        }
+        guard isHeld else { return await RingTime.real.sleep(until) }
+        for await _ in stream {}
+        state.withLock { $0.sleepers[id] = nil }
+    }
+}
+
+private extension Courier {
+    var isResting: Bool { waiting.isEmpty && running.isEmpty && ringing.isEmpty }
 }
 
 @Suite(.serialized, .timeLimit(.minutes(2)))
@@ -180,25 +235,24 @@ struct BellTests {
     }
 
     @Test(arguments: [false, true]) func everyMessageHasItsOwnTimeToArrive(_ isHeld: Bool) async throws {
-        let relay = HTTPSink()
+        let relay = HTTPSink(manner: .late)
         let (ana, ben) = try await friends([.relay(RelayBell(url: relay.url, handle: Data([1])))])
         let reader = try await ben.bells.doorbell.bells.reader()
         try await hasKey(ana, of: ben)
-        await ana.bells.courier.close()
-        await ben.setOnline(false)
-        let courier = Courier(me: ana.peer, engine: ana.engine, membership: ana.bells.membership, carriers: isHeld ? [HoldingCarrier()] : [], doorbell: ana.bells.doorbell, grace: .seconds(1))
-        try await courier.start()
-        for (index, text) in ["one", "two"].enumerated() {
-            _ = try await ana.say(.text(text), in: .pair(ben.peer.person))
-            let sent = ContinuousClock.now
-            if index == 0 {
-                try await Task.sleep(for: .milliseconds(700))
-                #expect(relay.received.isEmpty)
-            } else {
-                try await until { relay.received.count == 2 }
-                #expect(ContinuousClock.now - sent >= .milliseconds(950))
-            }
-        }
+        let (courier, time) = try await handTimed(ana, while: ben, HoldingCarrier(), isHeld: isHeld)
+        try await say("one", from: ana, to: ben, over: courier)
+        time.advance(milliseconds: 700)
+        try await say("two", from: ana, to: ben, over: courier)
+        #expect(relay.received.isEmpty)
+        time.advance(milliseconds: 300)
+        try await until { relay.received.count == 1 }
+        await courier.offerEverything()
+        try await settle(courier, time)
+        time.advance(milliseconds: 600)
+        try await settle(courier, time)
+        #expect(relay.received.count == 1)
+        time.advance(milliseconds: 100)
+        try await until { relay.received.count == 2 }
         #expect(try posted(to: relay).map { reader.open($0.bell)?.content } == [.text("one"), .text("two")])
         await courier.close()
         relay.stop()
@@ -209,17 +263,42 @@ struct BellTests {
         let (ana, ben) = try await friends([.relay(RelayBell(url: relay.url, handle: Data([1]))), .post(plain.url)])
         _ = try await ben.bells.doorbell.bells.reader()
         try await hasKey(ana, of: ben)
-        await ana.bells.courier.close()
-        await ben.setOnline(false)
-        let courier = Courier(me: ana.peer, engine: ana.engine, membership: ana.bells.membership, carriers: [HoldingCarrier()], doorbell: ana.bells.doorbell, grace: .seconds(1))
-        try await courier.start()
-        _ = try await ana.say(.text("anyone home?"), in: .pair(ben.peer.person))
-        try await Task.sleep(for: .milliseconds(600))
+        let carrier = HoldingCarrier()
+        let (courier, time) = try await handTimed(ana, while: ben, carrier, isHeld: true)
+        let before = carrier.carried
+        try await say("anyone home?", from: ana, to: ben, over: courier)
+        try await until { carrier.carried > before }
+        try await settle(courier, time)
+        time.advance(milliseconds: 900)
+        try await settle(courier, time)
         #expect([relay, plain].map(\.received.count) == [0, 0])
+        time.advance(milliseconds: 100)
         try await until { plain.received.count == 1 }
         #expect(relay.received.count == 1)
         await courier.close()
         [relay, plain].forEach { $0.stop() }
+    }
+
+    private func handTimed(_ ana: World.Node, while ben: World.Node, _ carrier: HoldingCarrier, isHeld: Bool) async throws -> (Courier, HandTime) {
+        await ana.bells.courier.close()
+        await ben.setOnline(false)
+        let time = ana.bells.time
+        time.hold()
+        let courier = Courier(me: ana.peer, engine: ana.engine, membership: ana.bells.membership, carriers: isHeld ? [carrier] : [], doorbell: ana.bells.doorbell, grace: .seconds(1))
+        try await courier.start()
+        try await settle(courier, time)
+        return (courier, time)
+    }
+
+    private func settle(_ courier: Courier, _ time: HandTime) async throws {
+        try await until { await courier.isResting && time.sleepers == 1 }
+    }
+
+    private func say(_ text: String, from ana: World.Node, to ben: World.Node, over courier: Courier) async throws {
+        let said = try await ana.say(.text(text), in: .pair(ben.peer.person))
+        let pair = LogScope(.pair(ben.peer.person), me: ana.peer.person)
+        try await until { await ana.bells.doorbell.bells.growths[pair]?.last?.newest ?? 0 >= said.sequence }
+        try await settle(courier, ana.bells.time)
     }
 
     @Test func aHandleTheRelayCallsGoneIsNotTriedAgainUntilThereIsAnother() async throws {
@@ -286,7 +365,8 @@ struct BellTests {
         await ana.bells.courier.close()
         await ben.setOnline(false)
         _ = try await ana.say(.text("off to the train"), in: .pair(ben.peer.person))
-        await ana.bells.courier.handOver()
+        let courier = Courier(me: ana.peer, engine: ana.engine, membership: ana.bells.membership, carriers: [], doorbell: ana.bells.doorbell)
+        await courier.handOver()
         #expect(relay.received.count == 1)
         relay.stop()
     }

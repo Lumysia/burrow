@@ -15,7 +15,7 @@ struct DueBells: Sendable {
 }
 
 package actor Bells {
-    private struct Growth {
+    struct Growth {
         let newest: UInt64
         let at: ContinuousClock.Instant
     }
@@ -31,16 +31,18 @@ package actor Bells {
     private let engine: SyncEngine
     private let membership: PeopleMembership
     private let secrets: any SecretStore
+    private let time: RingTime
     private let now: @Sendable () -> UInt64
     private var isCarrying = false
     private var handing: Set<LogScope> = []
-    private var growths: [LogScope: [Growth]] = [:]
+    private(set) var growths: [LogScope: [Growth]] = [:]
 
-    init(me: PeerDevice, engine: SyncEngine, store: Store, membership: PeopleMembership, secrets: any SecretStore, now: @escaping @Sendable () -> UInt64) {
+    init(me: PeerDevice, engine: SyncEngine, store: Store, membership: PeopleMembership, secrets: any SecretStore, time: RingTime, now: @escaping @Sendable () -> UInt64) {
         self.me = me
         self.engine = engine
         self.membership = membership
         self.secrets = secrets
+        self.time = time
         self.now = now
         book = BellBook(store: store)
     }
@@ -79,7 +81,7 @@ package actor Bells {
     }
 
     func grew(_ scope: LogScope) {
-        let newest = book.newest(of: me.device, in: scope), now = ContinuousClock.now
+        let newest = book.newest(of: me.device, in: scope), now = time.now()
         var known = growths[scope] ?? []
         guard newest > known.last?.newest ?? 0 else { return }
         if let settled = known.lastIndex(where: { $0.at + Self.growthsKept < now }) { known.removeFirst(settled) }
@@ -89,7 +91,7 @@ package actor Bells {
     private func wait(for sequence: UInt64, in scope: LogScope, _ grace: Duration) -> Duration? {
         guard grace > .zero else { return nil }
         guard let growth = growths[scope]?.first(where: { $0.newest >= sequence }) else { return grace }
-        let wait = growth.at + grace - .now
+        let wait = growth.at + grace - time.now()
         return wait > .zero ? wait : nil
     }
 

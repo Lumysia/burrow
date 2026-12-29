@@ -3,7 +3,7 @@ import BurrowSync
 import Foundation
 
 package actor Courier {
-    private struct Errand: Hashable {
+    struct Errand: Hashable {
         let route: CarrierRoute
         let device: PeerDevice
     }
@@ -11,6 +11,11 @@ package actor Courier {
     private struct Ring {
         var reason: RingReason
         var grace: Duration
+    }
+
+    private struct Later {
+        let due: ContinuousClock.Instant
+        let task: Task<Void, Never>
     }
 
     static let parcelsPerErrand = 64
@@ -23,14 +28,16 @@ package actor Courier {
     private let carriers: [CarrierRoute: any Carrier]
     private let marks: HeldMarks
     private let doorbell: Doorbell?
+    private let time: RingTime
     private let grace: Duration
     private var patience: Duration
-    private var waiting: [Errand: Task<Void, Never>] = [:]
-    private var running: [Errand: Task<Void, Never>] = [:]
-    private var ringing: [PeerDevice: Task<Void, Never>] = [:]
+    private(set) var waiting: [Errand: Task<Void, Never>] = [:]
+    private(set) var running: [Errand: Task<Void, Never>] = [:]
+    private(set) var ringing: [PeerDevice: Task<Void, Never>] = [:]
     private var wanted: [PeerDevice: Ring] = [:]
-    private var later: [PeerDevice: Task<Void, Never>] = [:]
+    private var later: [PeerDevice: Later] = [:]
     private var laterReasons: [PeerDevice: RingReason] = [:]
+    private var isClosed = false
     private var watchers: [Task<Void, Never>] = []
 
     package init(me: PeerDevice, engine: SyncEngine, membership: any Membership, carriers: [any Carrier], doorbell: Doorbell? = nil, grace: Duration = Courier.grace) {
@@ -38,6 +45,7 @@ package actor Courier {
         self.grace = grace
         patience = grace
         self.doorbell = doorbell
+        time = doorbell?.time ?? .real
         self.engine = engine
         self.membership = membership
         self.carriers = Dictionary(carriers.map { ($0.route, $0) }, uniquingKeysWith: { first, _ in first })
@@ -95,7 +103,8 @@ package actor Courier {
     }
 
     package func close() {
-        for task in watchers + waiting.values + running.values + ringing.values + later.values { task.cancel() }
+        isClosed = true
+        for task in watchers + waiting.values + running.values + ringing.values + later.values.map(\.task) { task.cancel() }
         watchers = []
         waiting = [:]
         later = [:]
@@ -127,7 +136,7 @@ package actor Courier {
     }
 
     private func schedule(_ errand: Errand) {
-        guard let carrier = carriers[errand.route], waiting[errand] == nil else { return }
+        guard !isClosed, let carrier = carriers[errand.route], waiting[errand] == nil else { return }
         waiting[errand] = Task { [weak self] in
             try? await Task.sleep(for: carrier.delay)
             guard !Task.isCancelled else { return }
@@ -165,14 +174,18 @@ package actor Courier {
     }
 
     private func ringLater(_ device: PeerDevice, for reason: RingReason, in wait: Duration) {
-        guard doorbell != nil else { return }
+        guard !isClosed, doorbell != nil else { return }
         laterReasons[device] = max(laterReasons[device] ?? reason, reason)
-        guard later[device] == nil else { return }
-        later[device] = Task { [weak self] in
-            try? await Task.sleep(for: wait)
+        let due = time.now() + wait
+        if let known = later[device] {
+            guard due < known.due else { return }
+            known.task.cancel()
+        }
+        later[device] = Later(due: due, task: Task { [weak self, time] in
+            await time.sleep(due)
             guard !Task.isCancelled else { return }
             await self?.ringWaited(device)
-        }
+        })
     }
 
     private func ringWaited(_ device: PeerDevice) {
@@ -182,17 +195,17 @@ package actor Courier {
 
     private func ringOwed(_ devices: Set<PeerDevice>) async {
         guard let doorbell else { return }
-        for wait in later.values { wait.cancel() }
+        for wait in later.values { wait.task.cancel() }
         later = [:]
         var owed: [PeerDevice] = []
         for device in devices where await doorbell.owes(device) { owed.append(device) }
         guard !owed.isEmpty else { return }
-        try? await Task.sleep(for: patience)
+        await time.sleep(time.now() + patience)
         for device in owed { ring(device, for: laterReasons.removeValue(forKey: device) ?? .unread, after: .zero) }
     }
 
     private func ring(_ device: PeerDevice, for reason: RingReason, after grace: Duration) {
-        guard let doorbell else { return }
+        guard !isClosed, let doorbell else { return }
         let known = wanted[device] ?? Ring(reason: reason, grace: grace)
         wanted[device] = Ring(reason: max(known.reason, reason), grace: min(known.grace, grace))
         guard ringing[device] == nil else { return }
