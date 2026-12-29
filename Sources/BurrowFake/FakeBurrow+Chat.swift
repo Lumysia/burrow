@@ -19,6 +19,10 @@ extension FakeBurrow: Conversations {
         }.suffix(limit ?? .max))
     }
 
+    public func unsent() async throws(BurrowError) -> [MessageID] {
+        messages.values.joined().filter { $0.id.scope != .own && $0.sender == me && $0.delivery == .local }.sorted { $0.sentAt < $1.sentAt }.map(\.id)
+    }
+
     public func send(_ draft: Draft, to scope: Scope) async throws(BurrowError) -> MessageID {
         try check(draft)
         if case .pair(let person) = scope, try self.person(person).relation == .blocked { throw .notAllowed }

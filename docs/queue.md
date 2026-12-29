@@ -28,7 +28,8 @@ Known gaps, most likely to matter first.
 - Public-room announcements live on Nostr only; a DHT path needs a pointer format that fits 1000 bytes.
 - Nostr reads are one-shot queries; a room list that updates live would want a subscription.
 - An empty board slot is reported as soon as the slowest answering relay is done, so one slow pkarr relay (2.4 s for a slot it doesn't know, measured) sets the time of the whole read. `Boards.answers` gives the other boards' answers before that.
-- A notes sheet that no board stored isn't put again until the next note or catch-up; device addresses are tried again after 5 s.
+- A notes sheet that no board stored is put again only with the next note, on a catch-up or when this device's address changes; device addresses are tried again after 5 s.
+- `Conversations.unsent()` still lists a message whose note is on a board when neither mail nor a mutual friend took it: the friend gets its text from the board, but nothing here can tell.
 - Mail is fetched on demand; IMAP IDLE would let a device that stays up (the Mac, the Linux device) hear mail at once.
 - A chatmail address unused for 90 days is deleted by the relay; mail then fails to log in, and nothing makes a new account by itself yet (`replaceAccount()` does).
 - Mail has no daily send or receive limits (the Rust code kept 64 MiB a day received, 8 MiB per sender).
@@ -77,6 +78,7 @@ Known gaps, most likely to matter first.
 - `BurrowTestWorld` composes the modules its tests need on its own rather than through `Node.open`, so a wiring mistake that only `Node.open` makes is caught only by `BurrowAssemblyTests`.
 - `BurrowTestWorld` makes every node learn every other node's device list when it is created, so no test can see whether an invite's creator list is what lets an inviter who isn't a friend of the group's creator add someone; a world where people only know their friends' lists, with group create working in it, would.
 - The doorbell doesn't go through the proxy yet: with a proxy set it stays silent instead of leaking the device's address. It needs the proxy bridge from the network module.
+- The doorbell rings only after a carrier took something, and one device at most every 10 minutes. A call needs its own ring: at once, without a carrier, past the quiet time, and useless after 60 s.
 - The doorbell's address check and the request resolve the name separately, so a name that changes its answer in between (DNS rebinding) could reach a private address.
 - The bridge's opened tunnels and the re-inserted relay config stand in for settable probe timeouts; drop them when iroh's streaming net report lands (https://github.com/n0-computer/iroh/pull/4400) or its timeouts become settable (https://github.com/n0-computer/iroh/issues/4759).
 - A brand-new identity opening behind a proxy publishes no card until it has a relay (about 7 s), so its friend code reads as not found until then.

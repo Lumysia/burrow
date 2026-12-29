@@ -12,6 +12,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 - `fileRoots` names the folders files may be added in place from and fetched into (`FileLocation`).
 - `Burrow.forget(_:)` removes a closed identity from this device without opening it or going online: its folder and every secret under its name. It refuses (`notAllowed`) on a keeper that still has other devices, like `forgetThisDevice`; an app with several identities uses it to drop one that isn't open. The result is `false` when the main device still lists this device, which then has to be removed there.
 - `close()` stops everything and ends every stream, the progress of unfinished file fetches too; what they already got stays. Open again and ask again to continue. `catchUp()` retries every friend and device now, for when the app comes to the foreground.
+- `handOver(within:)` is for when the app is about to stop running: it gives mutual friends, mail and the boards what they haven't got without their usual wait, tells friends what was never tried yet, and returns when `Conversations.unsent()` is empty or the time is up. Call it while holding background time, and before `close()` when quitting, because closing sends nothing; it changes nothing for an app that keeps running.
 - `FakeBurrow.open(needsSetup:)` gives the same shapes in memory, for previews and tests.
 
 ## Devices
@@ -74,7 +75,7 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 
 ## Message status
 
-`Message.status` is `nil` for other people's messages. Own messages go `sending` (only on this device), `held` (another of my devices, a mutual friend or a mail server took it; not a delivery and not a backup), `delivered` (one of their devices stored it), `read` (a receipt arrived, when receipts are on). Saved messages are `delivered` once stored.
+`Message.status` is `nil` for other people's messages. Own messages go `sending` (only on this device), `held` (another of my devices, a mutual friend or a mail server took it; not a delivery and not a backup), `delivered` (one of their devices stored it), `read` (a receipt arrived, when receipts are on). Saved messages are `delivered` once stored. `Conversations.unsent()` lists the ones still `sending`; one that only a board holds counts as `sending`, because a board's copy is short-lived and can't be confirmed.
 
 `Message.receipts` is empty for other people's messages. On your own: `read` holds everyone whose receipt covers it, `readAt` the time of the first receipt that did (missing for receipts stored before times were kept), `delivered` everyone with a device that holds it, readers included. The people expected to read are the other person of a pair, or the members of a group now whose membership covers the message (someone added later who can't read it, or who left, isn't expected). Of those not yet read, `unshared` have read receipts off and `awaited` are the rest; both change as people join, leave or switch receipts. `isReadByAll` is someone read it and nobody is awaited.
 

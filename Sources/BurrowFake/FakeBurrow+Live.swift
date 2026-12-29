@@ -137,6 +137,8 @@ extension FakeBurrow: NetworkControl {
 extension FakeBurrow: Lifecycle {
     public func catchUp() async {}
 
+    package func handOver(within limit: Duration) async {}
+
     package func settled(within limit: Duration) async -> Bool { true }
 
     public func close() async {

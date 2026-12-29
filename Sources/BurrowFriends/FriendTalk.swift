@@ -54,12 +54,22 @@ package actor FriendTalk {
     package func catchUp() async {
         for retry in retries.values { retry.task.cancel() }
         retries = [:]
-        for person in circle.state.bonds.keys where needsTelling(person) {
-            await tell(person)
-        }
+        await tell(owed)
         await circle.settleAll()
         for person in circle.state.friends where !linked.keys.contains(where: { $0.person == person }) {
             await findRecovered(person)
+        }
+    }
+
+    package func handOver() async {
+        await tell(owed.filter { retries[$0] == nil })
+    }
+
+    private var owed: [PersonID] { circle.state.bonds.keys.filter(needsTelling) }
+
+    private func tell(_ people: [PersonID]) async {
+        await withTaskGroup { group in
+            for person in people { group.addTask { await self.tell(person) } }
         }
     }
 

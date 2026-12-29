@@ -95,6 +95,7 @@ public protocol Conversations: Sendable {
     var list: ChatList { get }
     func open(_ scope: Scope) async -> ConversationView
     func messages(of kinds: Set<KindName>, in scope: Scope, newest limit: Int?) async throws(BurrowError) -> [Message]
+    func unsent() async throws(BurrowError) -> [MessageID]
     func send(_ draft: Draft, to scope: Scope) async throws(BurrowError) -> MessageID
     func edit(_ message: MessageID, to content: MessageContent) async throws(BurrowError)
     func retract(_ message: MessageID) async throws(BurrowError)
@@ -173,6 +174,7 @@ public protocol NetworkControl: Sendable {
 
 package protocol Lifecycle: Sendable {
     func catchUp() async
+    func handOver(within limit: Duration) async
     func settled(within limit: Duration) async -> Bool
     func close() async
 }

@@ -17,6 +17,7 @@ package actor Courier {
     private let marks: HeldMarks
     private let doorbell: Doorbell?
     private var waiting: [Errand: Task<Void, Never>] = [:]
+    private var running: [Errand: Task<Void, Never>] = [:]
     private var watchers: [Task<Void, Never>] = []
 
     package init(me: PeerDevice, engine: SyncEngine, membership: any Membership, carriers: [any Carrier], doorbell: Doorbell? = nil) {
@@ -43,7 +44,7 @@ package actor Courier {
         watchers.append(Task { [weak self] in
             for await scope in grown { await self?.offer(scope) }
         })
-        for route in carriers.keys { await offerEverything(on: route) }
+        await offerEverything()
     }
 
     package func catchUp() async {
@@ -52,10 +53,26 @@ package actor Courier {
             for carrier in carriers.values { group.addTask { await carrier.collect() } }
         }
         Trace(.delivery).note("carriers collected: \(carriers.count) carriers in \(start.millisecondsSince) ms")
+        await offerEverything()
+    }
+
+    package func offerEverything() async {
+        for route in carriers.keys { await offerEverything(on: route) }
+    }
+
+    package func handOver() async {
+        for wait in waiting.values { wait.cancel() }
+        waiting = [:]
+        let devices = await everyone()
+        await withTaskGroup { group in
+            for route in carriers.keys {
+                for device in devices { group.addTask { await self.run(Errand(route: route, device: device)) } }
+            }
+        }
     }
 
     package func close() {
-        for task in watchers + waiting.values { task.cancel() }
+        for task in watchers + waiting.values + running.values { task.cancel() }
         watchers = []
         waiting = [:]
     }
@@ -67,9 +84,13 @@ package actor Courier {
     }
 
     private func offerEverything(on route: CarrierRoute) async {
+        for device in await everyone() { schedule(Errand(route: route, device: device)) }
+    }
+
+    private func everyone() async -> Set<PeerDevice> {
         var devices = Set<PeerDevice>()
         for scope in await membership.scopes() { devices.formUnion(await recipients(in: scope)) }
-        for device in devices { schedule(Errand(route: route, device: device)) }
+        return devices
     }
 
     private func recipients(in scope: LogScope) async -> [PeerDevice] {
@@ -81,14 +102,29 @@ package actor Courier {
         waiting[errand] = Task { [weak self] in
             try? await Task.sleep(for: carrier.delay)
             guard !Task.isCancelled else { return }
-            await self?.run(errand, on: carrier)
+            await self?.runWaited(errand)
         }
     }
 
-    private func run(_ errand: Errand, on carrier: any Carrier) async {
+    private func runWaited(_ errand: Errand) async {
         waiting[errand] = nil
+        await run(errand)
+    }
+
+    private func run(_ errand: Errand) async {
+        while let current = running[errand] { await current.value }
+        guard let carrier = carriers[errand.route] else { return }
+        let task = Task {
+            await deliver(errand, on: carrier)
+            running[errand] = nil
+        }
+        running[errand] = task
+        await task.value
+    }
+
+    private func deliver(_ errand: Errand, on carrier: any Carrier) async {
         for _ in 0..<Self.parcelsPerErrand {
-            guard let draft = try? await engine.draft(for: errand.device, route: errand.route) else { return }
+            guard !Task.isCancelled, let draft = try? await engine.draft(for: errand.device, route: errand.route) else { return }
             let handover = await carrier.carry(draft.sealed, to: errand.device)
             guard handover != .notTaken else { return }
             await engine.taken(draft)

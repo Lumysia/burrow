@@ -104,6 +104,8 @@ public final class Burrow: Sendable {
 
     public func catchUp() async { await lifecycle.catchUp() }
 
+    public func handOver(within limit: Duration = .seconds(20)) async { await lifecycle.handOver(within: limit) }
+
     package func settled(within limit: Duration) async -> Bool {
         await lifecycle.settled(within: limit)
     }

@@ -22,6 +22,7 @@ package final class Mailing: Carrier {
     package static let chatmailRelays = ["nine.testrun.org", "chat.adminforge.de", "d.gaufr.es", "chtml.ca"]
     static let secretName = "mail-account"
     static let pagesPerCollect = 16
+    package static let retryPace = LinkKeeper.Pace(sweep: .seconds(5), longest: .seconds(600))
 
     package typealias AccountMaker = @Sendable (URL?) async throws(MailError) -> MailLogin
 
@@ -31,6 +32,10 @@ package final class Mailing: Carrier {
         var transport: MailTransport?
         var receive: ParcelReceiver?
         var settling: Task<BurrowError?, Never>?
+        var unsettled = 0
+        var retry: Task<Void, Never>?
+        var failures = 0
+        var isClosed = false
     }
 
     package var route: CarrierRoute { Self.route }
@@ -42,23 +47,33 @@ package final class Mailing: Carrier {
     private let membership: PeopleMembership
     private let secrets: any SecretStore
     private let proxy: URL?
+    private let retryPace: LinkKeeper.Pace
     private let makeAccount: AccountMaker
     private let state: Mutex<State>
 
-    package init(me: PeerDevice, engine: SyncEngine, membership: PeopleMembership, secrets: any SecretStore, enabled: Bool, proxy: URL? = nil, delay: Duration = .seconds(10), makeAccount: @escaping AccountMaker = Mailing.chatmailAccount) {
+    package init(me: PeerDevice, engine: SyncEngine, membership: PeopleMembership, secrets: any SecretStore, enabled: Bool, proxy: URL? = nil, delay: Duration = .seconds(10), retryPace: LinkKeeper.Pace = Mailing.retryPace, makeAccount: @escaping AccountMaker = Mailing.chatmailAccount) {
         self.me = me
         self.engine = engine
         self.membership = membership
         self.secrets = secrets
         self.proxy = proxy
         self.delay = delay
+        self.retryPace = retryPace
         self.makeAccount = makeAccount
         state = Mutex(State(enabled: enabled))
         (openings, opened) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
     }
 
     package static func chatmailAccount(proxy: URL?) async throws(MailError) -> MailLogin {
-        try await MailTransport.createChatmailAccount(on: chatmailRelays.randomElement() ?? chatmailRelays[0], proxy: proxy)
+        try await account(onOneOf: chatmailRelays) { relay async throws(MailError) in try await MailTransport.createChatmailAccount(on: relay, proxy: proxy) }
+    }
+
+    static func account(onOneOf relays: [String], make: (String) async throws(MailError) -> MailLogin) async throws(MailError) -> MailLogin {
+        var failure = MailError.unreachable
+        for relay in relays.shuffled() {
+            do { return try await make(relay) } catch { failure = error }
+        }
+        throw failure
     }
 
     package var address: String? { state.withLock { $0.enabled ? $0.account?.login.address : nil } }
@@ -66,6 +81,14 @@ package final class Mailing: Carrier {
     package func start(receiving: @escaping ParcelReceiver) async {
         state.withLock { $0.receive = receiving }
         _ = queueSettling()
+    }
+
+    package func close() {
+        state.withLock { state in
+            state.isClosed = true
+            state.retry?.cancel()
+        }
+        opened.finish()
     }
 
     package func setEnabled(_ enabled: Bool) async throws(BurrowError) {
@@ -86,18 +109,42 @@ package final class Mailing: Carrier {
     private func queueSettling(replacing: Bool = false) -> Task<BurrowError?, Never> {
         state.withLock { state in
             let previous = state.settling
+            state.unsettled += 1
             let next = Task { () async -> BurrowError? in
                 _ = await previous?.value
+                defer { self.state.withLock { $0.unsettled -= 1 } }
                 do throws(BurrowError) {
                     try await self.settle(replacing: replacing)
                     return nil
                 } catch {
+                    self.retryLater()
                     return error
                 }
             }
             state.settling = next
             return next
         }
+    }
+
+    private func retryLater() {
+        state.withLock { state in
+            guard state.enabled, !state.isClosed, state.retry == nil else { return }
+            state.failures += 1
+            state.retry = Task { [weak self, wait = retryPace.wait(afterFailures: state.failures)] in
+                try? await Task.sleep(for: wait)
+                guard !Task.isCancelled else { return }
+                self?.retryNow()
+            }
+        }
+    }
+
+    private func retryNow() {
+        let isIdle = state.withLock { state in
+            state.retry?.cancel()
+            state.retry = nil
+            return state.enabled && !state.isClosed && state.unsettled == 0
+        }
+        if isIdle { _ = queueSettling() }
     }
 
     private func settle(replacing: Bool) async throws(BurrowError) {
@@ -145,18 +192,25 @@ package final class Mailing: Carrier {
     }
 
     package func carry(_ parcel: SealedParcel, to device: PeerDevice) async -> Handover {
-        guard let transport = state.withLock({ $0.transport }),
-              let address = await address(of: device),
-              let bytes = try? Wire.encode(parcel),
-              (try? await transport.send(bytes, to: address.address, key: address.key)) != nil
-        else { return .notTaken }
-        return .held(.mail)
+        guard let transport = state.withLock({ $0.transport }) else {
+            retryNow()
+            return .notTaken
+        }
+        guard let address = await address(of: device), let bytes = try? Wire.encode(parcel) else { return .notTaken }
+        do {
+            try await transport.send(bytes, to: address.address, key: address.key)
+            return .held(.mail)
+        } catch {
+            if error == .unreachable { retryLater() }
+            return .notTaken
+        }
     }
 
     package func collect() async {
+        state.withLock { $0.failures = 0 }
         guard let (transport, key, receive) = state.withLock({ state in
             state.transport.flatMap { transport in state.account.flatMap { account in state.receive.map { (transport, account.key, $0) } } }
-        }) else { return }
+        }) else { return retryNow() }
         guard let inbox = try? await transport.inbox() else { return }
         await take(from: inbox, key: key, receive)
         await inbox.close()
