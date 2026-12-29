@@ -13,7 +13,7 @@ use noq_proto::congestion::{Bbr3Config, CubicConfig};
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use tokio::task::JoinSet;
 
-use crate::{Connection, ProxyBridge, ShimError, connection::FRAMES_AT_ONCE};
+use crate::{Connection, ProxyBridge, ShimError, frames::FRAMES_AT_ONCE};
 
 #[derive(uniffi::Record)]
 pub struct Relay {

@@ -5,14 +5,12 @@ use iroh::{
     endpoint::{ConnectionError, PathEventStream, ReadExactError, RecvStream, SendStream, VarInt},
 };
 use n0_future::StreamExt;
-use tokio::{
-    sync::{Mutex, Semaphore},
-    task::JoinSet,
-};
-use tokio_util::sync::CancellationToken;
+use tokio::sync::{Mutex, Semaphore};
+use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 
 use crate::ShimError;
 use crate::byte_string::Bytes;
+use crate::frames::{FRAME_BYTES, FRAME_TIME, FrameInbox, FrameReaders, TAG_BYTES};
 
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct PathInfo {
@@ -24,19 +22,16 @@ pub struct PathInfo {
 
 #[derive(uniffi::Record, Clone, Debug)]
 pub struct LoadInfo {
+    pub path: String,
     pub rtt_micros: u64,
     pub bits_per_second: Option<u64>,
-    pub window_bytes: u64,
     pub sent_packets: u64,
-    pub sent_bytes: u64,
     pub lost_packets: u64,
     pub datagram_room: u64,
 }
 
-pub(crate) const FRAMES_AT_ONCE: u32 = 32;
-const FRAME_BYTES: usize = 1 << 20;
 const ARRIVING_BYTES: usize = 32 << 20;
-const SMALL_BYTES: usize = 64 << 10;
+pub(crate) const SMALL_BYTES: usize = 64 << 10;
 const LAST_WORDS: Duration = Duration::from_secs(1);
 
 #[derive(uniffi::Object)]
@@ -44,13 +39,16 @@ pub struct Connection {
     inner: iroh::endpoint::Connection,
     path_events: Mutex<PathEventStream>,
     arriving: Arc<Semaphore>,
-    frames: Mutex<JoinSet<Option<Vec<u8>>>>,
+    frames: FrameReaders,
+    _following: AbortOnDropHandle<()>,
 }
 
 impl Connection {
     pub(crate) fn new(inner: iroh::endpoint::Connection) -> Self {
         let path_events = Mutex::new(inner.path_events());
-        Self { inner, path_events, arriving: Arc::new(Semaphore::new(ARRIVING_BYTES)), frames: Default::default() }
+        let (arriving, frames) = (Arc::new(Semaphore::new(ARRIVING_BYTES)), FrameReaders::default());
+        let following = tokio::spawn(frames.clone().follow(inner.clone(), arriving.clone()));
+        Self { inner, path_events, arriving, frames, _following: AbortOnDropHandle::new(following) }
     }
 }
 
@@ -82,16 +80,17 @@ impl Connection {
         self.inner.max_datagram_size().map(|size| size as u64)
     }
 
-    pub async fn send_frame(&self, frame: Bytes, priority: i32, within_ms: u64) -> Result<bool, ShimError> {
+    pub async fn send_frame(&self, tag: u32, frame: Bytes, priority: i32, within_ms: u64) -> Result<bool, ShimError> {
         let Bytes(frame) = frame;
-        if frame.len() > FRAME_BYTES {
-            return Err(ShimError::TooLarge { limit: FRAME_BYTES as u64 });
+        if frame.len() > FRAME_BYTES - TAG_BYTES {
+            return Err(ShimError::TooLarge { limit: (FRAME_BYTES - TAG_BYTES) as u64 });
         }
-        let deadline = tokio::time::Instant::now() + Duration::from_millis(within_ms);
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(within_ms).min(FRAME_TIME);
         let Ok(opened) = tokio::time::timeout_at(deadline, self.inner.open_uni()).await else { return Ok(false) };
         let mut send = opened.map_err(ShimError::closed)?;
         let _ = send.set_priority(priority);
         let sent = tokio::time::timeout_at(deadline, async {
+            send.write_all(&tag.to_be_bytes()).await.ok()?;
             send.write_chunk(frame.into()).await.ok()?;
             send.finish().ok()?;
             send.stopped().await.ok()
@@ -108,34 +107,20 @@ impl Connection {
         }
     }
 
-    pub async fn receive_frame(&self) -> Option<Bytes> {
-        let mut frames = self.frames.lock().await;
-        loop {
-            tokio::select! {
-                Some(done) = frames.join_next() => {
-                    if let Ok(Some(frame)) = done {
-                        return Some(Bytes(frame));
-                    }
-                }
-                arrived = self.inner.accept_uni() => {
-                    let mut arrived = arrived.ok()?;
-                    frames.spawn(async move { arrived.read_to_end(FRAME_BYTES).await.ok() });
-                }
-            }
-        }
+    pub fn frames(&self, tag: u32) -> Arc<FrameInbox> {
+        self.frames.read(tag)
     }
 
     pub fn load(&self) -> Option<LoadInfo> {
         let paths = self.inner.paths();
-        let path = paths.iter().find(|path| path.is_selected())?.stats();
-        let total = self.inner.stats();
+        let selected = paths.iter().find(|path| path.is_selected())?;
+        let path = selected.stats();
         Some(LoadInfo {
+            path: selected.id().to_string(),
             rtt_micros: path.rtt.as_micros() as u64,
             bits_per_second: path.bandwidth_estimate,
-            window_bytes: path.cwnd,
-            sent_packets: total.sent_packets,
-            sent_bytes: total.sent_bytes,
-            lost_packets: total.lost_packets,
+            sent_packets: path.sent_packets.saturating_sub(path.sent_plpmtud_probes),
+            lost_packets: path.lost_packets.saturating_sub(path.lost_plpmtud_probes),
             datagram_room: self.inner.datagram_send_buffer_space() as u64,
         })
     }
@@ -189,6 +174,7 @@ fn application_code(error: ConnectionError) -> Option<u32> {
 #[derive(uniffi::Object)]
 pub struct MessageStream {
     send: Mutex<SendStream>,
+    line: SendStream,
     recv: Mutex<RecvStream>,
     arriving: Arc<Semaphore>,
     unread: CancellationToken,
@@ -197,7 +183,7 @@ pub struct MessageStream {
 
 impl MessageStream {
     fn new(send: SendStream, recv: RecvStream, arriving: Arc<Semaphore>) -> Self {
-        Self { send: Mutex::new(send), recv: Mutex::new(recv), arriving, unread: CancellationToken::new(), unsent: CancellationToken::new() }
+        Self { line: send.clone(), send: Mutex::new(send), recv: Mutex::new(recv), arriving, unread: CancellationToken::new(), unsent: CancellationToken::new() }
     }
 
     async fn next(&self, limit: u32) -> Result<Option<Bytes>, ShimError> {
@@ -248,8 +234,8 @@ impl MessageStream {
         self.unread.run_until_cancelled(self.next(limit)).await.unwrap_or(Ok(None))
     }
 
-    pub async fn set_priority(&self, priority: i32) {
-        let _ = self.send.lock().await.set_priority(priority);
+    pub fn set_priority(&self, priority: i32) {
+        let _ = self.line.set_priority(priority);
     }
 
     pub fn stop_receiving(&self) {

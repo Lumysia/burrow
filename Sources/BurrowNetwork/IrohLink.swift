@@ -37,7 +37,6 @@ final class IrohLink: Link {
     func start(onClose: @escaping @Sendable (IrohLink) async -> Void) {
         Task { await acceptChannels() }
         Task { await receiveDatagrams() }
-        Task { await receiveFrames() }
         Task { await followPaths() }
         Task {
             _ = await connection.closed()
@@ -118,13 +117,6 @@ final class IrohLink: Link {
         }
     }
 
-    private func receiveFrames() async {
-        while let frame = await connection.receiveFrame() {
-            guard let (channel, payload) = addressed(frame) else { continue }
-            channel.deliver(frame: payload)
-        }
-    }
-
     private func addressed(_ tagged: Data) -> (IrohChannel, Data)? {
         guard tagged.count >= IrohChannel.tagBytes else { return nil }
         let tag = tagged.prefix(IrohChannel.tagBytes).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
@@ -156,6 +148,7 @@ final class IrohLink: Link {
 extension LinkLoad {
     init(_ load: LoadInfo) {
         self.init(
+            path: load.path,
             roundTrip: .microseconds(Int64(clamping: load.rttMicros)),
             bitsPerSecond: load.bitsPerSecond,
             packetsSent: load.sentPackets,

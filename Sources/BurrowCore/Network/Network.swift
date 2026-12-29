@@ -64,14 +64,26 @@ package enum ChannelPriority: Int32, Sendable {
     case media = 1
 }
 
+package enum FrameLimit {
+    package static let bytes = (1 << 20) - 4
+    package static let waiting = 8
+    package static let time: Duration = .seconds(30)
+
+    package static func milliseconds(_ limit: Duration) -> UInt64 {
+        UInt64((min(max(limit, .zero), time) / .milliseconds(1)).rounded(.up))
+    }
+}
+
 package struct LinkLoad: Hashable, Sendable {
+    package let path: String
     package let roundTrip: Duration
     package let bitsPerSecond: UInt64?
     package let packetsSent: UInt64
     package let packetsLost: UInt64
     package let datagramRoom: Int
 
-    package init(roundTrip: Duration, bitsPerSecond: UInt64?, packetsSent: UInt64, packetsLost: UInt64, datagramRoom: Int) {
+    package init(path: String, roundTrip: Duration, bitsPerSecond: UInt64?, packetsSent: UInt64, packetsLost: UInt64, datagramRoom: Int) {
+        self.path = path
         self.roundTrip = roundTrip
         self.bitsPerSecond = bitsPerSecond
         self.packetsSent = packetsSent
@@ -84,7 +96,7 @@ package protocol LinkChannel: Channel {
     var frames: AsyncStream<Data> { get }
     var load: LinkLoad? { get }
     func sendFrame(_ frame: Data, within limit: Duration) async throws(ChannelError) -> Bool
-    func setPriority(_ priority: ChannelPriority) async
+    func setPriority(_ priority: ChannelPriority)
 }
 
 package protocol Link: Sendable {

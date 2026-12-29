@@ -123,25 +123,44 @@ struct LinkTests {
         #expect(await first(try #require(arriving["two"]).frames) == picture)
         #expect(try await one.sendFrame(Data("small".utf8), within: .seconds(20)))
         #expect(await first(try #require(arriving["one"]).frames) == Data("small".utf8))
-        await #expect(throws: ChannelError.self) { try await one.sendFrame(Data(count: 1 << 20), within: .seconds(1)) }
+        await #expect(throws: ChannelError.tooLarge(limit: FrameLimit.bytes)) { try await one.sendFrame(Data(count: 1 << 20), within: .seconds(1)) }
         let load = try #require(one.load)
         #expect(load.packetsSent > 0 && load.datagramRoom <= 64 << 10)
         await net.stop()
     }
 
-    @Test func aFrameThatCantGoInTimeIsGivenUp() async throws {
+    @Test func framesNobodyReadsDontHoldUpTheOthers() async throws {
         let config = { EndpointConfig(secretKey: Randomness.bytes(32), alpn: Data("burrow/1".utf8), relays: [], proxy: nil, direct: true, keepAliveMs: 5_000, idleTimeoutMs: 30_000, congestion: .bbr3, datagramQueue: 64 << 10) }
         let (near, far) = (try await Endpoint.bind(config: config()), try await Endpoint.bind(config: config()))
         async let accepted = far.accept()
         let sending = try await near.connect(to: far.address())
         let receiving = try #require(await accepted)
-        var sent = 0
-        while try await sending.sendFrame(frame: Data([1]), priority: 0, withinMs: 2_000) { sent += 1 }
-        #expect(sent == 32)
-        #expect(await receiving.receiveFrame() == Data([1]))
-        #expect(try await sending.sendFrame(frame: Data([2]), priority: 0, withinMs: 20_000))
+        for _ in 0..<40 { #expect(try await sending.sendFrame(tag: 1, frame: Data([1]), priority: 0, withinMs: 20_000)) }
+        #expect(try await sending.sendFrame(tag: 2, frame: Data([1]), priority: 0, withinMs: 0) == false)
+        #expect(try await sending.sendFrame(tag: 2, frame: Data([2]), priority: 0, withinMs: 20_000))
+        #expect(await receiving.frames(tag: 2).next() == Data([2]))
         await near.close()
         await far.close()
+    }
+
+    @Test func aFrameNobodyReadsIsNotKept() async throws {
+        let net = try await TestNetwork.start()
+        let alice = try await net.device()
+        let bob = try await net.device()
+        let channel = try await alice.network.link(to: bob.peer).open("one")
+        let bobChannel = try #require(await firstChannel(bob.network.links))
+        #expect(try await channel.sendFrame(Data("unread".utf8), within: .seconds(20)))
+        try await Task.sleep(for: .milliseconds(2_500))
+        async let read = first(bobChannel.frames)
+        #expect(try await channel.sendFrame(Data("read".utf8), within: .seconds(Int64.max)))
+        #expect(await read == Data("read".utf8))
+        await net.stop()
+    }
+
+    @Test func aFramesTimeIsRoundedUpAndCapped() {
+        #expect(FrameLimit.milliseconds(.microseconds(500)) == 1)
+        #expect(FrameLimit.milliseconds(.seconds(-1)) == 0)
+        #expect(FrameLimit.milliseconds(.seconds(Int64.max)) == 30_000)
     }
 
     @Test func oversizedDatagramIsRefused() async throws {

@@ -26,18 +26,17 @@ final class IrohChannel: LinkChannel {
         self.connection = connection
         let (datagrams, datagramInbox) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .bufferingNewest(IrohChannel.datagramBacklog))
         let (paths, pathUpdates) = AsyncStream.makeStream(of: [NetworkPath].self, bufferingPolicy: .bufferingNewest(1))
-        let (frames, frameInbox) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .bufferingNewest(IrohChannel.frameBacklog))
-        let line = ChannelLine(stream: stream, datagrams: datagramInbox, frames: frameInbox, paths: pathUpdates) { onClose(header.tag) }
+        let reading = FrameReading { connection.frames(tag: header.tag) }
+        let line = ChannelLine(stream: stream, datagrams: datagramInbox, frames: reading, paths: pathUpdates) { onClose(header.tag) }
         self.datagrams = datagrams
         self.paths = paths
-        self.frames = frames
+        frames = AsyncStream { await reading.next() } onCancel: { reading.end() }
         self.line = line
         messages = AsyncThrowingStream { try await line.next() }
         pathUpdates.yield(current)
     }
 
     static let datagramBacklog = 256
-    static let frameBacklog = 32
     static let tagBytes = 4
 
     func send(_ message: Data) async throws(ChannelError) {
@@ -56,18 +55,17 @@ final class IrohChannel: LinkChannel {
     }
 
     func sendFrame(_ frame: Data, within limit: Duration) async throws(ChannelError) -> Bool {
+        guard frame.count <= FrameLimit.bytes else { throw .tooLarge(limit: FrameLimit.bytes) }
         guard line.isOpen else { throw .closed }
         do {
-            return try await connection.sendFrame(frame: tagged(frame), priority: ChannelPriority.media.rawValue, withinMs: UInt64(max(limit, .zero) / .milliseconds(1)))
-        } catch ShimError.TooLarge(let limit) {
-            throw .tooLarge(limit: Int(limit) - Self.tagBytes)
+            return try await connection.sendFrame(tag: tag, frame: frame, priority: ChannelPriority.media.rawValue, withinMs: FrameLimit.milliseconds(limit))
         } catch {
             throw .closed
         }
     }
 
-    func setPriority(_ priority: ChannelPriority) async {
-        await line.setPriority(priority)
+    func setPriority(_ priority: ChannelPriority) {
+        line.setPriority(priority)
     }
 
     var load: LinkLoad? { connection.load().map(LinkLoad.init) }
@@ -91,24 +89,54 @@ final class IrohChannel: LinkChannel {
         line.datagrams.yield(datagram)
     }
 
-    func deliver(frame: Data) {
-        line.frames.yield(frame)
-    }
-
     func update(_ paths: [NetworkPath]) {
         line.paths.yield(paths)
     }
 }
 
+private final class FrameReading: Sendable {
+    private enum Stage {
+        case unread, reading(FrameInbox), ended
+    }
+
+    private let begin: @Sendable () -> FrameInbox
+    private let stage = Mutex(Stage.unread)
+
+    init(begin: @escaping @Sendable () -> FrameInbox) {
+        self.begin = begin
+    }
+
+    func next() async -> Data? {
+        let inbox = stage.withLock { stage -> FrameInbox? in
+            switch stage {
+            case .unread:
+                let inbox = begin()
+                stage = .reading(inbox)
+                return inbox
+            case .reading(let inbox): return inbox
+            case .ended: return nil
+            }
+        }
+        return await inbox?.next()
+    }
+
+    func end() {
+        stage.withLock { stage in
+            if case .reading(let inbox) = stage { inbox.end() }
+            stage = .ended
+        }
+    }
+}
+
 private final class ChannelLine: Sendable {
     let datagrams: AsyncStream<Data>.Continuation
-    let frames: AsyncStream<Data>.Continuation
+    private let frames: FrameReading
     let paths: AsyncStream<[NetworkPath]>.Continuation
     private let stream: MessageStream
     private let onEnd: @Sendable () -> Void
     private let open = Mutex(true)
 
-    init(stream: MessageStream, datagrams: AsyncStream<Data>.Continuation, frames: AsyncStream<Data>.Continuation, paths: AsyncStream<[NetworkPath]>.Continuation, onEnd: @escaping @Sendable () -> Void) {
+    init(stream: MessageStream, datagrams: AsyncStream<Data>.Continuation, frames: FrameReading, paths: AsyncStream<[NetworkPath]>.Continuation, onEnd: @escaping @Sendable () -> Void) {
         self.stream = stream
         self.datagrams = datagrams
         self.frames = frames
@@ -144,8 +172,8 @@ private final class ChannelLine: Sendable {
         }
     }
 
-    func setPriority(_ priority: ChannelPriority) async {
-        await stream.setPriority(priority: priority.rawValue)
+    func setPriority(_ priority: ChannelPriority) {
+        stream.setPriority(priority: priority.rawValue)
     }
 
     func close() async {
@@ -159,7 +187,7 @@ private final class ChannelLine: Sendable {
             return open
         }) else { return false }
         datagrams.finish()
-        frames.finish()
+        frames.end()
         paths.finish()
         onEnd()
         return true

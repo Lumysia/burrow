@@ -10,7 +10,7 @@ final class MediaLine: Sendable {
         let (frames, outbox) = AsyncStream<MediaFrame>.makeStream(bufferingPolicy: .bufferingNewest(1))
         self.outbox = outbox
         Task {
-            await channel.setPriority(.media)
+            channel.setPriority(.media)
             for await frame in frames {
                 guard let bytes = try? Wire.encode(frame), (try? await channel.send(bytes)) != nil else { break }
             }

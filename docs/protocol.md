@@ -254,7 +254,7 @@ The protocol version is 3. Version 1 had other group changes, kept messages and 
 
 Nothing else is sent or read before both `ready`s. A refusal closes the connection with application code 1; code 2 means the listener keeps its own dial to the dialer instead (see `docs/design.md`); code 0 is a normal close.
 
-After the handshake every new stream is a channel: the opener sends `channel-header` `{name, tag}` and then messages. Datagrams are the channel's tag as a big-endian u32 followed by the payload. A one-way stream carries one frame, the tag in front in the same way and at most 1 MiB with it, and at most 32 are open at once; a datagram or frame whose tag no open channel has is dropped. A channel message is at most 16 MiB.
+After the handshake every new stream is a channel: the opener sends `channel-header` `{name, tag}` and then messages. Datagrams are the channel's tag as a big-endian u32 followed by the payload. A one-way stream carries one frame, the tag in front in the same way and at most 1 MiB with it, and at most 32 are open at once. A datagram whose tag no open channel has is dropped. A frame can overtake its channel's header, so it waits unread up to 2 s for someone to read frames on that channel; after that, or when the reader has stopped, it is refused, and one not whole after 30 s is given up. Frames of 64 KiB or more count as 1 MiB each against the 32 MiB of large messages a link takes in at once. A channel message is at most 16 MiB.
 
 ## Boards
 
