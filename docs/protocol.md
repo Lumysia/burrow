@@ -215,6 +215,15 @@ Shapes: `chunk-info`, `chunk-list`, `file-frame` in [wire.cddl](wire.cddl).
 | Public rooms | host and each guest run a fresh person and device kept in memory, on their own endpoint with direct paths off (relays only); their handshake credential is that person's self-signed device list, and they admit any identity whose list verifies. The host seats a guest only after approval, so a guest waits for its first `roster`; a denied guest gets `removed` |
 | Announcements | content is a `room-notice` (the ticket, the app's details, guests seated, the limit); `d` is the room id in hex, which is Digest(`"announced room"`, the public key of the event's one-time author); a reader drops an announcement whose room id, in `d` or in the ticket, isn't its author's. The host sends it again every 2 min with a 5 min expiry, after each change, and once more with an expiry of now when the room closes |
 
+## Voice in a room
+
+| Fact | Value |
+|---|---|
+| Channel | the guest opens a `media` channel to the host beside its `live` one and opens it again whenever it ends, until it leaves voice. One `media-frame` per message, the first a `hello` of at most 256 bytes within 10 s with version 1, the room and whether it is muted. The host answers with `people`, or `refused` when the guest has no seat, voice is off or the version is another, and closes. Closing the channel leaves voice |
+| People | `people` lists every slot in voice, with muted and silenced, on each change; one not yet sent is replaced by the next. The guest sends `muted` when it changes |
+| Voice | a datagram: kind 1 (one byte), the speaker's slot (big-endian u16, ignored from a guest), the frame's number (big-endian u32), loudness 0 to 127 (one byte), then 1 frame of Opus up to 400 bytes. Another kind or a longer one is dropped |
+| Forwarding | the host drops what a muted or silenced guest sends and more than 75 frames a second (30 at once), and passes on the 4 loudest: a speaker keeps its place until 400 ms after its last frame, or until someone at least 6 louder takes the quietest place; a place's loudness falls by 2 per quieter frame |
+
 ## Links
 
 Each device is an iroh endpoint (ALPN `burrow/1`) whose Ed25519 key is Derive(`"endpoint key"`, device signing seed). TLS 1.3 key exchange is X25519MLKEM768 only; there is no 0-RTT.

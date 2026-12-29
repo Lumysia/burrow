@@ -76,6 +76,7 @@ enum FuzzTarget {
         roundTrip(RoomTicketContent.self, data)
         roundTrip(RoomFrame.self, data)
         roundTrip(RoomNotice.self, data)
+        roundTrip(MediaFrame.self, data)
         roundTrip(KindDescriptor.self, data)
         roundTrip(PeerDevice.self, data)
         roundTrip(Hello.self, data)

@@ -62,6 +62,19 @@ struct LiveTests {
         await #expect(throws: BurrowError.notAllowed) { try await fake.knock(on: room.id, from: first) }
     }
 
+    @Test func voiceInARoomReachesTheOthersInItUntilTheHostTurnsItOff() async throws {
+        let room = try await fake.burrow.live.openRoom(access: .allFriends, guestLimit: nil)
+        let atGuest = try await fake.burrow.live.join(room.ticket)
+        let (host, line) = (try await room.joinVoice(), try await atGuest.joinVoice())
+        let frame = VoiceFrame(number: 1, loudness: 80, bytes: Data([1]))
+        line.send(frame)
+        var packets = host.packets.makeAsyncIterator()
+        #expect(await packets.next()?.frame == frame)
+        await room.setVoiceAllowed(false)
+        #expect(await packets.next() == nil)
+        await #expect(throws: BurrowError.notAllowed) { try await atGuest.joinVoice() }
+    }
+
     @Test func aPublicRoomIsListedByTopicAndAsksTheHost() async throws {
         var listings = fake.burrow.live.publicRooms(in: [topic]).makeAsyncIterator()
         #expect(await listings.next() == [])

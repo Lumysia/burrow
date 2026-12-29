@@ -100,6 +100,9 @@ struct WireSchemaTests {
         "room-seat": RoomSeat.self,
         "room-frame": RoomFrame.self,
         "room-notice": RoomNotice.self,
+        "media-place": MediaPlace.self,
+        "media-seat": MediaSeat.self,
+        "media-frame": MediaFrame.self,
     ]
 
     @Test func everyRuleHasAFixtureThatTheCodeReadsBackExactly() throws {

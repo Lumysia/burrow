@@ -104,6 +104,18 @@ package final class StrangerRoom: PublicRoomHost {
         await core.block(member)
     }
 
+    package func joinVoice() async throws(BurrowError) -> any VoiceLine {
+        try await core.joinVoice()
+    }
+
+    package func setVoiceAllowed(_ allowed: Bool) async {
+        await core.setVoiceAllowed(allowed)
+    }
+
+    package func silence(_ guest: PeerDevice, _ silenced: Bool) async {
+        await core.silence(guest, silenced)
+    }
+
     package func approve(_ request: JoinRequest) async throws(BurrowError) {
         try await core.approve(request)
     }

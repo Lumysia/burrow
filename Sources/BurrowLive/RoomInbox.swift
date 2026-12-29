@@ -5,8 +5,6 @@ import Synchronization
 final class RoomInbox: Sendable {
     private struct State {
         var blocked: Set<PersonID> = []
-        var members: [RoomMember] = []
-        var watchers: [UUID: AsyncStream<[RoomMember]>.Continuation] = [:]
         var unread: [PeerDevice: Int] = [:]
         var waiters: [CheckedContinuation<Bool, Never>] = []
         var finished = false
@@ -18,6 +16,7 @@ final class RoomInbox: Sendable {
     private let arrived: AsyncStream<(charged: PeerDevice, packet: RoomPacket)>
     private let messageInbox: AsyncStream<(charged: PeerDevice, packet: RoomPacket)>.Continuation
     private let datagramInbox: AsyncStream<RoomPacket>.Continuation
+    private let roster = Newest<[RoomMember]>([])
     private let state = Mutex(State())
 
     init() {
@@ -35,37 +34,18 @@ final class RoomInbox: Sendable {
         }
     }
 
-    var members: AsyncStream<[RoomMember]> {
-        let (stream, continuation) = AsyncStream<[RoomMember]>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let id = UUID()
-        let current = state.withLock { state -> [RoomMember]? in
-            guard !state.finished else { return nil }
-            state.watchers[id] = continuation
-            return state.members
-        }
-        guard let current else {
-            continuation.yield([])
-            continuation.finish()
-            return stream
-        }
-        continuation.yield(current)
-        continuation.onTermination = { [weak self] _ in self?.state.withLock { _ = $0.watchers.removeValue(forKey: id) } }
-        return stream
-    }
-
-    var current: [RoomMember] { state.withLock { $0.members } }
+    var members: AsyncStream<[RoomMember]> { roster.updates }
 
     func show(_ members: [RoomMember]) {
-        let watchers = state.withLock { state -> [AsyncStream<[RoomMember]>.Continuation] in
-            guard !state.finished, state.members != members else { return [] }
-            state.members = members
-            return Array(state.watchers.values)
-        }
-        for watcher in watchers { watcher.yield(members) }
+        roster.show(members)
+    }
+
+    func blocks(_ member: PeerDevice) -> Bool {
+        state.withLock { $0.blocked.contains(member.person) }
     }
 
     func deliver(datagram packet: RoomPacket) {
-        guard !state.withLock({ $0.blocked.contains(packet.from.person) }) else { return }
+        guard !blocks(packet.from) else { return }
         datagramInbox.yield(packet)
     }
 
@@ -112,17 +92,8 @@ final class RoomInbox: Sendable {
     }
 
     func finish() {
-        let watchers = state.withLock { state -> [AsyncStream<[RoomMember]>.Continuation] in
-            guard !state.finished else { return [] }
-            state.finished = true
-            state.members = []
-            defer { state.watchers = [:] }
-            return Array(state.watchers.values)
-        }
-        for watcher in watchers {
-            watcher.yield([])
-            watcher.finish()
-        }
+        state.withLock { $0.finished = true }
+        roster.finish(with: [])
         recheck()
         messageInbox.finish()
         datagramInbox.finish()
