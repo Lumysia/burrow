@@ -70,7 +70,7 @@ package final class Mailing: Carrier {
 
     static func account(onOneOf relays: [String], make: (String) async throws(MailError) -> MailLogin) async throws(MailError) -> MailLogin {
         var failure = MailError.unreachable
-        for relay in relays.shuffled() {
+        for relay in relays.shuffled() where !Task.isCancelled {
             do { return try await make(relay) } catch { failure = error }
         }
         throw failure
@@ -87,6 +87,7 @@ package final class Mailing: Carrier {
         state.withLock { state in
             state.isClosed = true
             state.retry?.cancel()
+            state.settling?.cancel()
         }
         opened.finish()
     }
@@ -147,7 +148,12 @@ package final class Mailing: Carrier {
         if isIdle { _ = queueSettling() }
     }
 
+    private func checkOpen() throws(BurrowError) {
+        guard !state.withLock({ $0.isClosed }) else { throw .closed }
+    }
+
     private func settle(replacing: Bool) async throws(BurrowError) {
+        try checkOpen()
         guard state.withLock({ $0.enabled }) else {
             state.withLock { $0.transport = nil }
             return try await publish(nil)
@@ -157,6 +163,7 @@ package final class Mailing: Carrier {
             guard let transport = try? await MailTransport(login: account.login, proxy: proxy) else { throw .unreachable }
             state.withLock { $0.transport = transport }
         }
+        try checkOpen()
         try await publish(MailAddress(address: account.login.address, key: account.key))
         opened.yield()
     }
@@ -171,6 +178,7 @@ package final class Mailing: Carrier {
         }
         let login: MailLogin
         do { login = try await makeAccount(proxy) } catch { throw .unreachable }
+        try checkOpen()
         let account = MailAccount(login: login, key: Randomness.bytes(32))
         let bytes = try Wire.encode(account)
         try secrets.writing(bytes, as: Self.secretName)
@@ -192,18 +200,24 @@ package final class Mailing: Carrier {
     }
 
     package func carry(_ parcel: SealedParcel, to device: PeerDevice) async -> Handover {
-        guard let transport = state.withLock({ $0.transport }) else {
-            retryNow()
-            return .notTaken
-        }
+        guard let transport = await transport() else { return .notTaken }
         guard let address = await address(of: device), let bytes = try? Wire.encode(parcel) else { return .notTaken }
         do {
             try await transport.send(bytes, to: address.address, key: address.key)
+            state.withLock { $0.failures = 0 }
             return .held(.mail)
         } catch {
             if error == .unreachable { retryLater() }
             return .notTaken
         }
+    }
+
+    private func transport() async -> MailTransport? {
+        if let transport = state.withLock({ $0.transport }) { return transport }
+        retryNow()
+        let settling = state.withLock { $0.enabled && !$0.isClosed ? $0.settling : nil }
+        guard let settling, await settling.value == nil else { return nil }
+        return state.withLock { $0.transport }
     }
 
     package func collect() async {

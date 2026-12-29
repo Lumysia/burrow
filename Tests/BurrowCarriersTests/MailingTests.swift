@@ -113,6 +113,50 @@ struct MailingTests {
         server.stop()
     }
 
+    @Test func handingOverWithoutAMailboxMakesOneFirst() async throws {
+        let server = try await TestMail.start()
+        let isOffline = Mutex(true)
+        let world = World(schemas: [KeptParcels.schema]) { parts in
+            Carriers(parts, delay: .seconds(600), keeping: false, mail: server) { _ throws(MailError) in
+                if isOffline.withLock({ $0 }) { throw .unreachable }
+            }
+        }
+        let ana = try await world.person(named: "Ana")
+        try await Task.sleep(for: .milliseconds(200))
+        isOffline.withLock { $0 = false }
+        let ben = try await world.person(named: "Ben")
+        for node in [ana, ben] { try await node.engine.register([note]) }
+        try await world.befriend(ana, ben)
+        try await until { await ana.knows(mailOf: ben) }
+        #expect(ana.carriers.mailing?.address == nil)
+        let address = try #require(ben.carriers.mailing?.address)
+        await ben.setOnline(false)
+        try await ana.say("before the lift doors close", to: ben)
+        await ana.carriers.courier.handOver()
+        #expect(server.held(for: address) > 0)
+        server.stop()
+    }
+
+    @Test func aMailboxThatArrivesAfterClosingIsNotKept() async throws {
+        let server = try await TestMail.start()
+        let (isAsked, asked) = AsyncStream<Void>.makeStream()
+        let gate = DispatchSemaphore(value: 0)
+        let world = World(schemas: [KeptParcels.schema]) { parts in
+            Carriers(parts, keeping: false, mail: server) { _ in
+                asked.finish()
+                _ = gate.wait(timeout: .now() + 10)
+            }
+        }
+        let ana = try await world.person(named: "Ana")
+        for await _ in isAsked {}
+        let mailing = try #require(ana.carriers.mailing)
+        mailing.close()
+        gate.signal()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(mailing.address == nil)
+        server.stop()
+    }
+
     @Test func anAccountIsMadeOnAnotherServerWhenOneIsDown() async throws {
         let up = MailLogin(address: "ana@b.example", login: "ana", password: "x", imap: MailHost(host: "b.example", port: 993, security: .tls), smtp: MailHost(host: "b.example", port: 465, security: .tls))
         let asked = Mutex<[String]>([])

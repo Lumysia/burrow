@@ -31,6 +31,22 @@ struct RenewTests {
         await net.stop()
     }
 
+    @Test func whoeverAsksDuringARenewalWaitsForTheNewNetwork() async throws {
+        let net = try await TestNetwork.start()
+        let ana = try await net.device()
+        let old = ObjectIdentifier(ana.network.endpoint)
+        let later = ContinuousClock.now + .seconds(60)
+        let answers = await withTaskGroup { group in
+            for _ in 0..<2 {
+                group.addTask { (await ana.network.renewAfterSleep(now: later), ObjectIdentifier(ana.network.endpoint)) }
+            }
+            return await group.reduce(into: []) { $0.append($1) }
+        }
+        #expect(Set(answers.map(\.0)) == [true, false])
+        #expect(answers.allSatisfy { $0.1 != old })
+        await net.stop()
+    }
+
     @Test func aDialUnderWayGoesOnOverTheNewNetwork() async throws {
         let net = try await TestNetwork.start()
         let ana = try await net.device()

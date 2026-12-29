@@ -336,6 +336,7 @@ package actor Circle {
     private func updateRows(of persons: Set<PersonID>) async {
         let state = snapshot.current
         var rows: [Person] = []
+        let undelivered = Set(state.bonds.filter(\.value.tellable).keys)
         var gone: [PersonID] = []
         for person in persons where person != me.person {
             let relation = state.relation(of: person)
@@ -353,7 +354,7 @@ package actor Circle {
             for row in rows {
                 var row = row
                 if row.relation != .none, let shown = directory.person(row.id) { row.presence = shown.presence }
-                directory.update(row)
+                directory.update(row, isUndelivered: undelivered.contains(row.id))
             }
         }
     }

@@ -222,7 +222,7 @@ final class Node: Lifecycle {
         }
         for await _ in over {}
         clock.cancel()
-        while await unsent() > 0, ContinuousClock.now < deadline, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+        while await chats.isSending(to: Set(network.linkedPaths().keys)), ContinuousClock.now < deadline, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
         Trace(.delivery).note("handed over: \(before) messages were only here, \(await unsent()) still are after \(start.millisecondsSince) ms")
     }
 

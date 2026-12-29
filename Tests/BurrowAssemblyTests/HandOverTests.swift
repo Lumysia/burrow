@@ -32,4 +32,20 @@ struct HandOverTests {
         await ben.close()
         await place.stop()
     }
+
+    @Test func leavingDoesNotWaitForAFriendWhoIsAway() async throws {
+        let place = try await Place.start()
+        let (ana, ben) = (try await place.create("Ana"), try await place.create("Ben"))
+        try await place.befriend(ana, ben)
+        let directory = ana.friends.directory
+        try await until { await MainActor.run { directory.undelivered.isEmpty } }
+        await ben.close()
+        let sent = try await ana.conversations.send(Draft(.text(String(repeating: "long ", count: 3000))), to: .pair(ben.identity.me))
+        let start = ContinuousClock.now
+        await ana.handOver(within: .seconds(30))
+        #expect(ContinuousClock.now - start < .seconds(20))
+        #expect(try await ana.conversations.unsent() == [sent])
+        await ana.close()
+        await place.stop()
+    }
 }

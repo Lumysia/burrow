@@ -75,11 +75,13 @@ struct RequestTests {
         try await ben.talk.sendRequest(to: introduction)
         let directory = await ben.circle.directory
         #expect(await MainActor.run { directory.lastTried[ana.peer.person] } != nil)
+        #expect(await MainActor.run { directory.undelivered } == [ana.peer.person])
         #expect(await ana.relation(of: ben.peer.person) == nil)
 
         await world.network.setOnline(true, ana.peer)
         #expect(try await eventually { await ana.relation(of: ben.peer.person) == .requestReceived })
         #expect(try await eventually { await MainActor.run { directory.lastTried[ana.peer.person] } == nil })
+        #expect(try await eventually { await MainActor.run { directory.undelivered }.isEmpty })
         try await ana.area.accept(ben.peer.person)
         #expect(try await eventually { await ben.relation(of: ana.peer.person) == .friend })
     }
