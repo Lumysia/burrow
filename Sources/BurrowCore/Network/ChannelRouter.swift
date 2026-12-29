@@ -122,8 +122,8 @@ final class RoutedLink: Sendable {
 
 final class LinkView: Link {
     let names: Set<ChannelName>
-    let incoming: AsyncStream<any Channel>
-    private let continuation: AsyncStream<any Channel>.Continuation
+    let incoming: AsyncStream<any LinkChannel>
+    private let continuation: AsyncStream<any LinkChannel>.Continuation
     private let base: any Link
 
     init(_ base: any Link, names: Set<ChannelName>) {
@@ -134,7 +134,7 @@ final class LinkView: Link {
 
     var peer: PeerDevice { base.peer }
 
-    func open(_ name: ChannelName) async throws(ChannelError) -> any Channel {
+    func open(_ name: ChannelName) async throws(ChannelError) -> any LinkChannel {
         try await base.open(name)
     }
 
@@ -142,7 +142,7 @@ final class LinkView: Link {
         await base.close()
     }
 
-    func deliver(_ channel: any Channel) {
+    func deliver(_ channel: any LinkChannel) {
         continuation.yield(channel)
     }
 

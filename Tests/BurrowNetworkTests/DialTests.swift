@@ -189,7 +189,7 @@ private struct SilentPeer {
     private let connection: Task<Connection?, Never>
 
     static func start() async throws -> SilentPeer {
-        let endpoint = try await Endpoint.bind(config: EndpointConfig(secretKey: Randomness.bytes(32), alpn: Data("burrow/1".utf8), relays: [], proxy: nil, direct: true, keepAliveMs: 5_000, idleTimeoutMs: 30_000))
+        let endpoint = try await Endpoint.bind(config: EndpointConfig(secretKey: Randomness.bytes(32), alpn: Data("burrow/1".utf8), relays: [], proxy: nil, direct: true, keepAliveMs: 5_000, idleTimeoutMs: 30_000, congestion: .bbr3, datagramQueue: 64 << 10))
         let address = endpoint.address()
         let connection = Task { await endpoint.accept() }
         return SilentPeer(address: DeviceAddress(endpoint: address.id, relays: address.relays, direct: address.direct), endpoint: endpoint, connection: connection)

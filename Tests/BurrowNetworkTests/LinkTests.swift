@@ -1,5 +1,6 @@
 import BurrowCore
 import BurrowNetwork
+import BurrowShim
 import BurrowTestNetwork
 import BurrowTestShim
 import Foundation
@@ -102,6 +103,45 @@ struct LinkTests {
         #expect(await accepted == false)
         await classical.close()
         await net.stop()
+    }
+
+    @Test func framesArriveWholeOnTheirOwnChannel() async throws {
+        let net = try await TestNetwork.start()
+        let alice = try await net.device()
+        let bob = try await net.device()
+        let link = try await alice.network.link(to: bob.peer)
+        let (one, two) = (try await link.open("one"), try await link.open("two"))
+        for channel in [one, two] { try await channel.send(Data(channel.name.rawValue.utf8)) }
+        let bobLink = try #require(await first(bob.network.links))
+        var arriving: [ChannelName: any LinkChannel] = [:]
+        for await channel in bobLink.incoming {
+            arriving[channel.name] = channel
+            if arriving.count == 2 { break }
+        }
+        let picture = Data((0..<300_000).map { UInt8(truncatingIfNeeded: $0) })
+        #expect(try await two.sendFrame(picture, within: .seconds(20)))
+        #expect(await first(try #require(arriving["two"]).frames) == picture)
+        #expect(try await one.sendFrame(Data("small".utf8), within: .seconds(20)))
+        #expect(await first(try #require(arriving["one"]).frames) == Data("small".utf8))
+        await #expect(throws: ChannelError.self) { try await one.sendFrame(Data(count: 1 << 20), within: .seconds(1)) }
+        let load = try #require(one.load)
+        #expect(load.packetsSent > 0 && load.datagramRoom <= 64 << 10)
+        await net.stop()
+    }
+
+    @Test func aFrameThatCantGoInTimeIsGivenUp() async throws {
+        let config = { EndpointConfig(secretKey: Randomness.bytes(32), alpn: Data("burrow/1".utf8), relays: [], proxy: nil, direct: true, keepAliveMs: 5_000, idleTimeoutMs: 30_000, congestion: .bbr3, datagramQueue: 64 << 10) }
+        let (near, far) = (try await Endpoint.bind(config: config()), try await Endpoint.bind(config: config()))
+        async let accepted = far.accept()
+        let sending = try await near.connect(to: far.address())
+        let receiving = try #require(await accepted)
+        var sent = 0
+        while try await sending.sendFrame(frame: Data([1]), priority: 0, withinMs: 2_000) { sent += 1 }
+        #expect(sent == 32)
+        #expect(await receiving.receiveFrame() == Data([1]))
+        #expect(try await sending.sendFrame(frame: Data([2]), priority: 0, withinMs: 20_000))
+        await near.close()
+        await far.close()
     }
 
     @Test func oversizedDatagramIsRefused() async throws {
