@@ -9,11 +9,22 @@ struct DueBell: Hashable, Sendable {
     let letter: BellLetter
 }
 
+struct DueBells: Sendable {
+    var bells: [DueBell] = []
+    var wait: Duration?
+}
+
 package actor Bells {
+    private struct Growth {
+        let newest: UInt64
+        let at: ContinuousClock.Instant
+    }
+
     static let secretName = "bell-secrets"
     static let renewal: UInt64 = 30 * 24 * 60 * 60 * 1000
     static let secretsKept = 3
     static let life: UInt64 = 24 * 60 * 60 * 1000
+    static let growthsKept = Duration.seconds(60)
 
     package nonisolated let book: BellBook
     private let me: PeerDevice
@@ -23,6 +34,7 @@ package actor Bells {
     private let now: @Sendable () -> UInt64
     private var isCarrying = false
     private var handing: Set<LogScope> = []
+    private var growths: [LogScope: [Growth]] = [:]
 
     init(me: PeerDevice, engine: SyncEngine, store: Store, membership: PeopleMembership, secrets: any SecretStore, now: @escaping @Sendable () -> UInt64) {
         self.me = me
@@ -66,8 +78,23 @@ package actor Bells {
         device.person == me.person ? nil : book.key(of: device.device, in: LogScope(.pair(device.person), me: me.person))
     }
 
-    func due(for device: PeerDevice) async -> [DueBell] {
-        var due: [DueBell] = []
+    func grew(_ scope: LogScope) {
+        let newest = book.newest(of: me.device, in: scope), now = ContinuousClock.now
+        var known = growths[scope] ?? []
+        guard newest > known.last?.newest ?? 0 else { return }
+        if let settled = known.lastIndex(where: { $0.at + Self.growthsKept < now }) { known.removeFirst(settled) }
+        growths[scope] = known + [Growth(newest: newest, at: now)]
+    }
+
+    private func wait(for sequence: UInt64, in scope: LogScope, _ grace: Duration) -> Duration? {
+        guard grace > .zero else { return nil }
+        guard let growth = growths[scope]?.first(where: { $0.newest >= sequence }) else { return grace }
+        let wait = growth.at + grace - .now
+        return wait > .zero ? wait : nil
+    }
+
+    func due(for device: PeerDevice, after grace: Duration = .zero) async -> DueBells {
+        var due = DueBells()
         for scope in await membership.scopes(sharedWith: device.person) {
             let group: GroupID?
             switch scope {
@@ -79,14 +106,24 @@ package actor Bells {
             let held = (try? await engine.holders(of: me.device, in: scope))?[device.device] ?? 0
             let windows = await membership.windows(of: device.person, in: scope)
             for sent in book.unrung(for: device.device, from: me.device, in: scope, after: held, since: oldest) {
-                if let windows {
-                    guard let entry = try? await engine.entry(sent.dot, in: scope)?.decoded(), windows.allows(entry) else { continue }
+                if let windows, !(await mayRead(sent, in: scope, windows)) { continue }
+                if let wait = wait(for: sent.dot.sequence, in: scope, grace) {
+                    due.wait = min(due.wait ?? wait, wait)
+                    continue
                 }
                 let letter = BellLetter(group: group, author: me.device, sequence: sent.dot.sequence, time: sent.time, content: sent.content, attachments: sent.attachments)
-                due.append(DueBell(scope: scope, letter: letter))
+                due.bells.append(DueBell(scope: scope, letter: letter))
             }
         }
-        return due.sorted { ($0.letter.time, $0.letter.sequence) < ($1.letter.time, $1.letter.sequence) }
+        due.bells.sort { ($0.letter.time, $0.letter.sequence) < ($1.letter.time, $1.letter.sequence) }
+        return due
+    }
+
+    private func mayRead(_ sent: SentMessage, in scope: LogScope, _ windows: ReaderWindows) async -> Bool {
+        for dot in [sent.dot, sent.edit].compactMap(\.self) {
+            guard let entry = try? await engine.entry(dot, in: scope)?.decoded(), windows.allows(entry) else { return false }
+        }
+        return true
     }
 
     func rang(_ device: PeerDevice, with bells: [DueBell]) {

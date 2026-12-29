@@ -22,6 +22,12 @@ package final class Doorbell: Sendable {
     static let timeout: TimeInterval = 10
     static let bellsAtOnce = 8
 
+    private enum Answer {
+        case taken
+        case failed
+        case gone
+    }
+
     private struct LineKey: Hashable {
         let device: DeviceID
         let carriesMessages: Bool
@@ -53,6 +59,7 @@ package final class Doorbell: Sendable {
     private let proxied: Bool
     private let now: @Sendable () -> UInt64
     private let lines = Mutex<[LineKey: Line]>([:])
+    private let ended = Mutex<[DeviceID: Set<PushTarget>]>([:])
     package let bells: Bells
 
     package init(me: PeerDevice, engine: SyncEngine, store: Store, membership: PeopleMembership, secrets: any SecretStore, proxied: Bool, fence: PushFence = .publicHTTPS, now: @escaping @Sendable () -> UInt64) {
@@ -76,22 +83,27 @@ package final class Doorbell: Sendable {
         await self.bells.setCarrying(targets.contains(where: \.carriesMessages))
     }
 
-    package func ring(_ device: PeerDevice, for reason: RingReason = .waiting) async {
+    @discardableResult
+    package func ring(_ device: PeerDevice, for reason: RingReason = .waiting, after grace: Duration = .zero) async -> Duration? {
         let targets = await targets(of: device)
         let relays = targets.filter(\.carriesMessages), others = targets.filter { !$0.carriesMessages }
-        if !relays.isEmpty, await carry(to: device, by: relays, for: reason) { return }
-        let line = LineKey(device: device.device, carriesMessages: false)
-        guard reason != .unread, !others.isEmpty, claim(line, unless: { reason != .call && $0.isQuiet(at: $1) }) else { return }
-        var isTaken = false
-        for target in others where !isTaken {
-            isTaken = await send(to: target) { target.request(to: $0, for: reason, at: self.now()) }
+        var wait: Duration?
+        if !relays.isEmpty, let key = await bells.key(for: device) {
+            let due = await bells.due(for: device, after: grace)
+            wait = due.wait
+            if due.bells.isEmpty { return wait }
+            if await carry(due.bells, to: device, under: key, by: relays, for: reason) { return wait }
         }
-        settle(line, isTaken: isTaken)
+        let line = LineKey(device: device.device, carriesMessages: false)
+        guard reason != .unread, !others.isEmpty, claim(line, unless: { reason != .call && $0.isQuiet(at: $1) }) else { return wait }
+        let answer = await send(to: others, of: device) { target in { target.request(to: $0, for: reason, at: self.now()) } }
+        settle(line, answer)
+        return wait
     }
 
     func owes(_ device: PeerDevice) async -> Bool {
         guard await targets(of: device).contains(where: \.carriesMessages), await bells.key(for: device) != nil else { return false }
-        return await !bells.due(for: device).isEmpty
+        return await !bells.due(for: device).bells.isEmpty
     }
 
     private func targets(of device: PeerDevice) async -> [PushTarget] {
@@ -99,30 +111,28 @@ package final class Doorbell: Sendable {
               let bytes = await membership.record(PushTarget.kind, of: device), !bytes.isEmpty,
               let targets = try? Wire.decode([PushTarget].self, from: bytes, limit: PushTarget.kind.maximumBytes)
         else { return [] }
-        return Array(targets.filter { $0.url != nil }.prefix(Bell.most))
+        let ended = ended.withLock { ended in
+            ended[device.device]?.formIntersection(targets)
+            return ended[device.device] ?? []
+        }
+        return targets.filter { $0.url != nil }.prefix(Bell.most).filter { !ended.contains($0) }
     }
 
-    private func carry(to device: PeerDevice, by relays: [PushTarget], for reason: RingReason) async -> Bool {
-        guard let key = await bells.key(for: device) else { return false }
-        let due = await bells.due(for: device)
-        guard !due.isEmpty else { return true }
+    private func carry(_ due: [DueBell], to device: PeerDevice, under key: BellKey, by relays: [PushTarget], for reason: RingReason) async -> Bool {
         let line = LineKey(device: device.device, carriesMessages: true)
         guard claim(line, unless: { reason != .call && $0.isPaused(at: $1) }) else { return false }
         let newest = due.suffix(Self.bellsAtOnce)
         for bell in reason == .call ? newest.reversed() : Array(newest) {
             guard let sealed = key.seal(bell.letter) else { continue }
-            var isTaken = false
-            for relay in relays where !isTaken {
-                isTaken = await send(to: relay) { relay.request(to: $0, carrying: sealed) }
-            }
-            guard isTaken else {
-                settle(line, isTaken: false)
+            let answer = await send(to: relays, of: device) { relay in { relay.request(to: $0, carrying: sealed) } }
+            guard answer == .taken else {
+                settle(line, answer)
                 return false
             }
             await bells.rang(device, with: [bell])
         }
         await bells.rang(device, with: due.dropLast(Self.bellsAtOnce))
-        settle(line, isTaken: true)
+        settle(line, .taken)
         return true
     }
 
@@ -135,29 +145,47 @@ package final class Doorbell: Sendable {
         }
     }
 
-    private func settle(_ key: LineKey, isTaken: Bool) {
+    private func settle(_ key: LineKey, _ answer: Answer) {
         let now = now()
         lines.withLock { lines in
             var line = lines[key, default: Line()]
             line.ringing -= 1
-            if isTaken {
+            switch answer {
+            case .taken:
                 line.rung = now
                 (line.failed, line.failures) = (nil, 0)
-            } else {
+            case .failed:
                 line.failed = now
                 line.failures += 1
+            case .gone:
+                break
             }
             lines[key] = line
         }
     }
 
-    private func send(to target: PushTarget, _ request: (URL) -> URLRequest?) async -> Bool {
-        guard let url = target.url, await fence.admits(url), var request = request(url) else { return false }
+    private func send(to targets: [PushTarget], of device: PeerDevice, _ request: (PushTarget) -> (URL) -> URLRequest?) async -> Answer {
+        var answers: Set<Answer> = []
+        for target in targets where !ended.withLock({ $0[device.device]?.contains(target) ?? false }) {
+            let answer = await send(to: target, request(target))
+            if answer == .taken { return .taken }
+            if answer == .gone { ended.withLock { _ = $0[device.device, default: []].insert(target) } }
+            answers.insert(answer)
+        }
+        return answers.contains(.failed) ? .failed : .gone
+    }
+
+    private func send(to target: PushTarget, _ request: (URL) -> URLRequest?) async -> Answer {
+        guard let url = target.url, await fence.admits(url), var request = request(url) else { return .failed }
         for (field, value) in ["User-Agent": "Burrow", "Accept-Language": "*", "Accept-Encoding": "identity"] { request.setValue(value, forHTTPHeaderField: field) }
         let answer = StatusAnswer()
         let session = URLSession(configuration: Self.forgetful, delegate: answer, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        return await answer.status(of: session.dataTask(with: request)).map { (200..<300).contains($0) } ?? false
+        return switch await answer.status(of: session.dataTask(with: request)) {
+        case .some(200..<300): .taken
+        case 410 where target.canEnd: .gone
+        default: .failed
+        }
     }
 
     private static var forgetful: URLSessionConfiguration {

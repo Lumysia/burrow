@@ -53,6 +53,10 @@ package final class BellBook: LogProjection {
         }) ?? []
     }
 
+    func newest(of author: DeviceID, in scope: LogScope) -> UInt64 {
+        (try? store.read { db in try ChatProjection.newest(by: author, in: scope, db) }) ?? 0
+    }
+
     func rang(_ device: DeviceID, with bells: [DueBell], forgettingBefore time: UInt64) {
         try? store.write { db in
             try db.execute(sql: "DELETE FROM carriers_rung WHERE time < ?", arguments: [Int64(clamping: time)])

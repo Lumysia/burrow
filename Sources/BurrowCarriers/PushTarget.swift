@@ -88,6 +88,13 @@ package enum PushTarget: Hashable, Sendable, Codable {
         if case .relay = self { true } else { false }
     }
 
+    var canEnd: Bool {
+        switch self {
+        case .relay, .web: true
+        case .post, .unknown: false
+        }
+    }
+
     func request(to url: URL, carrying bell: Data) -> URLRequest? {
         struct Parcel: Encodable {
             let handle: Data

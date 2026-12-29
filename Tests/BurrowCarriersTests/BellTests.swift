@@ -47,6 +47,16 @@ private struct Posted: Decodable {
     let bell: Data
 }
 
+private struct HoldingCarrier: Carrier {
+    let route = CarrierRoute("holding")
+    let delay = Duration.zero
+    let openings = AsyncStream<Void> { $0.finish() }
+
+    func start(receiving: @escaping ParcelReceiver) async {}
+    func carry(_ parcel: SealedParcel, to device: PeerDevice) async -> Handover { .held(.mutualFriend) }
+    func collect() async {}
+}
+
 @Suite(.serialized, .timeLimit(.minutes(2)))
 struct BellTests {
     @Test func aMessageTheFriendsDeviceDoesNotHaveRingsItOnceAndOnlyItReadsWhatItSays() async throws {
@@ -131,6 +141,128 @@ struct BellTests {
         #expect(notices.map { $0?.content } == [.text("welcome, Ben")])
         #expect(notices.first??.message.scope == .group(group))
         relay.stop()
+    }
+
+    @Test func anEditMadeWhileSomeoneWasOutOfTheGroupIsNotRungToThem() async throws {
+        let relay = HTTPSink()
+        let (ana, ben) = try await friends([.relay(RelayBell(url: relay.url, handle: Data([1])))])
+        let reader = try await ben.bells.doorbell.bells.reader()
+        try await hasKey(ana, of: ben)
+        await ana.bells.courier.close()
+        let group = try await ana.chat.groups.create(name: "Hikers", members: [])
+        try await ana.chat.groups.add(ben.peer.person, as: .member, to: group)
+        await ben.setOnline(false)
+        let kept = try await ana.say(.text("the lake"), in: .group(group)), changed = try await ana.say(.text("at noon"), in: .group(group))
+        try await ana.chat.groups.remove(ben.peer.person, from: group)
+        for id in [kept, changed] { try await ana.chat.conversations.edit(id, to: .text("a surprise for Ben")) }
+        try await ana.chat.groups.add(ben.peer.person, as: .member, to: group)
+        ana.world.advance(seconds: 1)
+        try await ana.chat.conversations.edit(changed, to: .text("at one"))
+        await ana.bells.doorbell.ring(ben.peer, for: .unread)
+        #expect(try posted(to: relay).map { reader.open($0.bell)?.content } == [.text("at one")])
+        relay.stop()
+    }
+
+    @Test func aMessageEditedIntoOneOnlyTheAppReadsRingsNothing() async throws {
+        let relay = HTTPSink()
+        let (ana, ben) = try await friends([.relay(RelayBell(url: relay.url, handle: Data([1])))])
+        _ = try await ben.bells.doorbell.bells.reader()
+        try await hasKey(ana, of: ben)
+        await ana.bells.courier.close()
+        let order = MessageKind<String>("test.order", version: 1, reader: .app, maximumBytes: 1024)
+        try await ana.engine.register([order.descriptor])
+        await ben.setOnline(false)
+        let id = try await ana.say(.text("two teas"), in: .pair(ben.peer.person))
+        try await ana.chat.conversations.edit(id, to: .app(order.payload("two teas")))
+        await ana.bells.doorbell.ring(ben.peer, for: .unread)
+        #expect(relay.received.isEmpty)
+        relay.stop()
+    }
+
+    @Test(arguments: [false, true]) func everyMessageHasItsOwnTimeToArrive(_ isHeld: Bool) async throws {
+        let relay = HTTPSink()
+        let (ana, ben) = try await friends([.relay(RelayBell(url: relay.url, handle: Data([1])))])
+        let reader = try await ben.bells.doorbell.bells.reader()
+        try await hasKey(ana, of: ben)
+        await ana.bells.courier.close()
+        await ben.setOnline(false)
+        let courier = Courier(me: ana.peer, engine: ana.engine, membership: ana.bells.membership, carriers: isHeld ? [HoldingCarrier()] : [], doorbell: ana.bells.doorbell, grace: .seconds(1))
+        try await courier.start()
+        for (index, text) in ["one", "two"].enumerated() {
+            _ = try await ana.say(.text(text), in: .pair(ben.peer.person))
+            let sent = ContinuousClock.now
+            if index == 0 {
+                try await Task.sleep(for: .milliseconds(700))
+                #expect(relay.received.isEmpty)
+            } else {
+                try await until { relay.received.count == 2 }
+                #expect(ContinuousClock.now - sent >= .milliseconds(950))
+            }
+        }
+        #expect(try posted(to: relay).map { reader.open($0.bell)?.content } == [.text("one"), .text("two")])
+        await courier.close()
+        relay.stop()
+    }
+
+    @Test func whatACarrierTookEarlyStillRingsAnotherWayWhenTheRelayFails() async throws {
+        let (relay, plain) = (HTTPSink(status: 503), HTTPSink())
+        let (ana, ben) = try await friends([.relay(RelayBell(url: relay.url, handle: Data([1]))), .post(plain.url)])
+        _ = try await ben.bells.doorbell.bells.reader()
+        try await hasKey(ana, of: ben)
+        await ana.bells.courier.close()
+        await ben.setOnline(false)
+        let courier = Courier(me: ana.peer, engine: ana.engine, membership: ana.bells.membership, carriers: [HoldingCarrier()], doorbell: ana.bells.doorbell, grace: .seconds(1))
+        try await courier.start()
+        _ = try await ana.say(.text("anyone home?"), in: .pair(ben.peer.person))
+        try await Task.sleep(for: .milliseconds(600))
+        #expect([relay, plain].map(\.received.count) == [0, 0])
+        try await until { plain.received.count == 1 }
+        #expect(relay.received.count == 1)
+        await courier.close()
+        [relay, plain].forEach { $0.stop() }
+    }
+
+    @Test func aHandleTheRelayCallsGoneIsNotTriedAgainUntilThereIsAnother() async throws {
+        let (relay, plain) = (HTTPSink(status: 410), HTTPSink())
+        let (ana, ben) = try await friends([.relay(RelayBell(url: relay.url, handle: Data([1]))), .post(plain.url)])
+        _ = try await ben.bells.doorbell.bells.reader()
+        try await hasKey(ana, of: ben)
+        await ana.bells.courier.close()
+        await ben.setOnline(false)
+        for number in 1...2 {
+            _ = try await ana.say(.text("\(number)"), in: .pair(ben.peer.person))
+            await ana.bells.doorbell.ring(ben.peer, for: .waiting)
+            #expect([relay, plain].map(\.received.count) == [1, number])
+            ana.world.advance(seconds: 700)
+        }
+        await ana.bells.doorbell.ring(ben.peer, for: .unread)
+        #expect(relay.received.count == 1)
+
+        await ben.setOnline(true)
+        let old = await ana.bells.membership.record(PushTarget.kind, of: ben.peer)
+        try await ben.bells.doorbell.set([.relay(RelayBell(url: relay.url, handle: Data([2])))])
+        await ana.engine.catchUp()
+        try await until { await ana.bells.membership.record(PushTarget.kind, of: ben.peer) != old }
+        await ben.setOnline(false)
+        _ = try await ana.say(.text("3"), in: .pair(ben.peer.person))
+        await ana.bells.doorbell.ring(ben.peer, for: .unread)
+        #expect(try posted(to: relay).map(\.handle) == [Data([1]), Data([2])])
+        [relay, plain].forEach { $0.stop() }
+    }
+
+    @Test func whatACarrierHoldsWithoutAMessageToRingForRingsNoWay() async throws {
+        let (relay, plain) = (HTTPSink(), HTTPSink())
+        let (ana, ben) = try await friends([.relay(RelayBell(url: relay.url, handle: Data([1]))), .post(plain.url)])
+        _ = try await ben.bells.doorbell.bells.reader()
+        try await hasKey(ana, of: ben)
+        await ana.bells.courier.close()
+        await ben.setOnline(false)
+        await ana.bells.doorbell.ring(ben.peer, for: .waiting)
+        #expect([relay, plain].map(\.received.count) == [0, 0])
+        _ = try await ana.say(.text("now there is one"), in: .pair(ben.peer.person))
+        for _ in 0..<2 { await ana.bells.doorbell.ring(ben.peer, for: .waiting) }
+        #expect([relay, plain].map(\.received.count) == [1, 0])
+        [relay, plain].forEach { $0.stop() }
     }
 
     @Test func manyWaitingMessagesRingWithTheNewestAndACallComesFirst() async throws {
