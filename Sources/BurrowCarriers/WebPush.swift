@@ -3,7 +3,6 @@ import Crypto
 import Foundation
 
 package struct WebPush: Hashable, Sendable {
-    static let maximumNotice = 1024
     static let recordBytes: UInt32 = 4096
     static let subject = "https://github.com/potoo-app/burrow"
     static let tokenLife: UInt64 = 12 * 60 * 60
@@ -15,11 +14,7 @@ package struct WebPush: Hashable, Sendable {
     let call: Data
 
     init?(key: Data, secret: Data, signer: Data, waiting: Data, call: Data) {
-        guard key.count == 65, (try? P256.KeyAgreement.PublicKey(x963Representation: key)) != nil,
-              secret.count == 16,
-              signer.count == 32, (try? P256.Signing.PrivateKey(rawRepresentation: signer)) != nil,
-              [waiting, call].allSatisfy({ (1...Self.maximumNotice).contains($0.count) })
-        else { return nil }
+        guard WebPushBell.canSeal(key: key, secret: secret, signer: signer, waiting: waiting, call: call) else { return nil }
         self.key = key
         self.secret = secret
         self.signer = signer
@@ -48,14 +43,25 @@ package struct WebPush: Hashable, Sendable {
     }
 
     func authorization(to url: URL, at now: UInt64) -> String? {
-        guard let scheme = url.scheme?.lowercased(), let host = url.host?.lowercased(),
-              let signing = try? P256.Signing.PrivateKey(rawRepresentation: signer)
+        guard let origin = Self.origin(of: url), let signing = try? P256.Signing.PrivateKey(rawRepresentation: signer),
+              let claims = try? JSONEncoder().encode(Claims(aud: origin, exp: now / 1000 + Self.tokenLife, sub: Self.subject)).base64URL
         else { return nil }
-        let origin = "\(scheme)://\(host)" + (url.port.map { ":\($0)" } ?? "")
         let header = Data(#"{"typ":"JWT","alg":"ES256"}"#.utf8).base64URL
-        let claims = Data(#"{"aud":"\#(origin)","exp":\#(now / 1000 + Self.tokenLife),"sub":"\#(Self.subject)"}"#.utf8).base64URL
         guard let signature = try? signing.signature(for: Data("\(header).\(claims)".utf8)) else { return nil }
         return "vapid t=\(header).\(claims).\(signature.rawRepresentation.base64URL), k=\(signing.publicKey.x963Representation.base64URL)"
+    }
+
+    private static func origin(of url: URL) -> String? {
+        guard let scheme = url.scheme?.lowercased(), let host = url.host()?.lowercased() else { return nil }
+        let name = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+        let port = url.port.flatMap { $0 == ["https": 443, "http": 80][scheme] ? nil : ":\($0)" } ?? ""
+        return "\(scheme)://\(name)\(port)"
+    }
+
+    private struct Claims: Encodable {
+        let aud: String
+        let exp: UInt64
+        let sub: String
     }
 }
 

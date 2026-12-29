@@ -84,6 +84,7 @@ extension FakeBurrow: NetworkControl {
     }
 
     public func update(_ options: NetworkOptions) async throws(BurrowError) {
+        try Bell.check(options.bells)
         networkOptions = options
     }
 

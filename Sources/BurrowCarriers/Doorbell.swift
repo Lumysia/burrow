@@ -17,7 +17,6 @@ package final class Doorbell: Sendable {
     static let quiet: UInt64 = 10 * 60 * 1000
     static let firstPause: UInt64 = 60 * 1000
     static let timeout: TimeInterval = 10
-    static let targetsPerRing = 3
 
     private struct Line {
         var ringing = 0
@@ -53,9 +52,10 @@ package final class Doorbell: Sendable {
     }
 
     package func set(_ bells: [Bell]) async throws(BurrowError) {
+        try Bell.check(bells, schemes: fence.schemes)
         var targets: [PushTarget] = []
         for bell in bells { targets.append(try PushTarget(bell)) }
-        guard targets.count <= Self.targetsPerRing, let value = targets.isEmpty ? Data() : try? Wire.encode(targets) else { throw .invalid }
+        guard let value = targets.isEmpty ? Data() : try? Wire.encode(targets) else { throw .invalid }
         if case .perDevice(let current) = try await engine.state(of: PushTarget.kind.name), (current[me.device] ?? Data()) == value { return }
         try await engine.apply(.setOwn(value), to: PushTarget.kind.name)
     }
@@ -65,7 +65,7 @@ package final class Doorbell: Sendable {
               let bytes = await membership.record(PushTarget.kind, of: device), !bytes.isEmpty,
               let targets = try? Wire.decode([PushTarget].self, from: bytes, limit: PushTarget.kind.maximumBytes)
         else { return }
-        let known = targets.filter { $0.url != nil }.prefix(Self.targetsPerRing)
+        let known = targets.filter { $0.url != nil }.prefix(Bell.most)
         guard !known.isEmpty, claim(device.device, for: reason) else { return }
         var isTaken = false
         for target in known where !isTaken { isTaken = await send(reason, to: target) }

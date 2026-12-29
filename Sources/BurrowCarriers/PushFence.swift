@@ -1,3 +1,4 @@
+import BurrowCore
 import Foundation
 #if canImport(Glibc)
 import Glibc
@@ -13,7 +14,7 @@ package struct PushFence: Sendable {
     package static let anyLocal = PushFence(schemes: ["https", "http"], privateAddresses: true)
 
     func admits(_ url: URL) async -> Bool {
-        guard let scheme = url.scheme?.lowercased(), schemes.contains(scheme), let host = url.host, !host.isEmpty else { return false }
+        guard Bell.names(url, schemes: schemes), let host = url.host else { return false }
         guard !privateAddresses else { return true }
         let addresses = await Task.detached { Self.resolve(host) }.value
         return !addresses.isEmpty && addresses.allSatisfy(Self.isPublic)

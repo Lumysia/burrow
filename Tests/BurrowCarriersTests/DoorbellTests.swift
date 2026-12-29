@@ -203,6 +203,14 @@ struct DoorbellTests {
         return text.dropLast()
     }
 
+    @Test(arguments: ["https:/a", "ntfy://push.example/a"])
+    func anAddressNoFriendWouldRingIsRefusedWhenItIsSet(_ address: String) async throws {
+        let world = World(schemas: [KeptParcels.schema]) { Carriers($0, keeping: false) }
+        let ana = try await world.person(named: "Ana")
+        let url = try #require(URL(string: address))
+        await #expect(throws: BurrowError.invalid) { try await ana.carriers.doorbell.set([.post(url)]) }
+    }
+
     private func friends(targets: [PushTarget]) async throws -> (World.Node, World.Node) {
         try await friends(record: Wire.encode(targets))
     }
