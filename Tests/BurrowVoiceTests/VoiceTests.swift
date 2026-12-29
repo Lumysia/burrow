@@ -51,9 +51,21 @@ struct VoiceTests {
         #expect(voice(4).withUnsafeBufferPointer { encoder.add($0) }.isEmpty)
         encoder.isMuted = false
         let silent = [Float](repeating: 0, count: 1_920).withUnsafeBufferPointer { encoder.add($0) }
-        #expect(silent.map(\.number) == [7, 8] && silent[1].loudness == 0)
+        #expect(silent.map(\.number) == [7, 8] && silent.allSatisfy { $0.loudness == 0 })
         #expect(Set((loud + silent).map(\.bytes.count)) == [80])
         #expect((110...118).contains(loud[1].loudness))
+    }
+
+    @Test(arguments: [100, 480, 861, 1_024]) func nothingSaidWhileMutedIsSent(chunk: Int) throws {
+        let encoder = try VoiceEncoder()
+        let said = voice(6)
+        for start in stride(from: 0, to: said.count - chunk, by: chunk) {
+            encoder.isMuted = start > 1_000
+            said[start..<start + chunk].withUnsafeBufferPointer { _ = encoder.add($0) }
+        }
+        encoder.isMuted = false
+        let after = [Float](repeating: 0, count: 960).withUnsafeBufferPointer { encoder.add($0) }
+        #expect(after.map(\.loudness) == [0])
     }
 
     @Test func aSteadyLinePlaysWithoutGapsAndSaysWhoSpeaks() throws {
@@ -87,6 +99,28 @@ struct VoiceTests {
         }
         #expect(speaker.target < 0.05 && speaker.waiting < 0.08)
         #expect(produced > 1_100)
+    }
+
+    @Test func playbackThatWasPausedStartsAgainAtTheNewestSound() throws {
+        let frames = try encoded(300)
+        var speaker = try #require(SpeakerBuffer())
+        for (index, frame) in frames.enumerated() { speaker.add(frame, at: Double(index) * 0.02) }
+        #expect(speaker.waiting <= Double(SpeakerBuffer.heldFrames) * 0.02)
+        var output = [Float](repeating: 0, count: 480)
+        output.withUnsafeMutableBufferPointer { speaker.mix(into: $0, at: 6) }
+        #expect(output.contains { $0 != 0 } && speaker.waiting < speaker.target + SpeakerBuffer.behind)
+    }
+
+    @Test func aLostFrameIsFilledOnce() throws {
+        let frames = try encoded(12)
+        var speaker = try #require(SpeakerBuffer())
+        var output = [Float](repeating: 0, count: VoiceFormat.frameSamples)
+        for (index, frame) in frames[..<10].enumerated() { speaker.add(frame, at: Double(index) * 0.02) }
+        for step in 0..<12 { output.withUnsafeMutableBufferPointer { speaker.mix(into: $0, at: 0.2 + Double(step) * 0.02) } }
+        #expect(speaker.waiting < VoiceFormat.frameSeconds && output.contains { $0 != 0 })
+        speaker.add(frames[11], at: 0.44)
+        output.withUnsafeMutableBufferPointer { speaker.mix(into: $0, at: 0.44) }
+        #expect(speaker.waiting < VoiceFormat.frameSeconds)
     }
 
     @Test func speechAfterAPauseStartsAgainAndBrokenFramesDoNoHarm() throws {

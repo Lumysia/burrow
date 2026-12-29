@@ -1,5 +1,6 @@
 import BurrowCore
 @testable import BurrowLive
+import BurrowTestSupport
 import BurrowTestWorld
 import Foundation
 import Synchronization
@@ -35,6 +36,23 @@ final class VoiceView: Sendable {
     func say(_ number: UInt32) {
         line.send(VoiceFrame(number: number, loudness: 90, bytes: Data([1, 2, 3])))
     }
+}
+
+private final class MuteChannel: LinkChannel {
+    let name = MediaFrame.channel
+    let peer = PeerDevice(person: .random(), device: .random())
+    let messages = AsyncThrowingStream<Data, any Error> { $0.finish() }
+    let datagrams = AsyncStream<Data> { $0.finish() }
+    let paths = AsyncStream<[NetworkPath]> { $0.finish() }
+    let frames = AsyncStream<Data> { $0.finish() }
+    let load: LinkLoad? = nil
+    let isClosed = Mutex(false)
+
+    func send(_ message: Data) async throws(ChannelError) { throw .closed }
+    func sendDatagram(_ datagram: Data) throws(ChannelError) { throw .closed }
+    func sendFrame(_ frame: Data, within limit: Duration) async throws(ChannelError) -> Bool { throw .closed }
+    func setPriority(_ priority: ChannelPriority) {}
+    func close() async { isClosed.withLock { $0 = true } }
 }
 
 @Suite(.timeLimit(.minutes(1)))
@@ -113,6 +131,54 @@ struct RoomVoiceTests {
         await room.setVoiceAllowed(true)
         _ = try await room.joinVoice()
         await room.close()
+    }
+
+    @Test func aLatePacketFromSomeoneNoLongerInVoiceIsDropped() async throws {
+        let (host, guest) = (PeerDevice(person: .random(), device: .random()), PeerDevice(person: .random(), device: .random()))
+        let network = MemoryNetwork()
+        let (hostSide, guestSide) = (network.node(for: host), network.node(for: guest))
+        let voice = GuestVoice(room: .random(), timing: LiveTiming(), dial: { try? await guestSide.link(to: host).open(MediaFrame.channel) }, device: { _ in host }, blocks: { _ in false })
+        let view = VoiceView(voice)
+        async let joined: Void = voice.start()
+        var links = hostSide.links.makeAsyncIterator()
+        var channels = try #require(await links.next()).incoming.makeAsyncIterator()
+        let channel = try #require(await channels.next())
+        func people(_ slots: [UInt16]) async throws {
+            try await channel.send(Wire.encode(MediaFrame.people(slots.map { MediaSeat(slot: $0, muted: false, silenced: $0 == 9) })))
+        }
+        func say(_ number: UInt32, slot: UInt16) throws {
+            try channel.sendDatagram(VoiceFrame(number: number, loudness: 90, bytes: Data([1])).datagram(from: slot))
+        }
+        try await people([1, 2, 9])
+        try await joined
+        #expect(try await eventually { view.present.count == 3 })
+        try say(1, slot: 2)
+        #expect(try await eventually { view.numbers(from: host) == [1] })
+        try await people([1])
+        #expect(try await eventually { view.present.count == 1 })
+        try say(2, slot: 2)
+        try await people([1, 9])
+        #expect(try await eventually { view.present.count == 2 })
+        try say(3, slot: 9)
+        try say(4, slot: 1)
+        #expect(try await eventually { view.numbers(from: host).contains(4) })
+        #expect(view.numbers(from: host) == [1, 4])
+        await voice.leave()
+    }
+
+    @Test func aChannelThatCantSayHelloIsClosed() async throws {
+        let channel = MuteChannel()
+        let voice = GuestVoice(room: .random(), timing: LiveTiming(), dial: { channel }, device: { _ in nil }, blocks: { _ in false })
+        let joining = Task { try await voice.start() }
+        #expect(try await eventually { channel.isClosed.withLock { $0 } })
+        await voice.leave()
+        _ = await joining.result
+    }
+
+    @Test func aFreedSlotIsGivenAgainLast() {
+        #expect(RoomHost.slot(after: 1) { $0 != 2 } == 3)
+        #expect(RoomHost.slot(after: 1_023) { $0 > 4 } == 5)
+        #expect(RoomHost.slot(after: 7) { _ in false } == nil)
     }
 
     @Test func onlyTheLoudestVoicesPass() {

@@ -6,6 +6,7 @@ struct ArrivalClock {
 
     private var offsets: [Double] = []
     private var oldest = 0
+    private var isSettled = true
     private(set) var earliest = 0.0
     private(set) var target = shortest + spare
 
@@ -17,6 +18,12 @@ struct ArrivalClock {
             offsets[oldest] = offset
             oldest = (oldest + 1) % Self.remembered
         }
+        isSettled = false
+    }
+
+    mutating func settle() {
+        guard !isSettled, !offsets.isEmpty else { return }
+        isSettled = true
         let sorted = offsets.sorted()
         earliest = sorted[0]
         let late = sorted[(sorted.count - 1) * 97 / 100] - earliest

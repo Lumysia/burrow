@@ -1,5 +1,6 @@
 import BurrowCore
 @testable import BurrowLive
+import BurrowNetwork
 import BurrowTestWorld
 import Foundation
 import Synchronization
@@ -131,5 +132,78 @@ struct CallTests {
         try await ana.chat.groups.remove(cleo.peer.person, from: group)
         #expect(try await eventually { atCleo.isOver && !atAna.present.contains(cleo.peer) && !atBen.present.contains(cleo.peer) })
         #expect(!atAna.isOver && !atBen.isOver)
+    }
+
+    @Test func whoCantStartACallKeepsTheOneTheyAreIn() async throws {
+        let world = World.live()
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let group = try await ana.chat.groups.create(name: "News", members: [GroupMember(person: ben.peer.person, role: .reader)])
+        try await until { await MainActor.run { ben.directory.groups[group]?.myRole == .reader } }
+        let atBen = VoiceView(try await ben.live.calls.join(.pair(ana.peer.person)))
+        #expect(try await eventually { atBen.present == [ben.peer] })
+        let inGroup = ben.inCall(.group(group))
+        await withTaskGroup(of: Void.self) { tries in
+            for _ in 0..<4 {
+                tries.addTask { await #expect(throws: BurrowError.notAllowed) { try await ben.live.calls.join(.group(group)) } }
+            }
+        }
+        #expect(!atBen.isOver && inGroup.value.isEmpty)
+        let atAna = VoiceView(try await ana.live.calls.join(.pair(ben.peer.person)))
+        #expect(try await eventually { atAna.present.count == 2 && atBen.present.count == 2 })
+    }
+
+    @Test func aRingKeepsItsEndAndFollowsMuting() async throws {
+        let world = World.live()
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let rings = ben.rings
+        let line = try await ana.live.calls.join(.pair(ben.peer.person))
+        #expect(try await eventually { rings.value.count == 1 })
+        world.advance(seconds: 10)
+        let end = Date(milliseconds: world.now + 60_000)
+        _ = try await ana.chat.conversations.send(Draft(try CallStart.content(at: world.now + 240_000)), to: .pair(ben.peer.person))
+        #expect(try await eventually { rings.value.map(\.until) == [end] })
+        world.advance(seconds: 30)
+        try await ben.circle.setMuted(true, ana.peer.person)
+        #expect(try await eventually(.seconds(3)) { rings.value.isEmpty })
+        try await ben.circle.setMuted(false, ana.peer.person)
+        #expect(try await eventually(.seconds(3)) { rings.value.map(\.until) == [end] })
+        await line.leave()
+    }
+
+    @Test func aCallKeepsTheFirstEightWhenTwoJoinAtOnce() async throws {
+        let world = World.live()
+        let ana = try await world.person(named: "Ana")
+        var nodes = [ana]
+        for number in 2...9 {
+            let node = try await world.person(named: "Friend \(number)")
+            try await world.befriend(ana, node)
+            nodes.append(node)
+        }
+        let everyone = nodes
+        let group = try await ana.chat.groups.create(name: "Nine", members: nodes.dropFirst().map { GroupMember(person: $0.peer.person, role: .member) })
+        for node in nodes { try await until { await MainActor.run { node.directory.groups[group]?.members.count == 9 } } }
+        var views: [VoiceView] = []
+        for node in nodes.prefix(7) { views.append(VoiceView(try await node.live.calls.join(.group(group)))) }
+        let first = views
+        #expect(try await eventually { first.allSatisfy { $0.present.count == 7 } })
+        let seen = [everyone[7].inCall(.group(group)), everyone[8].inCall(.group(group))]
+        #expect(try await eventually { seen.allSatisfy { $0.value.count == 7 } })
+        async let eighth = try? everyone[7].live.calls.join(.group(group))
+        async let ninth = try? everyone[8].live.calls.join(.group(group))
+        let last = await [eighth, ninth].compactMap { $0 }.map(VoiceView.init)
+        #expect(try await eventually { last.count { !$0.isOver } == 1 && first.allSatisfy { $0.present.count == 8 && !$0.isOver } })
+    }
+
+    @Test func whoWatchesACallIsToldWhenEverythingCloses() async throws {
+        let world = World.live()
+        let ana = try await world.person(named: "Ana")
+        let people = ana.live.calls.people(in: .pair(.random()))
+        let watching = Task { for await _ in people {} }
+        await ana.live.calls.close()
+        #expect(try await within(.seconds(3)) { await watching.value } != nil)
     }
 }

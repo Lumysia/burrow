@@ -1,6 +1,7 @@
 import BurrowCore
 import BurrowSync
 import Foundation
+import Observation
 
 actor Ringer {
     static let settling: UInt64 = 5000
@@ -17,6 +18,8 @@ actor Ringer {
     private var isCalling: @Sendable (Scope) -> Bool = { _ in false }
     private var tasks: [Task<Void, Never>] = []
     private var timers: [Scope: Task<Void, Never>] = [:]
+    private var ends: [Scope: (start: MessageID, until: UInt64)] = [:]
+    private var watching: Set<Scope> = []
 
     init(me: PersonID, conversations: any Conversations, engine: SyncEngine, hub: EventHub, directory: FriendDirectory, now: @escaping @Sendable () -> UInt64) {
         self.me = me
@@ -73,8 +76,11 @@ actor Ringer {
 
     private func latest(in scope: Scope) async -> (from: PersonID, until: UInt64)? {
         guard let message = try? await conversations.messages(of: [CallStart.kind], in: scope, newest: 1).last, message.sender != me, let start = CallStart(message.content) else { return nil }
+        if let known = ends[scope], known.start == message.id { return (message.sender, known.until) }
         let longest = now() + UInt64(CallStart.ringing / .milliseconds(1))
-        return (message.sender, min(start.ringsUntil.milliseconds, longest))
+        let until = min(start.ringsUntil.milliseconds, longest)
+        ends[scope] = (message.id, until)
+        return (message.sender, until)
     }
 
     private func answered(_ scope: Scope) async -> UInt64 {
@@ -101,6 +107,16 @@ actor Ringer {
 
     private func isMuted(_ scope: Scope) async -> Bool {
         let directory = directory
-        return await MainActor.run { directory.isMuted(scope) }
+        guard watching.insert(scope).inserted else { return await MainActor.run { directory.isMuted(scope) } }
+        return await MainActor.run {
+            withObservationTracking { directory.isMuted(scope) } onChange: { [weak self] in
+                Task { await self?.directoryChanged(for: scope) }
+            }
+        }
+    }
+
+    private func directoryChanged(for scope: Scope) {
+        watching.remove(scope)
+        look(at: scope)
     }
 }
