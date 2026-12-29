@@ -4,6 +4,7 @@ import Synchronization
 
 final class FakeCalls: Sendable {
     let ringing = Newest<[RingingCall]>([])
+    private let answered = Mutex<Set<Scope>>([])
     private let voices = Mutex<[Scope: FakeVoice]>([:])
 
     func voice(in scope: Scope) -> FakeVoice {
@@ -20,12 +21,20 @@ final class FakeCalls: Sendable {
     }
 
     func ring(_ call: RingingCall) {
+        answered.withLock { _ = $0.remove(call.scope) }
         ringing.show(ringing.value.filter { $0.scope != call.scope } + [call])
     }
 
     func quiet(_ scope: Scope) {
         ringing.show(ringing.value.filter { $0.scope != scope })
     }
+
+    func answer(_ scope: Scope) {
+        answered.withLock { _ = $0.insert(scope) }
+        quiet(scope)
+    }
+
+    func isAnswered(_ scope: Scope) -> Bool { answered.withLock { $0.contains(scope) } }
 }
 
 extension FakeBurrow: Calls {
@@ -45,12 +54,26 @@ extension FakeBurrow: Calls {
         let isFirst = calls.voice(in: scope).people.value.isEmpty
         if isFirst { _ = try await send(Draft(try CallStart.content(at: Date.now.milliseconds)), to: scope) }
         calls.leaveAll(peer)
-        calls.quiet(scope)
+        calls.answer(scope)
         return try calls.voice(in: scope).join(as: peer)
     }
 
-    public func decline(_ scope: Scope) async throws(BurrowError) {
-        calls.quiet(scope)
+    public func decline(_ scope: Scope, until: Date?) async throws(BurrowError) {
+        calls.answer(scope)
+    }
+
+    public func standing(of scope: Scope) async -> CallStanding {
+        if calls.isAnswered(scope) { return .handled }
+        if calls.ringing.value.contains(where: { $0.scope == scope }) { return .ringing }
+        guard let message = messages[scope, default: []].last(where: { CallStart($0.content) != nil }), message.sender != me else { return .unknown }
+        return directory.isMuted(scope) ? .muted : .missed
+    }
+
+    public func hangUp(as person: PersonID, in scope: Scope? = nil) {
+        let scope = scope ?? .pair(person)
+        let voice = calls.voice(in: scope)
+        for peer in voice.people.value.map(\.peer) where peer.person == person { voice.end(peer) }
+        if voice.people.value.isEmpty { calls.quiet(scope) }
     }
 
     @discardableResult
