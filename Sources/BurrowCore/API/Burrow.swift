@@ -65,6 +65,7 @@ public final class Burrow: Sendable {
     public let conversations: any Conversations
     public let moments: any Moments
     public let live: any Live
+    public let calls: any Calls
     public let files: any Files
     public let data: AppData
     public let network: any NetworkControl
@@ -79,6 +80,7 @@ public final class Burrow: Sendable {
         conversations: any Conversations,
         moments: any Moments,
         live: any Live,
+        calls: any Calls,
         files: any Files,
         data: AppData,
         network: any NetworkControl,
@@ -92,6 +94,7 @@ public final class Burrow: Sendable {
         self.conversations = conversations
         self.moments = moments
         self.live = live
+        self.calls = calls
         self.files = files
         self.data = data
         self.network = network

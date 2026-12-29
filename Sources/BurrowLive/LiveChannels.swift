@@ -41,6 +41,7 @@ package actor LiveChannels {
     let timing: LiveTiming
     private var sessions: [Data: LiveSession] = [:]
     private var rooms: [RoomID: RoomHost] = [:]
+    private var calls: CallBoard?
     private var tasks: [Task<Void, Never>] = []
 
     package init(me: PeerDevice, network: any Network, circle: Circle?, timing: LiveTiming = LiveTiming()) {
@@ -57,6 +58,7 @@ package actor LiveChannels {
             Task { [weak self] in
                 for await link in links {
                     let channels = link.incoming
+                    await self?.calls?.linked(link.peer)
                     Task { [weak self] in
                         for await channel in channels {
                             Task { await self?.serve(channel) }
@@ -79,6 +81,7 @@ package actor LiveChannels {
             for session in sessions.values { group.addTask { await session.close() } }
         }
         sessions = [:]
+        calls = nil
         announce.finish()
     }
 
@@ -105,6 +108,10 @@ package actor LiveChannels {
         case .full: throw .full
         case .lost: throw .unreachable
         }
+    }
+
+    func carry(_ calls: CallBoard) {
+        self.calls = calls
     }
 
     func host(_ room: RoomHost) {
@@ -140,10 +147,18 @@ package actor LiveChannels {
         var messages = channel.messages.makeAsyncIterator()
         let first = try? await messages.next()
         late.cancel()
-        guard let first, case .hello(let version, .room(let id), let isMuted) = try? Wire.decode(MediaFrame.self, from: first, limit: MediaFrame.helloBytes),
-              version == MediaFrame.version, let room = rooms[id]
-        else { return MediaLine(channel).finish(with: .refused) }
-        await room.serveVoice(channel, isMuted: isMuted)
+        guard let first, case .hello(MediaFrame.version, let place, let isMuted) = try? Wire.decode(MediaFrame.self, from: first, limit: MediaFrame.helloBytes) else {
+            return MediaLine(channel).finish(with: .refused)
+        }
+        switch place {
+        case .room(let id):
+            guard let room = rooms[id] else { break }
+            return await room.serveVoice(channel, isMuted: isMuted)
+        case .conversation(let scope, let joined):
+            guard let calls else { break }
+            return await calls.serve(channel, scope: scope, joined: joined, isMuted: isMuted)
+        }
+        MediaLine(channel).finish(with: .refused)
     }
 
     private func bind(_ frame: LiveFrame, on channel: any Channel) async -> (LiveSession, Int)? {

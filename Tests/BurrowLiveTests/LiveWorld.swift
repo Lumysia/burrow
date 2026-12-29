@@ -6,22 +6,36 @@ import BurrowTestWorld
 import Foundation
 import Synchronization
 
-struct LiveNode: WorldModule {
+struct LiveNode: ChatHolder {
     let area: LiveArea
+    let chat: ChatModule
+    let rung: Rung
 
     func start() async throws {
+        try await chat.start()
         try await area.start()
     }
 
     func close() async {
         await area.close()
+        await chat.close()
     }
+}
+
+final class Rung: Sendable {
+    private let devices = Mutex<[PeerDevice]>([])
+
+    var value: [PeerDevice] { devices.withLock { $0 } }
+
+    func add(_ device: PeerDevice) { devices.withLock { $0.append(device) } }
 }
 
 extension World {
     static func live(_ live: Bool = false, timing: LiveTiming = LiveTiming(), strangers: Strangers = .memory()) -> World {
-        World(live: live) { parts in
-            LiveNode(area: LiveArea(me: parts.local.peer, router: parts.router, engine: parts.engine, circle: parts.circle, people: parts.people, hub: parts.hub, directory: parts.directory, addresses: parts.addresses, strangers: strangers, timing: timing, now: parts.now))
+        World(live: live, schemas: ChatModule.schemas) { parts in
+            let chat = try await ChatModule(parts)
+            let rung = Rung()
+            return LiveNode(area: LiveArea(me: parts.local.peer, router: parts.router, engine: parts.engine, membership: parts.membership, conversations: chat.conversations, circle: parts.circle, people: parts.people, hub: parts.hub, directory: parts.directory, addresses: parts.addresses, strangers: strangers, timing: timing, now: parts.now) { rung.add($0) }, chat: chat, rung: rung)
         }
     }
 }
@@ -31,6 +45,8 @@ extension World.Node {
         guard let node = module as? LiveNode else { preconditionFailure("a live world builds a live node") }
         return node.area
     }
+
+    var rung: [PeerDevice] { (module as? LiveNode)?.rung.value ?? [] }
 
     func presence(of person: PersonID) async -> Presence? {
         await MainActor.run { directory.person(person)?.presence }
