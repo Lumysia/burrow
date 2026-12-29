@@ -178,7 +178,7 @@ final class MemoryChannel: LinkChannel {
         (messages, inbox) = AsyncThrowingStream.makeStream()
         (datagrams, datagramInbox) = AsyncStream.makeStream()
         (paths, pathUpdates) = AsyncStream.makeStream()
-        (frames, frameInbox) = AsyncStream.makeStream()
+        (frames, frameInbox) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(FrameLimit.waiting))
         carry(route)
     }
 
@@ -205,12 +205,14 @@ final class MemoryChannel: LinkChannel {
     }
 
     func sendFrame(_ frame: Data, within limit: Duration) async throws(ChannelError) -> Bool {
+        guard frame.count <= FrameLimit.bytes else { throw .tooLarge(limit: FrameLimit.bytes) }
         guard let other = other.withLock({ $0 }) else { throw .closed }
+        guard limit > .zero else { return false }
         other.frameInbox.yield(frame)
         return true
     }
 
-    func setPriority(_ priority: ChannelPriority) async {}
+    func setPriority(_ priority: ChannelPriority) {}
 
     func close() async {
         let other = other.withLock { other in
