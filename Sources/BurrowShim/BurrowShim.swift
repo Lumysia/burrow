@@ -681,6 +681,8 @@ public protocol ConnectionProtocol: AnyObject, Sendable {
     
     func closed() async  -> UInt32?
     
+    func frames(tag: UInt32)  -> FrameInbox
+    
     func keyingMaterial(label: Data, context: Data, length: UInt32) throws  -> Data
     
     func load()  -> LoadInfo?
@@ -695,13 +697,11 @@ public protocol ConnectionProtocol: AnyObject, Sendable {
     
     func receiveDatagram() async  -> Data?
     
-    func receiveFrame() async  -> Data?
-    
     func remoteId()  -> Data
     
     func sendDatagram(datagram: Data) throws 
     
-    func sendFrame(frame: Data, priority: Int32, withinMs: UInt64) async throws  -> Bool
+    func sendFrame(tag: UInt32, frame: Data, priority: Int32, withinMs: UInt64) async throws  -> Bool
     
 }
 open class Connection: ConnectionProtocol, @unchecked Sendable {
@@ -810,6 +810,16 @@ open func closed()async  -> UInt32?  {
         )
 }
     
+open func frames(tag: UInt32) -> FrameInbox  {
+    return try!  FfiConverterTypeFrameInbox_lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_connection_frames(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt32.lower(tag),uniffiCallStatus
+    )
+})
+}
+    
 open func keyingMaterial(label: Data, context: Data, length: UInt32)throws  -> Data  {
     return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeShimError_lift) {
         uniffiCallStatus in
@@ -899,23 +909,6 @@ open func receiveDatagram()async  -> Data?  {
         )
 }
     
-open func receiveFrame()async  -> Data?  {
-    return
-        try!  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_burrow_shim_fn_method_connection_receive_frame(
-                        self.uniffiCloneHandle()
-                )
-            },
-            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
-            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
-            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterOptionData.lift,
-            errorHandler: nil
-            
-        )
-}
-    
 open func remoteId() -> Data  {
     return try!  FfiConverterData.lift(try! rustCall() {
         uniffiCallStatus in
@@ -934,12 +927,12 @@ open func sendDatagram(datagram: Data)throws   {try rustCallWithError(FfiConvert
 }
 }
     
-open func sendFrame(frame: Data, priority: Int32, withinMs: UInt64)async throws  -> Bool  {
+open func sendFrame(tag: UInt32, frame: Data, priority: Int32, withinMs: UInt64)async throws  -> Bool  {
     return
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_burrow_shim_fn_method_connection_send_frame(
-                        self.uniffiCloneHandle(),FfiConverterData.lower(frame),FfiConverterInt32.lower(priority),FfiConverterUInt64.lower(withinMs)
+                        self.uniffiCloneHandle(),FfiConverterUInt32.lower(tag),FfiConverterData.lower(frame),FfiConverterInt32.lower(priority),FfiConverterUInt64.lower(withinMs)
                 )
             },
             pollFunc: ffi_burrow_shim_rust_future_poll_i8,
@@ -1406,6 +1399,141 @@ public func FfiConverterTypeEndpoint_lift(_ handle: UInt64) throws -> Endpoint {
 
 
 
+public protocol FrameInboxProtocol: AnyObject, Sendable {
+    
+    func end() 
+    
+    func next() async  -> Data?
+    
+}
+open class FrameInbox: FrameInboxProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_burrow_shim_fn_clone_frameinbox(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_burrow_shim_fn_free_frameinbox(handle, $0) }
+    }
+
+    
+
+    
+open func end()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_frameinbox_end(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+open func next()async  -> Data?  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_frameinbox_next(
+                        self.uniffiCloneHandle()
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
+            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
+            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionData.lift,
+            errorHandler: nil
+            
+        )
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFrameInbox: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = FrameInbox
+
+    public static func lift(_ handle: UInt64) throws -> FrameInbox {
+        return FrameInbox(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: FrameInbox) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FrameInbox {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: FrameInbox, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFrameInbox_lift(_ handle: UInt64) throws -> FrameInbox {
+    return try FfiConverterTypeFrameInbox.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFrameInbox_lower(_ value: FrameInbox) -> UInt64 {
+    return FfiConverterTypeFrameInbox.lower(value)
+}
+
+
+
+
+
+
 public protocol InboxProtocol: AnyObject, Sendable {
     
     func close() async 
@@ -1746,7 +1874,7 @@ public protocol MessageStreamProtocol: AnyObject, Sendable {
     
     func send(message: Data, limit: UInt32) async throws 
     
-    func setPriority(priority: Int32) async 
+    func setPriority(priority: Int32) 
     
     func stopReceiving() 
     
@@ -1853,21 +1981,13 @@ open func send(message: Data, limit: UInt32)async throws   {
         )
 }
     
-open func setPriority(priority: Int32)async   {
-    return
-        try!  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_burrow_shim_fn_method_messagestream_set_priority(
-                        self.uniffiCloneHandle(),FfiConverterInt32.lower(priority)
-                )
-            },
-            pollFunc: ffi_burrow_shim_rust_future_poll_void,
-            completeFunc: ffi_burrow_shim_rust_future_complete_void,
-            freeFunc: ffi_burrow_shim_rust_future_free_void,
-            liftFunc: { $0 },
-            errorHandler: nil
-            
-        )
+open func setPriority(priority: Int32)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_messagestream_set_priority(
+            self.uniffiCloneHandle(),
+        FfiConverterInt32.lower(priority),uniffiCallStatus
+    )
+}
 }
     
 open func stopReceiving()  {try! rustCall() {
@@ -2664,22 +2784,20 @@ public func FfiConverterTypeFound_lift(_ buf: RustBuffer) throws -> Found {
 
 
 public struct LoadInfo: Equatable, Hashable {
+    public var path: String
     public var rttMicros: UInt64
     public var bitsPerSecond: UInt64?
-    public var windowBytes: UInt64
     public var sentPackets: UInt64
-    public var sentBytes: UInt64
     public var lostPackets: UInt64
     public var datagramRoom: UInt64
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(rttMicros: UInt64, bitsPerSecond: UInt64?, windowBytes: UInt64, sentPackets: UInt64, sentBytes: UInt64, lostPackets: UInt64, datagramRoom: UInt64) {
+    public init(path: String, rttMicros: UInt64, bitsPerSecond: UInt64?, sentPackets: UInt64, lostPackets: UInt64, datagramRoom: UInt64) {
+        self.path = path
         self.rttMicros = rttMicros
         self.bitsPerSecond = bitsPerSecond
-        self.windowBytes = windowBytes
         self.sentPackets = sentPackets
-        self.sentBytes = sentBytes
         self.lostPackets = lostPackets
         self.datagramRoom = datagramRoom
     }
@@ -2700,22 +2818,20 @@ public struct FfiConverterTypeLoadInfo: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LoadInfo {
         return
             try LoadInfo(
+                path: FfiConverterString.read(from: &buf), 
                 rttMicros: FfiConverterUInt64.read(from: &buf), 
                 bitsPerSecond: FfiConverterOptionUInt64.read(from: &buf), 
-                windowBytes: FfiConverterUInt64.read(from: &buf), 
                 sentPackets: FfiConverterUInt64.read(from: &buf), 
-                sentBytes: FfiConverterUInt64.read(from: &buf), 
                 lostPackets: FfiConverterUInt64.read(from: &buf), 
                 datagramRoom: FfiConverterUInt64.read(from: &buf)
         )
     }
 
     public static func write(_ value: LoadInfo, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.path, into: &buf)
         FfiConverterUInt64.write(value.rttMicros, into: &buf)
         FfiConverterOptionUInt64.write(value.bitsPerSecond, into: &buf)
-        FfiConverterUInt64.write(value.windowBytes, into: &buf)
         FfiConverterUInt64.write(value.sentPackets, into: &buf)
-        FfiConverterUInt64.write(value.sentBytes, into: &buf)
         FfiConverterUInt64.write(value.lostPackets, into: &buf)
         FfiConverterUInt64.write(value.datagramRoom, into: &buf)
     }
@@ -4253,6 +4369,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_connection_closed() != 13906) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_burrow_shim_checksum_method_connection_frames() != 60950) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_burrow_shim_checksum_method_connection_keying_material() != 15601) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -4274,16 +4393,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_connection_receive_datagram() != 12224) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_connection_receive_frame() != 23712) {
-        return InitializationResult.apiChecksumMismatch
-    }
     if (uniffi_burrow_shim_checksum_method_connection_remote_id() != 10549) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_connection_send_datagram() != 37622) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_connection_send_frame() != 3795) {
+    if (uniffi_burrow_shim_checksum_method_connection_send_frame() != 16198) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_messagestream_finish() != 63777) {
@@ -4295,7 +4411,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_messagestream_send() != 22396) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_messagestream_set_priority() != 35316) {
+    if (uniffi_burrow_shim_checksum_method_messagestream_set_priority() != 63662) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_messagestream_stop_receiving() != 28734) {
@@ -4320,6 +4436,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_endpoint_local_port() != 54639) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_frameinbox_end() != 7373) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_frameinbox_next() != 24132) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_inbox_close() != 6572) {

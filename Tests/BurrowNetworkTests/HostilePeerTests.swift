@@ -50,6 +50,7 @@ struct HostilePeerTests {
         }
         _ = try #require(await firstChannel(bob.network.links))
         try await Task.sleep(for: .milliseconds(500))
+        #expect(try await within(.seconds(5)) { channel.setPriority(.background) } != nil)
         #expect(try await within(.seconds(5)) { await channel.close() } != nil)
         let outcome = try await within(.seconds(5)) { await sending.result }
         #expect(throws: ChannelError.closed) { try #require(outcome).get() }

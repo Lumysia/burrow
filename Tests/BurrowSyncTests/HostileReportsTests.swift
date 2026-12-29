@@ -171,7 +171,7 @@ final class StuckChannel: LinkChannel {
 
     func sendDatagram(_ datagram: Data) throws(ChannelError) {}
     func sendFrame(_ frame: Data, within limit: Duration) async throws(ChannelError) -> Bool { false }
-    func setPriority(_ priority: ChannelPriority) async {}
+    func setPriority(_ priority: ChannelPriority) {}
     func close() async { inbox.finish() }
 }
 

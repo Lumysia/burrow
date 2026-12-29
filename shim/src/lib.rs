@@ -2,6 +2,7 @@ mod board;
 mod byte_string;
 mod connection;
 pub mod endpoint;
+mod frames;
 mod mail;
 pub mod proxy;
 mod reading;

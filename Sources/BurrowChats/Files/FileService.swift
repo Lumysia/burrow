@@ -399,7 +399,7 @@ package actor FileService {
 
     private func serve(_ channel: any LinkChannel) async {
         defer { Task { await channel.close() } }
-        await channel.setPriority(.background)
+        channel.setPriority(.background)
         do {
             for try await frame in channel.messages {
                 switch try? Wire.decode(FileFrame.self, from: frame, limit: FileFrame.maximumBytes) {
