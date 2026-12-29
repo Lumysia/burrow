@@ -26,7 +26,11 @@ public final class VoiceEncoder {
     }
 
     public func add(_ samples: UnsafeBufferPointer<Float>) -> [VoiceFrame] {
-        waiting.append(contentsOf: samples)
+        if isMuted {
+            waiting = [Float](repeating: 0, count: waiting.count + samples.count)
+        } else {
+            waiting.append(contentsOf: samples)
+        }
         var frames: [VoiceFrame] = []
         var start = 0
         while waiting.count - start >= VoiceFormat.frameSamples {

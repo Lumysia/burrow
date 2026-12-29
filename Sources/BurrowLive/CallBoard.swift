@@ -34,6 +34,7 @@ package final class CallBoard: Calls {
         var mine: Mine?
         var isClosed = false
         var tasks: [Task<Void, Never>] = []
+        var entering: Task<Void, Never>?
     }
 
     private let me: PeerDevice
@@ -69,14 +70,15 @@ package final class CallBoard: Calls {
     }
 
     func close() async {
-        let (voice, lines, tasks) = state.withLock { state in
+        let (voice, lines, tasks, watched) = state.withLock { state in
             state.isClosed = true
             defer { state.tasks = [] }
-            return (state.mine?.voice, state.calls.values.flatMap { $0.callers.values.map(\.line) }, state.tasks)
+            return (state.mine?.voice, state.calls.values.flatMap { $0.callers.values.map(\.line) }, state.tasks, state.calls.values.map(\.people))
         }
         for task in tasks { task.cancel() }
         if let voice { end(voice) }
         for line in lines { line.finish() }
+        for people in watched { people.finish(with: []) }
         await ringer.close()
     }
 
@@ -86,44 +88,71 @@ package final class CallBoard: Calls {
         state.withLock { state in
             let call = state.calls[scope] ?? Call()
             state.calls[scope] = call
+            if state.isClosed { call.people.finish(with: []) }
             return call.people
         }.updates
     }
 
     package func join(_ scope: Scope) async throws(BurrowError) -> any VoiceLine {
+        let entering = state.withLock { state in
+            let before = state.entering
+            let entering = Task { () -> Result<CallVoice, BurrowError> in
+                await before?.value
+                do throws(BurrowError) { return .success(try await enter(scope)) } catch { return .failure(error) }
+            }
+            state.entering = Task { _ = await entering.value }
+            return entering
+        }
+        return try await entering.value.get()
+    }
+
+    private func enter(_ scope: Scope) async throws(BurrowError) -> CallVoice {
         guard scope != .own else { throw .invalid }
         let logScope = LogScope(scope, me: me.person)
         guard await membership.scopes().contains(logScope) else { throw .notAllowed }
+        let isFirst = try state.withLock { state throws(BurrowError) in try others(in: scope, state).isEmpty && state.mine?.scope != scope }
+        if isFirst { _ = try await conversations.send(Draft(try CallStart.content(at: now())), to: scope) }
         let voice = CallVoice(self)
-        let taken = try state.withLock { state throws(BurrowError) in
-            guard !state.isClosed else { throw .notAllowed }
-            let callers = state.calls[scope]?.callers ?? [:]
-            guard Set(callers.keys.map(\.person)).subtracting([me.person]).count < Self.people else { throw .full }
-            let elsewhere = callers.filter { $0.key.person == me.person }.map(\.value.joined).max() ?? 0
+        let replaced = try state.withLock { state throws(BurrowError) in
+            let latest = try others(in: scope, state).values.map(\.joined).max() ?? 0
             if state.calls[scope] == nil { state.calls[scope] = Call() }
             let replaced = state.mine
-            state.mine = Mine(voice: voice, scope: scope, joined: max(now(), elsewhere + 1))
+            state.mine = Mine(voice: voice, scope: scope, joined: max(now(), latest == .max ? latest : latest + 1))
             if let replaced { show(replaced.scope, state) }
             show(scope, state)
-            return (isFirst: callers.isEmpty && replaced?.scope != scope, replaced: replaced)
+            return replaced
         }
-        if let replaced = taken.replaced { finish(replaced) }
+        if let replaced { finish(replaced) }
         await keepLegs()
-        guard taken.isFirst else {
+        guard isFirst else {
             await ringer.settle(scope)
             return voice
-        }
-        do {
-            _ = try await conversations.send(Draft(try CallStart.content(at: now())), to: scope)
-        } catch {
-            end(voice)
-            throw error
         }
         Task { [weak self] in
             guard (try? await Task.sleep(for: Self.answer)) != nil else { return }
             await self?.ringSilent(for: voice)
         }
         return voice
+    }
+
+    private func others(in scope: Scope, _ state: borrowing State) throws(BurrowError) -> [PeerDevice: Caller] {
+        guard !state.isClosed else { throw .notAllowed }
+        let callers = state.calls[scope]?.callers ?? [:]
+        guard Set(callers.keys.map(\.person)).subtracting([me.person]).count < Self.people else { throw .full }
+        return callers
+    }
+
+    static func seated(_ joined: [PeerDevice: UInt64]) -> Set<PersonID> {
+        var seated: Set<PersonID> = []
+        for peer in joined.sorted(by: { ($0.value, $0.key.device) < ($1.value, $1.key.device) }).map(\.key) where seated.count < people { seated.insert(peer.person) }
+        return seated
+    }
+
+    private func seated(in scope: Scope, _ state: borrowing State) -> Set<PersonID> {
+        var joined = state.calls[scope]?.callers.mapValues(\.joined) ?? [:]
+        if let mine = state.mine, mine.scope == scope { joined[me] = mine.joined }
+        guard joined.count > Self.people else { return Set(joined.keys.map(\.person)) }
+        return Self.seated(joined)
     }
 
     package func decline(_ scope: Scope) async throws(BurrowError) {
@@ -138,17 +167,18 @@ package final class CallBoard: Calls {
         let line = MediaLine(channel)
         let peer = channel.peer
         guard let scope = logScope.scope(for: me.person), scope != .own, await admits(peer, to: logScope) else { return line.finish(with: .refused) }
-        let taken = state.withLock { state -> (isIn: Bool, replaced: MediaLine?, moved: CallVoice?) in
+        let taken = state.withLock { state -> (isIn: Bool, replaced: MediaLine?, over: CallVoice?) in
             guard !state.isClosed else { return (false, nil, nil) }
             let replaced = state.calls[scope, default: Call()].callers.updateValue(Caller(line: line, joined: joined, isMuted: isMuted), forKey: peer)
             show(scope, state)
-            guard peer.person == me.person, let mine = state.mine, mine.scope == scope, (mine.joined, me.device) < (joined, peer.device) else { return (true, replaced?.line, nil) }
-            return (true, replaced?.line, mine.voice)
+            guard let mine = state.mine, mine.scope == scope else { return (true, replaced?.line, nil) }
+            let hasMoved = peer.person == me.person && (mine.joined, me.device) < (joined, peer.device)
+            return (true, replaced?.line, hasMoved || !seated(in: scope, state).contains(me.person) ? mine.voice : nil)
         }
         guard taken.isIn else { return line.finish(with: .refused) }
         taken.replaced?.finish()
         line.post(.people([]))
-        if let moved = taken.moved { end(moved) }
+        if let over = taken.over { end(over) }
         ringer.look(at: scope)
         await keepMembers()
         let hearing = Task { [weak self] in
@@ -173,7 +203,8 @@ package final class CallBoard: Calls {
         guard frame.bytes.count <= VoiceFrame.payloadLimit else { return }
         let legs = state.withLock { state -> [CallLeg] in
             guard let mine = state.mine, mine.voice === voice, !mine.isMuted, let callers = state.calls[mine.scope]?.callers else { return [] }
-            return mine.legs.filter { callers[$0.key] != nil }.map(\.value)
+            let seated = seated(in: mine.scope, state)
+            return mine.legs.filter { callers[$0.key] != nil && seated.contains($0.key.person) }.map(\.value)
         }
         let datagram = frame.datagram(from: 0)
         for leg in legs { leg.send(datagram) }
@@ -284,7 +315,7 @@ package final class CallBoard: Calls {
     private func hear(_ datagram: Data, from peer: PeerDevice, on line: MediaLine, in scope: Scope) {
         guard let (_, frame) = VoiceFrame.split(datagram), !membership.circle.refuses(peer.person) else { return }
         let voice = state.withLock { state -> CallVoice? in
-            guard let mine = state.mine, mine.scope == scope, var caller = state.calls[scope]?.callers[peer], caller.line === line, !caller.isMuted else { return nil }
+            guard let mine = state.mine, mine.scope == scope, var caller = state.calls[scope]?.callers[peer], caller.line === line, !caller.isMuted, seated(in: scope, state).contains(peer.person) else { return nil }
             let passes = caller.pace.allows(at: .now)
             state.calls[scope]?.callers[peer] = caller
             return passes ? mine.voice : nil
@@ -296,7 +327,8 @@ package final class CallBoard: Calls {
         guard let call = state.calls[scope] else { return }
         var people = call.callers.map { (joined: $1.joined, person: VoicePerson(peer: $0, isMuted: $1.isMuted, isSilenced: false)) }
         if let mine = state.mine, mine.scope == scope { people.append((mine.joined, VoicePerson(peer: me, isMuted: mine.isMuted, isSilenced: false))) }
-        let shown = people.sorted { ($0.joined, $0.person.peer.device) < ($1.joined, $1.person.peer.device) }.map(\.person)
+        let seated = seated(in: scope, state)
+        let shown = people.filter { seated.contains($0.person.peer.person) }.sorted { ($0.joined, $0.person.peer.device) < ($1.joined, $1.person.peer.device) }.map(\.person)
         call.people.show(shown)
         if let mine = state.mine, mine.scope == scope { mine.voice.inbox.people.show(shown) }
     }

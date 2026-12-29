@@ -208,7 +208,7 @@ Shapes: `chunk-info`, `chunk-list`, `file-frame` in [wire.cddl](wire.cddl).
 |---|---|
 | Ticket | a `room-ticket`: room id, host device, the host's address when it fits in 512 bytes (direct addresses dropped first), and a random 16-byte secret. Valid while the room is open and until the host renews it; no expiry |
 | Joining | the guest opens a `live` channel to the host device with purpose `room` and the ticket bytes; the host compares them in constant time with its current ticket, refuses a removed person, and answers `full` past the limit. A device that opens again gets its old seat |
-| Seats | slot 0 is the host, 65535 means everyone, guests take the lowest free slot from 1 to 1023; a guest ignores a longer roster. At most 64 guests wait for approval, the next is answered `full` |
+| Seats | slot 0 is the host, 65535 means everyone, guests take the next free slot after the last one given, from 1 to 1023 and round again, so a late packet doesn't name someone new; a guest ignores a longer roster. At most 64 guests wait for approval, the next is answered `full` |
 | Messages | each live message is a `room-frame`. Guest to host `say` names the recipient's slot; host to guest `say` names the sender's. `roster` gives the guest its slot and every seat (away, the selected path to the host), sent on each change and at most every 2 s for path changes alone; a roster not yet sent is replaced by the next one. `removed` or `closed` comes before the host ends the channel |
 | Datagrams | a 2-byte big-endian slot (recipient from a guest, sender from the host), then the payload |
 | Away | a guest whose live channel is resuming is away; past the 60 s grace its seat is free, and at once when 17 MiB wait for it. A guest whose window is full and who clears less than 1 MiB in 20 s loses its seat too |
@@ -221,7 +221,7 @@ Shapes: `chunk-info`, `chunk-list`, `file-frame` in [wire.cddl](wire.cddl).
 |---|---|
 | Channel | the guest opens a `media` channel to the host beside its `live` one and opens it again whenever it ends, until it leaves voice. One `media-frame` per message, the first a `hello` of at most 256 bytes within 10 s with version 1, the room and whether it is muted. The host answers with `people`, or `refused` when the guest has no seat, voice is off or the version is another, and closes. Closing the channel leaves voice |
 | People | `people` lists every slot in voice, with muted and silenced, on each change; one not yet sent is replaced by the next. The guest sends `muted` when it changes |
-| Voice | a datagram: kind 1 (one byte), the speaker's slot (big-endian u16, ignored from a guest), the frame's number (big-endian u32), loudness 0 to 127 (one byte), then 1 frame of Opus up to 400 bytes. Another kind or a longer one is dropped |
+| Voice | a datagram: kind 1 (one byte), the speaker's slot (big-endian u16, ignored from a guest), the frame's number (big-endian u32), loudness 0 to 127 (one byte), then 1 frame of Opus up to 400 bytes. Another kind or a longer one is dropped, and so is one from a slot that isn't in voice or is silenced |
 | Forwarding | the host drops what a muted or silenced guest sends and more than 75 frames a second (30 at once), and passes on the 4 loudest: a speaker keeps its place until 400 ms after its last frame, or until someone at least 6 louder takes the quietest place; a place's loudness falls by 2 per quieter frame |
 
 ## Calls
@@ -231,8 +231,9 @@ Shapes: `chunk-info`, `chunk-list`, `file-frame` in [wire.cddl](wire.cddl).
 | Channel | a device in a call opens a `media` channel to every active device of the conversation's people, its own included, and opens it again when it ends (250 ms, doubling to 30 s, at once when a link comes up). `hello` has place `conversation`: the pair or group scope and `joined`, when this device joined in ms. The open channel says it is in the call; closing it leaves |
 | Letting in | the receiver answers an empty `people` when it takes the channel, and `refused` with a close unless the scope is one it shares with that person and the device is active in it, and checks again on each membership change. It takes the channel whether or not it is in the call itself |
 | Voice | the same datagram as in a room, slot 0, sent only to devices whose own channel is open; more than 75 frames a second (30 at once) are dropped |
-| One device | when another device of the same person joined later (`joined`, then device id), this one leaves. A device joining after one it knows of takes a later `joined` |
-| Start | who joins a call nobody is in sends a `burrow.chat` message with app payload kind `burrow.call`, version 1, bytes: a CBOR uint, the ms until which it rings (60 s ahead; a later one counts as 60 s) |
+| One device | when another device of the same person joined later (`joined`, then device id), this one leaves. A device joining a call takes a later `joined` than everyone it knows to be in it |
+| Eight people | everyone counts the first 8 people by `joined`, then device id, as in the call; who is past them neither hears nor is heard, and leaves once it sees that. Only people who join at the same moment can get that far, others find the call full |
+| Start | who joins a call nobody is in sends a `burrow.chat` message with app payload kind `burrow.call`, version 1, bytes: a CBOR uint, the ms until which it rings (60 s ahead; a later one counts as 60 s from when the device first sees the message) |
 | Doorbell | who sent the start rings each device of the others that hasn't answered `people` within 2 s, for a call |
 | Answered | own record `burrow.calls-answered` (maximum): key the CBOR `log-scope`, value 5 s past the end of the ringing that was declined or joined; a start that ends before it doesn't ring |
 

@@ -101,7 +101,10 @@ final class GuestVoice: VoiceLine {
         let isMuted = state.withLock { $0.isMuted }
         guard let hello = try? Wire.encode(MediaFrame.hello(version: MediaFrame.version, place: .room(room), muted: isMuted)),
               (try? await channel.send(hello)) != nil
-        else { return false }
+        else {
+            await channel.close()
+            return false
+        }
         let line = MediaLine(channel)
         let isOpen = state.withLock { state in
             guard !state.isEnded else { return false }
@@ -139,7 +142,7 @@ final class GuestVoice: VoiceLine {
     }
 
     private func hear(_ datagram: Data) {
-        guard let (slot, frame) = VoiceFrame.split(datagram), let speaker = device(slot), !blocks(speaker) else { return }
+        guard let (slot, frame) = VoiceFrame.split(datagram), state.withLock({ $0.seats.contains { $0.slot == slot && !$0.silenced } }), let speaker = device(slot), !blocks(speaker) else { return }
         inbox.deliver(VoicePacket(from: speaker, frame: frame))
     }
 }

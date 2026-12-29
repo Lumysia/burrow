@@ -40,9 +40,11 @@ struct SpeakerBuffer: Sendable {
         }
         clock.arrived(frame.number, at: now)
         if held[frame.number] == nil { held[frame.number] = (frame, now) }
+        if held.count > Self.heldFrames, let oldest = held.keys.min() { held[oldest] = nil }
     }
 
     mutating func mix(into output: UnsafeMutableBufferPointer<Float>, at now: Double) {
+        clock.settle()
         while ready.count < output.count {
             guard produce(at: now + Double(ready.count) / Double(VoiceFormat.sampleRate)) else { break }
         }
@@ -53,10 +55,14 @@ struct SpeakerBuffer: Sendable {
 
     private mutating func produce(at now: Double) -> Bool {
         guard let first = held.keys.min() else { return conceal() }
-        guard let number = next, first >= number, first - number <= UInt32(Self.longestGap) else { return begin(first, at: now) }
+        guard let number = next, first >= number, first - number <= UInt32(Self.longestGap) else { return begin(at: now) }
         if let packet = held.removeValue(forKey: number) {
             decode(packet.frame.bytes)
             if packet.frame.loudness >= VoiceFormat.audible { spoke = now }
+        } else if concealed > 0 {
+            concealed -= 1
+            next = number &+ 1
+            return produce(at: now)
         } else {
             decode(nil)
         }
@@ -66,7 +72,9 @@ struct SpeakerBuffer: Sendable {
         return true
     }
 
-    private mutating func begin(_ first: UInt32, at now: Double) -> Bool {
+    private mutating func begin(at now: Double) -> Bool {
+        held = held.filter { clock.lag(of: $0.key, at: now) <= clock.target + Self.behind }
+        guard let first = held.keys.min() else { return conceal() }
         guard clock.lag(of: first, at: now) >= clock.target else { return next != nil && conceal() }
         next = first
         concealed = 0

@@ -43,11 +43,10 @@ extension FakeBurrow: Calls {
         }
         let peer = PeerDevice(person: me, device: thisDevice)
         let isFirst = calls.voice(in: scope).people.value.isEmpty
+        if isFirst { _ = try await send(Draft(try CallStart.content(at: Date.now.milliseconds)), to: scope) }
         calls.leaveAll(peer)
         calls.quiet(scope)
-        let line = try calls.voice(in: scope).join(as: peer)
-        if isFirst { _ = try await send(Draft(try CallStart.content(at: Date.now.milliseconds)), to: scope) }
-        return line
+        return try calls.voice(in: scope).join(as: peer)
     }
 
     public func decline(_ scope: Scope) async throws(BurrowError) {

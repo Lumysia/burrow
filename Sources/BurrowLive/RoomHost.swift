@@ -22,6 +22,7 @@ package final class RoomHost: FriendRoom {
         var requests: [UUID: UInt16] = [:]
         var closed = false
         var pathsPending = false
+        var lastSlot = RoomFrame.host
     }
 
     package let id: RoomID
@@ -74,7 +75,8 @@ package final class RoomHost: FriendRoom {
                 return (.accepted, line, seat.line.session)
             }
             if approving ? state.requests.count >= Self.requestLimit : Self.isFull(state) { return (.full, nil, nil) }
-            guard let slot = (1..<UInt16(RoomFrame.seats)).first(where: { state.seats[$0] == nil }) else { return (.full, nil, nil) }
+            guard let slot = Self.slot(after: state.lastSlot, free: { state.seats[$0] == nil }) else { return (.full, nil, nil) }
+            state.lastSlot = slot
             let line = SeatLine(slot: slot, session: session)
             state.seats[slot] = Seat(line: line, admitted: !approving)
             if !approving { showRoster(state) }
@@ -109,6 +111,11 @@ package final class RoomHost: FriendRoom {
             return state.seats.removeValue(forKey: slot)
         }
         if let seat { await seat.line.finish(with: .removed) }
+    }
+
+    static func slot(after last: UInt16, free: (UInt16) -> Bool) -> UInt16? {
+        let slots = (1..<UInt16(RoomFrame.seats))
+        return slots.first { $0 > last && free($0) } ?? slots.first(where: free)
     }
 
     private static func isFull(_ state: State) -> Bool {

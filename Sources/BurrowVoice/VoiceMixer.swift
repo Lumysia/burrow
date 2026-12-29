@@ -8,12 +8,16 @@ public final class VoiceMixer: Sendable {
     static let forgotten = 10.0
     static let speakingFor = 0.3
 
-    private struct State {
+    static let waiting = 1_024
+
+    private struct Playout {
         var speakers: [PeerDevice: SpeakerBuffer] = [:]
         var clipping: Float = 0
     }
 
-    private let state = Mutex(State())
+    private let arrivals = Mutex<[(packet: VoicePacket, at: Double)]>([])
+    private let spoke = Mutex<[PeerDevice: Double]>([:])
+    private let playout = Mutex(Playout())
     private let start = ContinuousClock.now
 
     public init() {}
@@ -31,26 +35,35 @@ public final class VoiceMixer: Sendable {
     private var now: Double { (ContinuousClock.now - start) / .seconds(1) }
 
     func speaking(at now: Double) -> Set<PeerDevice> {
-        state.withLock { state in Set(state.speakers.filter { now - $0.value.spoke < Self.speakingFor }.keys) }
+        spoke.withLock { Set($0.filter { now - $0.value < Self.speakingFor }.keys) }
     }
 
     func receive(_ packet: VoicePacket, at now: Double) {
-        state.withLock { state in
-            if state.speakers[packet.from] == nil {
-                state.speakers = state.speakers.filter { now - $0.value.heard < Self.forgotten }
-                guard state.speakers.count < Self.speakers else { return }
-                state.speakers[packet.from] = SpeakerBuffer()
-            }
-            state.speakers[packet.from]?.add(packet.frame, at: now)
+        arrivals.withLock { arrivals in
+            if arrivals.count >= 2 * Self.waiting { arrivals.removeFirst(arrivals.count - Self.waiting) }
+            arrivals.append((packet, now))
         }
     }
 
     func render(into output: UnsafeMutableBufferPointer<Float>, at now: Double) {
         output.update(repeating: 0)
         guard let samples = output.baseAddress else { return }
-        state.withLock { state in
-            for peer in state.speakers.keys { state.speakers[peer]?.mix(into: output, at: now) }
-            opus_pcm_soft_clip(samples, Int32(output.count), 1, &state.clipping)
+        var arrived: [(packet: VoicePacket, at: Double)] = []
+        _ = arrivals.withLockIfAvailable { swap(&$0, &arrived) }
+        playout.withLock { playout in
+            for (packet, at) in arrived { Self.take(packet, at: at, into: &playout) }
+            for peer in playout.speakers.keys { playout.speakers[peer]?.mix(into: output, at: now) }
+            opus_pcm_soft_clip(samples, Int32(output.count), 1, &playout.clipping)
+            _ = spoke.withLockIfAvailable { $0 = playout.speakers.mapValues(\.spoke) }
         }
+    }
+
+    private static func take(_ packet: VoicePacket, at now: Double, into playout: inout Playout) {
+        if playout.speakers[packet.from] == nil {
+            playout.speakers = playout.speakers.filter { now - $0.value.heard < forgotten }
+            guard playout.speakers.count < speakers else { return }
+            playout.speakers[packet.from] = SpeakerBuffer()
+        }
+        playout.speakers[packet.from]?.add(packet.frame, at: now)
     }
 }
