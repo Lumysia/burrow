@@ -26,6 +26,8 @@ struct Place: Sendable {
 }
 
 final class Node: Lifecycle {
+    static let heartbeat: Duration = .seconds(10)
+
     private let network: IrohNetwork
     private let keeper: LinkKeeper
     private let engine: SyncEngine
@@ -131,6 +133,8 @@ final class Node: Lifecycle {
         try await notes.start()
         try await doorbell.setTarget(choice.options.pushURL)
         reach.start()
+        let waking = node.wakeUp()
+        shutdown.add { waking.cancel() }
         return Burrow(
             identity: PeopleArea(people: people, network: network, address: { await addresses.reachableAddress() }) { peer, address in await addresses.learn(address, for: peer, sequence: 0) },
             friends: FriendsArea(circle: circle, talk: talk, addresses: addresses),
@@ -159,6 +163,16 @@ final class Node: Lifecycle {
         self.shutdown = shutdown
     }
 
+    private func wakeUp() -> Task<Void, Never> {
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.heartbeat)
+                guard !Task.isCancelled, let self else { return }
+                if await network.renewAfterSleep() { await catchUp() }
+            }
+        }
+    }
+
     private static func announcements(_ choice: NetworkChoice) async throws(BurrowError) -> AnnouncementBoard {
         do { return try await AnnouncementBoard(relays: choice.servers[.nostrRelays, default: []], proxy: choice.proxy) } catch { throw .unreachable }
     }
@@ -166,6 +180,7 @@ final class Node: Lifecycle {
     func catchUp() async {
         let start = ContinuousClock.now
         Trace(.link).note("catch-up: started")
+        await network.renewAfterSleep()
         await network.dialAgain()
         async let dialed: Void = keeper.tryAllNow()
         async let caught: Void = Self.catchUp(engine: engine, talk: talk, courier: courier, notes: notes)

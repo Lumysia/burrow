@@ -7,25 +7,29 @@ package final class IrohNetwork: Network, AddressSource {
     package let links: AsyncStream<any Link>
     package let device: LocalDevice
     private let announce: AsyncStream<any Link>.Continuation
-    private let endpoint: Endpoint
+    private let settings: EndpointSettings
+    private let state: Mutex<State>
     private let directory: any DeviceDirectory
     private let addresses: any AddressBook
     private let table = LinkTable()
-    private let bridge: ProxyBridge?
-    private let dialLimit: Duration
     private let closed = Mutex(false)
+
+    private struct State {
+        var ground: Ground
+        var renewal: Task<Void, Never>?
+        var lastAwake = ContinuousClock.now
+    }
 
     static let keepAlive: Duration = .seconds(5)
     static let idleTimeout: Duration = .seconds(30)
     static let answersAtOnce = 64
 
-    private init(device: LocalDevice, endpoint: Endpoint, bridge: ProxyBridge?, directory: any DeviceDirectory, addresses: any AddressBook, dialLimit: Duration) {
+    private init(device: LocalDevice, ground: Ground, directory: any DeviceDirectory, addresses: any AddressBook, settings: EndpointSettings) {
         self.device = device
-        self.endpoint = endpoint
-        self.bridge = bridge
+        state = Mutex(State(ground: ground))
         self.directory = directory
         self.addresses = addresses
-        self.dialLimit = dialLimit
+        self.settings = settings
         (links, announce) = AsyncStream.makeStream()
     }
 
@@ -35,24 +39,9 @@ package final class IrohNetwork: Network, AddressSource {
         addresses: any AddressBook,
         settings: EndpointSettings
     ) async throws(ChannelError) -> IrohNetwork {
-        let bridge = try await ProxyBridge.started(for: settings.proxy)
-        let config = EndpointConfig(
-            secretKey: device.signer.suite.derive(.endpointKey, from: device.signer.seed),
-            alpn: LinkProtocol.alpn,
-            relays: settings.relays.map { Relay(url: $0.url.absoluteString, token: $0.token) },
-            proxy: bridge,
-            direct: settings.direct,
-            keepAliveMs: UInt64(keepAlive / .milliseconds(1)),
-            idleTimeoutMs: UInt64(idleTimeout / .milliseconds(1))
-        )
-        let endpoint: Endpoint
-        do {
-            endpoint = try await Endpoint.bind(config: config)
-        } catch {
-            throw .unreachable
-        }
-        let network = IrohNetwork(device: device, endpoint: endpoint, bridge: bridge, directory: directory, addresses: addresses, dialLimit: settings.dialLimit)
-        Task { await network.acceptLinks() }
+        let ground = try await Ground.bound(for: device, settings)
+        let network = IrohNetwork(device: device, ground: ground, directory: directory, addresses: addresses, settings: settings)
+        Task { await network.acceptLinks(at: ground.endpoint) }
         return network
     }
 
@@ -61,7 +50,65 @@ package final class IrohNetwork: Network, AddressSource {
     package var localPort: UInt16? { endpoint.localPort() }
 
     package func addressChanged(from known: DeviceAddress, within limit: Duration) async -> DeviceAddress {
-        DeviceAddress(await endpoint.addressChanged(known: known.shim, withinMs: UInt64(limit / .milliseconds(1))))
+        let deadline = ContinuousClock.now + limit
+        while true {
+            let endpoint = await current()
+            let next = DeviceAddress(await endpoint.addressChanged(known: known.shim, withinMs: UInt64(max(deadline - .now, .zero) / .milliseconds(1))))
+            guard next == known, !isClosed, !isCurrent(endpoint) else { return next }
+        }
+    }
+
+    @discardableResult
+    package func renewAfterSleep() async -> Bool {
+        let slept = state.withLock { state in
+            defer { state.lastAwake = .now }
+            return ContinuousClock.now - state.lastAwake
+        }
+        guard slept > Self.idleTimeout else { return false }
+        Trace(.link).note("asleep for \(slept.components.seconds) s: starting the network again")
+        await renew()
+        return true
+    }
+
+    package func renew() async {
+        let renewal = state.withLock { state in
+            if let running = state.renewal { return running }
+            let next = Task { [old = state.ground] in await self.replace(old) }
+            state.renewal = next
+            return next
+        }
+        await renewal.value
+    }
+
+    private func replace(_ old: Ground) async {
+        let start = ContinuousClock.now
+        for link in await table.startOver() { link.close(.done) }
+        await old.leave()
+        let left = start.millisecondsSince
+        var next: Ground?
+        while next == nil, !isClosed {
+            next = try? await Ground.bound(for: device, settings)
+            if next == nil { try? await Task.sleep(for: .seconds(1)) }
+        }
+        state.withLock { state in
+            if let next { state.ground = next }
+            state.renewal = nil
+        }
+        guard let next else { return }
+        guard !isClosed else { return await next.leave() }
+        Task { await self.acceptLinks(at: next.endpoint) }
+        Trace(.link).note("network started again: the old one closed in \(left) ms, the new one up after \(start.millisecondsSince) ms")
+    }
+
+    private var endpoint: Endpoint { state.withLock { $0.ground.endpoint } }
+
+    private func current() async -> Endpoint {
+        while let renewal = state.withLock({ $0.renewal }) { await renewal.value }
+        return endpoint
+    }
+
+    private func isCurrent(_ endpoint: Endpoint) -> Bool {
+        state.withLock { $0.renewal == nil && $0.ground.endpoint === endpoint }
     }
 
     package func linkedPaths() async -> [PeerDevice: [NetworkPath]] {
@@ -70,9 +117,11 @@ package final class IrohNetwork: Network, AddressSource {
 
     package func link(to peer: PeerDevice) async throws(ChannelError) -> any Link {
         while true {
+            let endpoint = await current()
             switch await table.way(to: peer, dialing: { [self] in try await timed(peer, $0, again: $1) }) {
             case .link(let link): return link
-            case .dial(let attempt): return try await dialed(peer, attempt)
+            case .dial(let attempt):
+                do { return try await dialed(peer, attempt, from: endpoint) } catch { if isCurrent(endpoint) || Task.isCancelled || isClosed { throw error } }
             case .arriving:
                 if let link = await table.awaitLink(peer, for: LinkProtocol.handshakeDeadline) { return link }
                 if Task.isCancelled { throw .unreachable }
@@ -80,11 +129,11 @@ package final class IrohNetwork: Network, AddressSource {
         }
     }
 
-    private func dialed(_ peer: PeerDevice, _ attempt: Task<IrohLink, any Error>) async throws(ChannelError) -> any Link {
+    private func dialed(_ peer: PeerDevice, _ attempt: Task<IrohLink, any Error>, from endpoint: Endpoint) async throws(ChannelError) -> any Link {
         do {
             return try await joined(attempt)
         } catch {
-            guard attempt.isCancelled || (error as? HandshakeError)?.gaveWay == true, !Task.isCancelled else { throw .unreachable }
+            guard attempt.isCancelled || (error as? HandshakeError)?.gaveWay == true, isCurrent(endpoint), !Task.isCancelled else { throw .unreachable }
             return try await incoming(from: peer)
         }
     }
@@ -109,9 +158,8 @@ package final class IrohNetwork: Network, AddressSource {
 
     package func close() async {
         closed.withLock { $0 = true }
-        await endpoint.close()
+        await state.withLock { $0.ground }.leave()
         for link in await table.closeAll() { await link.close() }
-        bridge?.stop()
         announce.finish()
     }
 
@@ -119,7 +167,7 @@ package final class IrohNetwork: Network, AddressSource {
         let trace = Trace(.link)
         let start = ContinuousClock.now
         do {
-            guard let link = try await within(dialLimit, { [self] in try await dial(peer, attempt, again: again) }) else {
+            guard let link = try await within(settings.dialLimit, { [self] in try await dial(peer, attempt, again: again) }) else {
                 trace.problem("dial \(peer.logCode): no answer in \(start.millisecondsSince) ms")
                 throw HandshakeError.timedOut
             }
@@ -134,12 +182,12 @@ package final class IrohNetwork: Network, AddressSource {
     }
 
     private func dial(_ peer: PeerDevice, _ attempt: UUID, again: AsyncStream<Void>) async throws -> IrohLink {
-        let link = try await PeerDial(peer: peer, attempt: attempt, again: again, device: device, endpoint: endpoint, directory: directory, addresses: addresses, table: table).link()
+        let link = try await PeerDial(peer: peer, attempt: attempt, again: again, device: device, endpoint: await current(), directory: directory, addresses: addresses, table: table).link()
         start(link)
         return link
     }
 
-    private func acceptLinks() async {
+    private func acceptLinks(at endpoint: Endpoint) async {
         await withTaskGroup(of: Void.self) { group in
             var answering = 0
             while let connection = await endpoint.accept() {
@@ -181,6 +229,35 @@ package final class IrohNetwork: Network, AddressSource {
             await table.remove(link)
         }
         announce.yield(link)
+    }
+}
+
+private struct Ground: Sendable {
+    let endpoint: Endpoint
+    let bridge: ProxyBridge?
+
+    static func bound(for device: LocalDevice, _ settings: EndpointSettings) async throws(ChannelError) -> Ground {
+        let bridge = try await ProxyBridge.started(for: settings.proxy)
+        let config = EndpointConfig(
+            secretKey: device.signer.suite.derive(.endpointKey, from: device.signer.seed),
+            alpn: LinkProtocol.alpn,
+            relays: settings.relays.map { Relay(url: $0.url.absoluteString, token: $0.token) },
+            proxy: bridge,
+            direct: settings.direct,
+            keepAliveMs: UInt64(IrohNetwork.keepAlive / .milliseconds(1)),
+            idleTimeoutMs: UInt64(IrohNetwork.idleTimeout / .milliseconds(1))
+        )
+        do {
+            return Ground(endpoint: try await Endpoint.bind(config: config), bridge: bridge)
+        } catch {
+            bridge?.stop()
+            throw .unreachable
+        }
+    }
+
+    func leave() async {
+        await endpoint.close()
+        bridge?.stop()
     }
 }
 
