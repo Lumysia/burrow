@@ -1,0 +1,97 @@
+import BurrowCore
+import BurrowSync
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+package enum PushTarget: Hashable, Sendable, Codable {
+    case post(url: String)
+    case web(WebPush, url: String)
+    case unknown(way: String)
+
+    package static let kind = KindDescriptor(name: "burrow.push-target", category: .record(.perDevice, .ownAndFriends), maximumBytes: 8192, retention: .forever)
+
+    private enum CodingKeys: String, CodingKey {
+        case way, url, key, secret, signer, waiting, call
+    }
+
+    package init(_ bell: Bell) throws(BurrowError) {
+        switch bell {
+        case .post(let url):
+            self = .post(url: url.absoluteString)
+        case .webPush(let bell):
+            guard let push = WebPush(key: bell.key, secret: bell.secret, signer: bell.signer, waiting: bell.waiting, call: bell.call) else { throw .invalid }
+            self = .web(push, url: bell.url.absoluteString)
+        }
+    }
+
+    package init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let way = try values.decode(String.self, forKey: .way)
+        switch way {
+        case "post":
+            self = .post(url: try values.decode(String.self, forKey: .url))
+        case "web":
+            guard let push = WebPush(
+                key: try values.decode(Data.self, forKey: .key),
+                secret: try values.decode(Data.self, forKey: .secret),
+                signer: try values.decode(Data.self, forKey: .signer),
+                waiting: try values.decode(Data.self, forKey: .waiting),
+                call: try values.decode(Data.self, forKey: .call)
+            ) else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "web push subscription")) }
+            self = .web(push, url: try values.decode(String.self, forKey: .url))
+        default:
+            self = .unknown(way: way)
+        }
+    }
+
+    package func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .post(let url):
+            try values.encode("post", forKey: .way)
+            try values.encode(url, forKey: .url)
+        case .web(let push, let url):
+            try values.encode("web", forKey: .way)
+            try values.encode(url, forKey: .url)
+            try values.encode(push.key, forKey: .key)
+            try values.encode(push.secret, forKey: .secret)
+            try values.encode(push.signer, forKey: .signer)
+            try values.encode(push.waiting, forKey: .waiting)
+            try values.encode(push.call, forKey: .call)
+        case .unknown(let way):
+            try values.encode(way, forKey: .way)
+        }
+    }
+
+    var url: URL? {
+        switch self {
+        case .post(let url), .web(_, let url): URL(string: url)
+        case .unknown: nil
+        }
+    }
+
+    func request(to url: URL, for reason: RingReason, at now: UInt64) -> URLRequest? {
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        switch self {
+        case .post:
+            request.httpBody = Data(Doorbell.text.utf8)
+        case .web(let push, _):
+            guard let body = push.sealed(for: reason), let authorization = push.authorization(to: url, at: now) else { return nil }
+            request.httpBody = body
+            for (field, value) in [
+                "Authorization": authorization,
+                "Content-Encoding": "aes128gcm",
+                "Content-Type": "application/octet-stream",
+                "TTL": String(WebPush.life(of: reason)),
+                "Urgency": "high",
+                "Topic": reason == .call ? "call" : "waiting",
+            ] { request.setValue(value, forHTTPHeaderField: field) }
+        case .unknown:
+            return nil
+        }
+        return request
+    }
+}

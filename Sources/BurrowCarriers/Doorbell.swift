@@ -7,25 +7,6 @@ import FoundationNetworking
 #endif
 import Synchronization
 
-package struct PushTarget: Hashable, Sendable, Codable {
-    package static let post = "post"
-    package static let kind = KindDescriptor(name: "burrow.push-target", category: .record(.perDevice, .ownAndFriends), maximumBytes: 8192, retention: .forever)
-
-    package let way: String
-    package let url: String?
-
-    package init(way: String, url: String?) {
-        self.way = way
-        self.url = url
-    }
-
-    package init(from decoder: any Decoder) throws {
-        let values = try decoder.container(keyedBy: CodingKeys.self)
-        way = try values.decode(String.self, forKey: .way)
-        url = way == Self.post ? try values.decode(String.self, forKey: .url) : nil
-    }
-}
-
 package enum RingReason: Sendable {
     case waiting
     case call
@@ -71,8 +52,10 @@ package final class Doorbell: Sendable {
         self.now = now
     }
 
-    package func setTarget(_ url: URL?) async throws(BurrowError) {
-        let value = url.flatMap { try? Wire.encode([PushTarget(way: PushTarget.post, url: $0.absoluteString)]) } ?? Data()
+    package func set(_ bells: [Bell]) async throws(BurrowError) {
+        var targets: [PushTarget] = []
+        for bell in bells { targets.append(try PushTarget(bell)) }
+        guard targets.count <= Self.targetsPerRing, let value = targets.isEmpty ? Data() : try? Wire.encode(targets) else { throw .invalid }
         if case .perDevice(let current) = try await engine.state(of: PushTarget.kind.name), (current[me.device] ?? Data()) == value { return }
         try await engine.apply(.setOwn(value), to: PushTarget.kind.name)
     }
@@ -82,10 +65,10 @@ package final class Doorbell: Sendable {
               let bytes = await membership.record(PushTarget.kind, of: device), !bytes.isEmpty,
               let targets = try? Wire.decode([PushTarget].self, from: bytes, limit: PushTarget.kind.maximumBytes)
         else { return }
-        let urls = targets.filter { $0.way == PushTarget.post }.compactMap(\.url).prefix(Self.targetsPerRing).compactMap(URL.init(string:))
-        guard !urls.isEmpty, claim(device.device, for: reason) else { return }
+        let known = targets.filter { $0.url != nil }.prefix(Self.targetsPerRing)
+        guard !known.isEmpty, claim(device.device, for: reason) else { return }
         var isTaken = false
-        for url in urls where !isTaken { isTaken = await post(to: url) }
+        for target in known where !isTaken { isTaken = await send(reason, to: target) }
         settle(device.device, isTaken: isTaken)
     }
 
@@ -114,11 +97,8 @@ package final class Doorbell: Sendable {
         }
     }
 
-    private func post(to url: URL) async -> Bool {
-        guard await fence.admits(url) else { return false }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.httpBody = Data(Self.text.utf8)
+    private func send(_ reason: RingReason, to target: PushTarget) async -> Bool {
+        guard let url = target.url, await fence.admits(url), var request = target.request(to: url, for: reason, at: now()) else { return false }
         for (field, value) in ["User-Agent": "Burrow", "Accept-Language": "*", "Accept-Encoding": "identity"] { request.setValue(value, forHTTPHeaderField: field) }
         let answer = StatusAnswer()
         let session = URLSession(configuration: Self.forgetful, delegate: answer, delegateQueue: nil)
