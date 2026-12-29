@@ -18,6 +18,7 @@ package actor Courier {
     private let doorbell: Doorbell?
     private var waiting: [Errand: Task<Void, Never>] = [:]
     private var running: [Errand: Task<Void, Never>] = [:]
+    private var ringing: [PeerDevice: Task<Void, Never>] = [:]
     private var watchers: [Task<Void, Never>] = []
 
     package init(me: PeerDevice, engine: SyncEngine, membership: any Membership, carriers: [any Carrier], doorbell: Doorbell? = nil) {
@@ -69,10 +70,11 @@ package actor Courier {
                 for device in devices { group.addTask { await self.run(Errand(route: route, device: device)) } }
             }
         }
+        for ring in ringing.values { await ring.value }
     }
 
     package func close() {
-        for task in watchers + waiting.values + running.values { task.cancel() }
+        for task in watchers + waiting.values + running.values + ringing.values { task.cancel() }
         watchers = []
         waiting = [:]
     }
@@ -130,8 +132,16 @@ package actor Courier {
             await engine.taken(draft)
             if case .held(let holder) = handover {
                 await marks.mark(draft, heldBy: holder)
-                await doorbell?.ring(errand.device)
+                ring(errand.device)
             }
+        }
+    }
+
+    private func ring(_ device: PeerDevice) {
+        guard let doorbell, ringing[device] == nil else { return }
+        ringing[device] = Task {
+            await doorbell.ring(device)
+            ringing[device] = nil
         }
     }
 }

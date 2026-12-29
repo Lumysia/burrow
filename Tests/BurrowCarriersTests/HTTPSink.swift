@@ -7,11 +7,15 @@ import Darwin
 #endif
 
 final class HTTPSink: Sendable {
+    enum Manner {
+        case plain, late, silent, endless
+    }
+
     let port: UInt16
     private let listener: Int32
-    private let bodies = Mutex<[Data]>([])
+    private let requests = Mutex<[(head: String, body: Data)]>([])
 
-    init() {
+    init(status: Int = 200, manner: Manner = .plain) {
         #if canImport(Glibc)
         let listener = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
         #else
@@ -38,8 +42,11 @@ final class HTTPSink: Sendable {
                     request.append(contentsOf: buffer[0..<count])
                     if let end = request.range(of: Data("\r\n\r\n".utf8)), request.count >= end.upperBound + Self.contentLength(request[..<end.lowerBound]) { break }
                 }
-                if let end = request.range(of: Data("\r\n\r\n".utf8)) { bodies.withLock { $0.append(request[end.upperBound...]) } }
-                let response = Array("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
+                if let end = request.range(of: Data("\r\n\r\n".utf8)) { requests.withLock { $0.append((String(decoding: request[..<end.lowerBound], as: UTF8.self), Data(request[end.upperBound...]))) } }
+                if manner == .silent { continue }
+                if manner == .late { Thread.sleep(forTimeInterval: 0.3) }
+                let length = manner == .endless ? 1 << 30 : 0
+                let response = Array("HTTP/1.1 \(status) Answer\r\nSet-Cookie: seen=ana; Path=/\r\nContent-Length: \(length)\r\nConnection: close\r\n\r\n".utf8)
                 #if canImport(Glibc)
                 _ = send(connection, response, response.count, Int32(MSG_NOSIGNAL))
                 #else
@@ -47,13 +54,14 @@ final class HTTPSink: Sendable {
                 setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &quiet, socklen_t(MemoryLayout.size(ofValue: quiet)))
                 _ = send(connection, response, response.count, 0)
                 #endif
-                close(connection)
+                if manner == .plain || manner == .late { close(connection) }
             }
         }
     }
 
     var url: URL { URL(string: "http://127.0.0.1:\(port)/doorbell")! }
-    var received: [Data] { bodies.withLock { $0 } }
+    var received: [Data] { requests.withLock { $0.map(\.body) } }
+    var heads: [String] { requests.withLock { $0.map(\.head) } }
 
     func stop() {
         shutdown(listener, Int32(SHUT_RDWR))

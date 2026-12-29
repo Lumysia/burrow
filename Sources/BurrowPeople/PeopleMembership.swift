@@ -226,17 +226,22 @@ package struct PeopleMembership: Membership {
     }
 
     package func record(_ kind: KindDescriptor, of device: PeerDevice) async -> Data? {
-        let scopes = device.person == me.person ? [LogScope.own(me.person)]
-            : [LogScope(.pair(device.person), me: me.person)] + (roster.current?.groups(sharedWith: device.person) ?? []).map(LogScope.roster)
-        for scope in scopes {
+        guard case .record(_, let readers) = kind.category, (try? book.listing(of: device.person)?.device(device.device)) != nil else { return nil }
+        for scope in scopes(of: device.person, for: readers) {
             if let value = await records.perDevice(kind, in: scope, of: device.person)[device.device] { return value }
         }
         return nil
     }
 
+    private func scopes(of person: PersonID, for readers: Readers) -> [LogScope] {
+        if person == me.person { return [.own(me.person)] }
+        let pair = readers >= .ownAndFriends && circle.friends.contains(person) ? [LogScope(.pair(person), me: me.person)] : []
+        let rosters = readers >= .ownFriendsAndGroups ? roster.current?.groups(sharedWith: person) ?? [] : []
+        return pair + rosters.map(LogScope.roster)
+    }
+
     package func sealingKey(of device: PeerDevice) async -> SealingKey? {
-        guard (try? book.listing(of: device.person)?.device(device.device)) != nil,
-              let bytes = await record(PeopleKinds.receivingKey, of: device),
+        guard let bytes = await record(PeopleKinds.receivingKey, of: device),
               let receiving = try? Wire.decode(ReceivingKey.self, from: bytes, limit: PeopleKinds.receivingKey.maximumBytes),
               receiving.isSealable(at: now())
         else { return nil }

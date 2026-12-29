@@ -8,6 +8,7 @@ struct CarriersWireSchemaTests {
         "keep-frame": KeepFrame.self,
         "mail-address": MailAddress.self,
         "push-target": PushTarget.self,
+        "push-targets": [PushTarget].self,
         "note": Note.self,
         "note-sheet": NoteSheet.self,
     ] }
