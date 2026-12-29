@@ -57,19 +57,21 @@ package final class Doorbell: Sendable {
     private let membership: PeopleMembership
     private let fence: PushFence
     private let proxied: Bool
+    let time: RingTime
     private let now: @Sendable () -> UInt64
     private let lines = Mutex<[LineKey: Line]>([:])
     private let ended = Mutex<[DeviceID: Set<PushTarget>]>([:])
     package let bells: Bells
 
-    package init(me: PeerDevice, engine: SyncEngine, store: Store, membership: PeopleMembership, secrets: any SecretStore, proxied: Bool, fence: PushFence = .publicHTTPS, now: @escaping @Sendable () -> UInt64) {
+    package init(me: PeerDevice, engine: SyncEngine, store: Store, membership: PeopleMembership, secrets: any SecretStore, proxied: Bool, fence: PushFence = .publicHTTPS, time: RingTime = .real, now: @escaping @Sendable () -> UInt64) {
         self.me = me
         self.engine = engine
         self.membership = membership
         self.proxied = proxied
         self.fence = fence
+        self.time = time
         self.now = now
-        bells = Bells(me: me, engine: engine, store: store, membership: membership, secrets: secrets, now: now)
+        bells = Bells(me: me, engine: engine, store: store, membership: membership, secrets: secrets, time: time, now: now)
     }
 
     package func set(_ bells: [Bell]) async throws(BurrowError) {

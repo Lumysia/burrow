@@ -13,6 +13,7 @@ final class HTTPSink: Sendable {
 
     let port: UInt16
     private let listener: Int32
+    private let isOpen = Mutex(true)
     private let requests = Mutex<[(head: String, body: Data)]>([])
 
     init(status: Int = 200, manner: Manner = .plain) {
@@ -31,7 +32,7 @@ final class HTTPSink: Sendable {
         port = UInt16(bigEndian: address.sin_port)
         self.listener = listener
         Thread.detachNewThread { [self] in
-            while true {
+            while isOpen.withLock(\.self) {
                 let connection = accept(listener, nil, nil)
                 guard connection >= 0 else { return }
                 var request = Data()
@@ -64,6 +65,7 @@ final class HTTPSink: Sendable {
     var heads: [String] { requests.withLock { $0.map(\.head) } }
 
     func stop() {
+        isOpen.withLock { $0 = false }
         shutdown(listener, Int32(SHUT_RDWR))
         close(listener)
     }
