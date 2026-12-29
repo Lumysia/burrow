@@ -16,4 +16,15 @@ struct NetworkTests {
         }
         #expect(await burrow.network.settings().options.bells == [good, good, good])
     }
+
+    @Test func aFriendsBellReadsAsTheirMessageWhileTheyAreAFriend() async throws {
+        let fake = FakeBurrow()
+        let friend = try #require(fake.directory.friends.first?.id)
+        let message = fake.receive(.text("one more round?"), from: friend)
+        let bell = try #require(fake.bell(for: message))
+        let notice = try #require(try await fake.burrow.network.bellReader().open(bell))
+        #expect(notice.message == message.id && notice.author == friend && notice.content == message.content)
+        try await fake.burrow.friends.remove(friend)
+        #expect(try await fake.burrow.network.bellReader().open(bell) == nil)
+    }
 }

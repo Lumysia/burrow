@@ -39,9 +39,8 @@ package struct FindingSlot: Hashable, Sendable {
     package var isFinding = false
 
     static let dayMilliseconds: UInt64 = 86_400_000
-    static let plainBytes = Boards.valueLimit - 28
-    static let lengthBytes = 2
-    package static let capacity = plainBytes - lengthBytes
+    static let plainBytes = Boards.valueLimit - EnvelopeKey.overhead
+    package static let capacity = plainBytes - EnvelopeKey.lengthBytes
 
     package static func day(at now: UInt64) -> UInt64 { now / dayMilliseconds }
 
@@ -97,17 +96,11 @@ package struct FindingSlot: Hashable, Sendable {
     }
 
     package func seal(_ bytes: Data) -> Data? {
-        guard bytes.count <= Self.capacity else { return nil }
-        var plain = withUnsafeBytes(of: UInt16(bytes.count).bigEndian) { Data($0) } + bytes
-        plain.append(Data(count: Self.plainBytes - plain.count))
-        return key.seal(plain, authenticating: locator)
+        key.seal(bytes, paddedTo: Self.plainBytes, authenticating: locator)
     }
 
     package func opened(_ value: Data) -> Data? {
-        guard let plain = try? key.open(value, authenticating: locator), plain.count == Self.plainBytes else { return nil }
-        let length = Int(plain[plain.startIndex]) << 8 | Int(plain[plain.startIndex + 1])
-        guard length <= plain.count - Self.lengthBytes else { return nil }
-        return plain.dropFirst(Self.lengthBytes).prefix(length)
+        key.open(value, paddedTo: Self.plainBytes, authenticating: locator)
     }
 
     private static func bytes(_ day: UInt64) -> Data {

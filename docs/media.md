@@ -35,7 +35,7 @@ Loudness travels in the voice frame's header, inside the link's encryption.
 - A conversation has at most one call: it exists while at least one device is in it, and has no id. Two people who start at the same moment are in the same call, and nothing can keep ringing after the last one left.
 - A device in a call opens `media` to every linked device of the conversation's people. The open channel means "in the call"; when it closes, or the link drops, that device is out. Nothing is stored. Statuses can't carry this, because they reach friends only and group members need not be friends.
 - A person is in a call with one device; joining on another moves it.
-- Starting a call writes one message of a kind of its own into the conversation, with an end time of 60 s for ringing. Declining is shared with the person's own devices. Ringing a device whose app is closed is the doorbell's job (`RingReason.call`), and it can only say that something is new.
+- Starting a call writes one message of a kind of its own into the conversation, with an end time of 60 s for ringing. Declining is shared with the person's own devices. Ringing a device whose app is closed is the doorbell's job (`RingReason.call`), and it says so only over a relay, whose bell carries that message; the other ways say that something is new.
 - Only people of the conversation are let in; a room lets in only guests who have a seat, and its host can silence one for everyone. Public rooms start with voice off, because a voice gives away who a one-time identity is.
 
 ## Voice
@@ -54,5 +54,5 @@ Links are already encrypted end to end with fresh keys, and relays see ciphertex
 - People in a direct call see each other's network address, as with any link between them.
 - A relay sees which two devices talk, when and how much, never what.
 - A room's host passes the voices on, so a changed app on the host could alter them.
-- A closed iPhone shows "Something new" for a call, if its owner gave it a push address, and doesn't ring.
+- A closed iPhone rings for a call only if its app has a push relay. With another push address it shows "Something new" and doesn't ring.
 - Over the default relays, voice only. A shared game needs a direct path or a relay of one's own.

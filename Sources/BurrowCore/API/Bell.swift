@@ -1,9 +1,19 @@
-import Crypto
 import Foundation
 
 public enum Bell: Hashable, Sendable, Codable {
     case post(URL)
     case webPush(WebPushBell)
+    case relay(RelayBell)
+}
+
+public struct RelayBell: Hashable, Sendable, Codable {
+    public var url: URL
+    public var handle: Data
+
+    public init(url: URL, handle: Data) {
+        self.url = url
+        self.handle = handle
+    }
 }
 
 public struct WebPushBell: Hashable, Sendable, Codable {
@@ -39,17 +49,11 @@ package extension Bell {
         switch self {
         case .post(let url): Self.names(url, schemes: schemes)
         case .webPush(let bell): Self.names(bell.url, schemes: schemes) && WebPushBell.canSeal(key: bell.key, secret: bell.secret, signer: bell.signer, waiting: bell.waiting, call: bell.call)
+        case .relay(let bell): Self.names(bell.url, schemes: schemes) && RelayBell.handleBytes.contains(bell.handle.count)
         }
     }
 }
 
-package extension WebPushBell {
-    static let maximumNotice = 1024
-
-    static func canSeal(key: Data, secret: Data, signer: Data, waiting: Data, call: Data) -> Bool {
-        key.count == 65 && (try? P256.KeyAgreement.PublicKey(x963Representation: key)) != nil
-            && secret.count == 16
-            && signer.count == 32 && (try? P256.Signing.PrivateKey(rawRepresentation: signer)) != nil
-            && [waiting, call].allSatisfy { (1...maximumNotice).contains($0.count) }
-    }
+package extension RelayBell {
+    static let handleBytes = 1...1024
 }

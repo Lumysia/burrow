@@ -88,6 +88,10 @@ extension FakeBurrow: NetworkControl {
         networkOptions = options
     }
 
+    public func bellReader() async throws(BurrowError) -> BellReader {
+        BellReader(secrets: [bellSecret], friends: directory.friends.map(\.id))
+    }
+
     public func probe(_ url: URL, for list: ServerList, token: String?) async -> ProbeResult {
         guard let scheme = url.scheme, Self.schemes(list).contains(scheme), url.host() != nil else { return .unreachable("not a \(list.rawValue) address") }
         return .reachable(latency: .milliseconds(40))

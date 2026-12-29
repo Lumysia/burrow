@@ -20,6 +20,12 @@ extension FakeBurrow {
         return message
     }
 
+    public func bell(for message: Message) -> Data? {
+        let group: GroupID? = if case .group(let id) = message.id.scope { id } else { nil }
+        let letter = BellLetter(group: group, author: message.id.author, sequence: message.id.sequence, time: message.sentAt.milliseconds, content: message.content, attachments: message.attachments.map(\.mediaType))
+        return BellKey(of: bellSecret, for: message.sender).seal(letter)
+    }
+
     @discardableResult
     public func requestFriendship(from profile: Profile) -> PersonID {
         let person = PersonID.random()

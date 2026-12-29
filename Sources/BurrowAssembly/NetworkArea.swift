@@ -35,6 +35,10 @@ final class NetworkArea: NetworkControl {
         try await mailing.setEnabled(options.mail)
     }
 
+    func bellReader() async throws(BurrowError) -> BellReader {
+        try await doorbell.bells.reader()
+    }
+
     func probe(_ url: URL, for list: ServerList, token: String?) async -> ProbeResult {
         await ServerProbe.probe(url, for: list, proxy: SystemProxy.route(for: ((try? book.options()) ?? book.initial).proxy, reaching: url).url)
     }

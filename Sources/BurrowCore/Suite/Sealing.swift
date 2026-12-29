@@ -111,6 +111,25 @@ package struct EnvelopeKey: Sendable {
     }
 }
 
+extension EnvelopeKey {
+    package static let overhead = 28
+    package static let lengthBytes = 2
+
+    package func seal(_ bytes: Data, paddedTo size: Int, authenticating additionalData: Data) -> Data? {
+        guard let length = UInt16(exactly: bytes.count), bytes.count + Self.lengthBytes <= size else { return nil }
+        var plain = withUnsafeBytes(of: length.bigEndian) { Data($0) } + bytes
+        plain.append(Data(count: size - plain.count))
+        return seal(plain, authenticating: additionalData)
+    }
+
+    package func open(_ combined: Data, paddedTo size: Int, authenticating additionalData: Data) -> Data? {
+        guard combined.count == size + Self.overhead, let plain = try? open(combined, authenticating: additionalData) else { return nil }
+        let length = Int(plain[plain.startIndex]) << 8 | Int(plain[plain.startIndex + 1])
+        guard length + Self.lengthBytes <= plain.count else { return nil }
+        return plain.dropFirst(Self.lengthBytes).prefix(length)
+    }
+}
+
 extension Suite {
     var hpke: HPKE.Ciphersuite { .XWingMLKEM768X25519_SHA256_AES_GCM_256 }
 }
