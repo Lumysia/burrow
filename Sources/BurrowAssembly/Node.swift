@@ -22,7 +22,7 @@ struct Place: Sendable {
         MomentProjection.schema, FileService.schema, GroupBook.schema,
         KeptParcels.schema, NoteBook.schema, KeptAddresses.schema,
         NetworkBook.schema, setupSchema,
-    ]
+    ] + BellBook.schemas
 }
 
 final class Node: Lifecycle {
@@ -104,12 +104,13 @@ final class Node: Lifecycle {
         shutdown.add { keeping.close() }
         let mailing = Mailing(me: peer, engine: engine, membership: membership, secrets: place.secrets, enabled: choice.options.mail, proxy: choice.proxy)
         shutdown.add { mailing.close() }
-        let doorbell = Doorbell(me: peer, engine: engine, membership: membership, proxied: choice.proxy != nil, now: now)
+        let doorbell = Doorbell(me: peer, engine: engine, store: store, membership: membership, secrets: place.secrets, proxied: choice.proxy != nil, now: now)
         let courier = Courier(me: peer, engine: engine, membership: membership, carriers: [keeping, mailing], doorbell: doorbell)
         shutdown.add { await courier.close() }
         let notes = Notes(me: peer, engine: engine, store: store, membership: membership, chats: chats, boards: boards, now: now)
         shutdown.add { await notes.close() }
         await engine.project(into: notes.book)
+        await engine.project(into: doorbell.bells.book)
         try await engine.rebuild()
         let keeper = LinkKeeper(network: network)
         let reach = Reach(membership: membership, keeper: keeper, events: hub.subscribe(), learned: addresses.learned, lost: router.lost, written: await engine.written(), source: network, cutOffs: await lan?.cutOffs(), moved: { await Node.offerAgain(courier: courier, notes: notes) }) {

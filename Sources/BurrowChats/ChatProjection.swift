@@ -205,6 +205,25 @@ extension ChatProjection {
     }
 }
 
+package struct SentMessage: Hashable, Sendable {
+    package let dot: Dot
+    package let time: UInt64
+    package let content: MessageContent
+    package let attachments: [String]
+}
+
+extension ChatProjection {
+    package static func sent(by author: DeviceID, in scope: LogScope, after sequence: UInt64, since time: UInt64, _ db: Database) throws -> [SentMessage] {
+        try Row.fetchAll(
+            db, sql: "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND author = ? AND sequence > ? AND time >= ? AND gone = 0 AND NOT \(forApp) ORDER BY sequence",
+            arguments: [scope.key, author.bytes, Int64(clamping: sequence), Int64(clamping: time)]
+        ).compactMap { row in
+            guard let stored = try StoredMessage(row: row, db), let content = stored.current.content?.content else { return nil }
+            return SentMessage(dot: stored.dot, time: stored.time, content: content, attachments: stored.chat.attachments.map(\.mediaType))
+        }
+    }
+}
+
 struct EditOrder: Comparable {
     let time: Int64
     let author: Data

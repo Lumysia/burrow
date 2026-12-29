@@ -8,12 +8,13 @@ import FoundationNetworking
 package enum PushTarget: Hashable, Sendable, Codable {
     case post(url: String)
     case web(WebPush, url: String)
+    case relay(url: String, handle: Data)
     case unknown(way: String)
 
     package static let kind = KindDescriptor(name: "burrow.push-target", category: .record(.perDevice, .ownAndFriends), maximumBytes: 8192, retention: .forever)
 
     private enum CodingKeys: String, CodingKey {
-        case way, url, key, secret, signer, waiting, call
+        case way, url, key, secret, signer, waiting, call, handle
     }
 
     package init(_ bell: Bell) throws(BurrowError) {
@@ -23,6 +24,9 @@ package enum PushTarget: Hashable, Sendable, Codable {
         case .webPush(let bell):
             guard let push = WebPush(key: bell.key, secret: bell.secret, signer: bell.signer, waiting: bell.waiting, call: bell.call) else { throw .invalid }
             self = .web(push, url: bell.url.absoluteString)
+        case .relay(let bell):
+            guard RelayBell.handleBytes.contains(bell.handle.count) else { throw .invalid }
+            self = .relay(url: bell.url.absoluteString, handle: bell.handle)
         }
     }
 
@@ -41,6 +45,10 @@ package enum PushTarget: Hashable, Sendable, Codable {
                 call: try values.decode(Data.self, forKey: .call)
             ) else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "web push subscription")) }
             self = .web(push, url: try values.decode(String.self, forKey: .url))
+        case "relay":
+            let handle = try values.decode(Data.self, forKey: .handle)
+            guard RelayBell.handleBytes.contains(handle.count) else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "relay handle")) }
+            self = .relay(url: try values.decode(String.self, forKey: .url), handle: handle)
         default:
             self = .unknown(way: way)
         }
@@ -60,6 +68,10 @@ package enum PushTarget: Hashable, Sendable, Codable {
             try values.encode(push.signer, forKey: .signer)
             try values.encode(push.waiting, forKey: .waiting)
             try values.encode(push.call, forKey: .call)
+        case .relay(let url, let handle):
+            try values.encode("relay", forKey: .way)
+            try values.encode(url, forKey: .url)
+            try values.encode(handle, forKey: .handle)
         case .unknown(let way):
             try values.encode(way, forKey: .way)
         }
@@ -67,9 +79,26 @@ package enum PushTarget: Hashable, Sendable, Codable {
 
     var url: URL? {
         switch self {
-        case .post(let url), .web(_, let url): URL(string: url)
+        case .post(let url), .web(_, let url), .relay(let url, _): URL(string: url)
         case .unknown: nil
         }
+    }
+
+    var carriesMessages: Bool {
+        if case .relay = self { true } else { false }
+    }
+
+    func request(to url: URL, carrying bell: Data) -> URLRequest? {
+        struct Parcel: Encodable {
+            let handle: Data
+            let bell: Data
+        }
+        guard case .relay(_, let handle) = self, let body = try? JSONEncoder().encode(Parcel(handle: handle, bell: bell)) else { return nil }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return request
     }
 
     func request(to url: URL, for reason: RingReason, at now: UInt64) -> URLRequest? {
@@ -89,7 +118,7 @@ package enum PushTarget: Hashable, Sendable, Codable {
                 "Urgency": "high",
                 "Topic": reason == .call ? "call" : "waiting",
             ] { request.setValue(value, forHTTPHeaderField: field) }
-        case .unknown:
+        case .relay, .unknown:
             return nil
         }
         return request

@@ -4,6 +4,17 @@ import Foundation
 public enum Bell: Hashable, Sendable, Codable {
     case post(URL)
     case webPush(WebPushBell)
+    case relay(RelayBell)
+}
+
+public struct RelayBell: Hashable, Sendable, Codable {
+    public var url: URL
+    public var handle: Data
+
+    public init(url: URL, handle: Data) {
+        self.url = url
+        self.handle = handle
+    }
 }
 
 public struct WebPushBell: Hashable, Sendable, Codable {
@@ -39,8 +50,13 @@ package extension Bell {
         switch self {
         case .post(let url): Self.names(url, schemes: schemes)
         case .webPush(let bell): Self.names(bell.url, schemes: schemes) && WebPushBell.canSeal(key: bell.key, secret: bell.secret, signer: bell.signer, waiting: bell.waiting, call: bell.call)
+        case .relay(let bell): Self.names(bell.url, schemes: schemes) && RelayBell.handleBytes.contains(bell.handle.count)
         }
     }
+}
+
+package extension RelayBell {
+    static let handleBytes = 1...1024
 }
 
 package extension WebPushBell {

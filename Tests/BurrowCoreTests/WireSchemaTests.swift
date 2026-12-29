@@ -77,6 +77,7 @@ struct WireSchemaTests {
         "chat-cutoff": ChatCutoff.self,
         "message-mark": MessageMark.self,
         "log-key": LogKey.self,
+        "bell-letter": BellLetter.self,
         "status-item": StatusItem.self,
         "presence-status": PresenceStatus.self,
         "seen-device": SeenDevice.self,
