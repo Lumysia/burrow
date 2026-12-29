@@ -88,6 +88,7 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
     let id: RoomID
     let host: PeerDevice
     let requests: AsyncStream<JoinRequest>
+    let voice: FakeVoice
     private let outlet = RoomOutlet()
     private let requestInbox: AsyncStream<JoinRequest>.Continuation
     private let state: Mutex<State>
@@ -98,6 +99,7 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
         self.id = id
         self.host = host
         self.owner = owner
+        voice = FakeVoice(isAllowed: listing == nil)
         state = Mutex(State(ticket: listing?.ticket ?? RoomTicket(bytes: Randomness.bytes(48)), access: access, guestLimit: guestLimit, listing: listing))
         (requests, requestInbox) = AsyncStream.makeStream()
     }
@@ -149,6 +151,7 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
             state.guests.removeAll { $0 == guest }
             return (state.outlets.removeValue(forKey: guest), state.guests)
         }
+        voice.end(guest)
         outlet?.end(reason)
         await announce(current)
     }
@@ -222,7 +225,20 @@ final class FakeRoom: FriendRoom, PublicRoomHost {
         outlet.block(member)
     }
 
+    func joinVoice() async throws(BurrowError) -> any VoiceLine {
+        try voice.join(as: host)
+    }
+
+    func setVoiceAllowed(_ allowed: Bool) async {
+        voice.setAllowed(allowed)
+    }
+
+    func silence(_ guest: PeerDevice, _ silenced: Bool) async {
+        voice.silence(guest.person, silenced)
+    }
+
     func close() async {
+        voice.setAllowed(false)
         let (listing, outlets, watchers) = state.withLock { state in
             defer { (state.guests, state.listing, state.outlets, state.watchers) = ([], nil, [:], [:]) }
             return (state.listing, Array(state.outlets.values), Array(state.watchers.values))
@@ -260,6 +276,7 @@ struct FakeJoinedRoom: JoinedRoom {
     let guest: PeerDevice
     let room: FakeRoom?
     let outlet: RoomOutlet
+    let voice: FakeVoice
 
     init(id: RoomID, host: PeerDevice, guest: PeerDevice, room: FakeRoom? = nil, outlet: RoomOutlet = RoomOutlet()) {
         self.id = id
@@ -267,6 +284,11 @@ struct FakeJoinedRoom: JoinedRoom {
         self.guest = guest
         self.room = room
         self.outlet = outlet
+        voice = room?.voice ?? FakeVoice(isAllowed: true)
+    }
+
+    func joinVoice() async throws(BurrowError) -> any VoiceLine {
+        try voice.join(as: guest)
     }
 
     var messages: AsyncStream<RoomPacket> { outlet.messages }
@@ -286,7 +308,10 @@ struct FakeJoinedRoom: JoinedRoom {
     }
 
     func leave() async {
-        if let room { await room.depart(guest) } else { outlet.end(.left) }
+        if let room { await room.depart(guest) } else {
+            voice.end(guest)
+            outlet.end(.left)
+        }
     }
 
     func ended() async -> RoomEnd {

@@ -1,6 +1,6 @@
 # Media: voice, calls and game sharing
 
-How live sound, pictures and controller input travel between devices. This is the design to build from; a part that code and tests come to state is deleted here. Status: nothing below is built yet.
+How live sound, pictures and controller input travel between devices. This is the design to build from; a part that code and tests come to state is deleted here. Voice in rooms is built up to the sound itself (`Room.joinVoice`, `docs/protocol.md`); the rest isn't.
 
 Burrow moves tracks and says who is in a call. The app records, draws and plays. The codec side of voice (Opus, jitter buffer, mixing) is a product of its own, `BurrowVoice`, so an app without calls doesn't carry it and Linux tests can run it.
 
@@ -10,7 +10,7 @@ Burrow moves tracks and says who is in a call. The app records, draws and plays.
 |---|---|---|
 | Track | One device's stream of one kind: `voice`, `game sound`, `picture`, `input`. A track is a run of frames, each with a number and a time; a late frame is dropped, never waited for | One model for every phase, so sharing a game adds kinds and no second system |
 | Way in | A link channel named `media` (`Link.open`), beside `live` and not on `LiveSession` | A live channel resumes and resends, and sends a datagram that is too big reliably. Media wants neither. A device without calls closes a channel it doesn't know, so old and new versions still link |
-| Direction | Each device opens its own `media` channel to every device that should get its tracks. The channel's stream carries what must arrive (hello, tracks, muted, what the receiver wants, its reports), its datagrams carry voice and input | Nothing to arbitrate when both start at once, as with `status`. After a lost link it is simply opened again |
+| Direction | In a call each device opens its own `media` channel to every device that should get its tracks; in a room the guest opens the one it shares with the host. The channel's stream carries what must arrive (hello, tracks, muted, what the receiver wants, its reports), its datagrams carry voice and input | Nothing to arbitrate when both start at once, as with `status`. After a lost link it is simply opened again |
 | Pictures | One one-way QUIC stream per frame, with a priority and a deadline after which it is reset | A lost packet holds up one frame only, and a frame costs one call into the shim |
 | Room game packets | Stay as they are (`Room.sendDatagram`), the reliable way for big ones included | Games put full-size network packets in there, which don't fit a datagram on every path |
 
@@ -25,10 +25,7 @@ Burrow moves tracks and says who is in a call. The app records, draws and plays.
 | Case | Shape | Cost |
 |---|---|---|
 | Call in a chat or group | Each device to each other device (mesh), up to 8 | About 60 kbit/s up per listener. Group members' devices already link to each other, so a call shows no address that isn't shown today |
-| Voice in a room | Through the host, which passes on the 4 loudest voices | Guests who aren't friends don't learn each other's address. With 8 people the host sends 7 x 4 voices, about 1.7 Mbit/s, instead of 7 x 7 |
 | Shared game | From the player to each viewer, 2 to 4 | Encoded once, sent per viewer |
-
-Loudness travels in the voice frame's header, inside the link's encryption.
 
 ## Calls
 
@@ -36,7 +33,7 @@ Loudness travels in the voice frame's header, inside the link's encryption.
 - A device in a call opens `media` to every linked device of the conversation's people. The open channel means "in the call"; when it closes, or the link drops, that device is out. Nothing is stored. Statuses can't carry this, because they reach friends only and group members need not be friends.
 - A person is in a call with one device; joining on another moves it.
 - Starting a call writes one message of a kind of its own into the conversation, with an end time of 60 s for ringing. Declining is shared with the person's own devices. Ringing a device whose app is closed is the doorbell's job (`RingReason.call`), and it says so only over a relay, whose bell carries that message; the other ways say that something is new.
-- Only people of the conversation are let in; a room lets in only guests who have a seat, and its host can silence one for everyone. Public rooms start with voice off, because a voice gives away who a one-time identity is.
+- Only people of the conversation are let in.
 
 ## Voice
 

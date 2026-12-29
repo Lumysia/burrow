@@ -104,11 +104,14 @@ public protocol Room: Sendable {
     func send(_ message: Data, to recipient: RoomRecipient) async throws(ChannelError)
     func sendDatagram(_ datagram: Data, to recipient: RoomRecipient) throws(ChannelError)
     func block(_ member: PeerDevice) async
+    func joinVoice() async throws(BurrowError) -> any VoiceLine
 }
 
 public protocol HostedRoom: Room {
     func setGuestLimit(_ limit: Int?) async throws(BurrowError)
     func remove(_ guest: PeerDevice) async
+    func setVoiceAllowed(_ allowed: Bool) async
+    func silence(_ guest: PeerDevice, _ silenced: Bool) async
     func close() async
 }
 

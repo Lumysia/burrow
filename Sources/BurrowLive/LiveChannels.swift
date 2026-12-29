@@ -38,7 +38,7 @@ package actor LiveChannels {
     private let announce: AsyncStream<any Channel>.Continuation
     private let network: any Network
     private let circle: Circle?
-    private let timing: LiveTiming
+    let timing: LiveTiming
     private var sessions: [Data: LiveSession] = [:]
     private var rooms: [RoomID: RoomHost] = [:]
     private var tasks: [Task<Void, Never>] = []
@@ -119,11 +119,31 @@ package actor LiveChannels {
         person == me.person || circle?.state.friends.contains(person) == true
     }
 
-    private func serve(_ channel: any Channel) async {
+    func media(to peer: PeerDevice) async -> (any LinkChannel)? {
+        guard let link = try? await network.link(to: peer) else { return nil }
+        return try? await link.open(MediaFrame.channel)
+    }
+
+    private func serve(_ channel: any LinkChannel) async {
+        if channel.name == MediaFrame.channel { return await serve(media: channel) }
         guard channel.name == LiveFrame.channel else { return await channel.close() }
         await LiveSession.read(channel, bound: nil) { [weak self] frame in
             await self?.bind(frame, on: channel)
         }
+    }
+
+    private func serve(media channel: any LinkChannel) async {
+        let late = Task { [timing] in
+            try await Task.sleep(for: timing.answer)
+            await channel.close()
+        }
+        var messages = channel.messages.makeAsyncIterator()
+        let first = try? await messages.next()
+        late.cancel()
+        guard let first, case .hello(let version, .room(let id), let isMuted) = try? Wire.decode(MediaFrame.self, from: first, limit: MediaFrame.helloBytes),
+              version == MediaFrame.version, let room = rooms[id]
+        else { return MediaLine(channel).finish(with: .refused) }
+        await room.serveVoice(channel, isMuted: isMuted)
     }
 
     private func bind(_ frame: LiveFrame, on channel: any Channel) async -> (LiveSession, Int)? {

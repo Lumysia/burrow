@@ -28,7 +28,8 @@ package final class RoomHost: FriendRoom {
     let me: PeerDevice
     let requests: AsyncStream<JoinRequest>
     private let asking: AsyncStream<JoinRequest>.Continuation?
-    private let inbox = RoomInbox()
+    private let inbox: RoomInbox
+    private let voice: RoomVoice
     private let state: Mutex<State>
     private let hub: EventHub
     private let address: @Sendable () async -> DeviceAddress?
@@ -40,6 +41,9 @@ package final class RoomHost: FriendRoom {
     init(content: RoomTicketContent, access: RoomAccess, guestLimit: Int?, approving: Bool = false, hub: EventHub, address: @escaping @Sendable () async -> DeviceAddress?, changed: @escaping @Sendable (RoomHost) async -> Void) {
         id = content.room
         me = content.host
+        let inbox = RoomInbox()
+        self.inbox = inbox
+        voice = RoomVoice(me: content.host, isAllowed: !approving) { inbox.blocks($0) }
         self.hub = hub
         self.address = address
         self.changed = changed
@@ -136,6 +140,27 @@ package final class RoomHost: FriendRoom {
         inbox.block(member)
     }
 
+    package func joinVoice() async throws(BurrowError) -> any VoiceLine {
+        try voice.join()
+    }
+
+    package func setVoiceAllowed(_ allowed: Bool) async {
+        voice.setAllowed(allowed)
+    }
+
+    package func silence(_ guest: PeerDevice, _ silenced: Bool) async {
+        voice.silence(guest.person, silenced)
+    }
+
+    func serveVoice(_ channel: any LinkChannel, isMuted: Bool) async {
+        guard let slot = seated.first(where: { $0.value == channel.peer })?.key else { return MediaLine(channel).finish(with: .refused) }
+        await voice.serve(channel, slot: slot, isMuted: isMuted) { [weak self] in self?.seated ?? [:] }
+    }
+
+    private var seated: [UInt16: PeerDevice] {
+        state.withLock { $0.seats.filter(\.value.admitted).mapValues(\.device) }
+    }
+
     package func setGuestLimit(_ limit: Int?) async throws(BurrowError) {
         if let limit, limit < 1 { throw .invalid }
         state.withLock { $0.guestLimit = limit }
@@ -178,6 +203,7 @@ package final class RoomHost: FriendRoom {
         }
         await Self.finish(lines, with: .closed)
         asking?.finish()
+        voice.close()
         inbox.finish()
         hub.publish(.roomGuestsChanged(id, []))
         await changed(self)
@@ -296,6 +322,7 @@ package final class RoomHost: FriendRoom {
     }
 
     private func seatsChanged() async {
+        voice.keep(seated)
         state.withLock { state in hub.publish(.roomGuestsChanged(id, roster(state).dropFirst().map(\.device))) }
         await changed(self)
     }
