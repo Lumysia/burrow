@@ -6,22 +6,26 @@ import BurrowTestWorld
 import Foundation
 import Synchronization
 
-struct LiveNode: WorldModule {
+struct LiveNode: ChatHolder {
     let area: LiveArea
+    let chat: ChatModule
 
     func start() async throws {
+        try await chat.start()
         try await area.start()
     }
 
     func close() async {
         await area.close()
+        await chat.close()
     }
 }
 
 extension World {
     static func live(_ live: Bool = false, timing: LiveTiming = LiveTiming(), strangers: Strangers = .memory()) -> World {
-        World(live: live) { parts in
-            LiveNode(area: LiveArea(me: parts.local.peer, router: parts.router, engine: parts.engine, circle: parts.circle, people: parts.people, hub: parts.hub, directory: parts.directory, addresses: parts.addresses, strangers: strangers, timing: timing, now: parts.now))
+        World(live: live, schemas: ChatModule.schemas) { parts in
+            let chat = try await ChatModule(parts)
+            return LiveNode(area: LiveArea(me: parts.local.peer, router: parts.router, engine: parts.engine, membership: parts.membership, conversations: chat.conversations, circle: parts.circle, people: parts.people, hub: parts.hub, directory: parts.directory, addresses: parts.addresses, strangers: strangers, timing: timing, now: parts.now), chat: chat)
         }
     }
 }

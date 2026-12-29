@@ -100,6 +100,25 @@ struct LiveTests {
         #expect(await afterClose.next() == [])
     }
 
+    @Test func aFriendsCallRingsUntilItIsDeclinedOrJoined() async throws {
+        let calls = fake.burrow.calls
+        let friend = try #require(fake.directory.friends.first { !$0.isMuted }).id
+        let scope = Scope.pair(friend)
+        var rings = calls.ringing.makeAsyncIterator()
+        #expect(await rings.next() == [])
+        let theirs = try fake.joinCall(as: friend)
+        #expect(await rings.next()?.map(\.scope) == [scope])
+        try await calls.decline(scope)
+        #expect(await rings.next() == [])
+        let mine = try await calls.join(scope)
+        var packets = mine.packets.makeAsyncIterator()
+        theirs.send(VoiceFrame(number: 3, loudness: 50, bytes: Data([1])))
+        #expect(await packets.next()?.frame.number == 3)
+        var people = calls.people(in: scope).makeAsyncIterator()
+        #expect(await people.next()?.map(\.peer.person) == [friend, fake.me])
+        await #expect(throws: BurrowError.invalid) { try await calls.join(.own) }
+    }
+
     @Test func serverListsKeepTheirDefaultsAndTheLastRelay() async throws {
         let network = fake.burrow.network
         let defaults = await network.settings().servers[.relays] ?? []

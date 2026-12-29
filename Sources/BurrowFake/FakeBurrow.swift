@@ -15,6 +15,7 @@ public final class FakeBurrow: Sendable {
     public var deliveryStep: Duration = .milliseconds(600)
 
     nonisolated let hub = EventHub()
+    nonisolated let calls = FakeCalls()
     nonisolated let relayOnlyFiles = Mutex(false)
     nonisolated let incoming = AsyncStream<any Channel>.makeStream()
     var profile: Profile
@@ -85,6 +86,7 @@ public final class FakeBurrow: Sendable {
         conversations: self,
         moments: self,
         live: self,
+        calls: self,
         files: self,
         data: AppData(records: self, statuses: self),
         network: self,

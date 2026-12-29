@@ -9,6 +9,7 @@ final class FakeVoice: Sendable {
         var silenced: Set<PersonID> = []
     }
 
+    let people = Newest<[VoicePerson]>([])
     private let state: Mutex<State>
 
     init(isAllowed: Bool) {
@@ -61,6 +62,7 @@ final class FakeVoice: Sendable {
         state.withLock { state in
             body(&state)
             let people = state.lines.map { VoicePerson(peer: $0.line.peer, isMuted: $0.isMuted, isSilenced: state.silenced.contains($0.line.peer.person)) }
+            self.people.show(people)
             for (line, _) in state.lines { line.inbox.people.show(people) }
         }
     }

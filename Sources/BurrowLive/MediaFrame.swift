@@ -1,8 +1,10 @@
 import BurrowCore
+import BurrowSync
 import Foundation
 
 package enum MediaPlace: Hashable, Sendable, Codable {
     case room(RoomID)
+    case conversation(LogScope, joined: UInt64)
 }
 
 package struct MediaSeat: Hashable, Sendable, Codable {

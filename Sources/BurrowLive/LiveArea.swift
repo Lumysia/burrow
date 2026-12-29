@@ -10,24 +10,29 @@ package final class LiveArea: Live, StatusEngine {
     let channels: LiveChannels
     let rooms: FriendRooms
     let publicRooms: PublicRooms
+    package let calls: CallBoard
     let engine: SyncEngine
 
-    package init(me: PeerDevice, router: ChannelRouter, engine: SyncEngine, circle: Circle, people: People, hub: EventHub, directory: FriendDirectory, addresses: FriendAddresses, strangers: Strangers, timing: LiveTiming = LiveTiming(), now: @escaping @Sendable () -> UInt64) {
+    package init(me: PeerDevice, router: ChannelRouter, engine: SyncEngine, membership: PeopleMembership, conversations: any Conversations, circle: Circle, people: People, hub: EventHub, directory: FriendDirectory, addresses: FriendAddresses, strangers: Strangers, timing: LiveTiming = LiveTiming(), now: @escaping @Sendable () -> UInt64) {
         board = StatusBoard(me: me, network: router.network(for: [StatusItem.channel]), circle: circle)
         presences = Presences(me: me, board: board, engine: engine, circle: circle, hub: hub, directory: directory, people: people, now: now)
         channels = LiveChannels(me: me, network: router.network(for: [LiveFrame.channel, MediaFrame.channel]), circle: circle, timing: timing)
         rooms = FriendRooms(me: me, channels: channels, presences: presences, addresses: addresses, hub: hub)
         publicRooms = PublicRooms(strangers: strangers, hub: hub, timing: timing, now: now)
+        calls = CallBoard(me: me, membership: membership, conversations: conversations, engine: engine, hub: hub, directory: directory, timing: timing, now: now) { [channels] in await channels.media(to: $0) }
         self.engine = engine
     }
 
     package func start() async throws(BurrowError) {
         await board.start()
-        await channels.start()
+        await channels.carry(calls)
         try await presences.start()
+        try await calls.start()
+        await channels.start()
     }
 
     package func close() async {
+        await calls.close()
         await rooms.close()
         await publicRooms.close()
         await channels.close()

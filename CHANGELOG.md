@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- Voice calls in a chat or group: `Burrow.calls` with `join(_:)`, `people(in:)`, `ringing` and `decline(_:)`. A call exists while someone is in it, up to 8 people, and starting one leaves a message in the chat, `.app` of kind `burrow.call`: read it with `CallStart` and give it a row. A device with an older version shows that message as one it doesn't know and can't join.
 - New product `BurrowVoice`: `VoiceEncoder` turns recorded sound into the frames a `VoiceLine` sends, `VoiceMixer` turns received ones into sound. Add it to the app target only where there is voice.
 - Voice in rooms: `Room.joinVoice()` gives a `VoiceLine` that carries Opus frames between everyone in it, with who is there, muted or silenced; hosts get `silence(_:_:)` and `setVoiceAllowed(_:)`. Burrow doesn't record or play. Apps with their own `Room` types have to add the three.
 - After the app was suspended or the computer slept for more than 30 seconds, Burrow starts its network again instead of waiting for the old one to notice that its connections are gone, which could take 48 seconds on a phone. It happens by itself and at the start of `catchUp()`. Nothing to do.

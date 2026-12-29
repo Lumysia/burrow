@@ -1,6 +1,6 @@
 # Media: voice, calls and game sharing
 
-How live sound, pictures and controller input travel between devices. This is the design to build from; a part that code and tests come to state is deleted here. Voice in rooms (`Room.joinVoice`) and its sound (`BurrowVoice`) are built; the rest isn't.
+How live sound, pictures and controller input travel between devices. This is the design to build from; a part that code and tests come to state is deleted here. Voice in rooms (`Room.joinVoice`) and calls (`Burrow.calls`), and their sound (`BurrowVoice`), are built; the rest isn't.
 
 Burrow moves tracks and says who is in a call. The app records, draws and plays. The codec side of voice is `BurrowVoice`.
 
@@ -29,11 +29,7 @@ Burrow moves tracks and says who is in a call. The app records, draws and plays.
 
 ## Calls
 
-- A conversation has at most one call: it exists while at least one device is in it, and has no id. Two people who start at the same moment are in the same call, and nothing can keep ringing after the last one left.
-- A device in a call opens `media` to every linked device of the conversation's people. The open channel means "in the call"; when it closes, or the link drops, that device is out. Nothing is stored. Statuses can't carry this, because they reach friends only and group members need not be friends.
-- A person is in a call with one device; joining on another moves it.
-- Starting a call writes one message of a kind of its own into the conversation, with an end time of 60 s for ringing. Declining is shared with the person's own devices. Ringing a device whose app is closed is the doorbell's job (`RingReason.call`), and it says so only over a relay, whose bell carries that message; the other ways say that something is new.
-- Only people of the conversation are let in.
+- A ring for a call (`RingReason.call`) says that it is a call only over a relay, whose bell carries the start message; the other ways say that something is new.
 
 ## Voice
 

@@ -224,6 +224,17 @@ Shapes: `chunk-info`, `chunk-list`, `file-frame` in [wire.cddl](wire.cddl).
 | Voice | a datagram: kind 1 (one byte), the speaker's slot (big-endian u16, ignored from a guest), the frame's number (big-endian u32), loudness 0 to 127 (one byte), then 1 frame of Opus up to 400 bytes. Another kind or a longer one is dropped |
 | Forwarding | the host drops what a muted or silenced guest sends and more than 75 frames a second (30 at once), and passes on the 4 loudest: a speaker keeps its place until 400 ms after its last frame, or until someone at least 6 louder takes the quietest place; a place's loudness falls by 2 per quieter frame |
 
+## Calls
+
+| Fact | Value |
+|---|---|
+| Channel | a device in a call opens a `media` channel to every active device of the conversation's people, its own included, and opens it again when it ends (250 ms, doubling to 30 s, at once when a link comes up). `hello` has place `conversation`: the pair or group scope and `joined`, when this device joined in ms. The open channel says it is in the call; closing it leaves |
+| Letting in | the receiver answers `refused` and closes unless the scope is one it shares with that person and the device is active in it, and checks again on each membership change. It takes the channel whether or not it is in the call itself |
+| Voice | the same datagram as in a room, slot 0, sent only to devices whose own channel is open; more than 75 frames a second (30 at once) are dropped |
+| One device | when another device of the same person joined later (`joined`, then device id), this one leaves. A device joining after one it knows of takes a later `joined` |
+| Start | who joins a call nobody is in sends a `burrow.chat` message with app payload kind `burrow.call`, version 1, bytes: a CBOR uint, the ms until which it rings (60 s ahead; a later one counts as 60 s) |
+| Answered | own record `burrow.calls-answered` (maximum): key the CBOR `log-scope`, value 5 s past the end of the ringing that was declined or joined; a start that ends before it doesn't ring |
+
 ## Links
 
 Each device is an iroh endpoint (ALPN `burrow/1`) whose Ed25519 key is Derive(`"endpoint key"`, device signing seed). TLS 1.3 key exchange is X25519MLKEM768 only; there is no 0-RTT.
