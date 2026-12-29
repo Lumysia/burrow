@@ -82,6 +82,31 @@ struct CallTests {
         #expect(try await eventually { rings.value.isEmpty && tabletRings.value.isEmpty })
     }
 
+    @Test func aCallDeclinedBeforeItsStartArrivesNeverRingsAndTheNextOneDoes() async throws {
+        let world = World.live()
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let (toBen, toAna) = (Scope.pair(ben.peer.person), Scope.pair(ana.peer.person))
+        let heard = Mutex(0)
+        let rings = ben.live.calls.ringing
+        let listening = Task { for await calls in rings where !calls.isEmpty { heard.withLock { $0 += 1 } } }
+        defer { listening.cancel() }
+        #expect(await ben.live.calls.standing(of: toAna) == .unknown)
+        try await ben.live.calls.decline(toAna, until: Date(milliseconds: world.now + 86_400_000))
+        let first = try await ana.live.calls.join(toBen)
+        #expect(try await eventually { await ben.live.calls.standing(of: toAna) == .handled })
+        await first.leave()
+        #expect(heard.withLock { $0 } == 0)
+
+        world.advance(seconds: 90)
+        let second = try await ana.live.calls.join(toBen)
+        #expect(try await eventually { heard.withLock { $0 } == 1 })
+        #expect(await ben.live.calls.standing(of: toAna) == .ringing)
+        await second.leave()
+        #expect(try await eventually { await ben.live.calls.standing(of: toAna) == .missed })
+    }
+
     @Test func onlyAFriendsDeviceThatDoesntAnswerIsRungThroughTheDoorbell() async throws {
         let world = World.live()
         let ana = try await world.person(named: "Ana")

@@ -31,9 +31,18 @@ public struct CallStart: Hashable, Sendable {
     }
 }
 
+public enum CallStanding: Hashable, Sendable {
+    case unknown, ringing, handled, missed, muted
+}
+
 public protocol Calls: Sendable {
     var ringing: AsyncStream<[RingingCall]> { get }
     func people(in scope: Scope) -> AsyncStream<[VoicePerson]>
     func join(_ scope: Scope) async throws(BurrowError) -> any VoiceLine
-    func decline(_ scope: Scope) async throws(BurrowError)
+    func standing(of scope: Scope) async -> CallStanding
+    func decline(_ scope: Scope, until: Date?) async throws(BurrowError)
+}
+
+extension Calls {
+    public func decline(_ scope: Scope) async throws(BurrowError) { try await decline(scope, until: nil) }
 }

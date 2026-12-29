@@ -155,8 +155,12 @@ package final class CallBoard: Calls {
         return Self.seated(joined)
     }
 
-    package func decline(_ scope: Scope) async throws(BurrowError) {
-        try await ringer.decline(scope)
+    package func standing(of scope: Scope) async -> CallStanding {
+        await ringer.standing(of: scope)
+    }
+
+    package func decline(_ scope: Scope, until: Date?) async throws(BurrowError) {
+        try await ringer.decline(scope, until: until)
     }
 
     func linked(_ peer: PeerDevice) {

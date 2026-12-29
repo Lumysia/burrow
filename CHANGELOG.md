@@ -4,7 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
-- Voice calls in a chat or group: `Burrow.calls` with `join(_:)`, `people(in:)`, `ringing` and `decline(_:)`. A call exists while someone is in it, up to 8 people, and starting one leaves a message in the chat, `.app` of kind `burrow.call`: read it with `CallStart` and give it a row. A device with an older version shows that message as one it doesn't know and can't join.
+- Voice calls in a chat or group: `Burrow.calls` with `join(_:)`, `people(in:)`, `ringing`, `standing(of:)`, `decline(_:)` and, for a call the app hasn't received yet, `decline(_:until:)`. A call exists while someone is in it, up to 8 people, and starting one leaves a message in the chat, `.app` of kind `burrow.call`: read it with `CallStart` and give it a row. A device with an older version shows that message as one it doesn't know and can't join.
 - New product `BurrowVoice`: `VoiceEncoder` turns recorded sound into the frames a `VoiceLine` sends, `VoiceMixer` turns received ones into sound. Add it to the app target only where there is voice.
 - Voice in rooms: `Room.joinVoice()` gives a `VoiceLine` that carries Opus frames between everyone in it, with who is there, muted or silenced; hosts get `silence(_:_:)` and `setVoiceAllowed(_:)`. Burrow doesn't record or play. Apps with their own `Room` types have to add the three.
 - `FriendDirectory.undelivered` lists the people who haven't got your request, answer or goodbye yet, so an app can say whether a sent request has arrived; `lastTried` only says when it was last tried, and is empty right after a start. Nothing to do.

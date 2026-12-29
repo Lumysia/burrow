@@ -235,7 +235,7 @@ Shapes: `chunk-info`, `chunk-list`, `file-frame` in [wire.cddl](wire.cddl).
 | Eight people | everyone counts the first 8 people by `joined`, then device id, as in the call; who is past them neither hears nor is heard, and leaves once it sees that. Only people who join at the same moment can get that far, others find the call full |
 | Start | who joins a call nobody is in sends a `burrow.chat` message with app payload kind `burrow.call`, version 1, bytes: a CBOR uint, the ms until which it rings (60 s ahead; a later one counts as 60 s from when the device first sees the message) |
 | Doorbell | who sent the start rings each device of the others that hasn't answered `people` within 2 s, for a call |
-| Answered | own record `burrow.calls-answered` (maximum): key the CBOR `log-scope`, value 5 s past the end of the ringing that was declined or joined; a start that ends before it doesn't ring |
+| Answered | own record `burrow.calls-answered` (maximum): key the CBOR `log-scope`, value 5 s past the end of the ringing that was declined or joined, which a device may write before the start has reached it; a start that ends before it doesn't ring |
 
 ## Links
 

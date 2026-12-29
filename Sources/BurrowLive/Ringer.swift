@@ -64,11 +64,22 @@ actor Ringer {
         looking.yield(scope)
     }
 
-    func decline(_ scope: Scope) async throws(BurrowError) {
+    func decline(_ scope: Scope, until: Date? = nil) async throws(BurrowError) {
         defer { look(at: scope) }
-        guard let start = await latest(in: scope), start.until > now() else { return }
-        try await engine.apply(.raise(key: LogScope(scope, me: me).key, to: start.until + Self.settling), to: LiveKinds.callsAnswered.name)
+        let known = await latest(in: scope)?.until ?? 0
+        let end = max(known, until.map { min($0.milliseconds, longest) } ?? 0)
+        guard end > now() else { return }
+        try await engine.apply(.raise(key: LogScope(scope, me: me).key, to: end + Self.settling), to: LiveKinds.callsAnswered.name)
     }
+
+    func standing(of scope: Scope) async -> CallStanding {
+        guard let start = await latest(in: scope) else { return .unknown }
+        if await answered(scope) >= start.until { return .handled }
+        if await isMuted(scope) { return .muted }
+        return isCalling(scope) && start.until > now() ? .ringing : .missed
+    }
+
+    private var longest: UInt64 { now() + UInt64(CallStart.ringing / .milliseconds(1)) }
 
     func settle(_ scope: Scope) async {
         try? await decline(scope)
@@ -77,7 +88,6 @@ actor Ringer {
     private func latest(in scope: Scope) async -> (from: PersonID, until: UInt64)? {
         guard let message = try? await conversations.messages(of: [CallStart.kind], in: scope, newest: 1).last, message.sender != me, let start = CallStart(message.content) else { return nil }
         if let known = ends[scope], known.start == message.id { return (message.sender, known.until) }
-        let longest = now() + UInt64(CallStart.ringing / .milliseconds(1))
         let until = min(start.ringsUntil.milliseconds, longest)
         ends[scope] = (message.id, until)
         return (message.sender, until)
