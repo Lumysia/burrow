@@ -81,6 +81,17 @@ struct NotesTests {
         try await until { !one.noteKeys(of: other, with: other).isEmpty && !other.noteKeys(of: one, with: one).isEmpty }
     }
 
+    @Test func handingOverPutsANoteTheDeviceHasNotNoticedYet() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await friends(ana, ben)
+        await ben.setOnline(false)
+        await ana.notes.close()
+        let hi = try await ana.send("hi", to: ben)
+        await ana.notes.handOver()
+        #expect(await ana.sheet(to: ben)?.notes.map(\.dot.sequence) == [hi.sequence])
+    }
+
     @Test func aNoteShowsWithoutWaitingForSlotsThatHoldNothing() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

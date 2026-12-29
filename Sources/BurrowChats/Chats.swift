@@ -300,9 +300,17 @@ package actor Chats {
     }
 
     package func unsent() async throws(BurrowError) -> [MessageID] {
+        try await unsent { _ in true }
+    }
+
+    package func isSending(to linked: Set<PeerDevice>) async -> Bool {
+        (try? await unsent(where: linked.contains))?.isEmpty == false
+    }
+
+    private func unsent(where isReader: (PeerDevice) -> Bool) async throws(BurrowError) -> [MessageID] {
         var unsent: [MessageID] = []
         for scope in await membership.scopes() {
-            guard let visible = visible(scope), visible != .own, await membership.devices(in: scope).contains(where: { $0.isActive && $0.peer.person != me.person }) else { continue }
+            guard let visible = visible(scope), visible != .own, await membership.devices(in: scope).contains(where: { $0.isActive && $0.peer.person != me.person && isReader($0.peer) }) else { continue }
             let log = LogKey(scope: scope, author: me.device)
             let holders = try await engine.holders(of: me.device, in: scope).filter { $0.key != me.device }.values
             let marks = [HeldBy.mutualFriend, .mail].compactMap { held[HeldMark(scope: scope, author: me.device, heldBy: $0)] }

@@ -35,6 +35,7 @@ public final class FriendDirectory {
     public private(set) var people: [PersonID: Person] = [:]
     public private(set) var groups: [GroupID: ChatGroup] = [:]
     public private(set) var lastTried: [PersonID: Date] = [:]
+    public private(set) var undelivered: Set<PersonID> = []
 
     package init(me: PersonID) {
         self.me = me
@@ -47,10 +48,16 @@ public final class FriendDirectory {
     package func forget(_ person: PersonID) {
         people[person] = nil
         lastTried[person] = nil
+        undelivered.remove(person)
     }
 
     package func tried(_ person: PersonID, at time: Date?) {
         lastTried[person] = time
+    }
+
+    package func update(_ person: Person, isUndelivered: Bool) {
+        update(person)
+        if isUndelivered { undelivered.insert(person.id) } else { undelivered.remove(person.id) }
     }
 
     package func update(_ group: ChatGroup) {

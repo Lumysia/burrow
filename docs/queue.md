@@ -102,3 +102,5 @@ Known gaps, most likely to matter first.
 - A `.days(n)` retention on an app's message kind does nothing: app messages are logged as `burrow.chat`, and `applyRetention` looks up that kind, not the payload's.
 - A friend's logs have no disk quota: a limit that stops a flood within a day would also stop an honest long history from reaching a new device. Blocking the person ends it; showing an app how much each person's logs take would let the user see it.
 - A profile picture that is also sent as an attachment is refused to friends outside that conversation, since a file a conversation names is served only there.
+- `FriendTalk.tell` isn't serialized per person: a link that comes up while a retry is dialing can tell the same request twice. The other side takes it once, so it costs only traffic.
+- A call cancelled while it waits for a restarting network (`IrohNetwork.current()`) ends only when the new network is up, usually within a second; without any usable socket it waits until there is one or Burrow closes.

@@ -60,25 +60,29 @@ package final class IrohNetwork: Network, AddressSource {
     }
 
     @discardableResult
-    package func renewAfterSleep() async -> Bool {
-        let slept = state.withLock { state in
-            defer { state.lastAwake = .now }
-            return ContinuousClock.now - state.lastAwake
+    package func renewAfterSleep(now: ContinuousClock.Instant = .now) async -> Bool {
+        let (slept, running) = state.withLock { state in
+            defer { state.lastAwake = now }
+            return (now - state.lastAwake, state.renewal)
         }
-        guard slept > Self.idleTimeout else { return false }
+        guard slept > Self.idleTimeout else {
+            await running?.value
+            return false
+        }
         Trace(.link).note("asleep for \(slept.components.seconds) s: starting the network again")
         await renew()
         return true
     }
 
     package func renew() async {
-        let renewal = state.withLock { state in
+        let renewal = state.withLock { state -> Task<Void, Never>? in
             if let running = state.renewal { return running }
+            guard !isClosed else { return nil }
             let next = Task { [old = state.ground] in await self.replace(old) }
             state.renewal = next
             return next
         }
-        await renewal.value
+        await renewal?.value
     }
 
     private func replace(_ old: Ground) async {
@@ -95,13 +99,12 @@ package final class IrohNetwork: Network, AddressSource {
             if let next { state.ground = next }
             state.renewal = nil
         }
-        guard let next else { return }
-        guard !isClosed else { return await next.leave() }
+        guard let next, !isClosed else { return }
         Task { await self.acceptLinks(at: next.endpoint) }
         Trace(.link).note("network started again: the old one closed in \(left) ms, the new one up after \(start.millisecondsSince) ms")
     }
 
-    private var endpoint: Endpoint { state.withLock { $0.ground.endpoint } }
+    var endpoint: Endpoint { state.withLock { $0.ground.endpoint } }
 
     private func current() async -> Endpoint {
         while let renewal = state.withLock({ $0.renewal }) { await renewal.value }
@@ -159,6 +162,7 @@ package final class IrohNetwork: Network, AddressSource {
 
     package func close() async {
         closed.withLock { $0 = true }
+        await state.withLock { $0.renewal }?.value
         await state.withLock { $0.ground }.leave()
         for link in await table.closeAll() { await link.close() }
         announce.finish()

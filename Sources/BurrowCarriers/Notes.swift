@@ -5,6 +5,11 @@ import BurrowSync
 import Foundation
 
 package actor Notes {
+    private struct Stored: Hashable {
+        let bytes: Data
+        let slots: [FindingSlot]
+    }
+
     static let republish: Duration = .seconds(45 * 60)
 
     private let me: PeerDevice
@@ -17,6 +22,7 @@ package actor Notes {
     private let now: @Sendable () -> UInt64
     private var waiting: [LogScope: Task<Void, Never>] = [:]
     private var unstored: Set<LogScope> = []
+    private var stored: [LogScope: Stored] = [:]
     private var renewing: Set<LogScope> = []
     private var sequences: [LogScope: Int64] = [:]
     private var watchers: [Task<Void, Never>] = []
@@ -72,10 +78,11 @@ package actor Notes {
     }
 
     package func handOver() async {
-        let scopes = Array(unstored.union(waiting.keys))
         for wait in waiting.values { wait.cancel() }
         waiting = [:]
-        await publish(scopes)
+        let scopes = await pairs()
+        for scope in scopes { await renewKey(in: scope) }
+        await publish(scopes, again: false)
     }
 
     package func close() {
@@ -108,9 +115,9 @@ package actor Notes {
         await publish(await pairs())
     }
 
-    private func publish(_ scopes: [LogScope]) async {
+    private func publish(_ scopes: [LogScope], again: Bool = true) async {
         await withTaskGroup { group in
-            for scope in scopes { group.addTask { await self.publish(scope) } }
+            for scope in scopes { group.addTask { await self.publish(scope, again: again) } }
         }
     }
 
@@ -147,7 +154,7 @@ package actor Notes {
         return delivered
     }
 
-    private func publish(_ scope: LogScope) async {
+    private func publish(_ scope: LogScope, again: Bool = true) async {
         let others = await others(in: scope)
         let keys = book.keys(of: me.device, in: scope, now: now())
         guard !others.isEmpty, let newest = keys.first else { return }
@@ -157,16 +164,18 @@ package actor Notes {
         let held = (try? await engine.holders(of: me.device, in: scope)) ?? [:]
         let everyoneHasNewest = others.allSatisfy { (held[$0.device] ?? 0) >= newest.sequence }
         let day = FindingSlot.day(at: now())
+        let content = Stored(bytes: bytes, slots: (everyoneHasNewest ? [newest] : keys).map { FindingSlot.note($0.secret, day: day) })
+        guard again || stored[scope] != content else { return }
         let sequence = max(Int64(clamping: now()), (sequences[scope] ?? 0) + 1)
         sequences[scope] = sequence
         let isStored = await withTaskGroup(of: Bool.self) { [boards] group in
-            for key in everyoneHasNewest ? [newest] : keys {
-                let slot = FindingSlot.note(key.secret, day: day)
+            for slot in content.slots {
                 guard let sealed = slot.seal(bytes) else { continue }
                 group.addTask { (try? await boards.put(sealed, sequence: sequence, at: slot.board)) != nil }
             }
             return await group.allSatisfy(\.self)
         }
+        stored[scope] = isStored ? content : nil
         if isStored { unstored.remove(scope) } else { unstored.insert(scope) }
     }
 
