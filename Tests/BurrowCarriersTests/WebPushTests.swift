@@ -1,5 +1,5 @@
 @testable import BurrowCarriers
-import BurrowCore
+@testable import BurrowCore
 import Crypto
 import Foundation
 import Testing

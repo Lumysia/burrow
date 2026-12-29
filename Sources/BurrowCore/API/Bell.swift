@@ -1,4 +1,3 @@
-import Crypto
 import Foundation
 
 public enum Bell: Hashable, Sendable, Codable {
@@ -57,15 +56,4 @@ package extension Bell {
 
 package extension RelayBell {
     static let handleBytes = 1...1024
-}
-
-package extension WebPushBell {
-    static let maximumNotice = 1024
-
-    static func canSeal(key: Data, secret: Data, signer: Data, waiting: Data, call: Data) -> Bool {
-        key.count == 65 && (try? P256.KeyAgreement.PublicKey(x963Representation: key)) != nil
-            && secret.count == 16
-            && signer.count == 32 && (try? P256.Signing.PrivateKey(rawRepresentation: signer)) != nil
-            && [waiting, call].allSatisfy { (1...maximumNotice).contains($0.count) }
-    }
 }

@@ -1,4 +1,3 @@
-import BurrowCore
 import Crypto
 import Foundation
 
@@ -7,13 +6,13 @@ package struct WebPush: Hashable, Sendable {
     static let subject = "https://github.com/potoo-app/burrow"
     static let tokenLife: UInt64 = 12 * 60 * 60
 
-    let key: Data
-    let secret: Data
-    let signer: Data
-    let waiting: Data
-    let call: Data
+    package let key: Data
+    package let secret: Data
+    package let signer: Data
+    package let waiting: Data
+    package let call: Data
 
-    init?(key: Data, secret: Data, signer: Data, waiting: Data, call: Data) {
+    package init?(key: Data, secret: Data, signer: Data, waiting: Data, call: Data) {
         guard WebPushBell.canSeal(key: key, secret: secret, signer: signer, waiting: waiting, call: call) else { return nil }
         self.key = key
         self.secret = secret
@@ -22,12 +21,8 @@ package struct WebPush: Hashable, Sendable {
         self.call = call
     }
 
-    static func life(of reason: RingReason) -> Int {
-        reason == .call ? 60 : 24 * 60 * 60
-    }
-
-    func sealed(for reason: RingReason) -> Data? {
-        try? seal(reason == .call ? call : waiting, from: P256.KeyAgreement.PrivateKey(), salt: Randomness.bytes(16))
+    package func seal(_ notice: Data) -> Data? {
+        try? seal(notice, from: P256.KeyAgreement.PrivateKey(), salt: Randomness.bytes(16))
     }
 
     func seal(_ notice: Data, from sender: P256.KeyAgreement.PrivateKey, salt: Data) throws -> Data {
@@ -42,7 +37,7 @@ package struct WebPush: Hashable, Sendable {
         return salt + size + [UInt8(own.count)] + own + box.ciphertext + box.tag
     }
 
-    func authorization(to url: URL, at now: UInt64) -> String? {
+    package func authorization(to url: URL, at now: UInt64) -> String? {
         guard let origin = Self.origin(of: url), let signing = try? P256.Signing.PrivateKey(rawRepresentation: signer),
               let claims = try? JSONEncoder().encode(Claims(aud: origin, exp: now / 1000 + Self.tokenLife, sub: Self.subject)).base64URL
         else { return nil }
@@ -66,7 +61,18 @@ package struct WebPush: Hashable, Sendable {
 }
 
 extension Data {
-    var base64URL: String {
+    package var base64URL: String {
         base64EncodedString().replacing("+", with: "-").replacing("/", with: "_").replacing("=", with: "")
+    }
+}
+
+package extension WebPushBell {
+    static let maximumNotice = 1024
+
+    static func canSeal(key: Data, secret: Data, signer: Data, waiting: Data, call: Data) -> Bool {
+        key.count == 65 && (try? P256.KeyAgreement.PublicKey(x963Representation: key)) != nil
+            && secret.count == 16
+            && signer.count == 32 && (try? P256.Signing.PrivateKey(rawRepresentation: signer)) != nil
+            && [waiting, call].allSatisfy { (1...maximumNotice).contains($0.count) }
     }
 }

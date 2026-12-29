@@ -108,13 +108,13 @@ package enum PushTarget: Hashable, Sendable, Codable {
         case .post:
             request.httpBody = Data(Doorbell.text.utf8)
         case .web(let push, _):
-            guard let body = push.sealed(for: reason), let authorization = push.authorization(to: url, at: now) else { return nil }
+            guard let body = push.seal(reason == .call ? push.call : push.waiting), let authorization = push.authorization(to: url, at: now) else { return nil }
             request.httpBody = body
             for (field, value) in [
                 "Authorization": authorization,
                 "Content-Encoding": "aes128gcm",
                 "Content-Type": "application/octet-stream",
-                "TTL": String(WebPush.life(of: reason)),
+                "TTL": String(reason == .call ? 60 : 24 * 60 * 60),
                 "Urgency": "high",
                 "Topic": reason == .call ? "call" : "waiting",
             ] { request.setValue(value, forHTTPHeaderField: field) }
