@@ -50,7 +50,7 @@ Loudness travels in the voice frame's header, inside the link's encryption.
 
 ## Keys
 
-Links are already encrypted end to end with fresh keys, and relays see ciphertext. In every shape above each device that handles media is in the call or the room, so a second layer (SFrame, [RFC 9605](https://www.rfc-editor.org/rfc/rfc9605)) would hide nothing from anyone, and it can't prove who spoke. It comes with the first forwarder that isn't a participant. The hello carries a version, so adding it needs no other change.
+Links are already encrypted end to end with fresh keys, and relays see ciphertext. In every shape above each device that handles media is in the call or the room, so a second layer (SFrame, [RFC 9605](https://www.rfc-editor.org/rfc/rfc9605)) would hide nothing from anyone, and it can't prove who spoke. It must land before the first forwarder that isn't a participant, such as a relay fanning out a shared game or a host that runs without a person. The hello carries a version, so adding it needs no other change.
 
 ## What people are told
 
