@@ -19,7 +19,7 @@ One Swift package (`Package.swift` at the root). Each work package is one module
 - `shim/`: the Rust network shim (iroh, Mainline DHT, Nostr, mail), owned by B2. It only moves bytes: everything that knows about people, friends or messages is Swift.
 - Read models are concrete classes in `BurrowCore` whose display rules live there once; engines (the fake now, the real modules later) only push rows into them. B4 owns `DeviceList`'s rules, B5 `FriendDirectory`'s, B6 `ChatList`'s, `ConversationView`'s and `MomentFeed`'s, B3 `HistoryStatus`'s.
 - Foundation types other modules need but apps must not see are `package` access; what apps use is `public`.
-- `docs/design.md`: decisions and why. `docs/protocol.md`: wire facts another implementation needs. `docs/api.md`: contracts the signatures don't show. `docs/queue.md`: known gaps. `CHANGELOG.md`: every change apps must know about.
+- `docs/design.md`: decisions and why. `docs/protocol.md`: wire facts another implementation needs. `docs/api.md`: contracts the signatures don't show. `docs/media.md`: the design of calls and game sharing. `docs/queue.md`: known gaps. `CHANGELOG.md`: every change apps must know about.
 - Docs stay short: what the code says clearly gets no doc, or a pointer to the file. Tables over prose, each fact once.
 
 ## Checks
