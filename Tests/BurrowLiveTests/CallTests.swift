@@ -50,6 +50,8 @@ struct CallTests {
 
         await ben.setOnline(false)
         #expect(try await eventually { atAna.present == [ana.peer] })
+        try await Task.sleep(for: CallBoard.answer + .milliseconds(500))
+        #expect(!atAna.isOver)
         await ben.setOnline(true)
         #expect(try await eventually { atAna.person(ben.peer)?.isMuted == true })
 
@@ -58,6 +60,7 @@ struct CallTests {
         #expect(rings.value.isEmpty && atAna.numbers(from: ben.peer) == [5])
         let calls = try await ben.chat.conversations.messages(of: [CallStart.kind], in: toAna)
         #expect(calls.map(\.sender) == [ana.peer.person])
+        #expect(try await eventually { atAna.isOver })
     }
 
     @Test func decliningQuietensEveryOwnDeviceAndHangingUpEndsTheRing() async throws {

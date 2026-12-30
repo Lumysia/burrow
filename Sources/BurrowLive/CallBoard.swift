@@ -188,6 +188,7 @@ package final class CallBoard: Calls {
         let hearing = Task { [weak self] in
             for await datagram in channel.datagrams { self?.hear(datagram, from: peer, on: line, in: scope) }
         }
+        var hasHungUp = false
         do {
             for try await bytes in channel.messages {
                 guard case .muted(let isMuted) = try? Wire.decode(MediaFrame.self, from: bytes, limit: MediaFrame.helloBytes) else { continue }
@@ -197,10 +198,26 @@ package final class CallBoard: Calls {
                     show(scope, state)
                 }
             }
+            hasHungUp = true
         } catch {}
         hearing.cancel()
         line.finish()
         drop(peer, line, from: scope)
+        if hasHungUp, let voice = aloneVoice(in: scope) { endIfStillAlone(voice, in: scope) }
+    }
+
+    private func aloneVoice(in scope: Scope) -> CallVoice? {
+        state.withLock { state in
+            guard let mine = state.mine, mine.scope == scope, state.calls[scope]?.callers.keys.contains(where: { $0.person != me.person }) != true else { return nil }
+            return mine.voice
+        }
+    }
+
+    private func endIfStillAlone(_ voice: CallVoice, in scope: Scope) {
+        Task { [weak self] in
+            guard (try? await Task.sleep(for: Self.answer)) != nil, let self, aloneVoice(in: scope) === voice else { return }
+            await leave(voice)
+        }
     }
 
     fileprivate func speak(_ frame: VoiceFrame, as voice: CallVoice) {
