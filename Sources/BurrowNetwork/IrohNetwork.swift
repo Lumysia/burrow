@@ -7,7 +7,6 @@ package final class IrohNetwork: Network, AddressSource {
     package let links: AsyncStream<any Link>
     package let device: LocalDevice
     private let announce: AsyncStream<any Link>.Continuation
-    private let settings: EndpointSettings
     private let state: Mutex<State>
     private let directory: any DeviceDirectory
     private let addresses: any AddressBook
@@ -16,6 +15,7 @@ package final class IrohNetwork: Network, AddressSource {
 
     private struct State {
         var ground: Ground
+        var settings: EndpointSettings
         var renewal: Task<Void, Never>?
         var lastAwake = ContinuousClock.now
     }
@@ -27,10 +27,9 @@ package final class IrohNetwork: Network, AddressSource {
 
     private init(device: LocalDevice, ground: Ground, directory: any DeviceDirectory, addresses: any AddressBook, settings: EndpointSettings) {
         self.device = device
-        state = Mutex(State(ground: ground))
+        state = Mutex(State(ground: ground, settings: settings))
         self.directory = directory
         self.addresses = addresses
-        self.settings = settings
         (links, announce) = AsyncStream.makeStream()
     }
 
@@ -73,6 +72,24 @@ package final class IrohNetwork: Network, AddressSource {
         await renew()
         return true
     }
+
+    package var isRelayOnly: Bool { !settings.direct }
+
+    package func set(relayOnly: Bool) async {
+        let isChanged = state.withLock { state in
+            defer { state.settings.direct = !relayOnly }
+            return state.settings.direct == relayOnly
+        }
+        guard isChanged else { return }
+        await state.withLock { $0.renewal }?.value
+        await renew()
+    }
+
+    func homeRelays() -> [(address: String, isConnected: Bool)] {
+        endpoint.homeRelays().compactMap { home in URL(string: home.url).map { ($0.serverAddress, home.isConnected) } }
+    }
+
+    private var settings: EndpointSettings { state.withLock { $0.settings } }
 
     package func renew() async {
         let renewal = state.withLock { state -> Task<Void, Never>? in
@@ -187,7 +204,7 @@ package final class IrohNetwork: Network, AddressSource {
     }
 
     private func dial(_ peer: PeerDevice, _ attempt: UUID, again: AsyncStream<Void>) async throws -> IrohLink {
-        let link = try await PeerDial(peer: peer, attempt: attempt, again: again, device: device, endpoint: await current(), directory: directory, addresses: addresses, table: table).link()
+        let link = try await PeerDial(peer: peer, attempt: attempt, again: again, device: device, endpoint: await current(), directory: directory, addresses: addresses, table: table, settings: settings).link()
         start(link)
         return link
     }

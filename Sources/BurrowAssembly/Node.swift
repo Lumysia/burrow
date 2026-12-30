@@ -14,6 +14,7 @@ struct Place: Sendable {
     let secrets: any SecretStore
     let book: NetworkBook
     let fileRoots: [String: URL]
+    let bellHosts: Set<String>
     let now: @Sendable () -> UInt64
 
     static let schemas = [
@@ -67,6 +68,7 @@ final class Node: Lifecycle {
         let boards: Boards
         do { boards = try await Boards.start(choice.boards) } catch { throw .unreachable }
         let lan = choice.options.localDiscovery ? LocalDiscovery.start() : nil
+        await lan?.allow(!choice.options.relayOnly)
         shutdown.add { await lan?.stop() }
         let addresses = FriendAddresses(me: peer, boards: boards, lan: lan, keeping: KeptAddresses(store: store, now: now), now: now)
         for (device, address) in known { await addresses.learn(address, for: device, sequence: 0) }
@@ -99,7 +101,7 @@ final class Node: Lifecycle {
         await engine.project(into: chats.momentProjection)
         let strangers = Strangers.relayOnly(choice.relays, proxy: choice.proxy, board: try await announcements(choice))
         let conversations = ConversationsArea(chats: chats)
-        let doorbell = Doorbell(me: peer, engine: engine, store: store, membership: membership, secrets: place.secrets, proxied: choice.proxy != nil, now: now)
+        let doorbell = Doorbell(me: peer, engine: engine, store: store, membership: membership, secrets: place.secrets, proxied: choice.proxy != nil, knownHosts: place.bellHosts, relayOnly: choice.options.relayOnly, now: now)
         let ownRinger = OwnRinger(me: peer, engine: engine, membership: membership, doorbell: doorbell)
         shutdown.add { await ownRinger.close() }
         let live = LiveArea(me: peer, router: router, engine: engine, membership: membership, conversations: conversations, circle: circle, people: people, hub: hub, directory: directory, addresses: addresses, strangers: strangers, relays: SharedRelays(RelayServer.defaults), now: now) { await doorbell.ring($0, for: .call) }
@@ -149,7 +151,7 @@ final class Node: Lifecycle {
             calls: live.calls,
             files: FilesArea(service: files),
             data: AppData(records: engine, statuses: live),
-            network: NetworkArea(book: place.book, network: network, boards: boards, mailing: mailing, doorbell: doorbell, ownRinger: ownRinger),
+            network: NetworkArea(book: place.book, network: network, boards: boards, lan: lan, mailing: mailing, doorbell: doorbell, ownRinger: ownRinger),
             history: history,
             lifecycle: node,
             hub: hub

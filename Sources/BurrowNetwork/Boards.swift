@@ -1,6 +1,7 @@
 import BurrowCore
 import BurrowShim
 import Foundation
+import Synchronization
 
 package struct BoardSlot: Hashable, Sendable {
     package let secret: Data
@@ -39,7 +40,6 @@ package protocol Board: Sendable {
     var kind: BoardKind { get }
     func put(_ value: Data, sequence: Int64, at slot: BoardSlot) async throws(BoardError)
     func get(_ slot: BoardSlot) async -> [BoardRecord]
-    func probe() async -> [NetworkReport.Item]
 }
 
 package struct BoardSettings: Hashable, Sendable {
@@ -61,14 +61,28 @@ package struct BoardSettings: Hashable, Sendable {
 package final class Boards: Sendable {
     package static let valueLimit = 960
     static let trace = Trace(.relays)
-    package let boards: [any Board]
+    private let running: Mutex<[any Board]>
     private let bridge: ProxyBridge?
+    private let dhtBootstrap: [String]
 
     package static let answerGrace: Duration = .seconds(1)
 
-    init(_ boards: [any Board], bridge: ProxyBridge?) {
-        self.boards = boards
+    init(_ boards: [any Board], bridge: ProxyBridge?, dhtBootstrap: [String] = []) {
+        running = Mutex(boards)
         self.bridge = bridge
+        self.dhtBootstrap = dhtBootstrap
+    }
+
+    package var boards: [any Board] { running.withLock { $0 } }
+
+    package func setMainlineDHT(_ isOn: Bool) async throws(BoardError) {
+        guard isOn, bridge == nil else { return running.withLock { $0.removeAll { $0.kind == .mainlineDHT } } }
+        guard !boards.contains(where: { $0.kind == .mainlineDHT }) else { return }
+        let board: DhtBoard
+        do { board = DhtBoard(dht: try await Dht.start(bootstrap: dhtBootstrap)) } catch { throw .unreachable }
+        running.withLock { running in
+            if !running.contains(where: { $0.kind == .mainlineDHT }) { running.insert(board, at: 0) }
+        }
     }
 
     package convenience init(_ boards: [any Board]) {
@@ -88,7 +102,7 @@ package final class Boards: Sendable {
             if !settings.pkarrRelays.isEmpty {
                 boards.append(PkarrBoard(pkarr: try Pkarr(relays: settings.pkarrRelays.map(\.absoluteString), proxy: bridge?.url())))
             }
-            return Boards(boards, bridge: bridge)
+            return Boards(boards, bridge: bridge, dhtBootstrap: settings.dhtBootstrap)
         } catch {
             throw .unreachable
         }
@@ -154,23 +168,14 @@ package final class Boards: Sendable {
         return found.sorted { $0.sequence != $1.sequence ? $0.sequence > $1.sequence : $0.value.lexicographicallyPrecedes($1.value) }
     }
 
-    package func probe() async -> [NetworkReport.Item] {
-        await withTaskGroup(of: [NetworkReport.Item].self) { group in
-            for board in boards {
-                group.addTask { await board.probe() }
-            }
-            return await group.reduce(into: []) { $0 += $1 }.sorted { $0.name < $1.name }
-        }
+    package func dhtNodes() async -> Int? {
+        for case let board as DhtBoard in boards { return Int(clamping: await board.dht.nodes()) }
+        return nil
     }
-}
 
-extension NetworkReport.Item {
-    init(_ kind: BoardKind, _ probe: Probe) {
-        self.init(
-            name: "\(kind.rawValue) \(probe.target)",
-            health: probe.reached ? .working : .failing("no answer"),
-            detail: "\(probe.millis) ms"
-        )
+    func nostrLatency(of url: URL) async -> Duration? {
+        for case let board as NostrBoard in boards { return await board.nostr.probe(relay: url.absoluteString).map { .milliseconds($0) } }
+        return nil
     }
 }
 
@@ -194,10 +199,6 @@ struct DhtBoard: Board {
         let found = (try? await within(LinkProtocol.boardLimit) { await dht.get(public: key, salt: nil).map { BoardRecord(sequence: $0.seq, value: $0.value) } }) ?? nil
         return found ?? []
     }
-
-    func probe() async -> [NetworkReport.Item] {
-        [NetworkReport.Item(kind, await dht.probe())]
-    }
 }
 
 struct PkarrBoard: Board {
@@ -215,10 +216,6 @@ struct PkarrBoard: Board {
     func get(_ slot: BoardSlot) async -> [BoardRecord] {
         guard let key = try? ed25519PublicKey(seed: slot.key(.boardPkarrKey)) else { return [] }
         return await pkarr.get(public: key).map { BoardRecord(sequence: $0.seq, value: $0.value) }
-    }
-
-    func probe() async -> [NetworkReport.Item] {
-        await pkarr.probe().map { NetworkReport.Item(kind, $0) }
     }
 }
 
@@ -253,10 +250,6 @@ struct NostrBoard: Board {
             let sequence = content.prefix(8).reduce(Int64(0)) { $0 << 8 | Int64($1) }
             return BoardRecord(sequence: sequence, value: Data(content.dropFirst(8)))
         }
-    }
-
-    func probe() async -> [NetworkReport.Item] {
-        await nostr.probe().map { NetworkReport.Item(kind, $0) }
     }
 
     static func tag(_ slot: BoardSlot) -> String {

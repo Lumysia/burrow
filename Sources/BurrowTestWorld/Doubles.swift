@@ -120,6 +120,10 @@ package final class MemoryLan: Sendable {
 
         package func cutOffs() async -> AsyncStream<Void> { AsyncStream { $0.finish() } }
 
+        package func allow(_ isAllowed: Bool) async {}
+
+        package func access() async -> NetworkReport.LocalAccess { .allowed }
+
         package func stop() async { lan.change { $0.entries[id] = nil } }
     }
 }

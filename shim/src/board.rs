@@ -28,6 +28,7 @@ const STAMP: usize = 8;
 const TTL: u32 = 300;
 const NULL_TYPE: u16 = 10;
 const MAX_EVENTS: usize = 64;
+const MAX_PROBE_BODY: usize = 64 << 10;
 const MAX_CONTENT: usize = 8192;
 
 static Z32: LazyLock<Encoding> = LazyLock::new(|| {
@@ -42,13 +43,6 @@ pub struct Found {
     pub value: Vec<u8>,
 }
 
-#[derive(uniffi::Record, Clone, Debug)]
-pub struct Probe {
-    pub target: String,
-    pub reached: bool,
-    pub millis: u64,
-}
-
 #[uniffi::export]
 pub fn ed25519_public_key(seed: Vec<u8>) -> Result<Vec<u8>, ShimError> {
     Ok(signing_key(&seed)?.verifying_key().to_bytes().to_vec())
@@ -57,6 +51,16 @@ pub fn ed25519_public_key(seed: Vec<u8>) -> Result<Vec<u8>, ShimError> {
 #[uniffi::export]
 pub fn nostr_public_key(secret: Vec<u8>) -> Result<Vec<u8>, ShimError> {
     Ok(nostr_keys(&secret)?.public_key().to_bytes().to_vec())
+}
+
+pub(crate) async fn round_trip(client: &reqwest::Client, url: Url, is_answer: impl Fn(reqwest::StatusCode) -> bool) -> Option<u64> {
+    let mut started = Instant::now();
+    for _ in 0..2 {
+        started = Instant::now();
+        let response = client.get(url.clone()).send().await.ok().filter(|response| is_answer(response.status()))?;
+        body(response, MAX_PROBE_BODY).await.ok()?;
+    }
+    Some(started.elapsed().as_millis() as u64)
 }
 
 fn signing_key(seed: &[u8]) -> Result<SigningKey, ShimError> {
@@ -145,10 +149,8 @@ impl Dht {
         found
     }
 
-    pub async fn probe(&self) -> Probe {
-        let started = Instant::now();
-        let nodes = self.inner.info().await.map(|info| info.routing_table_size()).unwrap_or(0);
-        Probe { target: format!("mainline dht ({nodes} nodes)"), reached: nodes > 0, millis: started.elapsed().as_millis() as u64 }
+    pub async fn nodes(&self) -> u64 {
+        self.inner.info().await.map(|info| info.routing_table_size() as u64).unwrap_or(0)
     }
 }
 
@@ -200,16 +202,9 @@ impl Pkarr {
         collect(readings.collect()).await
     }
 
-    pub async fn probe(&self) -> Vec<Probe> {
-        join_all(self.relays.iter().map(|relay| async move {
-            let started = Instant::now();
-            let answered = match address(&relay.url, &[0; 32]) {
-                Some(url) => self.client.get(url).send().await.is_ok(),
-                None => false,
-            };
-            Probe { target: relay.text.clone(), reached: answered, millis: started.elapsed().as_millis() as u64 }
-        }))
-        .await
+    pub async fn probe(&self, relay: String) -> Option<u64> {
+        let relay = self.relays.iter().find(|known| known.text == relay)?;
+        round_trip(&self.client, address(&relay.url, &[0; 32])?, |_| true).await
     }
 }
 
@@ -341,13 +336,9 @@ impl Nostr {
             .collect())
     }
 
-    pub async fn probe(&self) -> Vec<Probe> {
-        join_all(self.relays.iter().map(|relay| async move {
-            let started = Instant::now();
-            let reached = relay.is_reachable().await;
-            Probe { target: relay.name.clone(), reached, millis: started.elapsed().as_millis() as u64 }
-        }))
-        .await
+    pub async fn probe(&self, relay: String) -> Option<u64> {
+        let relay = self.relays.iter().find(|known| known.name == relay)?;
+        Some(relay.round_trip().await?.as_millis() as u64)
     }
 }
 

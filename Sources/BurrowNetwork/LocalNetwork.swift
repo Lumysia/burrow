@@ -20,5 +20,7 @@ package protocol LocalNetwork: Sendable {
     func sightings() async -> AsyncStream<[LocalEntry]>
     func route(to name: String) async -> String?
     func cutOffs() async -> AsyncStream<Void>
+    func allow(_ isAllowed: Bool) async
+    func access() async -> NetworkReport.LocalAccess
     func stop() async
 }

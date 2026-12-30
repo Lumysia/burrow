@@ -68,4 +68,10 @@ package struct EndpointSettings: Hashable, Sendable {
         self.direct = direct
         self.dialLimit = dialLimit
     }
+    func dialable(_ address: DeviceAddress) -> DeviceAddress? {
+        guard !direct, proxy == nil else { return address }
+        let known = Set((relays.map(\.url) + RelayServer.defaults).map(\.serverAddress))
+        let relays = address.relays.filter { URL(string: $0).map { known.contains($0.serverAddress) } ?? false }
+        return relays.isEmpty ? nil : DeviceAddress(endpoint: address.endpoint, relays: relays, direct: [])
+    }
 }
