@@ -106,11 +106,6 @@ package final class MailTransport: Sendable {
     package static func open(_ mail: ReceivedMail, key: Data) -> Data? {
         openMail(raw: mail.raw, key: key)
     }
-
-    package func probe() async -> NetworkReport.Item {
-        let probe = await mailbox.probe()
-        return NetworkReport.Item(name: "Mail \(login.address)", health: probe.reached ? .working : .failing("no login"), detail: "\(probe.millis) ms")
-    }
 }
 
 package final class MailInbox: Sendable {

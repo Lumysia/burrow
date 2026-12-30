@@ -51,6 +51,7 @@ extension Place {
         secrets = configuration.identitySecrets
         book = NetworkBook(store: store, secrets: secrets, defaults: defaults, initial: configuration.network)
         fileRoots = configuration.fileRoots
+        bellHosts = configuration.bellHosts
         now = { Date.now.milliseconds }
     }
 

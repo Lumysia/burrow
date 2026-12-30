@@ -28,6 +28,8 @@ package actor BonjourNetwork: LocalNetwork {
     private var cutOff: Task<Void, Never>?
     private var cutOffWatchers: [UUID: AsyncStream<Void>.Continuation] = [:]
     private var announced: [LocalEntry] = []
+    private var isAllowed = true
+    private var browsing: NetworkReport.LocalAccess = .unknown
     private var port: UInt16?
     private var adverts: [String: Advert] = [:]
     private var retiring: [String: NWListener] = [:]
@@ -67,7 +69,7 @@ package actor BonjourNetwork: LocalNetwork {
     }
 
     package func route(to name: String) async -> String? {
-        guard looksPeerToPeer == true, let sighting = sighted[name] else { return nil }
+        guard isAllowed, looksPeerToPeer == true, let sighting = sighted[name] else { return nil }
         if let route = routes[name] { return await route.address() }
         guard let route = LoopbackRoute(to: sighting.endpoint, onFailure: { [weak self] route in
             Task { await self?.routeFailed(name, route) }
@@ -92,6 +94,25 @@ package actor BonjourNetwork: LocalNetwork {
         return stream
     }
 
+    package func allow(_ isAllowed: Bool) {
+        guard isAllowed != self.isAllowed else { return }
+        self.isAllowed = isAllowed
+        if !isAllowed { leaveNeighbours() }
+        advertise()
+        browse()
+        tellWatchers()
+    }
+
+    package func access() -> NetworkReport.LocalAccess { isAllowed ? browsing : .off }
+
+    private func leaveNeighbours() {
+        sighted = [:]
+        for route in routes.values { route.stop() }
+        routes = [:]
+        for splice in arrivals.values { splice.end() }
+        arrivals = [:]
+    }
+
     package func stop() {
         settle?.cancel()
         cutOff?.cancel()
@@ -105,11 +126,7 @@ package actor BonjourNetwork: LocalNetwork {
         advertise()
         browser?.cancel()
         browser = nil
-        sighted = [:]
-        for route in routes.values { route.stop() }
-        routes = [:]
-        for splice in arrivals.values { splice.end() }
-        arrivals = [:]
+        leaveNeighbours()
         for watcher in watchers.values { watcher.finish() }
         watchers = [:]
         for watcher in cutOffWatchers.values { watcher.finish() }
@@ -181,6 +198,7 @@ package actor BonjourNetwork: LocalNetwork {
     }
 
     private func advertise() {
+        let announced = isAllowed ? announced : []
         let names = Set(announced.map(\.name))
         adverts.keys.filter { !names.contains($0) }.forEach(retire)
         for entry in announced where retiring[entry.name] == nil {
@@ -227,7 +245,8 @@ package actor BonjourNetwork: LocalNetwork {
     private func browse() {
         browser?.cancel()
         browser = nil
-        guard let looksPeerToPeer else { return }
+        browsing = .unknown
+        guard isAllowed, let looksPeerToPeer else { return }
         let browser = NWBrowser(for: .bonjourWithTXTRecord(type: Self.serviceType, domain: nil), using: Self.parameters(peerToPeer: looksPeerToPeer))
         self.browser = browser
         let id = ObjectIdentifier(browser)
@@ -235,11 +254,23 @@ package actor BonjourNetwork: LocalNetwork {
             self?.assumeIsolated { if $0.isBrowsing(with: id) { $0.saw(results) } }
         }
         browser.stateUpdateHandler = { [weak self] state in
-            guard case .failed(let error) = state else { return }
-            Trace(.link).problem("nearby: looking failed, \(error)")
-            self?.assumeIsolated { $0.again { if $0.isBrowsing(with: id) { $0.browse() } } }
+            self?.assumeIsolated { if $0.isBrowsing(with: id) { $0.browserBecame(state, id) } }
         }
         browser.start(queue: queue)
+    }
+
+    private func browserBecame(_ state: NWBrowser.State, _ id: ObjectIdentifier) {
+        switch state {
+        case .ready:
+            browsing = .allowed
+        case .waiting(.dns(DNSServiceErrorType(kDNSServiceErr_PolicyDenied))):
+            browsing = .denied
+        case .failed(let error):
+            Trace(.link).problem("nearby: looking failed, \(error)")
+            again { if $0.isBrowsing(with: id) { $0.browse() } }
+        default:
+            break
+        }
     }
 
     private func isBrowsing(with id: ObjectIdentifier) -> Bool {
@@ -292,7 +323,7 @@ package actor BonjourNetwork: LocalNetwork {
     }
 
     private func arrived(_ connection: NWConnection) {
-        guard let port = port.flatMap(NWEndpoint.Port.init(rawValue:)), arrivals.count < Self.arrivalsAtOnce else { return connection.cancel() }
+        guard isAllowed, let port = port.flatMap(NWEndpoint.Port.init(rawValue:)), arrivals.count < Self.arrivalsAtOnce else { return connection.cancel() }
         let near = NWConnection(host: .ipv4(.loopback), port: port, using: .udp)
         let splice = Splice(near: near, far: connection) { [weak self] splice in
             Task { await self?.arrivalEnded(splice) }

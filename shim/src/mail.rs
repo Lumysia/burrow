@@ -2,7 +2,7 @@ use std::{
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use async_smtp::{
@@ -19,7 +19,7 @@ use pgp::{
 use tokio::io::{AsyncRead, AsyncWrite, BufStream, ReadBuf};
 
 use crate::{
-    Probe, ShimError,
+    ShimError,
     proxy::{self, Proxy, Stream},
 };
 
@@ -180,18 +180,6 @@ impl Mailbox {
         let mut session = self.imap().await?;
         timed(session.select("INBOX")).await?;
         Ok(Arc::new(Inbox { session: tokio::sync::Mutex::new(session) }))
-    }
-
-    pub async fn probe(&self) -> Probe {
-        let started = Instant::now();
-        let reached = match self.imap().await {
-            Ok(mut session) => {
-                let _ = tokio::time::timeout(TIME, session.logout()).await;
-                true
-            }
-            Err(_) => false,
-        };
-        Probe { target: self.account.address.clone(), reached, millis: started.elapsed().as_millis() as u64 }
     }
 }
 

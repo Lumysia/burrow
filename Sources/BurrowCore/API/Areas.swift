@@ -175,6 +175,7 @@ public protocol NetworkControl: Sendable {
     func remove(_ url: URL, from list: ServerList) async throws(BurrowError)
     func restoreDefaults(_ list: ServerList) async throws(BurrowError)
     func replaceMailAccount() async throws(BurrowError) -> String
+    func health() -> AsyncStream<[ServerHealth]>
     func check() async -> NetworkReport
 }
 

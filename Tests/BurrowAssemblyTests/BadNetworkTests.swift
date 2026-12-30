@@ -35,9 +35,29 @@ struct BadNetworkTests {
         await ana.close()
 
         guard case .ready(let again) = try await place.open("Ana") else { Issue.record("not ready"); return }
-        let health = Dictionary(await again.network.check().items.map { ($0.name, $0.health) }, uniquingKeysWith: { first, _ in first })
-        for (_, text) in Self.notServers { #expect(health[text] == .failing("not a server address")) }
-        #expect(health["Relay \(place.net.relayURL.absoluteString)"] == .working)
+        let servers = await again.network.check().servers
+        for (list, text) in Self.notServers { #expect(servers.first { $0.list == list && $0.url.absoluteString == text }?.state == .invalid) }
+        #expect(servers.first { $0.url == place.net.relayURL }?.state == .connected)
+        await again.close()
+        await place.stop()
+    }
+
+    @Test func relayOnlyAppliesAtOnceAndAfterOpeningAgain() async throws {
+        let place = try await Place.start()
+        let ana = try await place.create("Ana")
+        let area = try #require(ana.network as? NetworkArea)
+        #expect(!area.network.address.direct.isEmpty)
+        var options = await ana.network.settings().options
+        options.relayOnly = true
+        try await ana.network.update(options)
+        #expect(area.network.address.direct.isEmpty)
+        #expect(await ana.network.check().isRelayOnly)
+        await ana.close()
+
+        guard case .ready(let again) = try await place.open("Ana") else { Issue.record("not ready"); return }
+        let opened = try #require(again.network as? NetworkArea)
+        #expect(await opened.network.reachable().direct.isEmpty)
+        #expect(!opened.boards.boards.contains { $0.kind == .mainlineDHT })
         await again.close()
         await place.stop()
     }

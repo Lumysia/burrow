@@ -13,7 +13,7 @@ struct NetworkChoice: Sendable {
     let isProxyScriptUnread: Bool
 
     var endpoint: EndpointSettings {
-        EndpointSettings(relays: relays, proxy: proxy)
+        EndpointSettings(relays: relays, proxy: proxy, direct: !options.relayOnly)
     }
 
     var relays: [RelayServer] {
@@ -21,7 +21,7 @@ struct NetworkChoice: Sendable {
     }
 
     var boards: BoardSettings {
-        BoardSettings(mainlineDHT: options.mainlineDHT, dhtBootstrap: dhtBootstrap, nostrRelays: servers[.nostrRelays, default: []], pkarrRelays: servers[.pkarrRelays, default: []], proxy: proxy)
+        BoardSettings(mainlineDHT: options.mainlineDHT && !options.relayOnly, dhtBootstrap: dhtBootstrap, nostrRelays: servers[.nostrRelays, default: []], pkarrRelays: servers[.pkarrRelays, default: []], proxy: proxy)
     }
 }
 

@@ -13,7 +13,7 @@ use noq_proto::congestion::{Bbr3Config, CubicConfig};
 use rustls::crypto::{CryptoProvider, aws_lc_rs};
 use tokio::task::JoinSet;
 
-use crate::{Connection, ProxyBridge, ShimError, frames::FRAMES_AT_ONCE};
+use crate::{Connection, ProxyBridge, ShimError, board::round_trip, frames::FRAMES_AT_ONCE};
 
 #[derive(uniffi::Record)]
 pub struct Relay {
@@ -54,6 +54,21 @@ pub struct EndpointAddress {
     pub id: Vec<u8>,
     pub relays: Vec<String>,
     pub direct: Vec<String>,
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct HomeRelay {
+    pub url: String,
+    pub is_connected: bool,
+}
+
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct NetReport {
+    pub udp_v4: bool,
+    pub udp_v6: bool,
+    pub port_varies_v4: Option<bool>,
+    pub port_varies_v6: Option<bool>,
+    pub sign_in_page: Option<bool>,
 }
 
 #[derive(uniffi::Object)]
@@ -183,6 +198,23 @@ impl Endpoint {
         }
     }
 
+    pub fn home_relays(&self) -> Vec<HomeRelay> {
+        let Some(inner) = self.open() else { return Vec::new() };
+        inner.home_relay_status().get().iter().map(|status| HomeRelay { url: status.url().to_string(), is_connected: status.is_connected() }).collect()
+    }
+
+    pub async fn net_report(&self, within_ms: u64) -> Option<NetReport> {
+        let mut reports = self.open()?.net_report();
+        let report = tokio::time::timeout(Duration::from_millis(within_ms), reports.initialized()).await.ok()?;
+        Some(NetReport {
+            udp_v4: report.udp_v4,
+            udp_v6: report.udp_v6,
+            port_varies_v4: report.mapping_varies_by_dest_ipv4,
+            port_varies_v6: report.mapping_varies_by_dest_ipv6,
+            sign_in_page: report.captive_portal,
+        })
+    }
+
     pub async fn connect(&self, to: EndpointAddress) -> Result<Arc<Connection>, ShimError> {
         let addr = endpoint_addr(&to)?;
         let inner = self.open().ok_or_else(|| ShimError::unreachable("the endpoint is closed"))?;
@@ -288,20 +320,16 @@ pub fn endpoint_addr(address: &EndpointAddress) -> Result<EndpointAddr, ShimErro
 }
 
 #[uniffi::export(async_runtime = "tokio")]
-pub async fn probe_relay(url: String, proxy: Option<String>) -> crate::Probe {
-    let started = std::time::Instant::now();
-    let reached = async {
-        let ping = url::Url::parse(&url).ok()?.join("ping").ok()?;
-        let tls = rustls::ClientConfig::builder_with_provider(post_quantum_only())
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .ok()?
-            .with_root_certificates(rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() })
-            .with_no_client_auth();
-        let mut builder = reqwest::Client::builder().tls_backend_preconfigured(tls).timeout(Duration::from_secs(8));
-        if let Some(proxy) = proxy {
-            builder = builder.proxy(reqwest::Proxy::all(proxy).ok()?);
-        }
-        builder.build().ok()?.get(ping).send().await.ok().map(|response| response.status().is_success())
-    };
-    crate::Probe { target: url.clone(), reached: reached.await.unwrap_or(false), millis: started.elapsed().as_millis() as u64 }
+pub async fn probe_relay(url: String, proxy: Option<String>) -> Option<u64> {
+    let ping = url::Url::parse(&url).ok()?.join("ping").ok()?;
+    let tls = rustls::ClientConfig::builder_with_provider(post_quantum_only())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .ok()?
+        .with_root_certificates(rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() })
+        .with_no_client_auth();
+    let mut builder = reqwest::Client::builder().tls_backend_preconfigured(tls).timeout(Duration::from_secs(8));
+    if let Some(proxy) = proxy {
+        builder = builder.proxy(reqwest::Proxy::all(proxy).ok()?);
+    }
+    round_trip(&builder.build().ok()?, ping, |status| status.is_success()).await
 }

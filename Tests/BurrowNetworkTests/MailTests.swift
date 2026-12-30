@@ -32,7 +32,7 @@ struct MailTests {
         let real = server.login(for: "carol@test.example")
         let wrong = MailLogin(address: real.address, login: real.login, password: "not it", imap: real.imap, smtp: real.smtp)
         await #expect(throws: MailError.unreachable) { try await MailTransport(login: wrong).inbox() }
-        #expect(try await MailTransport(login: real).probe().health == .working)
+        _ = try await MailTransport(login: real).inbox()
         server.stop()
     }
 

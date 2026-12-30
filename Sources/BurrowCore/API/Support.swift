@@ -110,31 +110,3 @@ public struct HistoryGap: Identifiable, Hashable, Sendable {
 
     public var id: ID { ID(scope: scope, author: author, first: sequences.lowerBound) }
 }
-
-public struct NetworkReport: Hashable, Sendable {
-    public struct Item: Hashable, Sendable {
-        public enum Health: Hashable, Sendable {
-            case working
-            case failing(String)
-            case off
-        }
-
-        public let name: String
-        public let health: Health
-        public let detail: String?
-
-        public init(name: String, health: Health, detail: String? = nil) {
-            self.name = name
-            self.health = health
-            self.detail = detail
-        }
-    }
-
-    public let items: [Item]
-    public let peers: [PeerDevice: [NetworkPath]]
-
-    public init(items: [Item], peers: [PeerDevice: [NetworkPath]]) {
-        self.items = items
-        self.peers = peers
-    }
-}

@@ -7,14 +7,16 @@ final class NetworkArea: NetworkControl {
     let book: NetworkBook
     let network: IrohNetwork
     let boards: Boards
+    let lan: (any LocalNetwork)?
     let mailing: Mailing
     let doorbell: Doorbell
     let ownRinger: OwnRinger
 
-    init(book: NetworkBook, network: IrohNetwork, boards: Boards, mailing: Mailing, doorbell: Doorbell, ownRinger: OwnRinger) {
+    init(book: NetworkBook, network: IrohNetwork, boards: Boards, lan: (any LocalNetwork)?, mailing: Mailing, doorbell: Doorbell, ownRinger: OwnRinger) {
         self.book = book
         self.network = network
         self.boards = boards
+        self.lan = lan
         self.mailing = mailing
         self.doorbell = doorbell
         self.ownRinger = ownRinger
@@ -34,6 +36,10 @@ final class NetworkArea: NetworkControl {
         guard await SystemProxy.route(for: options.proxy, reaching: book.defaults.servers[.relays]?.first).url?.isProxyAddress ?? true else { throw .invalid }
         try await doorbell.set(options.bells, heldBy: options.bellHolders)
         try book.setOptions(options)
+        doorbell.set(relayOnly: options.relayOnly)
+        await lan?.allow(options.localDiscovery && !options.relayOnly)
+        await network.set(relayOnly: options.relayOnly)
+        do { try await boards.setMainlineDHT(options.mainlineDHT && !options.relayOnly) } catch { Trace(.relays).problem("Mainline DHT did not start, waiting for the next open") }
         try await mailing.setEnabled(options.mail)
     }
 
@@ -72,8 +78,24 @@ final class NetworkArea: NetworkControl {
         try await mailing.replaceAccount()
     }
 
+    func health() -> AsyncStream<[ServerHealth]> {
+        let (health, show) = AsyncStream<[ServerHealth]>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let following = Task {
+            defer { show.finish() }
+            guard let choice = try? await book.choice() else { return }
+            for await servers in check(of: choice).health() { show.yield(servers) }
+        }
+        show.onTermination = { _ in following.cancel() }
+        return health
+    }
+
     func check() async -> NetworkReport {
         let choice = try? await book.choice()
-        return await NetworkCheck.report(relays: choice?.relays ?? [], proxy: choice?.proxy, network: network, boards: boards, refused: choice?.refused ?? [:], isProxyScriptUnread: choice?.isProxyScriptUnread ?? false)
+        let proxy: NetworkReport.ProxyUse = choice?.isProxyScriptUnread == true ? .scriptUnread : choice?.proxy == nil ? .none : .used
+        return await check(of: choice).report(proxy: proxy, localAccess: await lan?.access() ?? .off)
+    }
+
+    private func check(of choice: NetworkChoice?) -> NetworkCheck {
+        NetworkCheck(servers: choice?.servers ?? [:], refused: choice?.refused ?? [:], proxy: choice?.proxy, network: network, boards: boards)
     }
 }

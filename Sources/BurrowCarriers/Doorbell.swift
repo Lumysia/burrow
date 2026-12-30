@@ -62,17 +62,21 @@ package final class Doorbell: Sendable {
     private let membership: PeopleMembership
     private let fence: PushFence
     private let proxied: Bool
+    private let knownHosts: Set<String>
+    private let isRelayOnly: Mutex<Bool>
     let time: RingTime
     private let now: @Sendable () -> UInt64
     private let lines = Mutex<[LineKey: Line]>([:])
     private let ended = Mutex<[DeviceID: Set<PushTarget>]>([:])
     package let bells: Bells
 
-    package init(me: PeerDevice, engine: SyncEngine, store: Store, membership: PeopleMembership, secrets: any SecretStore, proxied: Bool, fence: PushFence = .publicHTTPS, time: RingTime = .real, now: @escaping @Sendable () -> UInt64) {
+    package init(me: PeerDevice, engine: SyncEngine, store: Store, membership: PeopleMembership, secrets: any SecretStore, proxied: Bool, knownHosts: Set<String> = [], relayOnly: Bool = false, fence: PushFence = .publicHTTPS, time: RingTime = .real, now: @escaping @Sendable () -> UInt64) {
         self.me = me
         self.engine = engine
         self.membership = membership
         self.proxied = proxied
+        self.knownHosts = knownHosts
+        isRelayOnly = Mutex(relayOnly)
         self.fence = fence
         self.time = time
         self.now = now
@@ -87,6 +91,14 @@ package final class Doorbell: Sendable {
         try await write(isOwn ? [] : targets, to: PushTarget.kind)
         try await write(isOwn ? targets : [], to: PushTarget.ownKind)
         await self.bells.setCarrying(targets.contains(where: \.carriesMessages))
+    }
+
+    package func set(relayOnly: Bool) {
+        isRelayOnly.withLock { $0 = relayOnly }
+    }
+
+    private func mayRing(_ url: URL, of device: PeerDevice) -> Bool {
+        device.person == me.person || !isRelayOnly.withLock { $0 } || url.host.map { knownHosts.contains($0.lowercased()) } ?? false
     }
 
     private func write(_ targets: [PushTarget], to kind: KindDescriptor) async throws(BurrowError) {
@@ -138,7 +150,7 @@ package final class Doorbell: Sendable {
             ended[device.device]?.formIntersection(targets)
             return ended[device.device] ?? []
         }
-        return targets.filter { $0.url != nil }.prefix(Bell.most).filter { !ended.contains($0) }
+        return targets.filter { $0.url.map { mayRing($0, of: device) } ?? false }.prefix(Bell.most).filter { !ended.contains($0) }
     }
 
     private func carry(_ due: [DueBell], to device: PeerDevice, under key: BellKey, by relays: [PushTarget], for reason: RingReason) async -> Bool {
@@ -190,7 +202,7 @@ package final class Doorbell: Sendable {
     private func send(to targets: [PushTarget], of device: PeerDevice, _ request: (PushTarget) -> (URL) -> URLRequest?) async -> Answer {
         var answers: Set<Answer> = []
         for target in targets where !ended.withLock({ $0[device.device]?.contains(target) ?? false }) {
-            let answer = await send(to: target, request(target))
+            let answer = await send(to: target, of: device, request(target))
             if answer == .taken { return .taken }
             if answer == .gone { ended.withLock { _ = $0[device.device, default: []].insert(target) } }
             answers.insert(answer)
@@ -198,8 +210,8 @@ package final class Doorbell: Sendable {
         return answers.contains(.failed) ? .failed : .gone
     }
 
-    private func send(to target: PushTarget, _ request: (URL) -> URLRequest?) async -> Answer {
-        guard let url = target.url, await fence.admits(url), var request = request(url) else { return .failed }
+    private func send(to target: PushTarget, of device: PeerDevice, _ request: (URL) -> URLRequest?) async -> Answer {
+        guard let url = target.url, mayRing(url, of: device), await fence.admits(url), var request = request(url) else { return .failed }
         for (field, value) in ["User-Agent": "Burrow", "Accept-Language": "*", "Accept-Encoding": "identity"] { request.setValue(value, forHTTPHeaderField: field) }
         let answer = StatusAnswer()
         let session = URLSession(configuration: Self.forgetful, delegate: answer, delegateQueue: nil)

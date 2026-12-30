@@ -11,6 +11,7 @@ struct PeerDial {
     let directory: any DeviceDirectory
     let addresses: any AddressBook
     let table: LinkTable
+    let settings: EndpointSettings
 
     private enum Step: Sendable {
         case lookUp
@@ -83,6 +84,10 @@ struct PeerDial {
     }
 
     private func connect(to address: DeviceAddress, _ deliver: AsyncStream<Step>.Continuation) {
+        guard let address = settings.dialable(address) else {
+            deliver.yield(.unreachable(ChannelError.unreachable))
+            return
+        }
         Task { [endpoint] in
             do {
                 let connection = try await endpoint.connect(to: address.shim)

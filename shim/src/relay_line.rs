@@ -1,12 +1,12 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use futures_util::{SinkExt, StreamExt};
 use n0_future::time::timeout;
-use nostr::prelude::{ClientMessage, Event, Filter, RelayMessage, SubscriptionId};
+use nostr::prelude::{ClientMessage, Event, EventId, Filter, RelayMessage, SubscriptionId};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 use tokio_websockets::{ClientBuilder, Limits, Message};
 use url::Url;
@@ -127,8 +127,17 @@ impl RelayLine {
         (complete || !events.is_empty()).then_some(events)
     }
 
-    pub(crate) async fn is_reachable(&self) -> bool {
-        timeout(WAIT, self.connect()).await.ok().flatten().is_some()
+    pub(crate) async fn round_trip(&self) -> Option<Duration> {
+        let id = SubscriptionId::generate();
+        let (key, text) = (id.to_string(), ClientMessage::req(id, vec![Filter::new().id(EventId::from_byte_array([0; 32]))]).as_json());
+        let answered = async {
+            let _reading = self.reads.acquire().await.ok()?;
+            self.replacing(None).await?;
+            let started = Instant::now();
+            self.ask(key, text).await?;
+            Some(started.elapsed())
+        };
+        timeout(WAIT, answered).await.ok().flatten()
     }
 
     async fn ask(&self, key: String, text: String) -> Option<Answer> {

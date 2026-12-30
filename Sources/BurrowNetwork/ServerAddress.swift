@@ -12,5 +12,11 @@ extension ServerList {
 }
 
 extension URL {
+    package var serverAddress: String {
+        let host = host()?.lowercased().trimmingCharacters(in: ["."]) ?? ""
+        let port = port ?? (scheme == "https" || scheme == "wss" ? 443 : 80)
+        return "\(host):\(port)\(path().hasSuffix("/") ? String(path().dropLast()) : path())"
+    }
+
     package var isProxyAddress: Bool { (try? Nostr(relays: [], proxy: absoluteString)) != nil }
 }

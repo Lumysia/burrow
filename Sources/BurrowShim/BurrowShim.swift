@@ -997,7 +997,7 @@ public protocol DhtProtocol: AnyObject, Sendable {
     
     func get(`public`: Data, salt: Data?) async  -> [Found]
     
-    func probe() async  -> Probe
+    func nodes() async  -> UInt64
     
     func put(seed: Data, salt: Data?, seq: Int64, value: Data) async throws 
     
@@ -1087,18 +1087,18 @@ open func get(`public`: Data, salt: Data?)async  -> [Found]  {
         )
 }
     
-open func probe()async  -> Probe  {
+open func nodes()async  -> UInt64  {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
-                uniffi_burrow_shim_fn_method_dht_probe(
+                uniffi_burrow_shim_fn_method_dht_nodes(
                         self.uniffiCloneHandle()
                 )
             },
-            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
-            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
-            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterTypeProbe_lift,
+            pollFunc: ffi_burrow_shim_rust_future_poll_u64,
+            completeFunc: ffi_burrow_shim_rust_future_complete_u64,
+            freeFunc: ffi_burrow_shim_rust_future_free_u64,
+            liftFunc: FfiConverterUInt64.lift,
             errorHandler: nil
             
         )
@@ -1182,9 +1182,13 @@ public protocol EndpointProtocol: AnyObject, Sendable {
     
     func connect(to: EndpointAddress) async throws  -> Connection
     
+    func homeRelays()  -> [HomeRelay]
+    
     func id()  -> Data
     
     func localPort()  -> UInt16?
+    
+    func netReport(withinMs: UInt64) async  -> NetReport?
     
 }
 open class Endpoint: EndpointProtocol, @unchecked Sendable {
@@ -1331,6 +1335,15 @@ open func connect(to: EndpointAddress)async throws  -> Connection  {
         )
 }
     
+open func homeRelays() -> [HomeRelay]  {
+    return try!  FfiConverterSequenceTypeHomeRelay.lift(try! rustCall() {
+        uniffiCallStatus in
+    uniffi_burrow_shim_fn_method_endpoint_home_relays(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+})
+}
+    
 open func id() -> Data  {
     return try!  FfiConverterData.lift(try! rustCall() {
         uniffiCallStatus in
@@ -1347,6 +1360,23 @@ open func localPort() -> UInt16?  {
             self.uniffiCloneHandle(),uniffiCallStatus
     )
 })
+}
+    
+open func netReport(withinMs: UInt64)async  -> NetReport?  {
+    return
+        try!  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_burrow_shim_fn_method_endpoint_net_report(
+                        self.uniffiCloneHandle(),FfiConverterUInt64.lower(withinMs)
+                )
+            },
+            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
+            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
+            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionTypeNetReport.lift,
+            errorHandler: nil
+            
+        )
 }
     
 
@@ -1699,8 +1729,6 @@ public protocol MailboxProtocol: AnyObject, Sendable {
     
     func `open`() async throws  -> Inbox
     
-    func probe() async  -> Probe
-    
     func send(to: String, mail: Data) async throws 
     
 }
@@ -1780,23 +1808,6 @@ open func `open`()async throws  -> Inbox  {
             freeFunc: ffi_burrow_shim_rust_future_free_u64,
             liftFunc: FfiConverterTypeInbox_lift,
             errorHandler: FfiConverterTypeShimError_lift
-        )
-}
-    
-open func probe()async  -> Probe  {
-    return
-        try!  await uniffiRustCallAsync(
-            rustFutureFunc: {
-                uniffi_burrow_shim_fn_method_mailbox_probe(
-                        self.uniffiCloneHandle()
-                )
-            },
-            pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
-            completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
-            freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterTypeProbe_lift,
-            errorHandler: nil
-            
         )
 }
     
@@ -2050,7 +2061,7 @@ public func FfiConverterTypeMessageStream_lift(_ handle: UInt64) throws -> Messa
 
 public protocol NostrProtocol: AnyObject, Sendable {
     
-    func probe() async  -> [Probe]
+    func probe(relay: String) async  -> UInt64?
     
     func publish(secret: Data, kind: UInt16, tags: [[String]], content: String, createdAt: UInt64, work: UInt8) async throws 
     
@@ -2120,18 +2131,18 @@ public convenience init(relays: [String], proxy: String?)throws  {
     
 
     
-open func probe()async  -> [Probe]  {
+open func probe(relay: String)async  -> UInt64?  {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_burrow_shim_fn_method_nostr_probe(
-                        self.uniffiCloneHandle()
+                        self.uniffiCloneHandle(),FfiConverterString.lower(relay)
                 )
             },
             pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
             completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
             freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterSequenceTypeProbe.lift,
+            liftFunc: FfiConverterOptionUInt64.lift,
             errorHandler: nil
             
         )
@@ -2223,7 +2234,7 @@ public protocol PkarrProtocol: AnyObject, Sendable {
     
     func get(`public`: Data) async  -> [Found]
     
-    func probe() async  -> [Probe]
+    func probe(relay: String) async  -> UInt64?
     
     func put(seed: Data, seq: Int64, value: Data) async throws  -> UInt32
     
@@ -2308,18 +2319,18 @@ open func get(`public`: Data)async  -> [Found]  {
         )
 }
     
-open func probe()async  -> [Probe]  {
+open func probe(relay: String)async  -> UInt64?  {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_burrow_shim_fn_method_pkarr_probe(
-                        self.uniffiCloneHandle()
+                        self.uniffiCloneHandle(),FfiConverterString.lower(relay)
                 )
             },
             pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
             completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
             freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterSequenceTypeProbe.lift,
+            liftFunc: FfiConverterOptionUInt64.lift,
             errorHandler: nil
             
         )
@@ -2783,6 +2794,60 @@ public func FfiConverterTypeFound_lift(_ buf: RustBuffer) throws -> Found {
 }
 
 
+public struct HomeRelay: Equatable, Hashable {
+    public var url: String
+    public var isConnected: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(url: String, isConnected: Bool) {
+        self.url = url
+        self.isConnected = isConnected
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension HomeRelay: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHomeRelay: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HomeRelay {
+        return
+            try HomeRelay(
+                url: FfiConverterString.read(from: &buf), 
+                isConnected: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: HomeRelay, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.url, into: &buf)
+        FfiConverterBool.write(value.isConnected, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHomeRelay_lift(_ buf: RustBuffer) throws -> HomeRelay {
+    return try FfiConverterTypeHomeRelay.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeHomeRelay_lower(_ value: HomeRelay) -> RustBuffer {
+    return FfiConverterTypeHomeRelay.lower(value)
+}
+
+
 public struct LoadInfo: Equatable, Hashable {
     public var path: String
     public var rttMicros: UInt64
@@ -3028,6 +3093,72 @@ public func FfiConverterTypeMailServer_lift(_ buf: RustBuffer) throws -> MailSer
 #endif
 @Sendable public func FfiConverterTypeMailServer_lower(_ value: MailServer) -> RustBuffer {
     return FfiConverterTypeMailServer.lower(value)
+}
+
+
+public struct NetReport: Equatable, Hashable {
+    public var udpV4: Bool
+    public var udpV6: Bool
+    public var portVariesV4: Bool?
+    public var portVariesV6: Bool?
+    public var signInPage: Bool?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(udpV4: Bool, udpV6: Bool, portVariesV4: Bool?, portVariesV6: Bool?, signInPage: Bool?) {
+        self.udpV4 = udpV4
+        self.udpV6 = udpV6
+        self.portVariesV4 = portVariesV4
+        self.portVariesV6 = portVariesV6
+        self.signInPage = signInPage
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension NetReport: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNetReport: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NetReport {
+        return
+            try NetReport(
+                udpV4: FfiConverterBool.read(from: &buf), 
+                udpV6: FfiConverterBool.read(from: &buf), 
+                portVariesV4: FfiConverterOptionBool.read(from: &buf), 
+                portVariesV6: FfiConverterOptionBool.read(from: &buf), 
+                signInPage: FfiConverterOptionBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NetReport, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.udpV4, into: &buf)
+        FfiConverterBool.write(value.udpV6, into: &buf)
+        FfiConverterOptionBool.write(value.portVariesV4, into: &buf)
+        FfiConverterOptionBool.write(value.portVariesV6, into: &buf)
+        FfiConverterOptionBool.write(value.signInPage, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNetReport_lift(_ buf: RustBuffer) throws -> NetReport {
+    return try FfiConverterTypeNetReport.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNetReport_lower(_ value: NetReport) -> RustBuffer {
+    return FfiConverterTypeNetReport.lower(value)
 }
 
 
@@ -3280,64 +3411,6 @@ public func FfiConverterTypePathInfo_lift(_ buf: RustBuffer) throws -> PathInfo 
 #endif
 @Sendable public func FfiConverterTypePathInfo_lower(_ value: PathInfo) -> RustBuffer {
     return FfiConverterTypePathInfo.lower(value)
-}
-
-
-public struct Probe: Equatable, Hashable {
-    public var target: String
-    public var reached: Bool
-    public var millis: UInt64
-
-    // Default memberwise initializers are never public by default, so we
-    // declare one manually.
-    public init(target: String, reached: Bool, millis: UInt64) {
-        self.target = target
-        self.reached = reached
-        self.millis = millis
-    }
-
-    
-
-    
-}
-
-#if compiler(>=6)
-extension Probe: Sendable {}
-#endif
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public struct FfiConverterTypeProbe: FfiConverterRustBuffer {
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Probe {
-        return
-            try Probe(
-                target: FfiConverterString.read(from: &buf), 
-                reached: FfiConverterBool.read(from: &buf), 
-                millis: FfiConverterUInt64.read(from: &buf)
-        )
-    }
-
-    public static func write(_ value: Probe, into buf: inout [UInt8]) {
-        FfiConverterString.write(value.target, into: &buf)
-        FfiConverterBool.write(value.reached, into: &buf)
-        FfiConverterUInt64.write(value.millis, into: &buf)
-    }
-}
-
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-public func FfiConverterTypeProbe_lift(_ buf: RustBuffer) throws -> Probe {
-    return try FfiConverterTypeProbe.lift(buf)
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-@Sendable public func FfiConverterTypeProbe_lower(_ value: Probe) -> RustBuffer {
-    return FfiConverterTypeProbe.lower(value)
 }
 
 
@@ -3723,6 +3796,30 @@ fileprivate struct FfiConverterOptionUInt64: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionBool: FfiConverterRustBuffer {
+    typealias SwiftType = Bool?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterBool.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterBool.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
     typealias SwiftType = String?
 
@@ -3859,6 +3956,30 @@ fileprivate struct FfiConverterOptionTypeLoadInfo: FfiConverterRustBuffer {
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeLoadInfo.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeNetReport: FfiConverterRustBuffer {
+    typealias SwiftType = NetReport?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeNetReport.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeNetReport.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -4041,6 +4162,31 @@ fileprivate struct FfiConverterSequenceTypeFound: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeHomeRelay: FfiConverterRustBuffer {
+    typealias SwiftType = [HomeRelay]
+
+    public static func write(_ value: [HomeRelay], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeHomeRelay.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [HomeRelay] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [HomeRelay]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeHomeRelay.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeNostrEvent: FfiConverterRustBuffer {
     typealias SwiftType = [NostrEvent]
 
@@ -4083,31 +4229,6 @@ fileprivate struct FfiConverterSequenceTypePathInfo: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypePathInfo.read(from: &buf))
-        }
-        return seq
-    }
-}
-
-#if swift(>=5.8)
-@_documentation(visibility: private)
-#endif
-fileprivate struct FfiConverterSequenceTypeProbe: FfiConverterRustBuffer {
-    typealias SwiftType = [Probe]
-
-    public static func write(_ value: [Probe], into buf: inout [UInt8]) {
-        let len = Int32(value.count)
-        writeInt(&buf, len)
-        for item in value {
-            FfiConverterTypeProbe.write(item, into: &buf)
-        }
-    }
-
-    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Probe] {
-        let len: Int32 = try readInt(&buf)
-        var seq = [Probe]()
-        seq.reserveCapacity(Int(len))
-        for _ in 0 ..< len {
-            seq.append(try FfiConverterTypeProbe.read(from: &buf))
         }
         return seq
     }
@@ -4233,7 +4354,7 @@ public func defaultRelays() -> [String]  {
     )
 })
 }
-public func probeRelay(url: String, proxy: String?)async  -> Probe  {
+public func probeRelay(url: String, proxy: String?)async  -> UInt64?  {
     return
         try!  await uniffiRustCallAsync(
             rustFutureFunc: {
@@ -4243,7 +4364,7 @@ public func probeRelay(url: String, proxy: String?)async  -> Probe  {
             pollFunc: ffi_burrow_shim_rust_future_poll_rust_buffer,
             completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
             freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
-            liftFunc: FfiConverterTypeProbe_lift,
+            liftFunc: FfiConverterOptionUInt64.lift,
             errorHandler: nil
             
         )
@@ -4315,7 +4436,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_func_default_relays() != 33637) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_func_probe_relay() != 55312) {
+    if (uniffi_burrow_shim_checksum_func_probe_relay() != 25212) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_func_create_chatmail_account() != 4607) {
@@ -4333,13 +4454,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_dht_get() != 39036) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_dht_probe() != 9794) {
+    if (uniffi_burrow_shim_checksum_method_dht_nodes() != 44908) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_dht_put() != 65439) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_nostr_probe() != 50841) {
+    if (uniffi_burrow_shim_checksum_method_nostr_probe() != 16150) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_nostr_publish() != 21182) {
@@ -4351,7 +4472,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_pkarr_get() != 10736) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_pkarr_probe() != 58775) {
+    if (uniffi_burrow_shim_checksum_method_pkarr_probe() != 40876) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_pkarr_put() != 55749) {
@@ -4432,10 +4553,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_endpoint_connect() != 20339) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_burrow_shim_checksum_method_endpoint_home_relays() != 23294) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_burrow_shim_checksum_method_endpoint_id() != 43540) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_endpoint_local_port() != 54639) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_burrow_shim_checksum_method_endpoint_net_report() != 6862) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_frameinbox_end() != 7373) {
@@ -4454,9 +4581,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_mailbox_open() != 4) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_burrow_shim_checksum_method_mailbox_probe() != 17121) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_mailbox_send() != 11551) {
