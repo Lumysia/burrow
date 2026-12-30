@@ -12,11 +12,15 @@ final class ShareDesk: Sendable {
         var isClosed = false
     }
 
+    static let patience: Duration = .seconds(30)
+
+    private let patience: Duration
     private let blocks: @Sendable (PeerDevice) -> Bool
     private let offers = Newest<[GameShare]>([])
     private let state = Mutex(State())
 
-    init(blocks: @escaping @Sendable (PeerDevice) -> Bool) {
+    init(patience: Duration = patience, blocks: @escaping @Sendable (PeerDevice) -> Bool) {
+        self.patience = patience
         self.blocks = blocks
     }
 
@@ -37,7 +41,7 @@ final class ShareDesk: Sendable {
     }
 
     func watch(_ sharer: PeerDevice) -> WatchedGame {
-        let game = WatchedGame(sharer) { [weak self] game in
+        let game = WatchedGame(sharer, patience: patience) { [weak self] game in
             self?.state.withLock { if $0.watched[game.sharer] === game { $0.watched[game.sharer] = nil } }
         }
         state.withLock { state in
@@ -70,7 +74,11 @@ final class ShareDesk: Sendable {
 
     func take(_ note: ShareNote, from peer: PeerDevice) {
         state.withLock { state in
-            guard !state.isClosed, state.present.contains(peer), !blocks(peer) else { return }
+            guard !state.isClosed else { return }
+            guard state.present.contains(peer), !blocks(peer) else {
+                if case .ended = note { state.watched.removeValue(forKey: peer)?.end() }
+                return
+            }
             switch note {
             case .offered(let details, let isHeld):
                 guard details.count <= Limits.shareDetailsBytes else { return }
@@ -82,6 +90,7 @@ final class ShareDesk: Sendable {
                 state.offers.removeAll { $0.from == peer }
                 offers.show(state.offers)
                 state.watched.removeValue(forKey: peer)?.end()
+            case .watch(true) where state.mine == nil: state.routes[peer]?.post(.ended)
             case .watch, .refresh: state.mine?.take(note, from: peer)
             case .pad(let hasPad): state.watched[peer]?.setPad(hasPad)
             }

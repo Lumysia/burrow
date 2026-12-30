@@ -97,8 +97,53 @@ struct SharingTests {
         #expect(try await eventually { again.viewers.value.count == 1 })
         again.show(1...1, whole: 1)
         #expect(try await eventually { second.times == [1] })
+        let nothing = Viewing(atAna.line.watch(ben.peer))
+        #expect(try await eventually { nothing.pictures.isOver })
         await atAna.line.leave()
         #expect(try await eventually { again.viewers.value.isEmpty && seen.value.isEmpty })
+        #expect(try await eventually { second.pictures.isOver && second.sounds.isOver })
+    }
+
+    @Test(arguments: [true, false])
+    func aGuestWhoLeavesEndsTheirGameForEveryoneInTheRoom(isRemoved: Bool) async throws {
+        let world = World.live()
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cleo = try await world.person(named: "Cleo")
+        let room = try await ana.live.openRoom(access: .inviteOnly, guestLimit: nil)
+        let (atBen, atCleo) = (try await ben.live.join(room.ticket), try await cleo.live.join(room.ticket))
+        let benVoice = try await atBen.joinVoice()
+        let (host, cleoVoice) = (try await room.joinVoice(), try await atCleo.joinVoice())
+        let (atHost, seenByCleo) = (offers(host), offers(cleoVoice))
+        let game = Sharing(try benVoice.share(Data([1])))
+        #expect(try await eventually { atHost.value.count == 1 && seenByCleo.value.count == 1 })
+        let views = [Viewing(host.watch(ben.peer)), Viewing(cleoVoice.watch(ben.peer))]
+        #expect(try await eventually { game.viewers.value.count == 2 })
+        if isRemoved { await room.remove(ben.peer) } else { await benVoice.leave() }
+        #expect(try await eventually { views.allSatisfy { $0.pictures.isOver && $0.sounds.isOver } })
+    }
+
+    @Test func aGameWhosePlayerStaysAwayEnds() async throws {
+        let sharer = PeerDevice(person: .random(), device: .random())
+        let desk = ShareDesk(patience: .milliseconds(100)) { _ in false }
+        let view = Viewing(desk.watch(sharer))
+        #expect(try await eventually { view.pictures.isOver })
+    }
+
+    @Test func onlyWhoMayPlayIsHeard() async throws {
+        let viewer = PeerDevice(person: .random(), device: .random())
+        let game = SharedGame(details: Data()) { _ in }
+        let line = Sharing(game)
+        game.reach([:], present: [viewer])
+        game.take(.watch(true), from: viewer)
+        game.take(PadStates(number: 1, newestFirst: [Data([1])]), from: viewer)
+        game.setPad(viewer, true)
+        game.take(PadStates(number: 2, newestFirst: [Data([2])]), from: viewer)
+        game.setPad(viewer, false)
+        game.take(PadStates(number: 3, newestFirst: [Data([3])]), from: viewer)
+        game.stop()
+        #expect(try await eventually { line.inputs.isOver })
+        #expect(line.inputs.values == [PadInput(from: viewer, state: Data([2])), PadInput(from: viewer, state: nil)])
     }
 
     @Test func aGuestsGameReachesTheRoomThroughTheHost() async throws {

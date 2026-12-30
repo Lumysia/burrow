@@ -169,6 +169,7 @@ final class RoomVoice: Sendable {
     private func end(_ ends: (UInt16, Guest) -> Bool) {
         let ending = state.withLock { state in
             let ending = state.guests.filter { ends($0.key, $0.value) }
+            for slot in ending.keys { shares.take(.ended, for: RoomFrame.host, from: slot) }
             for slot in ending.keys {
                 state.guests[slot] = nil
                 state.loudest.remove(slot)

@@ -349,9 +349,9 @@ package final class CallBoard: Calls {
     }
 
     private func finish(_ mine: Mine) {
+        mine.voice.desk.finish()
         for leg in mine.legs.values { leg.end() }
         mine.voice.inbox.finish()
-        mine.voice.desk.finish()
     }
 
     private func hear(_ datagram: Data, from peer: PeerDevice, on line: MediaLine, in scope: Scope) {
