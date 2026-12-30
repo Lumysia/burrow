@@ -31,9 +31,16 @@ extension FakeBurrow: Identity {
 
     public func approve(_ request: DeviceRequest) async throws(BurrowError) {
         _ = addLinkedDevice(named: request.name)
+        forget(request)
     }
 
-    public func deny(_ request: DeviceRequest) async {}
+    public func deny(_ request: DeviceRequest) async {
+        forget(request)
+    }
+
+    private func forget(_ request: DeviceRequest) {
+        devices.update(requests: devices.requests.filter { $0.id != request.id })
+    }
 
     public func removeDevice(_ device: DeviceID) async throws(BurrowError) {
         guard let entry = deviceEntries.first(where: { $0.id == device }), !entry.isThisDevice else { throw .notAllowed }

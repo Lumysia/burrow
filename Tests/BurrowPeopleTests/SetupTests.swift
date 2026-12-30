@@ -144,6 +144,8 @@ struct SetupTests {
             let asked = try #require(request)
             #expect(asked.name == (approved ? "Phone" : "Unknown"))
             #expect(asked.via == tablet.peer.device)
+            await MainActor.run { #expect(mac.devices.requests == [asked]) }
+            #expect(await MainActor.run { tablet.devices.requests.isEmpty })
             if approved {
                 try await mac.people.approve(asked)
                 guard case .linked = try await newSteps.next() else { Issue.record("not linked"); return }
@@ -152,6 +154,7 @@ struct SetupTests {
                 await #expect(throws: (any Error).self) { _ = try await newSteps.next() }
                 #expect(link.joined == nil)
             }
+            #expect(await MainActor.run { mac.devices.requests.isEmpty })
         }
     }
 

@@ -12,6 +12,8 @@ public enum PersonName: Hashable, Sendable {
 @Observable
 public final class DeviceList {
     public private(set) var all: [Device] = []
+    public private(set) var requests: [DeviceRequest] = []
+    public private(set) var forked: Set<DeviceID> = []
 
     package init() {}
 
@@ -21,6 +23,16 @@ public final class DeviceList {
             if lhs.isKeeper != rhs.isKeeper { return lhs.isKeeper }
             return byName(lhs.name, lhs.id, rhs.name, rhs.id)
         }
+    }
+
+    package func update(requests: [DeviceRequest]) {
+        guard requests != self.requests else { return }
+        self.requests = requests
+    }
+
+    package func update(forked: Set<DeviceID>) {
+        guard forked != self.forked else { return }
+        self.forked = forked
     }
 
     public var thisDevice: Device? { all.first(where: \.isThisDevice) }

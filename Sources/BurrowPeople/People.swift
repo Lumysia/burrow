@@ -62,7 +62,6 @@ package actor People {
         try await upkeep()
         try await publishCurrent()
         await showDevices()
-        try announcePendingRequests()
     }
 
     package func close() {
@@ -81,7 +80,10 @@ package actor People {
     }
 
     private func reportForks() async throws(BurrowError) {
-        for (_, author) in try await engine.forkedLogs() {
+        let forks = try await engine.forkedLogs().map(\.1)
+        let own = try book.listing(of: me.person)?.devices.map(\.id) ?? []
+        await MainActor.run { [devices] in devices.update(forked: Set(own).intersection(forks)) }
+        for author in forks {
             guard !reportedForks.contains(author), let owner = try book.owner(of: author) else { continue }
             reportedForks.insert(author)
             hub.publish(.deviceForked(PeerDevice(person: owner, device: author)))
@@ -304,8 +306,11 @@ package actor People {
             let label = labels[device.id.bytes].flatMap { try? Wire.decode(DeviceLabel.self, from: $0, limit: PeopleKinds.deviceLabel.maximumBytes) }
             return Device(id: device.id, name: label?.name ?? "", color: label?.color, isThisDevice: device.id == me.device, isKeeper: device.id == listing.keeper, presence: presences[device.id] ?? .offline(lastSeen: nil))
         }
-        let list = devices
-        await MainActor.run { list.update(rows) }
+        let requests = (try? pendingRequests()) ?? []
+        await MainActor.run { [devices] in
+            devices.update(rows)
+            devices.update(requests: requests)
+        }
         hub.publish(.devicesChanged)
     }
 }
