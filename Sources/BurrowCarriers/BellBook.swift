@@ -53,6 +53,10 @@ package final class BellBook: LogProjection {
         }) ?? []
     }
 
+    func isUnread(_ dot: Dot, in scope: LogScope) -> Bool {
+        (try? store.read { db in try ChatProjection.isUnread(dot, in: scope, db) }) ?? false
+    }
+
     func newest(of author: DeviceID, in scope: LogScope) -> UInt64 {
         (try? store.read { db in try ChatProjection.newest(by: author, in: scope, db) }) ?? 0
     }

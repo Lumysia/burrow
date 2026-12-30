@@ -4,6 +4,9 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- A device can keep its bells from friends and let only the person's own devices ring it: `NetworkOptions.bellHolders`, `.friends` by default or `.ownDevices`. An app that stays open, for example on a Mac, then calls `NetworkControl.ringOwnDevices(for:)` for what the person should hear about; see `docs/api.md`. Apps with their own `NetworkControl` have to add it.
+- **Breaking** `BurrowEvent.commentReceived(_:on:isMuted:)` tells of a comment on the person's own moment or an answer to their comment, and `BurrowEvent.addedToGroup(_:by:)` that someone put them in a group. Add the two cases to every `switch` over `BurrowEvent` without a `default`.
+- Of two devices that got the same message from its writer at the same moment, neither told the other that it has it, so each took the other for lacking it until they linked again. Nothing to do.
 - Voice calls in a chat or group: `Burrow.calls` with `join(_:)`, `people(in:)`, `ringing`, `standing(of:)`, `decline(_:)` and, for a call the app hasn't received yet, `decline(_:until:)`. A call exists while someone is in it, up to 8 people, and starting one leaves a message in the chat, `.app` of kind `burrow.call`: read it with `CallStart` and give it a row. A device with an older version shows that message as one it doesn't know and can't join.
 - New product `BurrowVoice`: `VoiceEncoder` turns recorded sound into the frames a `VoiceLine` sends, `VoiceMixer` turns received ones into sound. Add it to the app target only where there is voice.
 - Voice in rooms: `Room.joinVoice()` gives a `VoiceLine` that carries Opus frames between everyone in it, with who is there, muted or silenced; hosts get `silence(_:_:)` and `setVoiceAllowed(_:)`. Burrow doesn't record or play. Apps with their own `Room` types have to add the three.

@@ -87,11 +87,27 @@ extension Chats {
         guard let id = Self.moment(of: logged) else { return }
         if logged.payload.kind != MomentKinds.post.name || Self.isSharedLater(logged) {
             hub.publish(.momentChanged(id))
+            await tellComment(logged, on: id)
         } else if logged.arrival == .live, (try? isFirstPost(logged, of: id)) == true, let moment = try? moments(where: "m.id = ?", [id.bytes]).first {
             hub.publish(.momentPosted(moment))
         }
         await showMoment(id)
         await copyOwed(id)
+    }
+
+    private func tellComment(_ logged: LoggedMessage, on id: MomentID) async {
+        guard logged.arrival == .live, let (person, change) = Self.change(in: logged), person != me.person, change.madeAt == nil,
+              case .comment(let salt, _, _, _) = change.action, let known = MomentKinds.commentID(moment: id, author: person, salt: salt),
+              let moment = try? moments(where: "m.id = ?", [id.bytes]).first, let comment = moment.comments.first(where: { $0.id == known }),
+              moment.concerns(me.person, comment), toldComments.insert(known).inserted
+        else { return }
+        let muted = await MainActor.run { list.directory.isMuted(moment.chat(with: person)) }
+        hub.publish(.commentReceived(comment, on: moment, isMuted: muted))
+    }
+
+    private static func change(in logged: LoggedMessage) -> (person: PersonID, change: MomentChange)? {
+        if let change = ChatKinds.decoded(MomentChange.self, logged.payload, MomentKinds.change) { return (logged.author, change) }
+        return ChatKinds.decoded(MomentCopy.self, logged.payload, MomentKinds.copy).flatMap { MomentProjection.verified($0, copiedBy: logged.author) }.map { ($0.person, $0.change) }
     }
 
     private static func isSharedLater(_ logged: LoggedMessage) -> Bool {

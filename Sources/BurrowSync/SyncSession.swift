@@ -227,6 +227,7 @@ extension SyncEngine {
                 await spread(scope)
                 await askForStrays(in: scope, from: session)
             }
+            for scope in Set(entries.compactMap { $0.decoded()?.scope }).intersection(scopes).subtracting(touched) { sendHoldings(of: scope, through: session) }
         case .heads(let scope, let heads):
             guard scopes.contains(scope) else { return }
             await hear(heads, of: scope, from: session)

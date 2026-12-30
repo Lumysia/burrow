@@ -79,6 +79,8 @@ Known gaps, most likely to matter first.
 - `BurrowTestWorld` makes every node learn every other node's device list when it is created, so no test can see whether an invite's creator list is what lets an inviter who isn't a friend of the group's creator add someone; a world where people only know their friends' lists, with group create working in it, would.
 - The doorbell doesn't go through the proxy yet: with a proxy set it stays silent instead of leaking the device's address. It needs the proxy bridge from the network module.
 - The doorbell rings only after a carrier took something, and one device at most every 10 minutes. A call needs its own ring: at once, without a carrier, past the quiet time, and useless after 60 s.
+- Own devices can't ring a `relay` bell yet: the letter's author has to be a friend. It needs a bell key in the own scope and a reader that shows the friend a message is from.
+- What an own device still has to ring for is kept in memory, so a restart loses the reminder.
 - The doorbell's address check and the request resolve the name separately, so a name that changes its answer in between (DNS rebinding) could reach a private address.
 - The bridge's opened tunnels and the re-inserted relay config stand in for settable probe timeouts; drop them when iroh's streaming net report lands (https://github.com/n0-computer/iroh/pull/4400) or its timeouts become settable (https://github.com/n0-computer/iroh/issues/4759).
 - A brand-new identity opening behind a proxy publishes no card until it has a relay (about 7 s), so its friend code reads as not found until then.

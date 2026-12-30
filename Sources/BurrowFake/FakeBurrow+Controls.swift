@@ -142,6 +142,29 @@ extension FakeBurrow {
         return moment
     }
 
+    @discardableResult
+    public func receiveComment(_ text: String, replyTo: CommentID? = nil, on id: MomentID, from person: PersonID) throws(BurrowError) -> MomentComment {
+        guard var moment = moments[id] else { throw .notFound }
+        let comment = MomentComment(id: .random(), author: person, postedAt: Date(), text: text, replyTo: replyTo)
+        moment.comments.append(comment)
+        moments[id] = moment
+        feed.apply(moment)
+        hub.publish(.momentChanged(id))
+        if person != me, moment.concerns(me, comment) { hub.publish(.commentReceived(comment, on: moment, isMuted: directory.isMuted(moment.chat(with: person)))) }
+        return comment
+    }
+
+    @discardableResult
+    public func addMe(toGroupNamed name: String, by person: PersonID) -> GroupID {
+        var group = ChatGroup(id: .random(), name: name, members: [GroupMember(person: person, role: .admin), GroupMember(person: me, role: .member)], myRole: .member)
+        group.updateManageable(by: me)
+        directory.update(group)
+        refresh(.group(group.id))
+        hub.publish(.groupChanged(group.id))
+        hub.publish(.addedToGroup(group.id, by: person))
+        return group.id
+    }
+
     public func share<Key, Value>(_ values: [Key: Value], in kind: LatestRecords<Key, Value>, from person: PersonID) throws {
         var entries: [Data: Data] = [:]
         for (key, value) in values { entries[try Wire.identity(key)] = try Wire.encode(value) }

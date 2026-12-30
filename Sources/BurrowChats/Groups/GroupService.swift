@@ -18,6 +18,7 @@ package actor GroupService: GroupFinding {
     private var watchers: [Task<Void, Never>] = []
     private var rotations: [GroupID: Task<Void, Never>] = [:]
     private var learned: [GroupID: Int] = [:]
+    private var seated: Set<GroupID> = []
     private var watching: [UUID: AsyncStream<Void>.Continuation] = [:]
 
     package init(me: PeerDevice, engine: SyncEngine, people: People, files: FileService, book: GroupBook, membership: any Membership, hub: EventHub, directory: FriendDirectory) {
@@ -33,6 +34,7 @@ package actor GroupService: GroupFinding {
 
     package func start() async throws(BurrowError) {
         try await engine.register(GroupBook.kinds)
+        seated = Set(book.groups().filter { role(in: $0) != nil })
         let messages = await engine.messages()
         let muted = engine.changes(of: GroupBook.muted.name)
         let ownProfile = engine.changes(of: PeopleKinds.profile.name)
@@ -123,9 +125,19 @@ package actor GroupService: GroupFinding {
             if let creator = invite.creator { _ = try? await people.learn(creator) }
             group = invite.group
         }
+        let isNew = sit(in: group)
         await settled(group)
         await engine.membershipChanged()
         hub.publish(.groupChanged(group))
+        if isNew, message.arrival == .live, let adder = book.graph(group)?.adder(of: me.person), adder != me.person { hub.publish(.addedToGroup(group, by: adder)) }
+    }
+
+    private func sit(in group: GroupID) -> Bool {
+        guard role(in: group) != nil else {
+            seated.remove(group)
+            return false
+        }
+        return seated.insert(group).inserted
     }
 
     private func settled(_ group: GroupID) async {
@@ -273,6 +285,7 @@ package actor GroupService: GroupFinding {
         for change in changes { roster.append(Post(try ChatKinds.payload(GroupBook.change, change), to: .roster(group))) }
         let invitations = try invites(to: group, for: people)
         let own = invitations.filter { $0.scope == .own(me.person) }
+        defer { _ = sit(in: group) }
         _ = try await engine.commit(own + roster + invitations.filter { $0.scope != .own(me.person) })
         await settled(group)
         await engine.membershipChanged()

@@ -22,7 +22,7 @@ package final class Doorbell: Sendable {
     static let timeout: TimeInterval = 10
     static let bellsAtOnce = 8
 
-    private enum Answer {
+    enum Answer {
         case taken
         case failed
         case gone
@@ -30,7 +30,13 @@ package final class Doorbell: Sendable {
 
     private struct LineKey: Hashable {
         let device: DeviceID
-        let carriesMessages: Bool
+        let sort: Sort
+    }
+
+    private enum Sort: Hashable {
+        case carrying
+        case telling
+        case own
     }
 
     private struct Line {
@@ -74,15 +80,20 @@ package final class Doorbell: Sendable {
         bells = Bells(me: me, engine: engine, store: store, membership: membership, secrets: secrets, time: time, now: now)
     }
 
-    package func set(_ bells: [Bell]) async throws(BurrowError) {
-        try Bell.check(bells, schemes: fence.schemes)
+    package func set(_ bells: [Bell], heldBy holders: BellHolders = .friends) async throws(BurrowError) {
+        try Bell.check(bells, heldBy: holders, schemes: fence.schemes)
         var targets: [PushTarget] = []
         for bell in bells { targets.append(try PushTarget(bell)) }
-        guard let value = targets.isEmpty ? Data() : try? Wire.encode(targets) else { throw .invalid }
-        if case .perDevice(let current) = try await engine.state(of: PushTarget.kind.name), (current[me.device] ?? Data()) != value {
-            try await engine.apply(.setOwn(value), to: PushTarget.kind.name)
-        }
+        let isOwn = holders == .ownDevices
+        try await write(isOwn ? [] : targets, to: PushTarget.kind)
+        try await write(isOwn ? targets : [], to: PushTarget.ownKind)
         await self.bells.setCarrying(targets.contains(where: \.carriesMessages))
+    }
+
+    private func write(_ targets: [PushTarget], to kind: KindDescriptor) async throws(BurrowError) {
+        guard let value = targets.isEmpty ? Data() : try? Wire.encode(targets) else { throw .invalid }
+        guard case .perDevice(let current) = try await engine.state(of: kind.name), (current[me.device] ?? Data()) != value else { return }
+        try await engine.apply(.setOwn(value), to: kind.name)
     }
 
     @discardableResult
@@ -96,11 +107,26 @@ package final class Doorbell: Sendable {
             if due.bells.isEmpty { return wait }
             if await carry(due.bells, to: device, under: key, by: relays, for: reason) { return wait }
         }
-        let line = LineKey(device: device.device, carriesMessages: false)
+        let line = LineKey(device: device.device, sort: .telling)
         guard reason != .unread, !others.isEmpty, claim(line, unless: { reason != .call && $0.isQuiet(at: $1) }) else { return wait }
         let answer = await send(to: others, of: device) { target in { target.request(to: $0, for: reason, at: self.now()) } }
         settle(line, answer)
         return wait
+    }
+
+    @discardableResult
+    func ringOwn(_ device: PeerDevice, for reason: RingReason) async -> Answer {
+        let targets = await targets(of: device, in: PushTarget.ownKind)
+        guard !targets.isEmpty else { return .gone }
+        let line = LineKey(device: device.device, sort: .own)
+        guard claim(line, unless: { reason != .call && $0.isPaused(at: $1) }) else { return .failed }
+        let answer = await send(to: targets, of: device) { target in { target.request(to: $0, for: reason, at: self.now()) } }
+        settle(line, answer)
+        return answer
+    }
+
+    func canRingOwn(_ device: PeerDevice) async -> Bool {
+        await !targets(of: device, in: PushTarget.ownKind).isEmpty
     }
 
     func owes(_ device: PeerDevice) async -> Bool {
@@ -108,10 +134,10 @@ package final class Doorbell: Sendable {
         return await !bells.due(for: device).bells.isEmpty
     }
 
-    private func targets(of device: PeerDevice) async -> [PushTarget] {
+    private func targets(of device: PeerDevice, in kind: KindDescriptor = PushTarget.kind) async -> [PushTarget] {
         guard !proxied,
-              let bytes = await membership.record(PushTarget.kind, of: device), !bytes.isEmpty,
-              let targets = try? Wire.decode([PushTarget].self, from: bytes, limit: PushTarget.kind.maximumBytes)
+              let bytes = await membership.record(kind, of: device), !bytes.isEmpty,
+              let targets = try? Wire.decode([PushTarget].self, from: bytes, limit: kind.maximumBytes)
         else { return [] }
         let ended = ended.withLock { ended in
             ended[device.device]?.formIntersection(targets)
@@ -121,7 +147,7 @@ package final class Doorbell: Sendable {
     }
 
     private func carry(_ due: [DueBell], to device: PeerDevice, under key: BellKey, by relays: [PushTarget], for reason: RingReason) async -> Bool {
-        let line = LineKey(device: device.device, carriesMessages: true)
+        let line = LineKey(device: device.device, sort: .carrying)
         guard claim(line, unless: { reason != .call && $0.isPaused(at: $1) }) else { return false }
         let newest = due.suffix(Self.bellsAtOnce)
         for bell in reason == .call ? newest.reversed() : Array(newest) {

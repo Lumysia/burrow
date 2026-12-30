@@ -59,6 +59,10 @@ package final class ChatProjection: LogProjection {
 
     static let forApp = "app_kind IN (SELECT kind FROM chat_app_kinds)"
     static let shown = "gone = 0 AND cleared = 0 AND NOT \(forApp)"
+    package static func isUnread(_ dot: Dot, in scope: LogScope, _ db: Database) throws -> Bool {
+        try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM chat_messages WHERE scope = ? AND author = ? AND sequence = ? AND \(unread))", arguments: [scope.key, dot.device.bytes, Int64(dot.sequence)]) ?? false
+    }
+
     static let unread = "mine = 0 AND read = 0 AND \(shown)"
 
     package var owner: String { Self.schema.owner }

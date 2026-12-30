@@ -22,6 +22,7 @@ package actor Chats {
     var readReceipts = true
     var held: [HeldMark: UInt64] = [:]
     var noted: [LogKey: UInt64] = [:]
+    var toldComments: Set<CommentID> = []
     private var watchers: [Task<Void, Never>] = []
 
     package init(me: PeerDevice, engine: SyncEngine, store: Store, membership: any Membership, files: FileService, groups: GroupService, hub: EventHub, list: ChatList, history: HistoryStatus, now: @escaping @Sendable () -> UInt64) {

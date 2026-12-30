@@ -44,6 +44,31 @@ struct GroupTests {
         return finder
     }
 
+    @Test func beingAddedToAGroupIsToldOncePerAddWithWhoDidIt() async throws {
+        let (ana, ben, cy, id) = try await threeInAGroup()
+        try await ana.groups.rename(id, to: "Long hike")
+        try await until { await group(ben, id)?.name == "Long hike" }
+        try await ana.groups.remove(ben.peer.person, from: id)
+        try await until { await group(ben, id)?.myRole == nil }
+        try await ana.groups.add(ben.peer.person, as: .member, to: id)
+        try await until { await group(ben, id)?.myRole == .member }
+        try await ana.groups.rename(id, to: "Longest hike")
+        for node in [ben, cy] { try await until { await group(node, id)?.name == "Longest hike" } }
+        #expect(await adders(ana, id) == [])
+        #expect(await adders(ben, id) == [ana.peer.person, ana.peer.person])
+        #expect(await adders(cy, id) == [ana.peer.person])
+    }
+
+    func adders(_ node: World.Node, _ id: GroupID) async -> [PersonID] {
+        await node.chat.groupService.hub.publish(.storageFull)
+        var people: [PersonID] = []
+        for await event in node.events {
+            if case .addedToGroup(id, let adder) = event { people.append(adder) }
+            if case .storageFull = event { break }
+        }
+        return people
+    }
+
     func threeInAGroup() async throws -> (World.Node, World.Node, World.Node, GroupID) {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

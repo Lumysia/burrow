@@ -13,6 +13,8 @@ package enum PushTarget: Hashable, Sendable, Codable {
 
     package static let kind = KindDescriptor(name: "burrow.push-target", category: .record(.perDevice, .ownAndFriends), maximumBytes: 8192, retention: .forever)
 
+    package static let ownKind = KindDescriptor(name: "burrow.own-push-target", category: .record(.perDevice, .own), maximumBytes: 8192, retention: .forever)
+
     private enum CodingKeys: String, CodingKey {
         case way, url, key, secret, signer, waiting, call, handle
     }

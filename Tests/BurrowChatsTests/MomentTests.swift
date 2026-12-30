@@ -144,6 +144,38 @@ struct MomentTests {
     }
 
     @Test
+    func aCommentTellsTheAuthorOfThePostAndWhoeverItAnswersOnce() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        for friend in [ben, cy] { try await world.befriend(friend, ana) }
+        let id = try await ana.moments.post("Low tide", attachments: [], to: .friends([ben.peer.person, cy.peer.person]))
+        for friend in [ben, cy] { try await until { try await friend.moment(id) != nil } }
+        try await ben.moments.comment("Where?", on: id)
+        for node in [ana, cy] { try await until { try await node.moment(id)?.comments.count == 1 } }
+        let question = try #require(try await cy.moment(id)?.comments.first)
+        try await ana.moments.comment("Everywhere", on: id)
+        try await until { try await cy.moment(id)?.comments.count == 2 }
+        try await cy.moments.comment("At the pier", attachments: [], replyTo: question.id, on: id)
+        for node in [ana, ben] { try await until { try await node.moment(id)?.comments.count == 3 } }
+        let last = try await ana.moments.post("Last", attachments: [], to: .friends([ben.peer.person, cy.peer.person]))
+        #expect(try await told(ana, before: last) == ["Where?", "At the pier"])
+        #expect(try await told(ben, before: last) == ["At the pier"])
+        #expect(try await told(cy, before: last) == [])
+    }
+
+    private func told(_ node: World.Node, before last: MomentID) async throws -> [String] {
+        try await until { try await node.moment(last) != nil }
+        await node.chat.groupService.hub.publish(.storageFull)
+        var texts: [String] = []
+        for await event in node.events {
+            if case .commentReceived(let comment, _, isMuted: false) = event { texts.append(comment.text) }
+            if case .storageFull = event { break }
+        }
+        return texts
+    }
+
+    @Test
     func aCommentCanCarryFilesThatEveryReaderFetchesThroughTheAuthor() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")
