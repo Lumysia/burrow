@@ -170,7 +170,7 @@ public protocol NetworkControl: Sendable {
     func update(_ options: NetworkOptions) async throws(BurrowError)
     func bellReader() async throws(BurrowError) -> BellReader
     func ringOwnDevices(for ring: OwnRing) async
-    func probe(_ url: URL, for list: ServerList, token: String?) async -> ProbeResult
+    func probe(_ url: URL, for list: ServerList) async -> ProbeResult
     func add(_ url: URL, to list: ServerList, token: String?) async throws(BurrowError)
     func remove(_ url: URL, from list: ServerList) async throws(BurrowError)
     func restoreDefaults(_ list: ServerList) async throws(BurrowError)

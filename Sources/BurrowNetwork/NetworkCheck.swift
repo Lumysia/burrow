@@ -41,7 +41,7 @@ package struct NetworkCheck: Sendable {
     package func report(proxy use: NetworkReport.ProxyUse, localAccess: NetworkReport.LocalAccess) async -> NetworkReport {
         async let dhtNodes = boards.dhtNodes()
         async let peers = network.linkedPaths()
-        async let measured = network.isRelayOnly || proxy != nil ? nil : network.endpoint.netReport(withinMs: UInt64(Self.reportLimit / .milliseconds(1)))
+        async let measured = proxy != nil ? nil : network.endpoint.netReport(withinMs: UInt64(Self.reportLimit / .milliseconds(1)))
         _ = await network.reachable(within: Self.homeLimit)
         var known: [ServerList: [URL: ServerHealth]] = [:]
         for await answer in answers() { known[answer.list, default: [:]][answer.url] = answer }
@@ -49,7 +49,7 @@ package struct NetworkCheck: Sendable {
         return NetworkReport(
             servers: ordered(known),
             dhtNodes: await dhtNodes,
-            directPaths: paths.map(NetworkReport.DirectPaths.init),
+            directPaths: network.isRelayOnly ? nil : paths.map(NetworkReport.DirectPaths.init),
             isSignInNeeded: paths?.signInPage ?? false,
             proxy: use,
             localAccess: localAccess,
@@ -119,7 +119,7 @@ package enum ServerProbe {
 
 extension NetworkReport.DirectPaths {
     init(_ report: NetReport) {
-        let isSteady = (report.udpV4 && report.portVariesV4 != true) || (report.udpV6 && report.portVariesV6 != true)
-        self.init(ipv4: report.udpV4, ipv6: report.udpV6, portVaries: !isSteady)
+        let varies = [report.udpV4 ? report.portVariesV4 : nil, report.udpV6 ? report.portVariesV6 : nil].compactMap(\.self)
+        self.init(ipv4: report.udpV4, ipv6: report.udpV6, portVaries: varies.isEmpty ? nil : varies.allSatisfy(\.self))
     }
 }

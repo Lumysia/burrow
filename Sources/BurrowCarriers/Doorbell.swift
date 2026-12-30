@@ -75,7 +75,7 @@ package final class Doorbell: Sendable {
         self.engine = engine
         self.membership = membership
         self.proxied = proxied
-        self.knownHosts = knownHosts
+        self.knownHosts = Set(knownHosts.map { $0.lowercased() })
         isRelayOnly = Mutex(relayOnly)
         self.fence = fence
         self.time = time

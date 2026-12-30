@@ -34,13 +34,14 @@ final class NetworkArea: NetworkControl {
 
     func update(_ options: NetworkOptions) async throws(BurrowError) {
         guard await SystemProxy.route(for: options.proxy, reaching: book.defaults.servers[.relays]?.first).url?.isProxyAddress ?? true else { throw .invalid }
+        let isMailChanged = try book.options().mail != options.mail
         try await doorbell.set(options.bells, heldBy: options.bellHolders)
         try book.setOptions(options)
         doorbell.set(relayOnly: options.relayOnly)
         await lan?.allow(options.localDiscovery && !options.relayOnly)
         await network.set(relayOnly: options.relayOnly)
         do { try await boards.setMainlineDHT(options.mainlineDHT && !options.relayOnly) } catch { Trace(.relays).problem("Mainline DHT did not start, waiting for the next open") }
-        try await mailing.setEnabled(options.mail)
+        if isMailChanged { try await mailing.setEnabled(options.mail) }
     }
 
     func bellReader() async throws(BurrowError) -> BellReader {
@@ -51,7 +52,7 @@ final class NetworkArea: NetworkControl {
         await ownRinger.ring(for: ring)
     }
 
-    func probe(_ url: URL, for list: ServerList, token: String?) async -> ProbeResult {
+    func probe(_ url: URL, for list: ServerList) async -> ProbeResult {
         await ServerProbe.probe(url, for: list, proxy: SystemProxy.route(for: ((try? book.options()) ?? book.initial).proxy, reaching: url).url)
     }
 

@@ -204,7 +204,7 @@ impl Pkarr {
 
     pub async fn probe(&self, relay: String) -> Option<u64> {
         let relay = self.relays.iter().find(|known| known.text == relay)?;
-        round_trip(&self.client, address(&relay.url, &[0; 32])?, |_| true).await
+        round_trip(&self.client, address(&relay.url, &[0; 32])?, |status| status.is_success() || status == reqwest::StatusCode::NOT_FOUND).await
     }
 }
 
@@ -356,4 +356,28 @@ fn nostr_filter(filter: &NostrFilter) -> Result<Filter, ShimError> {
         built = built.since(Timestamp::from(since));
     }
     Ok(built)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn probe(status: &'static str) -> Option<u64> {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let _ = stream.read(&mut [0; 4096]).await;
+                let _ = stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await;
+            }
+        });
+        Pkarr::new(vec![url.clone()], None).unwrap().probe(url).await
+    }
+
+    #[tokio::test]
+    async fn a_pkarr_relay_that_only_fails_is_not_reachable() {
+        assert!(probe("404 Not Found").await.is_some());
+        assert!(probe("503 Service Unavailable").await.is_none());
+    }
 }

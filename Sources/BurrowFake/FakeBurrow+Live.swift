@@ -96,13 +96,13 @@ extension FakeBurrow: NetworkControl {
         ownRings.append(ring)
     }
 
-    public func probe(_ url: URL, for list: ServerList, token: String?) async -> ProbeResult {
+    public func probe(_ url: URL, for list: ServerList) async -> ProbeResult {
         guard let scheme = url.scheme, Self.schemes(list).contains(scheme), url.host() != nil else { return .unreachable("not a \(list.rawValue) address") }
         return .reachable(latency: .milliseconds(40))
     }
 
     public func add(_ url: URL, to list: ServerList, token: String?) async throws(BurrowError) {
-        guard case .reachable = await probe(url, for: list, token: token) else { throw .invalid }
+        guard case .reachable = await probe(url, for: list) else { throw .invalid }
         guard !servers[list, default: []].contains(where: { $0.url == url }) else { return }
         servers[list, default: []].append(Server(url: url, isDefault: false))
         serverTokens[list, default: [:]][url] = token

@@ -132,9 +132,14 @@ impl RelayLine {
         let (key, text) = (id.to_string(), ClientMessage::req(id, vec![Filter::new().id(EventId::from_byte_array([0; 32]))]).as_json());
         let answered = async {
             let _reading = self.reads.acquire().await.ok()?;
-            self.replacing(None).await?;
+            let kept = self.replacing(None).await?;
             let started = Instant::now();
-            self.ask(key, text).await?;
+            if let Ok(Some(_)) = timeout(PATIENCE, kept.ask(key.clone(), text.clone())).await {
+                return Some(started.elapsed());
+            }
+            let fresh = self.replacing(Some(&kept)).await?;
+            let started = Instant::now();
+            fresh.ask(key, text).await?;
             Some(started.elapsed())
         };
         timeout(WAIT, answered).await.ok().flatten()
