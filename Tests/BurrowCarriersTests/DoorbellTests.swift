@@ -254,6 +254,7 @@ private struct SharedGroup: GroupRoster {
     func members(of group: GroupID) -> [PersonID] { people }
     func authors(of group: GroupID) -> [PersonID] { people }
     func former(of group: GroupID) -> [PersonID: LogCut] { [:] }
+    func limited(in group: GroupID) -> [PersonID: (cut: LogCut, posts: Bool)] { [:] }
     func moved(from group: GroupID) -> [PersonID] { [] }
     func basis(of group: GroupID) -> BurrowCore.Digest? { nil }
     func windows(of person: PersonID, in group: GroupID) -> ReaderWindows? { nil }

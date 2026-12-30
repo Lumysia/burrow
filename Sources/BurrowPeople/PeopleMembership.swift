@@ -63,6 +63,7 @@ package protocol GroupRoster: Sendable {
     func members(of group: GroupID) -> [PersonID]
     func authors(of group: GroupID) -> [PersonID]
     func former(of group: GroupID) -> [PersonID: LogCut]
+    func limited(in group: GroupID) -> [PersonID: (cut: LogCut, posts: Bool)]
     func moved(from group: GroupID) -> [PersonID]
     func basis(of group: GroupID) -> Digest?
     func windows(of person: PersonID, in group: GroupID) -> ReaderWindows?
@@ -155,7 +156,15 @@ package struct PeopleMembership: Membership {
         case .group(let group): roster.current?.members(of: group) ?? []
         case .roster(let group): roster.current?.authors(of: group) ?? []
         }
-        return known(people, in: scope) + formerMembers(in: scope) + movedMembers(in: scope)
+        return anchored(known(people, in: scope) + movedMembers(in: scope), in: scope) + formerMembers(in: scope)
+    }
+
+    private func anchored(_ devices: [ScopeDevice], in scope: LogScope) -> [ScopeDevice] {
+        guard case .group(let group) = scope, let limited = roster.current?.limited(in: group), !limited.isEmpty else { return devices }
+        return devices.map { device in
+            guard let limit = limited[device.peer.person], let anchor = limit.cut.anchor(of: device.peer.device, isStrict: !limit.posts) else { return device }
+            return ScopeDevice(peer: device.peer, verifyingKey: device.verifyingKey, standing: device.standing, anchor: anchor)
+        }
     }
 
     package func owner(of device: DeviceID) async -> PersonID? {

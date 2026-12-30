@@ -72,7 +72,7 @@ package actor SyncEngine {
     var writeWatchers: [UUID: AsyncStream<LogScope>.Continuation] = [:]
     var owedReceipts: Set<DeviceID> = []
     var pendingAdvances: Set<LogKey> = []
-    var reachedEnds: [LogKey: LogEnd] = [:]
+    var provenAnchors: [LogKey: LogAnchor] = [:]
     var catching: Task<Void, Never>?
     var catchAgain = false
     var settling: [UUID: Settling] = [:]
@@ -217,20 +217,22 @@ package actor SyncEngine {
         return try database { db in
             let position = try db.log(body.scope, body.author)
             guard !position.forked else { return nil }
+            let anchor = author.anchor.flatMap { body.sequence > position.contiguous && body.sequence <= $0.point.sequence ? $0 : nil }
             if let stored = try db.storedEntry(body.scope, body.author, body.sequence) {
-                if stored.signed.digest != signed.digest { try db.markForked(body.scope, body.author) }
-                return nil
+                guard stored.signed.digest != signed.digest else { return nil }
+                guard let anchor else {
+                    try db.markForked(body.scope, body.author)
+                    return nil
+                }
+                if body.sequence == anchor.point.sequence, stored.signed.digest == anchor.point.head { return nil }
+                if case .proven = try db.proof(of: anchor, above: position, in: body.scope) { return nil }
+                try db.dropEntry(body.scope, body.author, body.sequence)
             }
             guard body.sequence > position.contiguous else { return nil }
-            if case .pruned(let ranges) = body.content {
-                for range in ranges where range.upperBound < body.sequence {
-                    if range.lowerBound <= position.contiguous {
-                        try db.recordPruned(range.lowerBound...min(range.upperBound, position.contiguous), unseen: false, body.scope, body.author)
-                    }
-                    if range.upperBound > position.contiguous {
-                        try db.recordPruned(max(range.lowerBound, position.contiguous + 1)...range.upperBound, unseen: true, body.scope, body.author)
-                    }
-                }
+            if let anchor {
+                guard anchor.point.head != nil else { return nil }
+            } else {
+                try db.record(body, above: position)
             }
             try db.storeEntry(signed, body, applied: false)
             if try advance(body.scope, author: author, writer: writer, db) {
@@ -303,14 +305,20 @@ package actor SyncEngine {
     }
 
     private func reachable(of author: ScopeDevice, above position: LogPosition, in scope: LogScope, _ db: Database) throws -> UInt64 {
-        guard let last = author.lastSequence else { return .max }
-        guard let end = author.end, end.sequence > position.contiguous else { return last }
+        let open = author.lastSequence ?? .max
+        guard let anchor = author.anchor, anchor.point.sequence > position.contiguous else { return open }
         let key = LogKey(scope: scope, author: author.peer.device)
-        guard reachedEnds[key] != end else { return end.sequence }
-        guard let first = try db.firstEntry(leadingTo: end, above: position, in: scope) else { return last }
-        if first > position.contiguous + 1 { try db.recordPruned(position.contiguous + 1...first - 1, unseen: true, scope, author.peer.device) }
-        reachedEnds[key] = end
-        return end.sequence
+        let proven = max(open, anchor.point.sequence)
+        guard provenAnchors[key] != anchor else { return proven }
+        switch try db.proof(of: anchor, above: position, in: scope) {
+        case .missing: return author.lastSequence ?? position.contiguous
+        case .refuted: return open
+        case .proven(let first, let notes):
+            for note in notes { try db.record(note, above: position) }
+            if first > position.contiguous + 1 { try db.recordPruned(position.contiguous + 1...first - 1, unseen: true, scope, author.peer.device) }
+            provenAnchors[key] = anchor
+            return proven
+        }
     }
 
     private func effects(of body: EntryBody, author: PersonID, writer: RecordWriter?, _ db: Database) throws {
@@ -327,8 +335,8 @@ package actor SyncEngine {
             try apply(change, to: RecordSlot(kind: kind, rule: .perDevice, scope: body.scope, person: author), at: Placement(dot: original.dot, time: original.time, isCopy: true), writer: writer, db)
         case .message:
             try deliver(body, by: author, db)
-        case .pruned(let ranges):
-            for range in ranges where body.author == me.peer.device && range.upperBound < body.sequence {
+        case .pruned:
+            for (range, _) in PruneNote(body)?.ranges ?? [] where body.author == me.peer.device {
                 try db.recordPruned(range, unseen: false, body.scope, body.author)
             }
         case .senderKey:

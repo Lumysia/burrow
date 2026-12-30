@@ -117,17 +117,29 @@ struct GroupGraph: Sendable {
               seat.grants.contains(where: { $0.role >= .member && ruling.counted.contains($0.id.change) })
         else { return false }
         return ruling.limits.allSatisfy { limit in
-            sees(basis, limit.change) || limit.allows(dot) || !ruling.names(after: limit.person).contains(person)
+            sees(basis, limit.change) || limit.allows(dot) || !ruling.names(of: limit.person).contains(person)
         }
     }
 
     private var absences: [(person: PersonID, limit: GroupLimit)] {
-        ruling.limits.filter(\.isOut).flatMap { limit in ruling.names(after: limit.person).map { ($0, limit) } }
-            .filter { state.seats[$0.0] == nil && state.moved[$0.0] == nil }
+        ruling.limits.filter(\.isOut).filter { seat(of: $0.person) == nil }.flatMap { limit in ruling.names(of: limit.person).map { ($0, limit) } }
     }
 
+    private func seat(of person: PersonID) -> Seat? {
+        ruling.names(after: person).last.flatMap { state.seats[$0] }
+    }
+
+    func names(of person: PersonID) -> [PersonID] { ruling.names(of: person) }
+
     var former: [PersonID: LogCut] {
-        absences.reduce(into: [:]) { former, absence in former[absence.person, default: LogCut()].extend(through: absence.limit.positions, to: absence.limit.ends) }
+        absences.reduce(into: [:]) { former, absence in former[absence.person, default: LogCut()].extend(to: absence.limit.points) }
+    }
+
+    var limited: [PersonID: (cut: LogCut, posts: Bool)] {
+        ruling.limits.reduce(into: [:]) { limited, limit in
+            guard let role = seat(of: limit.person)?.role else { return }
+            for name in ruling.names(of: limit.person) { limited[name, default: (LogCut(), role >= .member)].cut.extend(to: limit.points) }
+        }
     }
 
     func left(_ person: PersonID) -> HybridTime? {
@@ -137,8 +149,10 @@ struct GroupGraph: Sendable {
     func windows(of person: PersonID) -> ReaderWindows {
         let joins = ruling.grants.filter { $0.joins == [$0.id] && ruling.names(after: $0.person).contains(person) }.sorted { $0.place < $1.place }
         return ReaderWindows(periods: joins.map { join in
-            let from: [DeviceID: UInt64] = if case .add(_, let positions) = nodes[join.id.change].change.operation { GroupRuling.positions(positions) } else { [:] }
-            guard let ends = ruling.joinEnds[join.id] else { return .init(from: from, through: nil) }
+            let start = if case .add(_, let positions) = nodes[join.id.change].change.operation { positions } else { [LogPoint]() }
+            let from = GroupRuling.positions(start)
+            let heads = Dictionary(start.compactMap { point in point.head.map { (point.device, $0) } }, uniquingKeysWith: { first, _ in first })
+            guard let ends = ruling.joinEnds[join.id] else { return .init(from: from, heads: heads, through: nil) }
             var through: [DeviceID: UInt64] = [:]
             var closed = Set<Digest>()
             for end in ends {
@@ -152,7 +166,7 @@ struct GroupGraph: Sendable {
                     break
                 }
             }
-            return .init(from: from, through: through, closed: closed)
+            return .init(from: from, heads: heads, through: through, closed: closed)
         })
     }
 
