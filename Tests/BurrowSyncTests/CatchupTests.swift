@@ -441,7 +441,7 @@ import Testing
         await phone.setOnline(true)
         #expect(try await eventually { try await phone.engine.database { db in try db.highestStored(scope, lost.peer.device) } == 5 })
         await phone.engine.refreshHistory()
-        #expect(await states(phone).isEmpty)
+        #expect(try await eventually { await states(phone).isEmpty })
     }
 
     @Test func aGapOnlyARemovedDeviceCouldFillIsMissing() async throws {

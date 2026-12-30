@@ -118,6 +118,32 @@ struct SetupTests {
         }
     }
 
+    @Test func aRequestEndsWhenTheDeviceIsAddedAnotherWayOrTurnedDownElsewhere() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let tablet = try await world.joining(mac, named: "Tablet")
+        try await world.meet([mac, tablet])
+        let person = mac.peer.person
+        let phone = SigningKey.generate().verifyingKey, unknown = SigningKey.generate().verifyingKey
+        let denied = Data(repeating: 2, count: 16)
+        try await tablet.people.ask(Data(repeating: 1, count: 16), for: phone, named: "Phone")
+        try await tablet.people.ask(denied, for: unknown, named: "Unknown")
+        #expect(try await eventually { await MainActor.run { Set(mac.devices.requests.map(\.name)) } == ["Phone", "Unknown"] })
+
+        try await mac.people.add(ListedDevice(of: person, verifyingKey: phone))
+        #expect(try await eventually { await MainActor.run { mac.devices.requests.map(\.name) } == ["Unknown"] })
+        try await tablet.people.post(PeopleKinds.deviceRequest, DeviceRequestNote.denied(id: denied), in: .own(person))
+        #expect(try await eventually { await MainActor.run { mac.devices.requests.isEmpty } })
+
+        var events = mac.events.makeAsyncIterator()
+        try await tablet.people.ask(Data(repeating: 3, count: 16), for: phone, named: "Phone")
+        try await tablet.people.ask(Data(repeating: 4, count: 16), for: SigningKey.generate().verifyingKey, named: "Camera")
+        var asked: [String] = []
+        while !asked.contains("Camera"), let event = await events.next() {
+            if case .deviceRequested(let request) = event { asked.append(request.name) }
+        }
+        #expect(asked == ["Phone", "Unknown", "Camera"])
+    }
+
     @Test func anotherDeviceAsksTheKeeperAndWaitsForItsAnswer() async throws {
         let mac = try await world.founder(named: "Mac")
         let tablet = try await world.joining(mac, named: "Tablet")

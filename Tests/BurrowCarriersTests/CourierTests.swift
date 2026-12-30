@@ -44,6 +44,7 @@ struct CourierTests {
         let ben = try await world.person(named: "Ben")
         for node in [ana, ben] { try await node.engine.register([note]) }
         try await world.befriend(ana, ben)
+        try await until { await ana.engine.membership.sealingKey(of: ben.peer) != nil }
         await ben.setOnline(false)
         return (ana, ben, carrier)
     }

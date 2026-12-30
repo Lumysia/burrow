@@ -49,13 +49,15 @@ final class HTTPSink: Sendable {
                 let length = manner == .endless ? 1 << 30 : 0
                 let response = Array("HTTP/1.1 \(status) Answer\r\nSet-Cookie: seen=ana; Path=/\r\nContent-Length: \(length)\r\nConnection: close\r\n\r\n".utf8)
                 #if canImport(Glibc)
-                _ = send(connection, response, response.count, Int32(MSG_NOSIGNAL))
+                let quiet = Int32(MSG_NOSIGNAL)
                 #else
-                var quiet: Int32 = 1
-                setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &quiet, socklen_t(MemoryLayout.size(ofValue: quiet)))
-                _ = send(connection, response, response.count, 0)
+                var isQuiet: Int32 = 1
+                setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &isQuiet, socklen_t(MemoryLayout.size(ofValue: isQuiet)))
+                let quiet: Int32 = 0
                 #endif
-                if manner == .plain || manner == .late { close(connection) }
+                _ = send(connection, response, response.count, quiet)
+                if manner == .endless { while send(connection, buffer, buffer.count, quiet) > 0 {} }
+                close(connection)
             }
         }
     }

@@ -79,13 +79,17 @@ extension People {
         guard message.scope == .own(me.person) else { return }
         switch note {
         case .asked(let id, let key, let name, let via):
-            guard isKeeper, via == message.dot.device, id.count == 16, let keyBytes = try? Wire.encode(key) else { return }
+            guard isKeeper, via == message.dot.device, id.count == 16, let keyBytes = try? Wire.encode(key),
+                  let listing = try? book.listing(of: me.person), listing.device(ListedDevice(of: me.person, verifyingKey: key).id) == nil
+            else { return }
             _ = try? book.store.writing { db in
                 try db.execute(sql: "INSERT OR IGNORE INTO people_requests (id, key, name, via) VALUES (?, ?, ?, ?)", arguments: [id, keyBytes, name, via.bytes])
             }
             await showDevices()
             hub.publish(.deviceRequested(DeviceRequest(id: Self.uuid(id), name: name, via: via)))
         case .denied(let id):
+            try? forgetRequest(id)
+            await showDevices()
             guard let device = asked.removeValue(forKey: id) else { return }
             stopWaiting(for: device)
         case .left:
@@ -96,7 +100,10 @@ extension People {
 
     func pendingRequests() throws(BurrowError) -> [DeviceRequest] {
         guard isKeeper else { return [] }
-        let rows = try book.store.reading { db in try Row.fetchAll(db, sql: "SELECT id, name, via FROM people_requests") }
+        let listed = Set(try book.listing(of: me.person)?.devices.map { device throws(BurrowError) in try Wire.encode(device.verifyingKey) } ?? [])
+        var rows = try book.store.reading { db in try Row.fetchAll(db, sql: "SELECT id, key, name, via FROM people_requests") }
+        for row in rows where listed.contains(row["key"]) { try forgetRequest(row["id"]) }
+        rows.removeAll { listed.contains($0["key"]) }
         return rows.compactMap { row in
             (try? DeviceID(bytes: row["via"])).map { DeviceRequest(id: Self.uuid(row["id"]), name: row["name"], via: $0) }
         }

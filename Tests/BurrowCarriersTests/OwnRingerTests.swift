@@ -91,9 +91,12 @@ struct OwnRingerTests {
         await mac.bells.ownRinger.ring(for: .news)
         time.advance(milliseconds: 5000)
         try await until { refusing.received.count == 1 && time.sleepers == 1 }
-        mac.world.advance(seconds: 60)
         time.advance(milliseconds: 60_000)
-        try await until { refusing.received.count == 2 }
+        try await until { refusing.received.count == 2 && time.sleepers == 1 }
+        time.advance(milliseconds: 24 * 3_600_000)
+        try await until { refusing.received.count == 3 }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(time.sleepers == 0)
         for sink in [sink, refusing] { sink.stop() }
     }
 

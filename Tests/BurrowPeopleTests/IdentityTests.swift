@@ -49,10 +49,8 @@ struct IdentityTests {
         let scope = LogScope.own(mac.peer.person)
         #expect(try await eventually { try await mac.engine.positions(of: phone.peer.device)[scope] ?? 0 >= 2 })
         let twin = EntryBody(scope: scope, author: phone.peer.device, sequence: 1, previous: nil, basis: nil, time: HybridTime(milliseconds: world.now, counter: 0, device: phone.peer.device), content: .message(AppPayload(kind: "twin", version: 1, bytes: Data())))
-        _ = await mac.engine.receive([try SignedEntry(twin, signedBy: phone.people.signer)])
-
         var events = mac.events.makeAsyncIterator()
-        try await mac.people.upkeep()
+        _ = await mac.engine.receive([try SignedEntry(twin, signedBy: phone.people.signer)])
         var forked: PeerDevice?
         while forked == nil, let event = await events.next() {
             if case .deviceForked(let peer) = event { forked = peer }

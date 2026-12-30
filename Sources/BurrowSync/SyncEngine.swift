@@ -67,6 +67,7 @@ package actor SyncEngine {
     var links: [PeerDevice: any Link] = [:]
     var fetching: [LogScope: [DeviceID: UInt64]] = [:]
     var publishedGaps: [HistoryGap] = []
+    var historyTurn = 0
     var handed: [CarrierRoute: [DeviceID: [LogScope: [DeviceID: UInt64]]]] = [:]
     var growthWatchers: [UUID: AsyncStream<LogScope>.Continuation] = [:]
     var writeWatchers: [UUID: AsyncStream<LogScope>.Continuation] = [:]
@@ -80,6 +81,7 @@ package actor SyncEngine {
     private var recordWatchers: [KindName: [UUID: AsyncStream<RecordState>.Continuation]] = [:]
     private var messageWatchers: [UUID: AsyncStream<LoggedMessage>.Continuation] = [:]
     var membershipWatchers: [UUID: AsyncStream<Void>.Continuation] = [:]
+    var forkWatchers: [UUID: AsyncStream<Void>.Continuation] = [:]
     private var peopleWatchers: [KindName: [UUID: AsyncStream<PersonID>.Continuation]] = [:]
     private var listener: Task<Void, Never>?
     var projections: [any LogProjection] = []
@@ -115,6 +117,8 @@ package actor SyncEngine {
         for watcher in messageWatchers.values { watcher.finish() }
         for watcher in membershipWatchers.values { watcher.finish() }
         membershipWatchers = [:]
+        for watcher in forkWatchers.values { watcher.finish() }
+        forkWatchers = [:]
         for watcher in growthWatchers.values { watcher.finish() }
         growthWatchers = [:]
         for watcher in writeWatchers.values { watcher.finish() }
@@ -131,9 +135,12 @@ package actor SyncEngine {
             let messages = pendingMessages
             pendingMessages = []
             for message in messages { for watcher in messageWatchers.values { watcher.yield(message) } }
+            if hasForked { for watcher in forkWatchers.values { watcher.yield() } }
+            hasForked = false
             return result
         } catch {
             pendingMessages = []
+            hasForked = false
             changedKinds = []
             changedPeople = [:]
             throw BurrowError(storing: error)
@@ -221,7 +228,7 @@ package actor SyncEngine {
             if let stored = try db.storedEntry(body.scope, body.author, body.sequence) {
                 guard stored.signed.digest != signed.digest else { return nil }
                 guard let anchor else {
-                    try db.markForked(body.scope, body.author)
+                    try markForked(body.scope, body.author, db)
                     return nil
                 }
                 if body.sequence == anchor.point.sequence, stored.signed.digest == anchor.point.head { return nil }
@@ -290,7 +297,7 @@ package actor SyncEngine {
             }
             guard let stored = try db.storedEntry(scope, author.peer.device, next), let body = stored.signed.decoded() else { break }
             if let head, body.previous != head {
-                try db.markForked(scope, author.peer.device)
+                try markForked(scope, author.peer.device, db)
                 return false
             }
             if projections.contains(where: { $0.awaitsBasis(of: body) }) { break }
@@ -360,6 +367,12 @@ package actor SyncEngine {
     var changedKinds: Set<KindName> = []
     var changedPeople: [KindName: Set<PersonID>] = [:]
     private var pendingMessages: [LoggedMessage] = []
+    private var hasForked = false
+
+    func markForked(_ scope: LogScope, _ author: DeviceID, _ db: Database) throws {
+        try db.markForked(scope, author)
+        hasForked = true
+    }
 
     func publishRecordChanges() {
         let kinds = changedKinds

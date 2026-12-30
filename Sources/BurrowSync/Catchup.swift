@@ -14,6 +14,8 @@ struct LogView: Sendable {
 
 extension SyncEngine {
     func refreshHistory() async {
+        historyTurn += 1
+        let turn = historyTurn
         var gaps: [HistoryGap] = []
         var stillFetching: [LogScope: [DeviceID: UInt64]] = [:]
         let shared = Set(await membership.scopes())
@@ -49,6 +51,7 @@ extension SyncEngine {
                 gaps.append(HistoryGap(scope: visible, author: view.author, sequences: (contiguous + 1)...view.highestKnown, state: state))
             }
         }
+        guard turn == historyTurn else { return }
         fetching = stillFetching
         guard gaps != publishedGaps else { return }
         publishedGaps = gaps

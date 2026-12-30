@@ -124,7 +124,6 @@ extension FakeBurrow {
         setHistory(overall: historyStatus.overall, gaps: historyStatus.gaps.filter { $0.author != author })
     }
 
-    @discardableResult
     public func changeMyRole(to role: GroupRole?, in id: GroupID) throws(BurrowError) {
         var group = try self.group(id)
         group.members.removeAll { $0.person == me }

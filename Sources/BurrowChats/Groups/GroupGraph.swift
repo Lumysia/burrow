@@ -62,14 +62,15 @@ struct GroupGraph: Sendable {
     func counts(_ id: Digest) -> Bool { indices[id].map(ruling.counted.contains) ?? false }
 
     func adder(of person: PersonID) -> PersonID? {
-        ruling.order.last { index in
+        let names = ruling.names(of: person)
+        return ruling.order.last { index in
             guard ruling.counted.contains(index) else { return false }
             return switch nodes[index].change.operation {
-            case .create(_, _, let seats): seats.contains { $0.person == person }
-            case .add(let seat, _): seat.person == person
+            case .create(_, _, let seats): seats.contains { names.contains($0.person) }
+            case .add(let seat, _): names.contains(seat.person)
             default: false
             }
-        }.map { nodes[$0].change.author }
+        }.flatMap { ruling.names(after: nodes[$0].change.author).last }
     }
 
     func state(at basis: Digest) -> GroupState? {

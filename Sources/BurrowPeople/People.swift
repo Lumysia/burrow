@@ -46,11 +46,15 @@ package actor People {
     package func start() async throws(BurrowError) {
         try await engine.register(PeopleKinds.all)
         let messages = await engine.messages()
+        let forks = await engine.forks()
         let labels = engine.changes(of: PeopleKinds.deviceLabel.name)
         let profiles = engine.changes(of: PeopleKinds.profile.name)
         watchers = [
             Task { [weak self] in
                 for await message in messages { await self?.take(message) }
+            },
+            Task { [weak self] in
+                for await _ in forks { try? await self?.reportForks() }
             },
             Task { [weak self] in
                 for await _ in labels { await self?.showDevices() }
@@ -133,7 +137,10 @@ package actor People {
                 for scope in await membership.scopes(sharedWith: listing.person) { try await post(PeopleKinds.deviceList, before, in: scope) }
             }
             try await freezeRemoved(of: listing.person)
-            if listing.person == me.person { await showDevices() }
+            if listing.person == me.person {
+                await showDevices()
+                try await reportForks()
+            }
             settleLinks()
             await engine.membershipChanged()
         case .recorded(let person):
