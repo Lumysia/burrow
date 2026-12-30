@@ -1,8 +1,8 @@
 # Media: voice, calls and game sharing
 
-How live sound, pictures and controller input travel between devices. This is the design to build from; a part that code and tests come to state is deleted here. Voice in rooms (`Room.joinVoice`), calls (`Burrow.calls`) with their sound (`BurrowVoice`), and the way of a shared game (`VoiceLine.share`, wire facts in `docs/protocol.md`) are built. A codec for the game's sound isn't: `BurrowVoice` is mono and made for speech.
+How live sound, pictures and controller input travel between devices. This is the design to build from; a part that code and tests come to state is deleted here. Voice in rooms (`Room.joinVoice`), calls (`Burrow.calls`) with their sound (`BurrowVoice`), and the way of a shared game (`VoiceLine.share`, wire facts in `docs/protocol.md`) are built.
 
-Burrow moves tracks and says who is in a call. The app records, draws and plays. The codec side of voice is `BurrowVoice`.
+Burrow moves tracks and says who is in a call. The app records, draws and plays. The codec side of voice and of a shared game's sound is `BurrowVoice`.
 
 ## What it is made of
 

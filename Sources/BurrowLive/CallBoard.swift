@@ -210,7 +210,7 @@ package final class CallBoard: Calls {
         for task in hearing { task.cancel() }
         line.finish()
         drop(peer, line, from: scope)
-        if hasHungUp, let voice = aloneVoice(in: scope) { endIfStillAlone(voice, in: scope) }
+        if hasHungUp, peer.person != me.person, let voice = aloneVoice(in: scope) { endIfStillAlone(voice, in: scope) }
     }
 
     private func aloneVoice(in scope: Scope) -> CallVoice? {

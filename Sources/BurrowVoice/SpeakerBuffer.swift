@@ -10,43 +10,51 @@ struct SpeakerBuffer: Sendable {
 
     private(set) var heard = -Double.infinity
     private(set) var spoke = -Double.infinity
-    private let decoder: VoiceDecoder
+    private let shape: SoundShape
+    private let decoder: FrameDecoder
     private var clock = ArrivalClock()
-    private var held: [UInt32: (frame: VoiceFrame, arrived: Double)] = [:]
+    private var held: [UInt32: (bytes: Data, isAudible: Bool)] = [:]
     private var next: UInt32?
     private var concealed = 0
     private var sinceStretch = 0
     private var ready: [Float] = []
-    private var decoded = [Float](repeating: 0, count: VoiceFormat.frameSamples)
+    private var decoded: [Float]
 
-    init?() {
-        guard let decoder = VoiceDecoder() else { return nil }
+    init?(_ shape: SoundShape = .voice) {
+        guard let decoder = FrameDecoder(shape) else { return nil }
+        self.shape = shape
+        decoded = [Float](repeating: 0, count: shape.frameValues)
         self.decoder = decoder
     }
 
     var target: Double { clock.target }
-    var waiting: Double { Double(held.count) * VoiceFormat.frameSeconds + Double(ready.count) / Double(VoiceFormat.sampleRate) }
+    var waiting: Double { Double(held.count) * VoiceFormat.frameSeconds + readySeconds }
+    private var readySeconds: Double { Double(ready.count / shape.channels) / Double(VoiceFormat.sampleRate) }
 
     mutating func add(_ frame: VoiceFrame, at now: Double) {
+        add(frame.number, frame.bytes, isAudible: frame.loudness >= VoiceFormat.audible, at: now)
+    }
+
+    mutating func add(_ number: UInt32, _ bytes: Data, isAudible: Bool = true, at now: Double) {
         if now - heard > 1 { clock.restart() }
         heard = now
-        if let next, frame.number < next, next - frame.number < UInt32(Self.heldFrames) {
-            return clock.arrived(frame.number, at: now)
+        if let next, number < next, next - number < UInt32(Self.heldFrames) {
+            return clock.arrived(number, at: now)
         }
-        if let known = held.keys.max(), max(known, frame.number) - min(known, frame.number) >= UInt32(Self.heldFrames) {
+        if let known = held.keys.max(), max(known, number) - min(known, number) >= UInt32(Self.heldFrames) {
             held = [:]
             next = nil
             clock.restart()
         }
-        clock.arrived(frame.number, at: now)
-        if held[frame.number] == nil { held[frame.number] = (frame, now) }
+        clock.arrived(number, at: now)
+        if held[number] == nil { held[number] = (bytes, isAudible) }
         if held.count > Self.heldFrames, let oldest = held.keys.min() { held[oldest] = nil }
     }
 
     mutating func mix(into output: UnsafeMutableBufferPointer<Float>, at now: Double) {
         clock.settle()
         while ready.count < output.count {
-            guard produce(at: now + Double(ready.count) / Double(VoiceFormat.sampleRate)) else { break }
+            guard produce(at: now + readySeconds) else { break }
         }
         let count = min(ready.count, output.count)
         for index in 0..<count { output[index] += ready[index] }
@@ -57,8 +65,8 @@ struct SpeakerBuffer: Sendable {
         guard let first = held.keys.min() else { return conceal() }
         guard let number = next, first >= number, first - number <= UInt32(Self.longestGap) else { return begin(at: now) }
         if let packet = held.removeValue(forKey: number) {
-            decode(packet.frame.bytes)
-            if packet.frame.loudness >= VoiceFormat.audible { spoke = now }
+            decode(packet.bytes)
+            if packet.isAudible { spoke = now }
         } else if concealed > 0 {
             concealed -= 1
             next = number &+ 1
@@ -98,10 +106,10 @@ struct SpeakerBuffer: Sendable {
         sinceStretch += 1
         let isDue = sinceStretch >= Self.framesBetweenStretches || late > Self.behind
         if isDue, late > Self.slack {
-            ready += Stretch.shorten(decoded)
+            ready += Stretch.shorten(decoded, channels: shape.channels)
             sinceStretch = 0
         } else if isDue, late < -Self.slack {
-            ready += Stretch.lengthen(decoded)
+            ready += Stretch.lengthen(decoded, channels: shape.channels)
             sinceStretch = 0
         } else {
             ready += decoded

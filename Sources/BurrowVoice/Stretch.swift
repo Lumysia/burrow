@@ -2,22 +2,27 @@ enum Stretch {
     static let shortest = 120
     static let longest = 480
 
-    static func shorten(_ samples: [Float]) -> [Float] {
-        let period = period(of: samples)
+    static func shorten(_ samples: [Float], channels: Int = 1) -> [Float] {
+        let period = period(of: samples, channels) * channels
         let joined = (0..<period).map { index in
-            let share = Float(index) / Float(period)
+            let share = Float(index / channels * channels) / Float(period)
             return samples[index] * (1 - share) + samples[index + period] * share
         }
         return joined + samples[(2 * period)...]
     }
 
-    static func lengthen(_ samples: [Float]) -> [Float] {
-        let period = period(of: samples)
+    static func lengthen(_ samples: [Float], channels: Int = 1) -> [Float] {
+        let period = period(of: samples, channels) * channels
         let joined = (0..<period).map { index in
-            let share = Float(index) / Float(period)
+            let share = Float(index / channels * channels) / Float(period)
             return samples[index + period] * (1 - share) + samples[index] * share
         }
         return samples[..<period] + joined + samples[period...]
+    }
+
+    private static func period(of samples: [Float], _ channels: Int) -> Int {
+        guard channels > 1 else { return period(of: samples) }
+        return period(of: stride(from: 0, to: samples.count, by: channels).map { start in samples[start..<start + channels].reduce(0, +) })
     }
 
     private static func period(of samples: [Float]) -> Int {
