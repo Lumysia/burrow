@@ -28,6 +28,69 @@ struct MomentTests {
     }
 
     @Test
+    func theAuthorsNoteStaysOnTheAuthorsDevicesAndIsLimited() async throws {
+        let ana = try await world.person(named: "Ana")
+        let tablet = try await world.device(of: ana)
+        let ben = try await world.person(named: "Ben")
+        let cy = try await world.person(named: "Cy")
+        for friend in [ben, cy] { try await world.befriend(friend, ana) }
+
+        let note = AppPayload(kind: "example.audience", version: 1, bytes: Data("chosen".utf8))
+        let id = try await ana.moments.post("Just Ben", attachments: [], payload: nil, authorNote: note, to: .friends([ben.peer.person]))
+        #expect(try await ana.moment(id)?.authorNote == note)
+        try await until { try await tablet.moment(id)?.authorNote == note }
+        #expect(try await tablet.moment(id)?.awaitsAuthorNote == false)
+        try await ana.moments.share(id, with: [cy.peer.person])
+        for reader in [ben, cy] {
+            try await until { try await reader.moment(id) != nil }
+            let read = try #require(try await reader.moment(id))
+            #expect(read.authorNote == nil && !read.awaitsAuthorNote && read.audience == nil)
+            #expect(try await reader.payloads(of: MomentKinds.authorNote).isEmpty)
+        }
+        let plain = try await ana.moments.post("No note", attachments: [], to: .friends([ben.peer.person]))
+        #expect(try await ana.moment(plain)?.awaitsAuthorNote == false)
+
+        let large = AppPayload(kind: "example.audience", version: 1, bytes: Data(count: Limits.momentPayloadBytes + 1))
+        await #expect(throws: BurrowError.tooLarge(limit: Limits.momentPayloadBytes)) {
+            _ = try await ana.moments.post("", attachments: [], payload: nil, authorNote: large, to: .friends([ben.peer.person]))
+        }
+    }
+
+    @Test
+    func aDeviceThatHasThePostButNotTheNoteSaysSo() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ben, ana)
+        let note = AppPayload(kind: "example.audience", version: 1, bytes: Data("chosen".utf8))
+        let id = try await ana.moments.post("Just Ben", attachments: [], payload: nil, authorNote: note, to: .friends([ben.peer.person]))
+        try await ana.engine.database { db in try db.execute(sql: "DELETE FROM moment_author_notes") }
+        await ana.chats.showMoment(id)
+        let moment = try #require(await MainActor.run { ana.moments.feed.moments.first { $0.id == id } })
+        #expect(moment.awaitsAuthorNote && moment.authorNote == nil)
+    }
+
+    @Test
+    func aMomentPostedBeforeAnyFriendIsKeptAndReachesTheOnesAddedLater() async throws {
+        let ana = try await world.person(named: "Ana")
+        let tablet = try await world.device(of: ana)
+        let id = try await ana.moments.post("First day", attachments: [], to: .friends([]))
+        #expect(try await ana.moment(id)?.audience == .friends([]))
+        try await until { try await tablet.moment(id) != nil }
+
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ben, ana)
+        await tablet.setOnline(false)
+        try await tablet.moments.comment("From the tablet", on: id)
+        try await ana.moments.share(id, with: [ben.peer.person])
+        try await until { try await ben.moment(id) != nil }
+        #expect(try await ana.moment(id)?.audience == .friends([ben.peer.person]))
+        await tablet.setOnline(true)
+        try await until { try await ben.moment(id)?.comments.map(\.text) == ["From the tablet"] }
+        try await ben.moments.setLiked(true, id)
+        try await until { try await tablet.moment(id)?.likes == [ben.peer.person] }
+    }
+
+    @Test
     func aMomentReachesOnlyItsAudienceAndEveryReaderSeesEveryCommentAndLike() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

@@ -10,6 +10,7 @@ package final class MomentProjection: LogProjection {
         "CREATE INDEX moment_posts_time ON moment_posts (time, id)",
         "CREATE TABLE moment_scopes (moment BLOB NOT NULL, scope BLOB NOT NULL, PRIMARY KEY (moment, scope)) WITHOUT ROWID",
         "CREATE TABLE moment_changes (moment BLOB NOT NULL, via BLOB NOT NULL, scope BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, person BLOB NOT NULL, copier BLOB, time INTEGER NOT NULL, counter INTEGER NOT NULL, action TEXT NOT NULL, change BLOB NOT NULL, PRIMARY KEY (moment, via, scope, device, sequence)) WITHOUT ROWID",
+        "CREATE TABLE moment_author_notes (moment BLOB PRIMARY KEY NOT NULL, time INTEGER NOT NULL, note BLOB NOT NULL) WITHOUT ROWID",
     ] + FileList.moments.statements, derived: true)
 
     package static let keptSchema = Schema(owner: "moments kept", statements: [
@@ -55,6 +56,11 @@ package final class MomentProjection: LogProjection {
             else { return }
             try insert(original.change, via: message.scope, scope: original.body.scope, dot: Dot(device: original.body.author, sequence: original.body.sequence), person: original.listing.person, copier: message.author, time: min(original.body.time, message.shownTime), db)
             try offerFiles(of: original.change, in: message.scope, at: min(original.body.time, message.shownTime), db)
+        case MomentKinds.authorNote.name:
+            guard case .own = message.scope, let note = ChatKinds.decoded(MomentAuthorNote.self, message.payload, MomentKinds.authorNote) else { return }
+            try db.execute(sql: "INSERT OR IGNORE INTO moment_author_notes (moment, time, note) VALUES (?, ?, ?)", arguments: [
+                note.moment.bytes, Int64(clamping: message.shownTime.milliseconds), message.payload.bytes,
+            ])
         default:
             break
         }

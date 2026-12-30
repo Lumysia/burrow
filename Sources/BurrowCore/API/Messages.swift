@@ -294,6 +294,8 @@ public struct Moment: Identifiable, Hashable, Sendable {
     public var text: String
     public var attachments: [Attachment]
     public var payload: AppPayload?
+    public var authorNote: AppPayload?
+    public var awaitsAuthorNote: Bool
     public var audience: MomentAudience?
     public var comments: [MomentComment]
     public var likes: Set<PersonID>
@@ -305,6 +307,8 @@ public struct Moment: Identifiable, Hashable, Sendable {
         text: String,
         attachments: [Attachment] = [],
         payload: AppPayload? = nil,
+        authorNote: AppPayload? = nil,
+        awaitsAuthorNote: Bool = false,
         audience: MomentAudience? = nil,
         comments: [MomentComment] = [],
         likes: Set<PersonID> = []
@@ -315,6 +319,8 @@ public struct Moment: Identifiable, Hashable, Sendable {
         self.text = text
         self.attachments = attachments
         self.payload = payload
+        self.authorNote = authorNote
+        self.awaitsAuthorNote = awaitsAuthorNote
         self.audience = audience
         self.comments = comments
         self.likes = likes

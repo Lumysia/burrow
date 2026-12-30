@@ -17,14 +17,15 @@ extension Chats {
         return feed
     }
 
-    package func post(_ text: String, attachments: [AttachmentDraft], payload app: AppPayload?, to audience: MomentAudience) async throws(BurrowError) -> MomentID {
+    package func post(_ text: String, attachments: [AttachmentDraft], payload app: AppPayload?, authorNote: AppPayload?, to audience: MomentAudience) async throws(BurrowError) -> MomentID {
         try Self.check(.text(text))
         try Self.check(app)
+        try Self.check(authorNote)
         let scopes: [LogScope]
         switch audience {
         case .friends(let people):
-            scopes = people.subtracting([me.person]).map { LogScope(.pair($0), me: me.person) }
-            guard !scopes.isEmpty else { throw .invalid }
+            let readers = people.subtracting([me.person])
+            scopes = readers.isEmpty ? [.own(me.person)] : readers.map { LogScope(.pair($0), me: me.person) }
             for scope in scopes where !(await canWrite(scope)) { throw .notAllowed }
         case .group(let group):
             scopes = [.group(group)]
@@ -32,8 +33,12 @@ extension Chats {
         }
         let salt = MomentKinds.salt()
         guard let id = MomentKinds.id(author: me.person, salt: salt) else { throw .invalid }
-        let payload = try ChatKinds.payload(MomentKinds.post, MomentPost(salt: salt, text: text, attachments: try await attach(attachments), payload: app, postedAt: nil))
-        _ = try await engine.commit(scopes.sorted { $0.key.lexicographicallyPrecedes($1.key) }.map { Post(payload, to: $0) })
+        let payload = try ChatKinds.payload(MomentKinds.post, MomentPost(salt: salt, text: text, attachments: try await attach(attachments), payload: app, postedAt: nil, hasAuthorNote: authorNote == nil ? nil : true))
+        var posts = scopes.sorted { $0.key.lexicographicallyPrecedes($1.key) }.map { Post(payload, to: $0) }
+        if let authorNote {
+            posts.append(Post(try ChatKinds.payload(MomentKinds.authorNote, MomentAuthorNote(moment: id, note: authorNote)), to: .own(me.person)))
+        }
+        _ = try await engine.commit(posts)
         return id
     }
 
@@ -135,6 +140,8 @@ extension Chats {
             ChatKinds.decoded(MomentChange.self, logged.payload, MomentKinds.change)?.moment
         case MomentKinds.copy.name:
             ChatKinds.decoded(MomentCopy.self, logged.payload, MomentKinds.copy).flatMap { MomentProjection.verified($0, copiedBy: logged.author)?.change.moment }
+        case MomentKinds.authorNote.name:
+            ChatKinds.decoded(MomentAuthorNote.self, logged.payload, MomentKinds.authorNote)?.moment
         default:
             nil
         }
@@ -150,8 +157,9 @@ extension Chats {
 
     func copyOwed(_ id: MomentID) async {
         guard let author = try? read({ db in try Data.fetchOne(db, sql: "SELECT author FROM moment_posts WHERE id = ?", arguments: [id.bytes]) }), author == me.person.bytes,
-              let audience = try? audience(of: id).filter({ if case .pair = $0 { true } else { false } }), audience.count > 1
+              let scopes = try? audience(of: id), scopes.count > 1
         else { return }
+        let audience = scopes.filter { if case .pair = $0 { true } else { false } }
         for scope in audience where await canWrite(scope) {
             guard let owed = try? myChanges(to: id, missingIn: scope, madeOn: me.device), !owed.isEmpty else { continue }
             _ = try? await engine.commit(owed.map { Post($0, to: scope) })
@@ -192,6 +200,7 @@ extension Chats {
             try db.execute(sql: "DELETE FROM moment_posts WHERE time < ?", arguments: [cutoff])
             try db.execute(sql: "DELETE FROM moment_changes WHERE time < ?", arguments: [cutoff])
             try db.execute(sql: "DELETE FROM moment_copies WHERE time < ?", arguments: [cutoff])
+            try db.execute(sql: "DELETE FROM moment_author_notes WHERE time < ?", arguments: [cutoff])
             try db.execute(sql: "DELETE FROM \(FileList.moments.rawValue) WHERE time < ?", arguments: [cutoff])
         }
     }
@@ -215,7 +224,7 @@ extension Chats {
         let cutoff = momentCutoff
         let me = me.person
         return try read { db in
-            let posts = try Row.fetchAll(db, sql: "SELECT m.id, m.author, m.time, m.body FROM moment_posts m WHERE \(condition) AND m.time >= ? AND NOT \(MomentProjection.deleted) ORDER BY m.time DESC, m.id DESC LIMIT ?", arguments: arguments + [cutoff, limit])
+            let posts = try Row.fetchAll(db, sql: "SELECT m.id, m.author, m.time, m.body, n.note FROM moment_posts m LEFT JOIN moment_author_notes n ON n.moment = m.id WHERE \(condition) AND m.time >= ? AND NOT \(MomentProjection.deleted) ORDER BY m.time DESC, m.id DESC LIMIT ?", arguments: arguments + [cutoff, limit])
             return try posts.compactMap { row -> Moment? in
                 guard let id = try? MomentID(bytes: row["id"]), let author = try? PersonID(bytes: row["author"]),
                       let post = try? Wire.decode(MomentPost.self, from: row["body"], limit: MomentKinds.post.maximumBytes)
@@ -240,6 +249,7 @@ extension Chats {
                 let withdrawn = try Self.withdrawnComments(of: id, by: author, comments: comments, db)
                 comments.removeAll { withdrawn.contains($0.id) }
                 let scopes = try Data.fetchAll(db, sql: "SELECT scope FROM moment_scopes WHERE moment = ?", arguments: [id.bytes]).compactMap { try? Wire.decode(LogScope.self, from: $0, limit: 1024) }
+                let note = author == me ? (row["note"] as Data?).flatMap { try? Wire.decode(MomentAuthorNote.self, from: $0, limit: MomentKinds.authorNote.maximumBytes) }?.note : nil
                 return Moment(
                     id: id,
                     author: author,
@@ -247,6 +257,8 @@ extension Chats {
                     text: post.text,
                     attachments: post.attachments,
                     payload: post.payload,
+                    authorNote: note,
+                    awaitsAuthorNote: author == me && post.hasAuthorNote == true && note == nil,
                     audience: Self.audience(scopes, author: author, me: me),
                     comments: comments,
                     likes: Set(likes.filter(\.value).keys)
