@@ -6,6 +6,7 @@ final class GuestVoice: VoiceLine {
     private struct State {
         var line: MediaLine?
         var seats: [MediaSeat] = []
+        var sharers: [UInt16: PeerDevice] = [:]
         var isMuted = false
         var isEnded = false
     }
@@ -85,11 +86,11 @@ final class GuestVoice: VoiceLine {
             defer { state.line = nil }
             return state.line
         }
+        desk.finish()
         running.withLock { $0?.cancel() }
         line?.finish()
         answer.finish()
         inbox.finish()
-        desk.finish()
     }
 
     func showPeople() {
@@ -150,7 +151,7 @@ final class GuestVoice: VoiceLine {
                     showPeople()
                     answer.yield(.success(()))
                 case .share(let slot, let note):
-                    if let peer = device(slot) { desk.take(note, from: peer) }
+                    if let peer = sharer(at: slot, saying: note) { desk.take(note, from: peer) }
                 case .refused:
                     answer.yield(.failure(.notAllowed))
                     end()
@@ -160,6 +161,18 @@ final class GuestVoice: VoiceLine {
             }
         } catch {}
         return isIn
+    }
+
+    private func sharer(at slot: UInt16, saying note: ShareNote) -> PeerDevice? {
+        let seated = device(slot)
+        return state.withLock { state in
+            switch note {
+            case .offered: state.sharers[slot] = seated
+            case .ended: return state.sharers.removeValue(forKey: slot) ?? seated
+            case .watch, .refresh, .pad: break
+            }
+            return seated
+        }
     }
 
     private func hear(_ datagram: Data) {
