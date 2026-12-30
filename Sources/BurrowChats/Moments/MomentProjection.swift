@@ -1,4 +1,5 @@
 import BurrowCore
+import BurrowPeople
 import BurrowSync
 import Foundation
 import GRDB
@@ -10,6 +11,12 @@ package final class MomentProjection: LogProjection {
         "CREATE TABLE moment_scopes (moment BLOB NOT NULL, scope BLOB NOT NULL, PRIMARY KEY (moment, scope)) WITHOUT ROWID",
         "CREATE TABLE moment_changes (moment BLOB NOT NULL, via BLOB NOT NULL, scope BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, person BLOB NOT NULL, copier BLOB, time INTEGER NOT NULL, counter INTEGER NOT NULL, action TEXT NOT NULL, change BLOB NOT NULL, PRIMARY KEY (moment, via, scope, device, sequence)) WITHOUT ROWID",
     ] + FileList.moments.statements, derived: true)
+
+    package static let keptSchema = Schema(owner: "moments kept", statements: [
+        "CREATE TABLE moment_copies (scope BLOB NOT NULL, device BLOB NOT NULL, sequence INTEGER NOT NULL, time INTEGER NOT NULL, counts INTEGER NOT NULL, PRIMARY KEY (scope, device, sequence)) WITHOUT ROWID",
+    ])
+
+    package static let schemas = [schema, keptSchema]
 
     package var owner: String { Self.schema.owner }
 
@@ -43,9 +50,10 @@ package final class MomentProjection: LogProjection {
         case MomentKinds.copy.name:
             guard case .pair = message.scope,
                   let copy = ChatKinds.decoded(MomentCopy.self, message.payload, MomentKinds.copy),
-                  let original = Self.verified(copy, copiedBy: message.author)
+                  let original = Self.verified(copy, copiedBy: message.author),
+                  try counts(message, signedBy: original.body.author, on: original.listing, copy.list.digest, db)
             else { return }
-            try insert(original.change, via: message.scope, scope: original.body.scope, dot: Dot(device: original.body.author, sequence: original.body.sequence), person: original.person, copier: message.author, time: min(original.body.time, message.shownTime), db)
+            try insert(original.change, via: message.scope, scope: original.body.scope, dot: Dot(device: original.body.author, sequence: original.body.sequence), person: original.listing.person, copier: message.author, time: min(original.body.time, message.shownTime), db)
             try offerFiles(of: original.change, in: message.scope, at: min(original.body.time, message.shownTime), db)
         default:
             break
@@ -54,14 +62,22 @@ package final class MomentProjection: LogProjection {
 
     package func holdingsChanged(in scope: LogScope) async {}
 
-    package static func verified(_ copy: MomentCopy, copiedBy copier: PersonID) -> (body: EntryBody, person: PersonID, change: MomentChange)? {
+    package static func verified(_ copy: MomentCopy, copiedBy copier: PersonID) -> (body: EntryBody, listing: DeviceListing, change: MomentChange)? {
         guard let listing = copy.list.verified(), listing.person != copier,
               let body = copy.entry.decoded(), body.scope == LogScope(.pair(listing.person), me: copier),
               let device = listing.device(body.author), copy.entry.isSigned(by: device.verifyingKey),
               case .message(let payload) = body.content,
               let change = ChatKinds.decoded(MomentChange.self, payload, MomentKinds.change), change.action != .delete
         else { return nil }
-        return (body, listing.person, change)
+        return (body, listing, change)
+    }
+
+    private func counts(_ copy: LoggedMessage, signedBy device: DeviceID, on listing: DeviceListing, _ list: Digest, _ db: Database) throws -> Bool {
+        let place: StatementArguments = [copy.scope.key, copy.dot.device.bytes, Int64(copy.dot.sequence)]
+        if let counts = try Bool.fetchOne(db, sql: "SELECT counts FROM moment_copies WHERE scope = ? AND device = ? AND sequence = ?", arguments: place) { return counts }
+        let counts = try DeviceBook.vouches(listing, list, for: device, db)
+        try db.execute(sql: "INSERT INTO moment_copies (scope, device, sequence, time, counts) VALUES (?, ?, ?, ?, ?)", arguments: place + [Int64(clamping: copy.time.milliseconds), counts])
+        return counts
     }
 
     private func offerFiles(of change: MomentChange, in scope: LogScope, at time: HybridTime, _ db: Database) throws {
