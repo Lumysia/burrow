@@ -6,4 +6,5 @@ public enum VoiceFormat {
     static let complexity: Int32 = 5
     static let expectedLoss: Int32 = 5
     static let audible: UInt8 = 77
+    static let speakingFor = 0.3
 }

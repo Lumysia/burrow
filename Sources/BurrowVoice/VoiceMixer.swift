@@ -6,7 +6,6 @@ import Synchronization
 public final class VoiceMixer: Sendable {
     static let speakers = 16
     static let forgotten = 10.0
-    static let speakingFor = 0.3
 
     static let waiting = 1_024
 
@@ -35,7 +34,7 @@ public final class VoiceMixer: Sendable {
     private var now: Double { (ContinuousClock.now - start) / .seconds(1) }
 
     func speaking(at now: Double) -> Set<PeerDevice> {
-        spoke.withLock { Set($0.filter { now - $0.value < Self.speakingFor }.keys) }
+        spoke.withLock { Set($0.filter { now - $0.value < VoiceFormat.speakingFor }.keys) }
     }
 
     func receive(_ packet: VoicePacket, at now: Double) {
