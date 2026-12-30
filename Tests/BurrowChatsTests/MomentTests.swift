@@ -291,6 +291,95 @@ struct MomentTests {
         try await until { try await ben.moment(id)?.comments.map(\.text) == ["Nice", "Thanks"] }
     }
 
+    enum Knowing: CaseIterable { case asAFriend, fromAnEarlierCopy }
+
+    func comment(_ text: String, on id: MomentID, by device: World.Node, to author: World.Node) async throws -> SignedEntry {
+        let change = MomentChange(moment: id, action: .comment(salt: MomentKinds.salt(), text: text, attachments: nil, replyTo: nil), madeAt: nil)
+        let body = EntryBody(
+            scope: LogScope(.pair(author.peer.person), me: device.peer.person), author: device.peer.device, sequence: 1_000, previous: nil, basis: nil,
+            time: HybridTime(milliseconds: world.now, counter: 0, device: device.peer.device), content: .message(try ChatKinds.payload(MomentKinds.change, change))
+        )
+        return try SignedEntry(body, signedBy: await device.engine.me.signer)
+    }
+
+    @Test(arguments: Knowing.allCases)
+    func aCopyUnderAnOldDeviceListBringsNoCommentFromARemovedDevice(_ knowing: Knowing) async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let spare = try await world.device(of: ben)
+        let cy = try await world.person(named: "Cy")
+        try await world.befriend(ben, ana)
+        try await world.befriend(cy, ana)
+        if knowing == .asAFriend { try await world.befriend(cy, ben) }
+        let id = try await ana.moments.post("New bike", attachments: [], to: .friends([ben.peer.person, cy.peer.person]))
+        try await until { try await cy.moment(id) != nil }
+        try await until { try await ben.moment(id) != nil }
+        let old = try #require(try ben.people.book.current(of: ben.peer.person))
+        try #require(old.listing?.device(spare.peer.device) != nil)
+
+        try await ben.people.remove(spare.peer.device)
+        try await until { try ana.people.book.listing(of: ben.peer.person)?.device(spare.peer.device) == nil }
+        if knowing == .fromAnEarlierCopy {
+            try await ben.moments.comment("Nice", on: id)
+            try await until { try await cy.moment(id)?.comments.map(\.text) == ["Nice"] }
+        }
+        try await until { try cy.people.book.listing(of: ben.peer.person)?.device(spare.peer.device) == nil }
+
+        let forged = MomentCopy(entry: try await comment("never said", on: id, by: spare, to: ana), list: old)
+        let sent = try await ana.engine.append(try ChatKinds.payload(MomentKinds.copy, forged), to: LogScope(.pair(cy.peer.person), me: ana.peer.person))
+        try await until { try await cy.engine.positions(of: sent.device).values.contains { $0 >= sent.sequence } }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(try await cy.moment(id)?.comments.contains { $0.text == "never said" } == false)
+
+        try await ben.moments.comment("Safe ride", on: id)
+        try await until { try await cy.moment(id)?.comments.last?.text == "Safe ride" }
+    }
+
+    @Test
+    func aCommentCountedBeforeItsDeviceWasRemovedStaysThroughARebuild() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let spare = try await world.device(of: ben)
+        let cy = try await world.person(named: "Cy")
+        for friend in [ben, cy] { try await world.befriend(friend, ana) }
+        try await world.befriend(cy, ben)
+        let id = try await ana.moments.post("New bike", attachments: [], to: .friends([ben.peer.person, cy.peer.person]))
+        try await until { try await spare.moment(id) != nil }
+        try await spare.moments.comment("Nice", on: id)
+        try await until { try await cy.moment(id)?.comments.map(\.text) == ["Nice"] }
+        try await ben.people.remove(spare.peer.device)
+        try await until { try cy.people.book.listing(of: ben.peer.person)?.device(spare.peer.device) == nil }
+
+        try await cy.engine.database { db in
+            for table in ["moment_posts", "moment_scopes", "moment_changes"] { try db.execute(sql: "DELETE FROM \(table)") }
+            try db.execute(sql: "UPDATE burrow_schema SET pending = 1 WHERE owner = 'moments'")
+        }
+        try await cy.engine.rebuild()
+        #expect(try await cy.moment(id)?.comments.map(\.text) == ["Nice"])
+    }
+
+    @Test
+    func aCommentThatNoListVouchesForAnyMoreIsNotCopiedAgainAndAgain() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let spare = try await world.device(of: ben)
+        let cy = try await world.person(named: "Cy")
+        try await world.befriend(ben, ana)
+        let id = try await ana.moments.post("New bike", attachments: [], to: .friends([ben.peer.person]))
+        try await until { try await spare.moment(id) != nil }
+        try await spare.moments.comment("Nice", on: id)
+        try await until { try await ana.moment(id)?.comments.count == 1 }
+        try await ben.people.remove(spare.peer.device)
+        try await until { try ana.people.book.listing(of: ben.peer.person)?.device(spare.peer.device) == nil }
+
+        try await world.befriend(cy, ana)
+        try await ana.moments.share(id, with: [cy.peer.person])
+        for text in ["one", "two"] { try await ben.moments.comment(text, on: id) }
+        try await until { try await cy.moment(id)?.comments.map(\.text) == ["one", "two"] }
+        #expect(try await ana.payloads(of: MomentKinds.copy).count == 2)
+        #expect(try await ana.moment(id)?.comments.count == 3)
+    }
+
     @Test
     func aGroupMomentStaysInTheGroupAndFollowsItsRoles() async throws {
         let ana = try await world.person(named: "Ana")

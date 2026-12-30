@@ -84,6 +84,7 @@ extension Chats {
     }
 
     func takeMoment(_ logged: LoggedMessage) async {
+        await learnList(from: logged)
         guard let id = Self.moment(of: logged) else { return }
         if logged.payload.kind != MomentKinds.post.name || Self.isSharedLater(logged) {
             hub.publish(.momentChanged(id))
@@ -93,6 +94,13 @@ extension Chats {
         }
         await showMoment(id)
         await copyOwed(id)
+    }
+
+    private func learnList(from logged: LoggedMessage) async {
+        guard let copy = ChatKinds.decoded(MomentCopy.self, logged.payload, MomentKinds.copy), let person = MomentProjection.verified(copy, copiedBy: logged.author)?.listing.person,
+              (try? groups.people.book.current(of: person)?.digest) != copy.list.digest, let bytes = try? Wire.encode(copy.list)
+        else { return }
+        await membership.take(list: bytes)
     }
 
     private func tellComment(_ logged: LoggedMessage, on id: MomentID) async {
@@ -107,7 +115,7 @@ extension Chats {
 
     private static func change(in logged: LoggedMessage) -> (person: PersonID, change: MomentChange)? {
         if let change = ChatKinds.decoded(MomentChange.self, logged.payload, MomentKinds.change) { return (logged.author, change) }
-        return ChatKinds.decoded(MomentCopy.self, logged.payload, MomentKinds.copy).flatMap { MomentProjection.verified($0, copiedBy: logged.author) }.map { ($0.person, $0.change) }
+        return ChatKinds.decoded(MomentCopy.self, logged.payload, MomentKinds.copy).flatMap { MomentProjection.verified($0, copiedBy: logged.author) }.map { ($0.listing.person, $0.change) }
     }
 
     private static func isSharedLater(_ logged: LoggedMessage) -> Bool {
@@ -165,7 +173,7 @@ extension Chats {
         for item in owed {
             guard await canWrite(item.target),
                   let entry = try? await engine.entry(item.dot, in: item.scope),
-                  let list = try? groups.people.book.current(of: item.person),
+                  let list = try? groups.people.book.current(of: item.person), list.listing?.device(item.dot.device) != nil,
                   let payload = try? ChatKinds.payload(MomentKinds.copy, MomentCopy(entry: entry, list: list))
             else { continue }
             _ = try? await engine.append(payload, to: item.target)
@@ -183,6 +191,7 @@ extension Chats {
             try db.execute(sql: "DELETE FROM moment_scopes WHERE moment IN (SELECT id FROM moment_posts WHERE time < ?)", arguments: [cutoff])
             try db.execute(sql: "DELETE FROM moment_posts WHERE time < ?", arguments: [cutoff])
             try db.execute(sql: "DELETE FROM moment_changes WHERE time < ?", arguments: [cutoff])
+            try db.execute(sql: "DELETE FROM moment_copies WHERE time < ?", arguments: [cutoff])
             try db.execute(sql: "DELETE FROM \(FileList.moments.rawValue) WHERE time < ?", arguments: [cutoff])
         }
     }

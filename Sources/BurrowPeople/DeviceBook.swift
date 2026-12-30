@@ -65,6 +65,15 @@ package final class DeviceBook: Sendable {
         }
     }
 
+    package static func vouches(_ listing: DeviceListing, _ digest: Digest, for device: DeviceID, _ db: Database) throws -> Bool {
+        guard listing.device(device) != nil else { return false }
+        guard let row = try Row.fetchOne(db, sql: "SELECT list, rival FROM people_lists WHERE person = ?", arguments: [listing.person.bytes]) else { return true }
+        guard let current = Self.listing(row["list"]) else { throw BurrowError.store(.unreadable("device list")) }
+        if current.device(device) != nil { return true }
+        guard (row["rival"] as Data?) == nil else { return false }
+        return try listing.judged(digest: digest, against: current) { place in try seen(listing.person, place, db) } == .newer
+    }
+
     package func current(of person: PersonID) throws(BurrowError) -> SignedDeviceList? {
         try store.reading { db in
             try Data.fetchOne(db, sql: "SELECT list FROM people_lists WHERE person = ?", arguments: [person.bytes]).flatMap(SignedDeviceList.decode)

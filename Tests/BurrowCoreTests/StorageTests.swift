@@ -167,7 +167,7 @@ struct StorageTests {
         var messages = bobChannel.messages.makeAsyncIterator()
         #expect(try await messages.next() == Data("hello".utf8))
         await network.setOnline(false, bob)
-        #expect(try await messages.next() == nil)
+        await #expect(throws: ChannelError.closed) { try await messages.next() }
         await #expect(throws: ChannelError.unreachable) { try await network.node(for: alice).link(to: bob) }
     }
 }
