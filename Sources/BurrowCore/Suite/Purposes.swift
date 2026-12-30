@@ -57,6 +57,4 @@ extension Purpose {
     package static let parcel = Purpose("parcel")
     package static let signedParcel = Purpose("signed parcel")
     package static let keptParcels = Purpose("kept parcels")
-    package static let bellKey = Purpose("bell key")
-    package static let bell = Purpose("bell")
 }

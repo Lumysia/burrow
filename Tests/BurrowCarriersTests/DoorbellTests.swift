@@ -96,7 +96,7 @@ struct DoorbellTests {
     @Test func aMessageAndACallThatBothFailAtOnceDoNotStartTheQuietTime() async throws {
         let sink = HTTPSink(status: 503, manner: .late)
         let (ana, ben) = try await friends(targets: [PushTarget.post(url: sink.url.absoluteString)])
-        async let message: Duration? = ana.carriers.doorbell.ring(ben.peer)
+        async let message: Void = ana.carriers.doorbell.ring(ben.peer)
         try await until { sink.received.count == 1 }
         ana.world.advance(seconds: 1)
         await ana.carriers.doorbell.ring(ben.peer, for: .call)

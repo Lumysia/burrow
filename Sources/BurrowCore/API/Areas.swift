@@ -168,7 +168,6 @@ extension Files {
 public protocol NetworkControl: Sendable {
     func settings() async -> NetworkSettings
     func update(_ options: NetworkOptions) async throws(BurrowError)
-    func bellReader() async throws(BurrowError) -> BellReader
     func ringOwnDevices(for ring: OwnRing) async
     func probe(_ url: URL, for list: ServerList) async -> ProbeResult
     func add(_ url: URL, to list: ServerList, token: String?) async throws(BurrowError)

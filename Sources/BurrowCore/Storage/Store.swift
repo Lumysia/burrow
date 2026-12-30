@@ -44,6 +44,7 @@ extension StoreError {
 package final class Store: Sendable {
     static let fileName = "burrow.sqlite"
     private static let overwritesDeletedVersion = 1
+    static let retiredOwners: Set = ["carriers rung"]
 
     private let database: any DatabaseWriter
     private let accesses = DispatchGroup()
@@ -140,12 +141,13 @@ package final class Store: Sendable {
             stored[row["owner"]] = (row["fingerprint"], row["derived"], row["pending"], try JSONDecoder().decode([String].self, from: row["objects"] as Data))
         }
         let owners = Set(schemas.map(\.owner))
-        guard stored.allSatisfy({ owners.contains($0.key) || $0.value.derived }) else { throw StoreError.differentSchema }
+        let gone = stored.filter { !owners.contains($0.key) }
+        guard gone.allSatisfy({ $0.value.derived || retiredOwners.contains($0.key) }) else { throw StoreError.differentSchema }
         for schema in schemas {
             guard let old = stored[schema.owner] else { continue }
             guard old.fingerprint == schema.fingerprint || old.derived && schema.derived else { throw StoreError.differentSchema }
         }
-        for (owner, old) in stored where old.derived && !owners.contains(owner) {
+        for (owner, old) in gone {
             try drop(owner, old.objects, db)
         }
         for schema in schemas where stored[schema.owner].map({ $0.fingerprint != schema.fingerprint || $0.pending }) ?? true {

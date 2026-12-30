@@ -44,10 +44,6 @@ final class NetworkArea: NetworkControl {
         if isMailChanged { try await mailing.setEnabled(options.mail) }
     }
 
-    func bellReader() async throws(BurrowError) -> BellReader {
-        try await doorbell.bells.reader()
-    }
-
     func ringOwnDevices(for ring: OwnRing) async {
         await ownRinger.ring(for: ring)
     }

@@ -80,7 +80,6 @@ Known gaps, most likely to matter first.
 - `BurrowTestWorld` makes every node learn every other node's device list when it is created, so no test can see whether an invite's creator list is what lets an inviter who isn't a friend of the group's creator add someone; a world where people only know their friends' lists, with group create working in it, would.
 - The doorbell doesn't go through the proxy yet: with a proxy set it stays silent instead of leaking the device's address. It needs the proxy bridge from the network module.
 - The doorbell rings only after a carrier took something, and one device at most every 10 minutes. A call needs its own ring: at once, without a carrier, past the quiet time, and useless after 60 s.
-- Own devices can't ring a `relay` bell yet: the letter's author has to be a friend. It needs a bell key in the own scope and a reader that shows the friend a message is from.
 - What an own device still has to ring for is kept in memory, so a restart loses the reminder.
 - The doorbell's address check and the request resolve the name separately, so a name that changes its answer in between (DNS rebinding) could reach a private address.
 - The bridge's opened tunnels and the re-inserted relay config stand in for settable probe timeouts; drop them when iroh's streaming net report lands (https://github.com/n0-computer/iroh/pull/4400) or its timeouts become settable (https://github.com/n0-computer/iroh/issues/4759).
@@ -107,4 +106,5 @@ Known gaps, most likely to matter first.
 - A profile picture that is also sent as an attachment is refused to friends outside that conversation, since a file a conversation names is served only there.
 - `FriendTalk.tell` isn't serialized per person: a link that comes up while a retry is dialing can tell the same request twice. The other side takes it once, so it costs only traffic.
 - A call cancelled while it waits for a restarting network (`IrohNetwork.current()`) ends only when the new network is up, usually within a second; without any usable socket it waits until there is one or Burrow closes.
-- Linux only: `Doorbell.send` can crash inside Foundation when a ring ends (`URLSession.invalidateAndCancel()` walks its task list while a finished task leaves it). Seen once in `BellTests`; Apple platforms have another `URLSession`.
+- Linux only: `Doorbell.send` can crash inside Foundation when a ring ends (`URLSession.invalidateAndCancel()` walks its task list while a finished task leaves it). Seen once in a test; Apple platforms have another `URLSession`.
+- `Store.retiredOwners` names tables of parts that are gone, so stores that still have them open and lose them. A one-time move: delete it, with its test, before 1.0.

@@ -209,33 +209,6 @@ extension ChatProjection {
     }
 }
 
-package struct SentMessage: Hashable, Sendable {
-    package let dot: Dot
-    package let edit: Dot?
-    package let time: UInt64
-    package let content: MessageContent
-    package let attachments: [String]
-}
-
-extension ChatProjection {
-    package static func sent(by author: DeviceID, in scope: LogScope, after sequence: UInt64, since time: UInt64, _ db: Database) throws -> [SentMessage] {
-        let forApp = Set(try String.fetchAll(db, sql: "SELECT kind FROM chat_app_kinds"))
-        return try Row.fetchAll(
-            db, sql: "SELECT \(StoredMessage.columns) FROM chat_messages WHERE scope = ? AND author = ? AND sequence > ? AND time >= ? AND gone = 0 AND NOT \(Self.forApp) ORDER BY sequence",
-            arguments: [scope.key, author.bytes, Int64(clamping: sequence), Int64(clamping: time)]
-        ).compactMap { row in
-            guard let stored = try StoredMessage(row: row, db), let content = stored.current.content, !forApp.contains(content.appKind) else { return nil }
-            return SentMessage(dot: stored.dot, edit: stored.current.edit, time: stored.time, content: content.content, attachments: stored.chat.attachments.map(\.mediaType))
-        }
-    }
-}
-
-extension ChatProjection {
-    package static func newest(by author: DeviceID, in scope: LogScope, _ db: Database) throws -> UInt64 {
-        UInt64(clamping: try Int64.fetchOne(db, sql: "SELECT MAX(sequence) FROM chat_messages WHERE scope = ? AND author = ?", arguments: [scope.key, author.bytes]) ?? 0)
-    }
-}
-
 struct EditOrder: Comparable {
     let time: Int64
     let author: Data
@@ -265,9 +238,7 @@ struct StoredMessage {
 
     struct Current {
         let content: ChatContent?
-        let edit: Dot?
-
-        var isEdited: Bool { edit != nil }
+        let isEdited: Bool
     }
 
     static let columns = "scope, author, sequence, sender, time, live, body, mine, read, gone, note, cleared, \(ChatProjection.forApp) AS for_app"
@@ -302,17 +273,17 @@ struct StoredMessage {
         let rows = try Row.fetchAll(db, sql: "SELECT author, sequence, time, change FROM chat_changes WHERE scope = ? AND target_author = ? AND target_sequence = ? AND sender = ?", arguments: [
             scope.key, dot.device.bytes, Int64(dot.sequence), sender.bytes,
         ])
-        var latest: (order: EditOrder, dot: Dot, content: ChatContent)?
+        var latest: (order: EditOrder, content: ChatContent)?
         for row in rows {
             guard let change = try? Wire.decode(ChatChange.self, from: row["change"], limit: ChatKinds.change.maximumBytes) else { continue }
             switch change {
             case .retract:
-                return Current(content: nil, edit: nil)
+                return Current(content: nil, isEdited: false)
             case .edit(_, let content):
                 let order = EditOrder(time: row["time"], author: row["author"], sequence: row["sequence"])
-                if latest.map({ $0.order < order }) ?? true { latest = (order, Dot(device: try DeviceID(bytes: order.author), sequence: UInt64(order.sequence)), content) }
+                if latest.map({ $0.order < order }) ?? true { latest = (order, content) }
             }
         }
-        return Current(content: latest?.content ?? chat.content, edit: latest?.dot)
+        return Current(content: latest?.content ?? chat.content, isEdited: latest != nil)
     }
 }

@@ -100,14 +100,6 @@ struct OwnRingerTests {
         for sink in [sink, refusing] { sink.stop() }
     }
 
-    @Test func aRelayBellNeedsFriendsToHoldIt() async throws {
-        let (_, phone, _) = try await setUp()
-        await #expect(throws: BurrowError.invalid) {
-            try await phone.bells.doorbell.set([.relay(RelayBell(url: sink.url, handle: Data([1])))], heldBy: .ownDevices)
-        }
-        sink.stop()
-    }
-
     @discardableResult
     private func tell(_ mac: World.Node, _ text: String, from ben: World.Node) async throws -> MessageID {
         let sent = try await ben.say(.text(text), in: .pair(mac.peer.person))
