@@ -9,8 +9,8 @@ mod reading;
 mod relay_line;
 
 pub use connection::{Connection, LoadInfo, MessageStream, PathInfo};
-pub use endpoint::{Congestion, Endpoint, EndpointAddress, EndpointConfig, Relay, default_relays, probe_relay};
-pub use board::{Dht, Found, Nostr, NostrEvent, NostrFilter, NostrTagFilter, Pkarr, Probe, ed25519_public_key, nostr_public_key};
+pub use endpoint::{Congestion, Endpoint, EndpointAddress, EndpointConfig, HomeRelay, NetReport, Relay, default_relays, probe_relay};
+pub use board::{Dht, Found, Nostr, NostrEvent, NostrFilter, NostrTagFilter, Pkarr, ed25519_public_key, nostr_public_key};
 pub use mail::{FetchedMail, MailAccount, MailPage, MailSecurity, MailServer, Inbox, Mailbox, create_chatmail_account, mail_limit, open_mail, seal_mail};
 pub use proxy::ProxyBridge;
 

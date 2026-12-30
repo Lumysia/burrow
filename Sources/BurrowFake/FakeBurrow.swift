@@ -36,6 +36,7 @@ public final class FakeBurrow: Sendable {
     public internal(set) var ownRings: [OwnRing] = []
     let bellSecret = Randomness.bytes(32)
     var servers = FakeBurrow.defaultServers
+    var unreachableServers: Set<URL> = []
     var serverTokens: [ServerList: [URL: String]] = [:]
     var mailAddress: String? = "a1b2c3@chatmail.example.net"
     var storedFiles: [FileID: URL] = [:]

@@ -174,6 +174,4 @@ struct FixedBoard: Board {
         try? await Task.sleep(for: delay)
         return records
     }
-
-    func probe() async -> [NetworkReport.Item] { [] }
 }

@@ -65,6 +65,19 @@ struct DoorbellTests {
         for sink in [refusing, first, second] { sink.stop() }
     }
 
+    @Test func relayOnlyRingsAFriendOnlyThroughHostsTheAppKnows() async throws {
+        let (theirs, known) = (HTTPSink(), HTTPSink())
+        let knownURL = try #require(URL(string: known.url.absoluteString.replacing("127.0.0.1", with: "localhost")))
+        let (ana, ben) = try await friends(targets: [theirs.url, knownURL].map { PushTarget.post(url: $0.absoluteString) })
+        ana.carriers.doorbell.set(relayOnly: true)
+        await ana.carriers.doorbell.ring(ben.peer, for: .call)
+        #expect([theirs, known].map(\.received.count) == [0, 1])
+        ana.carriers.doorbell.set(relayOnly: false)
+        await ana.carriers.doorbell.ring(ben.peer, for: .call)
+        #expect([theirs, known].map(\.received.count) == [1, 1])
+        for sink in [theirs, known] { sink.stop() }
+    }
+
     @Test func aRingNobodyTookIsTriedAgainAfterAMinuteThenTwoAndACallAtOnce() async throws {
         let sink = HTTPSink(status: 503)
         let (ana, ben) = try await friends(targets: [PushTarget.post(url: sink.url.absoluteString)])

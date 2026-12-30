@@ -127,12 +127,34 @@ extension FakeBurrow: NetworkControl {
         return address
     }
 
+    public nonisolated func health() -> AsyncStream<[ServerHealth]> {
+        let (health, show) = AsyncStream<[ServerHealth]>.makeStream()
+        Task {
+            show.yield(await serverHealth)
+            show.finish()
+        }
+        return health
+    }
+
     public func check() async -> NetworkReport {
         NetworkReport(
-            items: servers[.relays, default: []].map { NetworkReport.Item(name: $0.url.host() ?? $0.url.absoluteString, health: .working) }
-                + [NetworkReport.Item(name: "Mainline DHT", health: networkOptions.mainlineDHT ? .working : .off)],
-            peers: [:]
+            servers: serverHealth,
+            dhtNodes: networkOptions.mainlineDHT && !networkOptions.relayOnly ? 120 : nil,
+            directPaths: networkOptions.relayOnly ? nil : NetworkReport.DirectPaths(ipv4: true, ipv6: false, portVaries: false),
+            localAccess: networkOptions.localDiscovery && !networkOptions.relayOnly ? .allowed : .off,
+            isRelayOnly: networkOptions.relayOnly
         )
+    }
+
+    private var serverHealth: [ServerHealth] {
+        ServerList.allCases.flatMap { list in
+            servers[list, default: []].enumerated().map { index, server in
+                let isHome = list == .relays && index == 0
+                let isUnreachable = unreachableServers.contains(server.url)
+                let state: ServerHealth.State = isUnreachable ? .unreachable : isHome || list == .nostrRelays ? .connected : .reachable
+                return ServerHealth(list: list, url: server.url, state: state, latency: isUnreachable ? nil : .milliseconds(40), isHome: isHome && !isUnreachable)
+            }
+        }
     }
 
     private static func schemes(_ list: ServerList) -> Set<String> {

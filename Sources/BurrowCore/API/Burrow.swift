@@ -23,7 +23,6 @@ public enum BurrowEvent: Sendable {
     case identityConflict(PersonID)
     case deviceForked(PeerDevice)
     case roomGuestsChanged(RoomID, [PeerDevice])
-    case networkChanged(NetworkReport)
     case storageFull
     case peerNeedsUpdate(PersonID)
     case appNeedsUpdate(PersonID)
@@ -127,13 +126,15 @@ public struct BurrowConfiguration: Sendable {
     public var identityName: String
     public var network: NetworkOptions
     public var fileRoots: [String: URL]
+    public var bellHosts: Set<String>
 
-    public init(folder: URL, secrets: SecretStorage, identityName: String = "default", network: NetworkOptions = NetworkOptions(), fileRoots: [String: URL] = [:]) {
+    public init(folder: URL, secrets: SecretStorage, identityName: String = "default", network: NetworkOptions = NetworkOptions(), fileRoots: [String: URL] = [:], bellHosts: Set<String> = []) {
         self.folder = folder
         self.secrets = secrets
         self.identityName = identityName
         self.network = network
         self.fileRoots = fileRoots
+        self.bellHosts = bellHosts
     }
 }
 
