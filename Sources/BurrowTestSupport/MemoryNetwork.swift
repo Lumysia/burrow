@@ -152,7 +152,7 @@ final class MemoryLink: Link {
             defer { state = (nil, [], true) }
             return (state.other, state.channels)
         }
-        for channel in channels { await channel.close() }
+        for channel in channels { channel.end(throwing: .closed) }
         accept.finish()
         await other?.close()
     }
@@ -215,14 +215,18 @@ final class MemoryChannel: LinkChannel {
     func setPriority(_ priority: ChannelPriority) {}
 
     func close() async {
+        end(throwing: nil)
+    }
+
+    func end(throwing error: ChannelError?) {
         let other = other.withLock { other in
             defer { other = nil }
             return other
         }
-        inbox.finish()
+        inbox.finish(throwing: error)
         datagramInbox.finish()
         pathUpdates.finish()
         frameInbox.finish()
-        await other?.close()
+        other?.end(throwing: error)
     }
 }
