@@ -15,12 +15,14 @@ extension People {
         else { throw .notFound }
         try await add(ListedDevice(of: me.person, verifyingKey: key))
         try forgetRequest(id)
+        await showDevices()
     }
 
     package func deny(_ request: DeviceRequest) async throws(BurrowError) {
         let id = Self.bytes(of: request.id)
         try await post(PeopleKinds.deviceRequest, DeviceRequestNote.denied(id: id), in: .own(me.person))
         try forgetRequest(id)
+        await showDevices()
     }
 
     package func add(_ device: ListedDevice, with phrase: RecoveryPhrase) async throws(BurrowError) {
@@ -81,6 +83,7 @@ extension People {
             _ = try? book.store.writing { db in
                 try db.execute(sql: "INSERT OR IGNORE INTO people_requests (id, key, name, via) VALUES (?, ?, ?, ?)", arguments: [id, keyBytes, name, via.bytes])
             }
+            await showDevices()
             hub.publish(.deviceRequested(DeviceRequest(id: Self.uuid(id), name: name, via: via)))
         case .denied(let id):
             guard let device = asked.removeValue(forKey: id) else { return }
@@ -91,12 +94,11 @@ extension People {
         }
     }
 
-    func announcePendingRequests() throws(BurrowError) {
-        guard isKeeper else { return }
+    func pendingRequests() throws(BurrowError) -> [DeviceRequest] {
+        guard isKeeper else { return [] }
         let rows = try book.store.reading { db in try Row.fetchAll(db, sql: "SELECT id, name, via FROM people_requests") }
-        for row in rows {
-            guard let via = try? DeviceID(bytes: row["via"]) else { continue }
-            hub.publish(.deviceRequested(DeviceRequest(id: Self.uuid(row["id"]), name: row["name"], via: via)))
+        return rows.compactMap { row in
+            (try? DeviceID(bytes: row["via"])).map { DeviceRequest(id: Self.uuid(row["id"]), name: row["name"], via: $0) }
         }
     }
 

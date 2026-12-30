@@ -68,6 +68,7 @@ extension FakeBurrow {
     @discardableResult
     public func requestDevice(named name: String) -> DeviceRequest {
         let request = DeviceRequest(name: name, via: deviceEntries.first { !$0.isThisDevice }?.id ?? thisDevice)
+        devices.update(requests: devices.requests + [request])
         hub.publish(.deviceRequested(request))
         return request
     }

@@ -58,6 +58,7 @@ struct IdentityTests {
             if case .deviceForked(let peer) = event { forked = peer }
         }
         #expect(forked == phone.peer)
+        #expect(await MainActor.run { mac.devices.forked } == [phone.peer.device])
     }
 
     @Test func aNewRootMovesMyDevicesAndAsksFriendsToCheck() async throws {

@@ -25,7 +25,8 @@ What the signatures in `Sources/BurrowCore/API` don't show.
 - `takeOverKeeper(with:)` on any listed device makes it the keeper when the keeper is lost; with every device lost, `Setup.recover` starts again on a new device, keeping the same person. The new list holds only that device, so any other that still works stops counting: offer `link` first, and compare `RecoveryPhrase.person`, which needs no network, with the identities already on this device before calling `recover`, since undoing it afterwards doesn't bring the other devices back. `forgetThisDevice` throws `.notAllowed` on a keeper that still has other devices: hand over first.
 - `myProfile()` reads your own profile, which the directory doesn't hold (it lists other people); `profileChanged(me)` arrives when it changes here or on another of your devices.
 - `identityChanged` for yourself (after `replaceRootKey` on the keeper, or when another of your devices sees it) means this device now belongs to the new person: close and open Burrow again. For a friend it means they replaced their root (`IdentityStatus.changed(to:)`) or a conflict was settled; nothing follows them until `confirmIdentity`, done after comparing safety codes in person.
-- `deviceForked` names a device that signed two entries under one number; nothing more from it is accepted in that conversation.
+- `DeviceList.requests` lists the devices waiting for this main device's answer, also those from before this open; `deviceRequested` only tells of a new one.
+- `deviceForked` names a device that signed two entries under one number; nothing more from it is accepted in that conversation. It comes once per open; `DeviceList.forked` keeps the person's own devices it is true of.
 
 ## Friends
 
