@@ -48,9 +48,17 @@ package final class BellBook: LogProjection {
 
     func unrung(for device: DeviceID, from author: DeviceID, in scope: LogScope, after held: UInt64, since: UInt64) -> [SentMessage] {
         (try? store.read { db in
-            let rung = Set(try Int64.fetchAll(db, sql: "SELECT sequence FROM carriers_rung WHERE device = ? AND scope = ?", arguments: [device.bytes, scope.key]))
+            let rung = try Self.rung(for: device, in: scope, db)
             return try ChatProjection.sent(by: author, in: scope, after: held, since: since, db).filter { !rung.contains(Int64(clamping: $0.dot.sequence)) }
         }) ?? []
+    }
+
+    func hasRung(_ device: DeviceID, with bell: DueBell) -> Bool {
+        (try? store.read { db in try Self.rung(for: device, in: bell.scope, db) })?.contains(Int64(clamping: bell.letter.sequence)) ?? false
+    }
+
+    private static func rung(for device: DeviceID, in scope: LogScope, _ db: Database) throws -> Set<Int64> {
+        Set(try Int64.fetchAll(db, sql: "SELECT sequence FROM carriers_rung WHERE device = ? AND scope = ?", arguments: [device.bytes, scope.key]))
     }
 
     func isUnread(_ dot: Dot, in scope: LogScope) -> Bool {

@@ -15,6 +15,13 @@ struct DueBells: Sendable {
 }
 
 package actor Bells {
+    private struct Ringing: Hashable {
+        let scope: LogScope
+        let sequence: UInt64
+
+        init(_ bell: DueBell) { (scope, sequence) = (bell.scope, bell.letter.sequence) }
+    }
+
     struct Growth {
         let newest: UInt64
         let at: ContinuousClock.Instant
@@ -34,6 +41,7 @@ package actor Bells {
     private let time: RingTime
     private let now: @Sendable () -> UInt64
     private var isCarrying = false
+    private var ringing: [DeviceID: Set<Ringing>] = [:]
     private var handing: Set<LogScope> = []
     private(set) var growths: [LogScope: [Growth]] = [:]
 
@@ -126,6 +134,16 @@ package actor Bells {
             guard let entry = try? await engine.entry(dot, in: scope)?.decoded(), windows.allows(entry) else { return false }
         }
         return true
+    }
+
+    func take(_ due: [DueBell], for device: PeerDevice) -> [DueBell] {
+        let taken = due.filter { !ringing[device.device, default: []].contains(Ringing($0)) && !book.hasRung(device.device, with: $0) }
+        ringing[device.device, default: []].formUnion(taken.map(Ringing.init))
+        return taken
+    }
+
+    func release(_ taken: [DueBell], for device: PeerDevice) {
+        ringing[device.device]?.subtract(taken.map(Ringing.init))
     }
 
     func rang(_ device: PeerDevice, with bells: [DueBell]) {
