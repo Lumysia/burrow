@@ -23,7 +23,7 @@ struct Place: Sendable {
         FileService.schema, GroupBook.schema,
         KeptParcels.schema, NoteBook.schema, KeptAddresses.schema,
         NetworkBook.schema, setupSchema,
-    ] + BellBook.schemas
+    ]
 }
 
 final class Node: Lifecycle {
@@ -101,8 +101,8 @@ final class Node: Lifecycle {
         await engine.project(into: chats.momentProjection)
         let strangers = Strangers.relayOnly(choice.relays, proxy: choice.proxy, board: try await announcements(choice))
         let conversations = ConversationsArea(chats: chats)
-        let doorbell = Doorbell(me: peer, engine: engine, store: store, membership: membership, secrets: place.secrets, proxied: choice.proxy != nil, knownHosts: place.bellHosts, relayOnly: choice.options.relayOnly, now: now)
-        let ownRinger = OwnRinger(me: peer, engine: engine, membership: membership, doorbell: doorbell)
+        let doorbell = Doorbell(me: peer, engine: engine, membership: membership, proxied: choice.proxy != nil, knownHosts: place.bellHosts, relayOnly: choice.options.relayOnly, now: now)
+        let ownRinger = OwnRinger(me: peer, engine: engine, store: store, membership: membership, doorbell: doorbell)
         shutdown.add { await ownRinger.close() }
         let live = LiveArea(me: peer, router: router, engine: engine, membership: membership, conversations: conversations, circle: circle, people: people, hub: hub, directory: directory, addresses: addresses, strangers: strangers, relays: SharedRelays(RelayServer.defaults), now: now) { await doorbell.ring($0, for: .call) }
         shutdown.add { await live.close() }
@@ -115,7 +115,6 @@ final class Node: Lifecycle {
         let notes = Notes(me: peer, engine: engine, store: store, membership: membership, chats: chats, boards: boards, now: now)
         shutdown.add { await notes.close() }
         await engine.project(into: notes.book)
-        await engine.project(into: doorbell.bells.book)
         try await engine.rebuild()
         let keeper = LinkKeeper(network: network)
         let reach = Reach(membership: membership, keeper: keeper, events: hub.subscribe(), learned: addresses.learned, lost: router.lost, written: await engine.written(), source: network, cutOffs: await lan?.cutOffs(), moved: { await Node.offerAgain(courier: courier, notes: notes) }) {

@@ -19,6 +19,17 @@ struct StorageTests {
         #expect(throws: StoreError.differentSchema) { try Store(folder: folder, schemas: []) }
     }
 
+    @Test func aStoreWithATableOfARetiredPartOpensWithoutIt() throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let retired = Schema(owner: "carriers rung", statements: ["CREATE TABLE carriers_rung (device BLOB PRIMARY KEY NOT NULL)"])
+        try Store(folder: folder, schemas: [schema, retired]).write { try $0.execute(sql: "INSERT INTO notes (body) VALUES ('kept')") }
+        for _ in 0..<2 {
+            let store = try Store(folder: folder, schemas: [schema])
+            #expect(try store.read { try String.fetchOne($0, sql: "SELECT body FROM notes") } == "kept")
+            #expect(try store.read { try !$0.tableExists("carriers_rung") })
+        }
+    }
+
     @Test func aChangedDerivedSchemaIsRebuiltAndKeptTablesStay() throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         let derived = Schema(owner: "view", statements: ["CREATE TABLE shown (id INTEGER PRIMARY KEY)", "CREATE VIRTUAL TABLE found USING fts5(text)"], derived: true)

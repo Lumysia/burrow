@@ -28,7 +28,7 @@ struct Carriers: WorldModule {
                 return server.login(for: "\(UUID().uuidString.lowercased())@test.example")
             }
         }
-        doorbell = Doorbell(me: parts.local.peer, engine: parts.engine, store: parts.store, membership: parts.membership, secrets: MemorySecrets(), proxied: false, knownHosts: ["localhost"], fence: .anyLocal, now: parts.now)
+        doorbell = Doorbell(me: parts.local.peer, engine: parts.engine, membership: parts.membership, proxied: false, knownHosts: ["localhost"], fence: .anyLocal, now: parts.now)
         membership = parts.membership
         courier = Courier(me: parts.local.peer, engine: parts.engine, membership: parts.membership, carriers: (keeps ? [keeping] : []) + (mailing.map { [$0] } ?? []) + (other.map { [$0] } ?? []), doorbell: doorbell)
     }

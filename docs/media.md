@@ -27,7 +27,7 @@ Burrow moves tracks and says who is in a call. The app records, draws and plays.
 
 ## Calls
 
-- A ring for a call (`RingReason.call`) says that it is a call only over a relay, whose bell carries the start message; the other ways say that something is new.
+- A ring for a call (`RingReason.call`) says that it is a call only over Web Push, which has a notice of its own for it; a plain address says that something is new.
 
 ## Voice
 
@@ -45,5 +45,5 @@ Links are already encrypted end to end with fresh keys, and relays see ciphertex
 - People in a direct call see each other's network address, as with any link between them.
 - A relay sees which two devices talk, when and how much, never what.
 - A room's host passes the voices on, so a changed app on the host could alter them.
-- A closed iPhone rings for a call only if its app has a push relay. With another push address it shows "Something new" and doesn't ring.
+- A closed iPhone doesn't ring for a call. With a push address it shows one notice.
 - Over the default relays, voice only. A shared game needs a direct path or a relay of one's own.

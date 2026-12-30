@@ -84,12 +84,8 @@ extension FakeBurrow: NetworkControl {
     }
 
     public func update(_ options: NetworkOptions) async throws(BurrowError) {
-        try Bell.check(options.bells, heldBy: options.bellHolders)
+        try Bell.check(options.bells)
         networkOptions = options
-    }
-
-    public func bellReader() async throws(BurrowError) -> BellReader {
-        BellReader(secrets: [bellSecret], friends: directory.friends.map(\.id))
     }
 
     public func ringOwnDevices(for ring: OwnRing) async {

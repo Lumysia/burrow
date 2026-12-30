@@ -35,6 +35,7 @@ package actor OwnRinger {
 
     private let me: PeerDevice
     private let engine: SyncEngine
+    private let store: Store
     private let membership: PeopleMembership
     private let doorbell: Doorbell
     private let time: RingTime
@@ -43,9 +44,10 @@ package actor OwnRinger {
     private var waking: Set<PeerDevice> = []
     private var isClosed = false
 
-    package init(me: PeerDevice, engine: SyncEngine, membership: PeopleMembership, doorbell: Doorbell) {
+    package init(me: PeerDevice, engine: SyncEngine, store: Store, membership: PeopleMembership, doorbell: Doorbell) {
         self.me = me
         self.engine = engine
+        self.store = store
         self.membership = membership
         self.doorbell = doorbell
         time = doorbell.time
@@ -149,6 +151,6 @@ package actor OwnRinger {
     private func isSettled(_ waiting: Waiting, _ key: Key) async -> Bool {
         guard let scope = key.scope, let dot = waiting.dot else { return false }
         if (try? await engine.holders(of: dot.device, in: scope))?[key.device.device] ?? 0 >= dot.sequence { return true }
-        return await !doorbell.bells.book.isUnread(dot, in: scope)
+        return (try? store.read { db in try !ChatProjection.isUnread(dot, in: scope, db) }) ?? true
     }
 }
