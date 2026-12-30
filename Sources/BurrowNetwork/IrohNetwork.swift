@@ -60,17 +60,15 @@ package final class IrohNetwork: Network, AddressSource {
 
     @discardableResult
     package func renewAfterSleep(now: ContinuousClock.Instant = .now) async -> Bool {
-        let (slept, running) = state.withLock { state in
-            defer { state.lastAwake = now }
-            return (now - state.lastAwake, state.renewal)
+        let (slept, renewal) = state.withLock { state in
+            let slept = now - state.lastAwake
+            state.lastAwake = now
+            return (slept, slept > Self.idleTimeout ? startRenewal(&state) : state.renewal)
         }
-        guard slept > Self.idleTimeout else {
-            await running?.value
-            return false
-        }
-        Trace(.link).note("asleep for \(slept.components.seconds) s: starting the network again")
-        await renew()
-        return true
+        let isLong = slept > Self.idleTimeout
+        if isLong { Trace(.link).note("asleep for \(slept.components.seconds) s: starting the network again") }
+        await renewal?.value
+        return isLong
     }
 
     package var isRelayOnly: Bool { !settings.direct }
@@ -92,14 +90,15 @@ package final class IrohNetwork: Network, AddressSource {
     private var settings: EndpointSettings { state.withLock { $0.settings } }
 
     package func renew() async {
-        let renewal = state.withLock { state -> Task<Void, Never>? in
-            if let running = state.renewal { return running }
-            guard !isClosed else { return nil }
-            let next = Task { [old = state.ground] in await self.replace(old) }
-            state.renewal = next
-            return next
-        }
-        await renewal?.value
+        await state.withLock { startRenewal(&$0) }?.value
+    }
+
+    private func startRenewal(_ state: inout State) -> Task<Void, Never>? {
+        if let running = state.renewal { return running }
+        guard !isClosed else { return nil }
+        let next = Task { [old = state.ground] in await self.replace(old) }
+        state.renewal = next
+        return next
     }
 
     private func replace(_ old: Ground) async {
