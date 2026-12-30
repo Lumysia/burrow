@@ -1,5 +1,6 @@
 @testable import BurrowNetwork
 import BurrowCore
+import BurrowShim
 import BurrowTestNetwork
 import Foundation
 import Testing
@@ -60,11 +61,13 @@ struct NetworkCheckTests {
         let gone = ServerHealth(list: .relays, url: Self.deadServer, state: .unreachable)
         let steady = NetworkReport.DirectPaths(ipv4: true, ipv6: false, portVaries: false)
         let varying = NetworkReport.DirectPaths(ipv4: true, ipv6: false, portVaries: true)
+        let unmeasured = NetworkReport.DirectPaths(NetReport(udpV4: true, udpV6: false, portVariesV4: nil, portVariesV6: nil, signInPage: nil))
         let none = NetworkReport.DirectPaths(ipv4: false, ipv6: false, portVaries: false)
         #expect(NetworkReport(servers: [gone], directPaths: steady).outlook == .cutOff)
         #expect(NetworkReport(servers: [gone], isSignInNeeded: true).outlook == .signInNeeded)
         #expect(NetworkReport(servers: [relay], directPaths: steady).outlook == .directLikely)
         #expect(NetworkReport(servers: [relay], directPaths: varying).outlook == .directUncertain)
+        #expect(NetworkReport(servers: [relay], directPaths: unmeasured).outlook == .directUncertain)
         #expect(NetworkReport(servers: [relay]).outlook == .directUncertain)
         #expect(NetworkReport(servers: [relay], directPaths: none).outlook == .relayed)
         #expect(NetworkReport(servers: [relay], directPaths: steady, proxy: .used).outlook == .relayed)

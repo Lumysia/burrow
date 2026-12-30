@@ -48,9 +48,9 @@ public struct NetworkReport: Hashable, Sendable {
     public struct DirectPaths: Hashable, Sendable {
         public let ipv4: Bool
         public let ipv6: Bool
-        public let portVaries: Bool
+        public let portVaries: Bool?
 
-        public init(ipv4: Bool, ipv6: Bool, portVaries: Bool) {
+        public init(ipv4: Bool, ipv6: Bool, portVaries: Bool?) {
             self.ipv4 = ipv4
             self.ipv6 = ipv6
             self.portVaries = portVaries
@@ -83,6 +83,6 @@ public struct NetworkReport: Hashable, Sendable {
         if isRelayOnly || proxy == .used { return .relayed }
         guard let directPaths else { return .directUncertain }
         guard directPaths.ipv4 || directPaths.ipv6 else { return .relayed }
-        return directPaths.portVaries ? .directUncertain : .directLikely
+        return directPaths.portVaries == false ? .directLikely : .directUncertain
     }
 }

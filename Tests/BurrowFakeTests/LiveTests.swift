@@ -137,7 +137,7 @@ struct LiveTests {
         let defaults = await network.settings().servers[.relays] ?? []
         #expect(defaults.count > 1 && defaults.allSatisfy(\.isDefault))
         let own = URL(string: "https://relay.home.example")!
-        #expect(await network.probe(URL(string: "wss://relay.home.example")!, for: .relays, token: nil) != .reachable(latency: .milliseconds(40)))
+        #expect(await network.probe(URL(string: "wss://relay.home.example")!, for: .relays) != .reachable(latency: .milliseconds(40)))
         await #expect(throws: BurrowError.invalid) { try await network.add(URL(string: "ftp://relay.home.example")!, to: .relays, token: nil) }
         try await network.add(own, to: .relays, token: "relay token")
         let added = try #require(await network.settings().servers[.relays]?.first { $0.url == own })

@@ -62,6 +62,22 @@ struct BadNetworkTests {
         await place.stop()
     }
 
+    @Test func relayOnlyIsSetWhileNoMailServerAnswers() async throws {
+        let place = try await Place.start()
+        let ana = try await place.create("Ana")
+        var options = NetworkOptions(proxy: .http(try #require(URL(string: "http://127.0.0.1:9"))), localDiscovery: false, mail: true)
+        try #require(ana.network as? NetworkArea).book.setOptions(options)
+        await ana.close()
+
+        guard case .ready(let again) = try await place.open("Ana") else { Issue.record("not ready"); return }
+        options.relayOnly = true
+        try await again.network.update(options)
+        #expect(await again.network.settings().options.relayOnly)
+        #expect(await again.network.settings().mailAddress == nil)
+        await again.close()
+        await place.stop()
+    }
+
     @Test func networkSettingsThatDoNotOpenAreResetWithoutOpening() async throws {
         let place = try await Place.start()
         let ana = try await place.create("Ana")
