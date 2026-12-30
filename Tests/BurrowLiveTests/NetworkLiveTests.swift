@@ -53,6 +53,34 @@ struct NetworkLiveTests {
         await net.stop()
     }
 
+    @Test func aSharedGameArrivesInOrderOverARealLink() async throws {
+        let net = try await TestNetwork.start()
+        let boards = try await TestBoards.start()
+        let (ana, ben) = try await friends(on: net, boards)
+        let atAna = try await ana.live.calls.join(.pair(ben.peer.person))
+        let atBen = try await ben.live.calls.join(.pair(ana.peer.person))
+        let game = try atAna.share(Data("racer".utf8))
+        let viewers = Watched([], game.viewers)
+        let view = atBen.watch(ana.peer)
+        let (pictures, sounds) = (Heard(view.pictures), Heard(view.sounds))
+        #expect(try await eventually(.seconds(30)) { viewers.value.map(\.peer) == [ben.peer] })
+        for time in UInt32(0)..<120 {
+            let isWhole = time % 60 == 0
+            game.send(GamePicture(time: time, isWhole: isWhole, bytes: Data(repeating: UInt8(time), count: isWhole ? 150_000 : 20_000)))
+            game.send(GameSound(number: time, time: time, bytes: Data(repeating: 1, count: Limits.soundBytes)))
+            try await Task.sleep(for: .milliseconds(16))
+        }
+        #expect(try await eventually(.seconds(10)) { pictures.values.last?.time == 119 })
+        let times = pictures.values.map(\.time)
+        #expect(times == times.sorted() && Set(times).count == times.count && times.count >= 60)
+        #expect(pictures.values.allSatisfy { $0.bytes == Data(repeating: UInt8($0.time), count: $0.isWhole ? 150_000 : 20_000) })
+        #expect(sounds.values.count > 60)
+        await ana.close()
+        await ben.close()
+        await boards.stop()
+        await net.stop()
+    }
+
     @Test func aChannelRidesThroughALostConnectionAndCarriesBulkyDatagrams() async throws {
         let net = try await TestNetwork.start()
         let boards = try await TestBoards.start()

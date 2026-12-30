@@ -39,16 +39,18 @@ package actor LiveChannels {
     private let network: any Network
     private let circle: Circle?
     let timing: LiveTiming
+    private let relays: SharedRelays
     private var sessions: [Data: LiveSession] = [:]
     private var rooms: [RoomID: RoomHost] = [:]
     private var calls: CallBoard?
     private var tasks: [Task<Void, Never>] = []
 
-    package init(me: PeerDevice, network: any Network, circle: Circle?, timing: LiveTiming = LiveTiming()) {
+    package init(me: PeerDevice, network: any Network, circle: Circle?, timing: LiveTiming = LiveTiming(), relays: SharedRelays = SharedRelays()) {
         self.me = me
         self.network = network
         self.circle = circle
         self.timing = timing
+        self.relays = relays
         (incoming, announce) = AsyncStream.makeStream(bufferingPolicy: .bufferingOldest(Self.unopened))
     }
 
@@ -126,9 +128,9 @@ package actor LiveChannels {
         person == me.person || circle?.state.friends.contains(person) == true
     }
 
-    func media(to peer: PeerDevice) async -> (any LinkChannel)? {
-        guard let link = try? await network.link(to: peer) else { return nil }
-        return try? await link.open(MediaFrame.channel)
+    func media(to peer: PeerDevice) async -> MediaLine? {
+        guard let link = try? await network.link(to: peer), let channel = try? await link.open(MediaFrame.channel) else { return nil }
+        return MediaLine(channel, relays: relays)
     }
 
     private func serve(_ channel: any LinkChannel) async {
@@ -144,21 +146,22 @@ package actor LiveChannels {
             try await Task.sleep(for: timing.answer)
             await channel.close()
         }
+        let line = MediaLine(channel, relays: relays)
         var messages = channel.messages.makeAsyncIterator()
         let first = try? await messages.next()
         late.cancel()
         guard let first, case .hello(MediaFrame.version, let place, let isMuted) = try? Wire.decode(MediaFrame.self, from: first, limit: MediaFrame.helloBytes) else {
-            return MediaLine(channel).finish(with: .refused)
+            return line.finish(with: .refused)
         }
         switch place {
         case .room(let id):
             guard let room = rooms[id] else { break }
-            return await room.serveVoice(channel, isMuted: isMuted)
+            return await room.serveVoice(line, isMuted: isMuted)
         case .conversation(let scope, let joined):
             guard let calls else { break }
-            return await calls.serve(channel, scope: scope, joined: joined, isMuted: isMuted)
+            return await calls.serve(line, scope: scope, joined: joined, isMuted: isMuted)
         }
-        MediaLine(channel).finish(with: .refused)
+        line.finish(with: .refused)
     }
 
     private func bind(_ frame: LiveFrame, on channel: any Channel) async -> (LiveSession, Int)? {

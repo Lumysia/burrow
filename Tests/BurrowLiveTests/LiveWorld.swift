@@ -31,11 +31,11 @@ final class Rung: Sendable {
 }
 
 extension World {
-    static func live(_ live: Bool = false, timing: LiveTiming = LiveTiming(), strangers: Strangers = .memory()) -> World {
+    static func live(_ live: Bool = false, timing: LiveTiming = LiveTiming(), relays: SharedRelays = SharedRelays(), strangers: Strangers = .memory()) -> World {
         World(live: live, schemas: ChatModule.schemas) { parts in
             let chat = try await ChatModule(parts)
             let rung = Rung()
-            return LiveNode(area: LiveArea(me: parts.local.peer, router: parts.router, engine: parts.engine, membership: parts.membership, conversations: chat.conversations, circle: parts.circle, people: parts.people, hub: parts.hub, directory: parts.directory, addresses: parts.addresses, strangers: strangers, timing: timing, now: parts.now) { rung.add($0) }, chat: chat, rung: rung)
+            return LiveNode(area: LiveArea(me: parts.local.peer, router: parts.router, engine: parts.engine, membership: parts.membership, conversations: chat.conversations, circle: parts.circle, people: parts.people, hub: parts.hub, directory: parts.directory, addresses: parts.addresses, strangers: strangers, timing: timing, relays: relays, now: parts.now) { rung.add($0) }, chat: chat, rung: rung)
         }
     }
 }

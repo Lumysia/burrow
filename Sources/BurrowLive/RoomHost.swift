@@ -159,9 +159,9 @@ package final class RoomHost: FriendRoom {
         voice.silence(guest.person, silenced)
     }
 
-    func serveVoice(_ channel: any LinkChannel, isMuted: Bool) async {
-        guard let slot = seated.first(where: { $0.value == channel.peer })?.key else { return MediaLine(channel).finish(with: .refused) }
-        await voice.serve(channel, slot: slot, isMuted: isMuted) { [weak self] in self?.seated ?? [:] }
+    func serveVoice(_ line: MediaLine, isMuted: Bool) async {
+        guard let slot = seated.first(where: { $0.value == line.channel.peer })?.key else { return line.finish(with: .refused) }
+        await voice.serve(line, slot: slot, isMuted: isMuted) { [weak self] in self?.seated ?? [:] }
     }
 
     private var seated: [UInt16: PeerDevice] {

@@ -225,6 +225,19 @@ Shapes: `chunk-info`, `chunk-list`, `file-frame` in [wire.cddl](wire.cddl).
 | Voice | a datagram: kind 1 (one byte), the speaker's slot (big-endian u16, ignored from a guest), the frame's number (big-endian u32), loudness 0 to 127 (one byte), then 1 frame of Opus up to 400 bytes. Another kind or a longer one is dropped, and so is one from a slot that isn't in voice or is silenced |
 | Forwarding | the host drops what a muted or silenced guest sends and more than 75 frames a second (30 at once), and passes on the 4 loudest: a speaker keeps its place until 400 ms after its last frame, or until someone at least 6 louder takes the quietest place; a place's loudness falls by 2 per quieter frame |
 
+## A shared game
+
+On the same `media` channel, in a call and in a room's voice. Each side says its part on the line it sends voice on, and says it again on a new one.
+
+| Fact | Value |
+|---|---|
+| Notes | `share` messages of at most 1024 bytes. `slot` is 0 in a call; in a room it is the other end: whom a guest means, or who the host passes on for. A note not yet sent is replaced by a newer one of the same kind and slot. The player sends `offered` to everyone (`held`: only voice gets through) and `ended`; a viewer sends `watch`, `refresh` when it lacks a picture (at most one per 500 ms, doubling to 4 s), and `watch` again whenever `offered` comes without `held`; the player gives and takes `pad` |
+| Picture | one one-way stream each, reset 250 ms plus a round trip after it began: 4 (one byte), slot (big-endian u16), number (big-endian u32, one higher each picture), time in ms (big-endian u32), whole 1 or 0 (one byte), then the encoded picture. After one that didn't arrive the sender goes on with the next whole one. A viewer puts them in order, waits up to 200 ms for a missing one, then for a whole one |
+| Sound | a datagram: 2, slot, number, time as above, then up to 1000 bytes |
+| Input | a datagram: 3, slot, number of the newest state, then up to 4 states, newest first, each with a length byte and up to 64 bytes. Taken only from a viewer with a pad; the player lets go for it after 150 ms without one |
+| In a room | the host sends each guest who watches the pictures and sound it got once from the player, and drops and asks per guest |
+| Default relays | while the selected path is one of Burrow's own relay list, `offered` says `held` and pictures and sound stay back |
+
 ## Calls
 
 | Fact | Value |

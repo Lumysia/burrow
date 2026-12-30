@@ -44,11 +44,11 @@ package final class CallBoard: Calls {
     private let ringer: Ringer
     private let timing: LiveTiming
     private let now: @Sendable () -> UInt64
-    private let dial: @Sendable (PeerDevice) async -> (any LinkChannel)?
+    private let dial: @Sendable (PeerDevice) async -> MediaLine?
     private let ring: @Sendable (PeerDevice) async -> Void
     private let state = Mutex(State())
 
-    init(me: PeerDevice, membership: PeopleMembership, conversations: any Conversations, engine: SyncEngine, hub: EventHub, directory: FriendDirectory, timing: LiveTiming, now: @escaping @Sendable () -> UInt64, ring: @escaping @Sendable (PeerDevice) async -> Void, dial: @escaping @Sendable (PeerDevice) async -> (any LinkChannel)?) {
+    init(me: PeerDevice, membership: PeopleMembership, conversations: any Conversations, engine: SyncEngine, hub: EventHub, directory: FriendDirectory, timing: LiveTiming, now: @escaping @Sendable () -> UInt64, ring: @escaping @Sendable (PeerDevice) async -> Void, dial: @escaping @Sendable (PeerDevice) async -> MediaLine?) {
         self.me = me
         self.membership = membership
         self.conversations = conversations
@@ -112,7 +112,7 @@ package final class CallBoard: Calls {
         guard await membership.scopes().contains(logScope) else { throw .notAllowed }
         let isFirst = try state.withLock { state throws(BurrowError) in try others(in: scope, state).isEmpty && state.mine?.scope != scope }
         if isFirst { _ = try await conversations.send(Draft(try CallStart.content(at: now())), to: scope) }
-        let voice = CallVoice(self)
+        let voice = CallVoice(self, desk: ShareDesk { [circle = membership.circle] in circle.refuses($0.person) })
         let replaced = try state.withLock { state throws(BurrowError) in
             let latest = try others(in: scope, state).values.map(\.joined).max() ?? 0
             if state.calls[scope] == nil { state.calls[scope] = Call() }
@@ -167,12 +167,13 @@ package final class CallBoard: Calls {
         state.withLock { $0.mine?.legs[peer] }?.retry()
     }
 
-    func serve(_ channel: any LinkChannel, scope logScope: LogScope, joined: UInt64, isMuted: Bool) async {
-        let line = MediaLine(channel)
+    func serve(_ line: MediaLine, scope logScope: LogScope, joined: UInt64, isMuted: Bool) async {
+        let channel = line.channel
         let peer = channel.peer
         guard let scope = logScope.scope(for: me.person), scope != .own, await admits(peer, to: logScope) else { return line.finish(with: .refused) }
         let taken = state.withLock { state -> (isIn: Bool, replaced: MediaLine?, over: CallVoice?) in
             guard !state.isClosed else { return (false, nil, nil) }
+            if let mine = state.mine, mine.scope == scope { mine.voice.desk.forget(peer) }
             let replaced = state.calls[scope, default: Call()].callers.updateValue(Caller(line: line, joined: joined, isMuted: isMuted), forKey: peer)
             show(scope, state)
             guard let mine = state.mine, mine.scope == scope else { return (true, replaced?.line, nil) }
@@ -185,22 +186,28 @@ package final class CallBoard: Calls {
         if let over = taken.over { end(over) }
         ringer.look(at: scope)
         await keepMembers()
-        let hearing = Task { [weak self] in
-            for await datagram in channel.datagrams { self?.hear(datagram, from: peer, on: line, in: scope) }
+        let hearing = line.hear { [weak self] in
+            self?.hear($0, from: peer, on: line, in: scope)
+        } pictures: { [weak self] in
+            self?.desk(for: peer, on: line, in: scope)?.take(picture: $0, from: peer)
         }
         var hasHungUp = false
         do {
             for try await bytes in channel.messages {
-                guard case .muted(let isMuted) = try? Wire.decode(MediaFrame.self, from: bytes, limit: MediaFrame.helloBytes) else { continue }
-                state.withLock { state in
-                    guard state.calls[scope]?.callers[peer]?.line === line else { return }
-                    state.calls[scope]?.callers[peer]?.isMuted = isMuted
-                    show(scope, state)
+                switch try? Wire.decode(MediaFrame.self, from: bytes, limit: MediaFrame.noteBytes) {
+                case .muted(let isMuted):
+                    state.withLock { state in
+                        guard state.calls[scope]?.callers[peer]?.line === line else { return }
+                        state.calls[scope]?.callers[peer]?.isMuted = isMuted
+                        show(scope, state)
+                    }
+                case .share(_, let note): desk(for: peer, on: line, in: scope)?.take(note, from: peer)
+                default: break
                 }
             }
             hasHungUp = true
         } catch {}
-        hearing.cancel()
+        for task in hearing { task.cancel() }
         line.finish()
         drop(peer, line, from: scope)
         if hasHungUp, let voice = aloneVoice(in: scope) { endIfStillAlone(voice, in: scope) }
@@ -217,6 +224,19 @@ package final class CallBoard: Calls {
         Task { [weak self] in
             guard (try? await Task.sleep(for: Self.answer)) != nil, let self, aloneVoice(in: scope) === voice else { return }
             await leave(voice)
+        }
+    }
+
+    private func desk(for peer: PeerDevice, on line: MediaLine, in scope: Scope) -> ShareDesk? {
+        state.withLock { state in
+            guard let mine = state.mine, mine.scope == scope, state.calls[scope]?.callers[peer]?.line === line, seated(in: scope, state).contains(peer.person) else { return nil }
+            return mine.voice.desk
+        }
+    }
+
+    private func reroute() {
+        state.withLock { state in
+            if let mine = state.mine { show(mine.scope, state) }
         }
     }
 
@@ -297,7 +317,7 @@ package final class CallBoard: Calls {
             let gone = mine.legs.filter { !members.contains($0.key) }
             for peer in gone.keys { mine.legs[peer] = nil }
             for peer in members where mine.legs[peer] == nil {
-                mine.legs[peer] = CallLeg(place: .conversation(logScope, joined: mine.joined), isMuted: mine.isMuted, firstPause: timing.firstRetry) { [dial] in await dial(peer) }
+                mine.legs[peer] = CallLeg(place: .conversation(logScope, joined: mine.joined), isMuted: mine.isMuted, firstPause: timing.firstRetry, changed: { [weak self] in self?.reroute() }) { [dial] in await dial(peer) }
             }
             state.mine = mine
             return Array(gone.values)
@@ -331,9 +351,11 @@ package final class CallBoard: Calls {
     private func finish(_ mine: Mine) {
         for leg in mine.legs.values { leg.end() }
         mine.voice.inbox.finish()
+        mine.voice.desk.finish()
     }
 
     private func hear(_ datagram: Data, from peer: PeerDevice, on line: MediaLine, in scope: Scope) {
+        if Track(of: datagram) != .voice { desk(for: peer, on: line, in: scope)?.take(datagram: datagram, from: peer) }
         guard let (_, frame) = VoiceFrame.split(datagram), !membership.circle.refuses(peer.person) else { return }
         let voice = state.withLock { state -> CallVoice? in
             guard let mine = state.mine, mine.scope == scope, var caller = state.calls[scope]?.callers[peer], caller.line === line, !caller.isMuted, seated(in: scope, state).contains(peer.person) else { return nil }
@@ -351,20 +373,27 @@ package final class CallBoard: Calls {
         let seated = seated(in: scope, state)
         let shown = people.filter { seated.contains($0.person.peer.person) }.sorted { ($0.joined, $0.person.peer.device) < ($1.joined, $1.person.peer.device) }.map(\.person)
         call.people.show(shown)
-        if let mine = state.mine, mine.scope == scope { mine.voice.inbox.people.show(shown) }
+        guard let mine = state.mine, mine.scope == scope else { return }
+        mine.voice.inbox.people.show(shown)
+        let others = shown.map(\.peer).filter { $0 != me }
+        let routes = others.compactMap { peer in mine.legs[peer]?.line.map { (peer, ShareRoute(line: $0, slot: 0)) } }
+        mine.voice.desk.update(present: others, routes: Dictionary(uniqueKeysWithValues: routes))
     }
 }
 
 final class CallVoice: VoiceLine {
     let inbox = VoiceInbox()
+    let desk: ShareDesk
     private let board: CallBoard
 
-    init(_ board: CallBoard) {
+    init(_ board: CallBoard, desk: ShareDesk) {
         self.board = board
+        self.desk = desk
     }
 
     var people: AsyncStream<[VoicePerson]> { inbox.people.updates }
     var packets: AsyncStream<VoicePacket> { inbox.packets }
+    var shares: AsyncStream<[GameShare]> { desk.shares }
 
     func send(_ frame: VoiceFrame) {
         board.speak(frame, as: self)
@@ -372,6 +401,14 @@ final class CallVoice: VoiceLine {
 
     func setMuted(_ muted: Bool) {
         board.setMuted(muted, as: self)
+    }
+
+    func share(_ details: Data) throws(BurrowError) -> any ShareLine {
+        try desk.share(details)
+    }
+
+    func watch(_ sharer: PeerDevice) -> any WatchedShare {
+        desk.watch(sharer)
     }
 
     func leave() async {

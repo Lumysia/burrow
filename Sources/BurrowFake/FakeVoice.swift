@@ -10,6 +10,7 @@ final class FakeVoice: Sendable {
     }
 
     let people = Newest<[VoicePerson]>([])
+    let shares = FakeShares()
     private let state: Mutex<State>
 
     init(isAllowed: Bool) {
@@ -40,7 +41,10 @@ final class FakeVoice: Sendable {
     func end(where ends: (FakeVoiceLine) -> Bool) {
         let ending = state.withLock { $0.lines.map(\.line).filter(ends) }
         change { state in state.lines.removeAll { line, _ in ending.contains { $0 === line } } }
-        for line in ending { line.inbox.finish() }
+        for line in ending {
+            line.inbox.finish()
+            shares.leave(line.peer)
+        }
     }
 
     fileprivate func setMuted(_ isMuted: Bool, _ line: FakeVoiceLine) {
@@ -80,6 +84,7 @@ final class FakeVoiceLine: VoiceLine {
 
     var people: AsyncStream<[VoicePerson]> { inbox.people.updates }
     var packets: AsyncStream<VoicePacket> { inbox.packets }
+    var shares: AsyncStream<[GameShare]> { voice.shares.shares(for: peer) }
 
     func send(_ frame: VoiceFrame) {
         voice.speak(frame, as: self)
@@ -87,6 +92,14 @@ final class FakeVoiceLine: VoiceLine {
 
     func setMuted(_ muted: Bool) {
         voice.setMuted(muted, self)
+    }
+
+    func share(_ details: Data) throws(BurrowError) -> any ShareLine {
+        try voice.shares.share(details, as: peer)
+    }
+
+    func watch(_ sharer: PeerDevice) -> any WatchedShare {
+        voice.shares.watch(sharer, as: peer)
     }
 
     func leave() async {

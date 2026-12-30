@@ -137,7 +137,7 @@ struct RoomVoiceTests {
         let (host, guest) = (PeerDevice(person: .random(), device: .random()), PeerDevice(person: .random(), device: .random()))
         let network = MemoryNetwork()
         let (hostSide, guestSide) = (network.node(for: host), network.node(for: guest))
-        let voice = GuestVoice(room: .random(), timing: LiveTiming(), dial: { try? await guestSide.link(to: host).open(MediaFrame.channel) }, device: { _ in host }, blocks: { _ in false })
+        let voice = GuestVoice(room: .random(), timing: LiveTiming(), dial: { (try? await guestSide.link(to: host).open(MediaFrame.channel)).map { MediaLine($0) } }, device: { _ in host }, blocks: { _ in false })
         let view = VoiceView(voice)
         async let joined: Void = voice.start()
         var links = hostSide.links.makeAsyncIterator()
@@ -168,7 +168,7 @@ struct RoomVoiceTests {
 
     @Test func aChannelThatCantSayHelloIsClosed() async throws {
         let channel = MuteChannel()
-        let voice = GuestVoice(room: .random(), timing: LiveTiming(), dial: { channel }, device: { _ in nil }, blocks: { _ in false })
+        let voice = GuestVoice(room: .random(), timing: LiveTiming(), dial: { MediaLine(channel) }, device: { _ in nil }, blocks: { _ in false })
         let joining = Task { try await voice.start() }
         #expect(try await eventually { channel.isClosed.withLock { $0 } })
         await voice.leave()
