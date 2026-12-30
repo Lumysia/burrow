@@ -7,6 +7,7 @@ package actor OwnRinger {
     static let grace = Duration.seconds(5)
     static let reminder = Duration.seconds(10 * 60)
     static let firstPause = Duration.seconds(60)
+    static let life = Duration.seconds(24 * 3600)
     static let ringsPerChat = 2
 
     private struct Key: Hashable {
@@ -14,7 +15,7 @@ package actor OwnRinger {
         let scope: LogScope?
     }
 
-    private struct Waiting {
+    private struct Waiting: Equatable {
         let dot: Dot?
         let since: ContinuousClock.Instant
     }
@@ -76,13 +77,12 @@ package actor OwnRinger {
     }
 
     private func wait(_ key: Key, for dot: Dot?) async {
-        let now = time.now()
-        let waiting = Waiting(dot: dot, since: now)
-        if let line = lines[key], line.rings > 0, await isSettled(line.newest, key) { lines[key] = nil }
-        if lines[key] == nil {
-            lines[key] = Line(first: waiting, newest: waiting, due: now + Self.grace)
+        let waiting = Waiting(dot: dot, since: time.now())
+        if let line = lines[key], line.rings > 0, await isSettled(line.newest, key), lines[key]?.newest == line.newest { lines[key] = nil }
+        if let line = lines[key] {
+            if line.newest.since <= waiting.since { lines[key]?.newest = waiting }
         } else {
-            lines[key]?.newest = waiting
+            lines[key] = Line(first: waiting, newest: waiting, due: waiting.since + Self.grace)
         }
         schedule(key.device)
     }
@@ -117,14 +117,14 @@ package actor OwnRinger {
 
     private func isReady(_ line: Line, _ key: Key) async -> Bool {
         if await !isSettled(line.rings == 0 ? line.first : line.newest, key) { return true }
-        guard line.rings == 0, let newest = lines[key]?.newest, await !isSettled(newest, key) else {
-            lines[key] = nil
-            return false
+        while let newest = lines[key]?.newest {
+            let isOver = await isSettled(newest, key)
+            guard lines[key]?.newest == newest else { continue }
+            let due = newest.since + Self.grace
+            lines[key] = isOver ? nil : Line(first: newest, newest: newest, failures: line.failures, due: due)
+            return !isOver && due <= time.now()
         }
-        let due = newest.since + Self.grace
-        lines[key]?.first = newest
-        lines[key]?.due = due
-        return due <= time.now()
+        return false
     }
 
     private func settle(_ key: Key, _ answer: Doorbell.Answer) {
@@ -135,6 +135,8 @@ package actor OwnRinger {
             line.failures = 0
             line.due = line.rings < Self.ringsPerChat ? time.now() + Self.reminder : nil
             lines[key] = key.scope == nil ? nil : line
+        case .failed where time.now() - line.newest.since >= Self.life:
+            lines[key] = nil
         case .failed:
             line.due = time.now() + min(Self.reminder, Self.firstPause * (1 << min(line.failures, 4)))
             line.failures += 1

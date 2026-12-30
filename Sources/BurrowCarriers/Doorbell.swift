@@ -36,7 +36,6 @@ package final class Doorbell: Sendable {
     private enum Sort: Hashable {
         case carrying
         case telling
-        case own
     }
 
     private struct Line {
@@ -118,11 +117,7 @@ package final class Doorbell: Sendable {
     func ringOwn(_ device: PeerDevice, for reason: RingReason) async -> Answer {
         let targets = await targets(of: device, in: PushTarget.ownKind)
         guard !targets.isEmpty else { return .gone }
-        let line = LineKey(device: device.device, sort: .own)
-        guard claim(line, unless: { reason != .call && $0.isPaused(at: $1) }) else { return .failed }
-        let answer = await send(to: targets, of: device) { target in { target.request(to: $0, for: reason, at: self.now()) } }
-        settle(line, answer)
-        return answer
+        return await send(to: targets, of: device) { target in { target.request(to: $0, for: reason, at: self.now()) } }
     }
 
     func canRingOwn(_ device: PeerDevice) async -> Bool {

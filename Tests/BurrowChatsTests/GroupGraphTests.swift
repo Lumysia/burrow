@@ -154,6 +154,17 @@ struct GroupGraphTests {
         #expect(crew.roles(crew.graph()) == [0: .admin, 2: .member])
     }
 
+    @Test func whoAddedSomeoneIsKnownAfterEitherOfThemMoves() throws {
+        var crew = try Crew(5, roles: [.admin])
+        let start = crew.written[0].id
+        let added = crew.write(1, .add(seat: crew.seat(2, .member), positions: []), after: [start])
+        #expect(crew.graph().adder(of: crew.person(2)) == crew.person(1))
+        let moved = crew.write(2, GroupNode(parents: [added], step: .move(to: crew.person(3), list: crew.members[3].list)))
+        #expect(crew.graph().adder(of: crew.person(3)) == crew.person(1))
+        crew.write(1, GroupNode(parents: [moved], step: .move(to: crew.person(4), list: crew.members[4].list)))
+        #expect(crew.graph().adder(of: crew.person(3)) == crew.person(4))
+    }
+
     @Test func whoeverIsOutPostsUnderNoneOfTheirEarlierIdentities() throws {
         var crew = try Crew(4, roles: [.admin, .member])
         let start = crew.written[0].id

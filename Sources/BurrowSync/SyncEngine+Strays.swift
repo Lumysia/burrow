@@ -85,7 +85,7 @@ extension SyncEngine {
         else { return }
         try? clock.witness(body.time)
         try database { db in
-            if let stored = try db.storedEntry(scope, body.author, body.sequence), stored.signed.digest != signed.digest { try db.markForked(scope, body.author) }
+            if let stored = try db.storedEntry(scope, body.author, body.sequence), stored.signed.digest != signed.digest { try markForked(scope, body.author, db) }
             try db.keepStray(signed, body, id: id)
             try deliver(body, by: author.peer.person, db)
         }

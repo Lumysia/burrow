@@ -127,6 +127,18 @@ extension SyncEngine {
         }
     }
 
+    package func forks() -> AsyncStream<Void> {
+        let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let id = UUID()
+        forkWatchers[id] = continuation
+        continuation.onTermination = { _ in Task { await self.unwatchForks(id) } }
+        return stream
+    }
+
+    private func unwatchForks(_ id: UUID) {
+        forkWatchers[id] = nil
+    }
+
     package func applyRetention(now: Date) async throws(BurrowError) {
         let nowMilliseconds = now.milliseconds
         try forgetOldSenderKeys(now: nowMilliseconds)
