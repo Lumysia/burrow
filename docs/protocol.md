@@ -168,13 +168,14 @@ Shapes: `group-seat`, `log-end`, `group-operation`, `group-change`, `group-invit
 
 ## Moments
 
-Shapes: `moment-post`, `moment-action`, `moment-change`, `moment-copy` in [wire.cddl](wire.cddl).
+Shapes: `moment-post`, `moment-action`, `moment-change`, `moment-copy`, `moment-author-note` in [wire.cddl](wire.cddl).
 
 | Fact | Value |
 |---|---|
-| Kinds | messages, 30 days: `burrow.moment` (v1, a `moment-post`), `burrow.moment-change` (v1, a `moment-change`), `burrow.moment-copy` (v1, a `moment-copy`) |
+| Kinds | messages, 30 days: `burrow.moment` (v1, a `moment-post`), `burrow.moment-change` (v1, a `moment-change`), `burrow.moment-copy` (v1, a `moment-copy`), `burrow.moment-author-note` (v1, a `moment-author-note`) |
 | Ids | a moment is Digest(`"moment id"`, author person id, salt); a comment Digest(`"moment comment"`, moment id, commenter person id, salt) |
-| Audience | to friends: the post in the pair scope with each one; to a group: the post in its content log |
+| Audience | to friends: the post in the pair scope with each one, or in the author's own scope when there is nobody; to a group: the post in its content log |
+| Author's note | a `moment-author-note` in the author's own scope, counted nowhere else; the post then says `hasAuthorNote`, in every scope it is in, so a device of the author that has the post and not the note knows it lacks one |
 | Shared later | the same `moment-post` (so the same id) in the pair scope with the added friend, with `postedAt`, the milliseconds it was first posted; before it, the author's own comments, comment deletions and like, each with `madeAt`. A post or change is dated by the earlier of that field and its entry's time. The author's devices copy the others' comments and likes as for any audience scope |
 | Changes | written into every scope of the moment the writer is in; a delete counts only from the author, comments and likes are ordered by (hybrid time, author device, sequence) of the entry that wrote them, a like being the latest per person; in a group, posts and changes count as Posting under Groups says |
 | Comments | text, optionally up to 4 `attachment`s (`Limits.commentAttachments`) and the id of the comment of the same moment it answers; `burrow.moment-change` is at most 48 KiB. An attachment's file is offered in the scope the comment arrives in, like a post's |

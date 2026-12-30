@@ -68,6 +68,7 @@ enum FuzzTarget {
         roundTrip(GroupInvite.self, data)
         roundTrip(MomentPost.self, data)
         roundTrip(MomentChange.self, data)
+        roundTrip(MomentAuthorNote.self, data)
         if let copy = roundTrip(MomentCopy.self, data) { _ = MomentProjection.verified(copy, copiedBy: copy.list.root.person) }
         roundTrip(StatusItem.self, data)
         roundTrip(PresenceStatus.self, data)

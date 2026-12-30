@@ -100,12 +100,11 @@ extension FakeBurrow: Conversations {
 }
 
 extension FakeBurrow: Moments {
-    public func post(_ text: String, attachments: [AttachmentDraft], payload: AppPayload?, to audience: MomentAudience) async throws(BurrowError) -> MomentID {
+    public func post(_ text: String, attachments: [AttachmentDraft], payload: AppPayload?, authorNote: AppPayload?, to audience: MomentAudience) async throws(BurrowError) -> MomentID {
         try check(Draft(.text(text), attachments: attachments))
-        if let payload, payload.bytes.count > Limits.momentPayloadBytes { throw .tooLarge(limit: Limits.momentPayloadBytes) }
+        for payload in [payload, authorNote].compactMap(\.self) where payload.bytes.count > Limits.momentPayloadBytes { throw .tooLarge(limit: Limits.momentPayloadBytes) }
         switch audience {
         case .friends(let people):
-            guard !people.isEmpty else { throw .invalid }
             for person in people where !isFriend(person) { throw .notAllowed }
         case .group(let id):
             guard (try group(id).myRole ?? .reader) >= .member else { throw .notAllowed }
@@ -114,7 +113,7 @@ extension FakeBurrow: Moments {
         for draft in attachments {
             stored.append(try await attached(draft))
         }
-        let moment = Moment(id: .random(), author: me, postedAt: Date(), text: text, attachments: stored, payload: payload, audience: audience)
+        let moment = Moment(id: .random(), author: me, postedAt: Date(), text: text, attachments: stored, payload: payload, authorNote: authorNote, audience: audience)
         moments[moment.id] = moment
         feed.apply(moment)
         hub.publish(.momentPosted(moment))

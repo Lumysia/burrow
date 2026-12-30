@@ -115,7 +115,7 @@ extension Conversations {
 
 public protocol Moments: Sendable {
     var feed: MomentFeed { get }
-    func post(_ text: String, attachments: [AttachmentDraft], payload: AppPayload?, to audience: MomentAudience) async throws(BurrowError) -> MomentID
+    func post(_ text: String, attachments: [AttachmentDraft], payload: AppPayload?, authorNote: AppPayload?, to audience: MomentAudience) async throws(BurrowError) -> MomentID
     func posts(by person: PersonID) async throws(BurrowError) -> [Moment]
     func share(_ moment: MomentID, with people: Set<PersonID>) async throws(BurrowError)
     func delete(_ moment: MomentID) async throws(BurrowError)
@@ -126,7 +126,11 @@ public protocol Moments: Sendable {
 
 extension Moments {
     public func post(_ text: String, attachments: [AttachmentDraft], to audience: MomentAudience) async throws(BurrowError) -> MomentID {
-        try await post(text, attachments: attachments, payload: nil, to: audience)
+        try await post(text, attachments: attachments, payload: nil, authorNote: nil, to: audience)
+    }
+
+    public func post(_ text: String, attachments: [AttachmentDraft], payload: AppPayload?, to audience: MomentAudience) async throws(BurrowError) -> MomentID {
+        try await post(text, attachments: attachments, payload: payload, authorNote: nil, to: audience)
     }
 
     public func comment(_ text: String, on moment: MomentID) async throws(BurrowError) {

@@ -9,6 +9,7 @@ package struct MomentPost: Hashable, Sendable, Codable {
     package let attachments: [Attachment]
     package let payload: AppPayload?
     package let postedAt: UInt64?
+    package let hasAuthorNote: Bool?
 }
 
 package enum MomentAction: Hashable, Sendable, Codable {
@@ -24,6 +25,11 @@ package struct MomentChange: Hashable, Sendable, Codable {
     package let madeAt: UInt64?
 }
 
+package struct MomentAuthorNote: Hashable, Sendable, Codable {
+    package let moment: MomentID
+    package let note: AppPayload
+}
+
 package struct MomentCopy: Hashable, Sendable, Codable {
     package let entry: SignedEntry
     package let list: SignedDeviceList
@@ -33,7 +39,8 @@ package enum MomentKinds {
     package static let post = KindDescriptor(name: "burrow.moment", category: .message(version: 1), maximumBytes: 120 * 1024, retention: .days(retentionDays))
     package static let change = KindDescriptor(name: "burrow.moment-change", category: .message(version: 1), maximumBytes: 48 * 1024, retention: .days(retentionDays))
     package static let copy = KindDescriptor(name: "burrow.moment-copy", category: .message(version: 1), maximumBytes: 96 * 1024, retention: .days(retentionDays))
-    package static let all = [post, change, copy]
+    package static let authorNote = KindDescriptor(name: "burrow.moment-author-note", category: .message(version: 1), maximumBytes: 8 * 1024, retention: .days(retentionDays))
+    package static let all = [post, change, copy, authorNote]
     static let retentionDays = 30
     static let saltBytes = 16
 

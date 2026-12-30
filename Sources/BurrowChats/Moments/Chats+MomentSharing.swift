@@ -22,7 +22,7 @@ extension Chats {
         guard let row = try read({ db in try Row.fetchOne(db, sql: "SELECT time, body FROM moment_posts WHERE id = ?", arguments: [id.bytes]) }),
               let post = try? Wire.decode(MomentPost.self, from: row["body"], limit: MomentKinds.post.maximumBytes)
         else { return nil }
-        return MomentPost(salt: post.salt, text: post.text, attachments: post.attachments, payload: post.payload, postedAt: UInt64(row["time"] as Int64))
+        return MomentPost(salt: post.salt, text: post.text, attachments: post.attachments, payload: post.payload, postedAt: UInt64(row["time"] as Int64), hasAuthorNote: post.hasAuthorNote)
     }
 
     func myChanges(to id: MomentID, missingIn target: LogScope, madeOn device: DeviceID? = nil) throws(BurrowError) -> [AppPayload] {
