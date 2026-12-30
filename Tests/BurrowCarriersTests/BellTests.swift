@@ -8,13 +8,14 @@ import Foundation
 import Synchronization
 import Testing
 
-private struct BellModule: ChatHolder {
+struct BellModule: ChatHolder {
     static let schemas = ChatModule.schemas + BellBook.schemas
 
     let chat: ChatModule
     let time = HandTime()
     let doorbell: Doorbell
     let courier: Courier
+    let ownRinger: OwnRinger
     let membership: PeopleMembership
 
     init(_ parts: NodeParts) async throws {
@@ -22,6 +23,7 @@ private struct BellModule: ChatHolder {
         membership = parts.membership
         doorbell = Doorbell(me: parts.local.peer, engine: parts.engine, store: parts.store, membership: parts.membership, secrets: MemorySecrets(), proxied: false, fence: .anyLocal, time: time.ringTime, now: parts.now)
         courier = Courier(me: parts.local.peer, engine: parts.engine, membership: parts.membership, carriers: [], doorbell: doorbell, grace: .milliseconds(300))
+        ownRinger = OwnRinger(me: parts.local.peer, engine: parts.engine, membership: parts.membership, doorbell: doorbell)
         await parts.engine.project(into: doorbell.bells.book)
     }
 
@@ -31,12 +33,13 @@ private struct BellModule: ChatHolder {
     }
 
     func close() async {
+        await ownRinger.close()
         await courier.close()
         await chat.close()
     }
 }
 
-private extension World.Node {
+extension World.Node {
     var bells: BellModule { module as! BellModule }
 
     func say(_ content: MessageContent, in scope: Scope) async throws -> MessageID {
@@ -67,7 +70,7 @@ private final class HoldingCarrier: Carrier {
     func collect() async {}
 }
 
-private final class HandTime: Sendable {
+final class HandTime: Sendable {
     private struct State {
         var held: ContinuousClock.Instant?
         var sleepers: [UUID: (until: ContinuousClock.Instant, wake: AsyncStream<Void>.Continuation)] = [:]

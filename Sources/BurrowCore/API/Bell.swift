@@ -6,6 +6,17 @@ public enum Bell: Hashable, Sendable, Codable {
     case relay(RelayBell)
 }
 
+public enum BellHolders: String, Hashable, Sendable, Codable {
+    case friends
+    case ownDevices
+}
+
+public enum OwnRing: Hashable, Sendable {
+    case message(MessageID)
+    case call
+    case news
+}
+
 public struct RelayBell: Hashable, Sendable, Codable {
     public var url: URL
     public var handle: Data
@@ -41,8 +52,12 @@ package extension Bell {
         url.scheme.map { schemes.contains($0.lowercased()) } == true && url.host()?.isEmpty == false
     }
 
-    static func check(_ bells: [Bell], schemes: Set<String> = ["https"]) throws(BurrowError) {
-        guard bells.count <= most, bells.allSatisfy({ $0.canRing(schemes) }) else { throw .invalid }
+    static func check(_ bells: [Bell], heldBy holders: BellHolders, schemes: Set<String> = ["https"]) throws(BurrowError) {
+        guard bells.count <= most, bells.allSatisfy({ $0.canRing(schemes) && ($0.tellsOnItsOwn || holders == .friends) }) else { throw .invalid }
+    }
+
+    private var tellsOnItsOwn: Bool {
+        if case .relay = self { false } else { true }
     }
 
     private func canRing(_ schemes: Set<String>) -> Bool {

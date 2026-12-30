@@ -12,8 +12,10 @@ public enum BurrowEvent: Sendable {
     case profileChanged(PersonID)
     case presenceChanged(PersonID, Presence)
     case groupChanged(GroupID)
+    case addedToGroup(GroupID, by: PersonID)
     case momentPosted(Moment)
     case momentChanged(MomentID)
+    case commentReceived(MomentComment, on: Moment, isMuted: Bool)
     case recordsChanged(KindName)
     case devicesChanged
     case deviceRequested(DeviceRequest)

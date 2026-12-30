@@ -274,6 +274,16 @@ public struct MomentComment: Identifiable, Hashable, Sendable {
     }
 }
 
+package extension Moment {
+    func concerns(_ person: PersonID, _ comment: MomentComment) -> Bool {
+        author == person || comments.contains { $0.id == comment.replyTo && $0.author == person }
+    }
+
+    func chat(with person: PersonID) -> Scope {
+        if case .group(let group) = audience { .group(group) } else { .pair(person) }
+    }
+}
+
 public struct Moment: Identifiable, Hashable, Sendable {
     public let id: MomentID
     public let author: PersonID

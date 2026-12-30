@@ -171,13 +171,15 @@ public struct NetworkOptions: Hashable, Sendable, Codable {
     public var localDiscovery: Bool
     public var mail: Bool
     public var bells: [Bell]
+    public var bellHolders: BellHolders
 
-    public init(mainlineDHT: Bool = true, proxy: Proxy = .system, localDiscovery: Bool = true, mail: Bool = true, bells: [Bell] = []) {
+    public init(mainlineDHT: Bool = true, proxy: Proxy = .system, localDiscovery: Bool = true, mail: Bool = true, bells: [Bell] = [], bellHolders: BellHolders = .friends) {
         self.mainlineDHT = mainlineDHT
         self.proxy = proxy
         self.localDiscovery = localDiscovery
         self.mail = mail
         self.bells = bells
+        self.bellHolders = bellHolders
     }
 
     public init(from decoder: any Decoder) throws {
@@ -187,6 +189,7 @@ public struct NetworkOptions: Hashable, Sendable, Codable {
         localDiscovery = try values.decode(Bool.self, forKey: .localDiscovery)
         mail = try values.decode(Bool.self, forKey: .mail)
         bells = try values.decodeIfPresent([Bell].self, forKey: .bells) ?? []
+        bellHolders = try values.decodeIfPresent(BellHolders.self, forKey: .bellHolders) ?? .friends
     }
 }
 

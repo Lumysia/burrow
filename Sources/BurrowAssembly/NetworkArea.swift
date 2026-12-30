@@ -9,13 +9,15 @@ final class NetworkArea: NetworkControl {
     let boards: Boards
     let mailing: Mailing
     let doorbell: Doorbell
+    let ownRinger: OwnRinger
 
-    init(book: NetworkBook, network: IrohNetwork, boards: Boards, mailing: Mailing, doorbell: Doorbell) {
+    init(book: NetworkBook, network: IrohNetwork, boards: Boards, mailing: Mailing, doorbell: Doorbell, ownRinger: OwnRinger) {
         self.book = book
         self.network = network
         self.boards = boards
         self.mailing = mailing
         self.doorbell = doorbell
+        self.ownRinger = ownRinger
     }
 
     func settings() async -> NetworkSettings {
@@ -30,13 +32,17 @@ final class NetworkArea: NetworkControl {
 
     func update(_ options: NetworkOptions) async throws(BurrowError) {
         guard await SystemProxy.route(for: options.proxy, reaching: book.defaults.servers[.relays]?.first).url?.isProxyAddress ?? true else { throw .invalid }
-        try await doorbell.set(options.bells)
+        try await doorbell.set(options.bells, heldBy: options.bellHolders)
         try book.setOptions(options)
         try await mailing.setEnabled(options.mail)
     }
 
     func bellReader() async throws(BurrowError) -> BellReader {
         try await doorbell.bells.reader()
+    }
+
+    func ringOwnDevices(for ring: OwnRing) async {
+        await ownRinger.ring(for: ring)
     }
 
     func probe(_ url: URL, for list: ServerList, token: String?) async -> ProbeResult {

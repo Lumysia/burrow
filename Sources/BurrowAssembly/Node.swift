@@ -100,6 +100,8 @@ final class Node: Lifecycle {
         let strangers = Strangers.relayOnly(choice.relays, proxy: choice.proxy, board: try await announcements(choice))
         let conversations = ConversationsArea(chats: chats)
         let doorbell = Doorbell(me: peer, engine: engine, store: store, membership: membership, secrets: place.secrets, proxied: choice.proxy != nil, now: now)
+        let ownRinger = OwnRinger(me: peer, engine: engine, membership: membership, doorbell: doorbell)
+        shutdown.add { await ownRinger.close() }
         let live = LiveArea(me: peer, router: router, engine: engine, membership: membership, conversations: conversations, circle: circle, people: people, hub: hub, directory: directory, addresses: addresses, strangers: strangers, now: now) { await doorbell.ring($0, for: .call) }
         shutdown.add { await live.close() }
         let keeping = Keeping(me: peer, network: router.network(for: [KeepFrame.channel]), circle: membership.circle, keys: opening, kept: KeptParcels(store: store, now: now), delay: .seconds(3))
@@ -133,7 +135,7 @@ final class Node: Lifecycle {
         try await live.start()
         try await courier.start()
         try await notes.start()
-        try await doorbell.set(choice.options.bells)
+        try await doorbell.set(choice.options.bells, heldBy: choice.options.bellHolders)
         reach.start()
         let waking = node.wakeUp()
         shutdown.add { waking.cancel() }
@@ -147,7 +149,7 @@ final class Node: Lifecycle {
             calls: live.calls,
             files: FilesArea(service: files),
             data: AppData(records: engine, statuses: live),
-            network: NetworkArea(book: place.book, network: network, boards: boards, mailing: mailing, doorbell: doorbell),
+            network: NetworkArea(book: place.book, network: network, boards: boards, mailing: mailing, doorbell: doorbell, ownRinger: ownRinger),
             history: history,
             lifecycle: node,
             hub: hub

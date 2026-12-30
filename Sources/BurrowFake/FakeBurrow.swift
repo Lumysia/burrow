@@ -33,6 +33,7 @@ public final class FakeBurrow: Sendable {
     var hiddenFromFriends = false
     var activity: Data?
     var networkOptions = NetworkOptions()
+    public internal(set) var ownRings: [OwnRing] = []
     let bellSecret = Randomness.bytes(32)
     var servers = FakeBurrow.defaultServers
     var serverTokens: [ServerList: [URL: String]] = [:]
