@@ -106,8 +106,11 @@ struct HostileReportsTests {
 
     @Test func aFullPrunedStatementFitsOneEntry() throws {
         let last = UInt64(Int64.max)
-        let ranges = [ClosedRange<UInt64>](repeating: (last - 1)...last, count: SyncEngine.rangesPerStatement)
-        #expect(try Wire.encode(EntryContent.pruned(ranges)).count <= SignedEntry.bodyBytes)
+        let expired = (0..<UInt64(SyncEngine.prunedPerNote)).reversed().map { (sequence: last - 2 * $0, previous: Suite.one.digest(.logEntryID, Data()) as Digest?) }
+        let note = PruneNote.content(expired)
+        guard case .pruned(let ranges, let before) = note else { return #expect(Bool(false)) }
+        #expect(ranges.count == expired.count && before?.count == expired.count)
+        #expect(try Wire.encode(note).count <= SignedEntry.bodyBytes)
     }
 }
 

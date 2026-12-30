@@ -37,6 +37,8 @@ struct GroupGraphTests {
 
         func dot(_ index: Int, _ sequence: UInt64) -> Dot { Dot(device: members[index].peer.device, sequence: sequence) }
 
+        func point(_ index: Int, _ sequence: UInt64) -> LogPoint { LogPoint(device: members[index].peer.device, sequence: sequence) }
+
         @discardableResult
         mutating func write(_ author: Int, _ operation: GroupOperation, after parents: [Digest]) -> Digest {
             write(author, GroupNode(GroupChange(parents: parents, operation: operation)))
@@ -152,6 +154,17 @@ struct GroupGraphTests {
         #expect(crew.roles(crew.graph()) == [0: .admin, 2: .member])
     }
 
+    @Test func whoeverIsOutPostsUnderNoneOfTheirEarlierIdentities() throws {
+        var crew = try Crew(4, roles: [.admin, .member])
+        let start = crew.written[0].id
+        let moved = crew.write(2, GroupNode(parents: [start], step: .move(to: crew.person(3), list: crew.members[3].list)))
+        crew.write(0, .remove(person: crew.person(3), positions: [crew.point(2, 5)]), after: [moved])
+        let graph = crew.graph()
+        #expect(graph.allowsPost(by: crew.person(2), crew.dot(2, 5), at: start))
+        #expect(!graph.allowsPost(by: crew.person(2), crew.dot(2, 6), at: start))
+        #expect(Set(graph.former.keys) == [crew.person(2), crew.person(3)])
+    }
+
     @Test func aPostNeedsAPosterSeatThatCountsAndNoLaterLimit() throws {
         var crew = try Crew(4, roles: [.admin, .member, .reader])
         let start = crew.written[0].id
@@ -160,7 +173,7 @@ struct GroupGraphTests {
         #expect(!crew.graph().allowsPost(by: crew.person(3), crew.dot(3, 1), at: start))
         #expect(!crew.graph().allowsPost(by: writer, crew.dot(2, 9), at: GroupGraph.id(of: crew.dot(0, 99), GroupNode(parents: [start], step: .operation(.merge)))))
 
-        let muted = crew.write(0, .role(person: writer, role: .reader, positions: [crew.dot(2, 5)]), after: [start])
+        let muted = crew.write(0, .role(person: writer, role: .reader, positions: [crew.point(2, 5)]), after: [start])
         #expect(crew.graph().allowsPost(by: writer, crew.dot(2, 5), at: start))
         #expect(!crew.graph().allowsPost(by: writer, crew.dot(2, 6), at: start))
         let back = crew.write(0, .role(person: writer, role: .member, positions: []), after: [muted])
@@ -175,11 +188,11 @@ struct GroupGraphTests {
     @Test func someoneWhoLeftReadsNothingWrittenAfterwardsWhateverTheyClaimedToHaveSeen() throws {
         var crew = try Crew(2, roles: [.member])
         let start = crew.written[0].id
-        let left = crew.write(1, .leave(positions: [crew.dot(0, 1_000)], ends: []), after: [start])
-        crew.write(0, .add(seat: crew.seat(1, .member), positions: [crew.dot(0, 20)]), after: [left])
+        let left = crew.write(1, .leave(positions: [crew.point(0, 1_000)], ends: []), after: [start])
+        crew.write(0, .add(seat: crew.seat(1, .member), positions: [crew.point(0, 20)]), after: [left])
         let windows = crew.graph().windows(of: crew.person(1))
         func entry(_ sequence: UInt64, _ basis: Digest) -> EntryBody {
-            EntryBody(scope: .group(crew.group), author: crew.members[0].peer.device, sequence: sequence, previous: nil, basis: basis, time: HybridTime(milliseconds: 1, counter: 0, device: crew.members[0].peer.device), content: .pruned([]))
+            EntryBody(scope: .group(crew.group), author: crew.members[0].peer.device, sequence: sequence, previous: nil, basis: basis, time: HybridTime(milliseconds: 1, counter: 0, device: crew.members[0].peer.device), content: .pruned([], before: nil))
         }
         #expect(windows.allows(entry(3, start)) && windows.allows(entry(21, left)))
         #expect(!windows.allows(entry(12, left)))

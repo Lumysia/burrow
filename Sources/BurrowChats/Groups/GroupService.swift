@@ -151,7 +151,7 @@ package actor GroupService: GroupFinding {
                 let start = (gapStart[author] ?? 0) + 1
                 return from >= start ? (author, start...from) : nil
             }
-            if !ranges.isEmpty { await engine.skip(Dictionary(uniqueKeysWithValues: ranges), in: .group(group)) }
+            if !ranges.isEmpty { await engine.skip(Dictionary(uniqueKeysWithValues: ranges), to: period.heads, in: .group(group)) }
             gapStart = period.through ?? [:]
         }
         await show(group)
@@ -228,22 +228,23 @@ package actor GroupService: GroupFinding {
 
     package func add(_ person: PersonID, as role: GroupRole, to group: GroupID) async throws(BurrowError) {
         let seat = try await seat(GroupMember(person: person, role: role))
-        let positions = try await engine.contiguous(in: .group(group))
+        let positions = try await engine.points(in: .group(group))
         try await write(.add(seat: seat, positions: positions), in: group, inviting: [person])
     }
 
     package func remove(_ person: PersonID, from group: GroupID) async throws(BurrowError) {
         guard person != me.person else { return try await leave(group) }
-        try await write(.remove(person: person, positions: try await engine.contiguous(in: .group(group))), in: group)
+        try await write(.remove(person: person, positions: try await engine.points(in: .group(group))), in: group)
     }
 
     package func leave(_ group: GroupID) async throws(BurrowError) {
-        let mine = try people.book.devices(of: me.person).map(\.device.id)
-        try await write(.leave(positions: try await engine.contiguous(in: .group(group)), ends: try await engine.ends(of: Set(mine), in: .group(group))), in: group)
+        var mine: [DeviceID] = []
+        for name in book.graph(group)?.names(of: me.person) ?? [me.person] { mine += try people.book.devices(of: name).map(\.device.id) }
+        try await write(.leave(positions: try await engine.points(in: .group(group)), ends: try await engine.ends(of: Set(mine), in: .group(group))), in: group)
     }
 
     package func setRole(_ role: GroupRole, of person: PersonID, in group: GroupID) async throws(BurrowError) {
-        try await write(.role(person: person, role: role, positions: try await engine.contiguous(in: .group(group))), in: group)
+        try await write(.role(person: person, role: role, positions: try await engine.points(in: .group(group))), in: group)
     }
 
     package func rename(_ group: GroupID, to name: String) async throws(BurrowError) {

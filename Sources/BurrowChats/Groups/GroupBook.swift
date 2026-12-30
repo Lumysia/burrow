@@ -210,8 +210,13 @@ package final class GroupBook: LogProjection, GroupRoster, EntryGraph {
         graph(group)?.former ?? [:]
     }
 
+    package func limited(in group: GroupID) -> [PersonID: (cut: LogCut, posts: Bool)] {
+        graph(group)?.limited ?? [:]
+    }
+
     package func moved(from group: GroupID) -> [PersonID] {
-        current(group).moved.keys.sorted()
+        guard let graph = graph(group) else { return [] }
+        return Set(graph.state.moved.keys).subtracting(graph.former.keys).sorted()
     }
 
     package func basis(of group: GroupID) -> Digest? {

@@ -53,6 +53,12 @@ extension SyncEngine {
         try reading { db in try db.holdings(scope).map { Dot(device: $0.author, sequence: $0.contiguous) } }
     }
 
+    package func points(in scope: LogScope) throws(BurrowError) -> [LogPoint] {
+        try reading { db in
+            try db.holdings(scope).map { LogPoint(device: $0.author, sequence: $0.contiguous, head: try db.log(scope, $0.author).head) }
+        }
+    }
+
     package func ends(of devices: Set<DeviceID>, in scope: LogScope) throws(BurrowError) -> [LogEnd] {
         try database { db in
             try devices.sorted().compactMap { device in
@@ -66,13 +72,14 @@ extension SyncEngine {
         try database { db in try db.storedEntry(scope, device, sequence)?.signed }
     }
 
-    package func skip(_ ranges: [DeviceID: ClosedRange<UInt64>], in scope: LogScope) async {
+    package func skip(_ ranges: [DeviceID: ClosedRange<UInt64>], to heads: [DeviceID: Digest] = [:], in scope: LogScope) async {
         let skipped = (try? database { db -> Bool in
             var skipped = false
             for (author, range) in ranges.sorted(by: { $0.key < $1.key }) {
                 let contiguous = try db.log(scope, author).contiguous
                 guard range.upperBound > contiguous else { continue }
                 try db.recordPruned(max(range.lowerBound, contiguous + 1)...range.upperBound, unseen: false, scope, author)
+                if range.lowerBound <= contiguous + 1 { try db.setPosition(range.upperBound, head: heads[author], scope, author) }
                 pendingAdvances.insert(LogKey(scope: scope, author: author))
                 skipped = true
             }
@@ -129,7 +136,7 @@ extension SyncEngine {
             try database { db in
                 let position = try db.log(scope, me.peer.device)
                 guard position.contiguous > 0 else { return }
-                var expired: [UInt64] = []
+                var expired: [(sequence: UInt64, previous: Digest?)] = []
                 var after: UInt64 = 0
                 while true {
                     let page = try db.page(scope, me.peer.device, after: after, through: position.contiguous, limit: SyncFrame.pageSize)
@@ -140,19 +147,18 @@ extension SyncEngine {
                               case .days(let days) = registry.kinds[payload.kind]?.retention,
                               body.time.milliseconds + UInt64(max(0, days)) * 86_400_000 < nowMilliseconds
                         else { continue }
-                        expired.append(sequence)
+                        expired.append((sequence, body.previous))
                     }
                 }
-                let ranges = Self.ranges(expired)
-                for start in stride(from: 0, to: ranges.count, by: Self.rangesPerStatement) {
-                    _ = try write(.pruned(Array(ranges[start..<min(start + Self.rangesPerStatement, ranges.count)])), to: scope, basis: basis, db)
+                for start in stride(from: 0, to: expired.count, by: Self.prunedPerNote) {
+                    _ = try write(PruneNote.content(Array(expired[start..<min(start + Self.prunedPerNote, expired.count)])), to: scope, basis: basis, db)
                 }
             }
             await spread(scope)
         }
     }
 
-    static let rangesPerStatement = 4096
+    static let prunedPerNote = 2048
 
     static func ranges(_ sequences: [UInt64]) -> [ClosedRange<UInt64>] {
         var ranges: [ClosedRange<UInt64>] = []

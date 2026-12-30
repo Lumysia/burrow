@@ -516,6 +516,49 @@ struct GroupTests {
         }
     }
 
+    enum Ending: CaseIterable { case removal, demotion, leaving, removalAndReturn }
+
+    func resigned(_ original: SignedEntry, saying text: String, by node: World.Node) async throws -> SignedEntry {
+        let body = try #require(original.decoded())
+        let payload = try ChatKinds.payload(ChatKinds.message, ChatMessage(content: .text(text), attachments: [], replyTo: nil))
+        let other = EntryBody(scope: body.scope, author: body.author, sequence: body.sequence, previous: body.previous, basis: body.basis, time: body.time, content: .message(payload))
+        return try SignedEntry(other, signedBy: await node.engine.me.signer)
+    }
+
+    @Test(arguments: Ending.allCases)
+    func whoeverIsOutCannotSignOtherWordsUnderANumberTheyOnceHeld(_ ending: Ending) async throws {
+        let (ana, ben, cy, id) = try await threeInAGroup()
+        let scope = LogScope.group(id)
+        await cy.setOnline(false)
+        for text in ["one", "two", "three"] { _ = try await ben.conversations.send(Draft(.text(text)), to: .group(id)) }
+        try await until { try await texts(ana, id) == ["one", "two", "three"] }
+        let real = try await written(by: ben, in: scope).suffix(3)
+        var forged: [SignedEntry] = []
+        for entry in real { forged.append(try await resigned(entry, saying: "never said", by: ben)) }
+
+        switch ending {
+        case .demotion: try await ana.groups.setRole(.reader, of: ben.peer.person, in: id)
+        case .leaving: try await ben.groups.leave(id)
+        case .removal, .removalAndReturn: try await ana.groups.remove(ben.peer.person, from: id)
+        }
+        let after: GroupRole? = ending == .demotion ? .reader : nil
+        try await until { await role(of: ben, at: ana, in: id) == after }
+        for node in [ana, ben] { _ = await cy.engine.receive(try await written(by: node, in: .roster(id))) }
+        try await until { await role(of: ben, at: cy, in: id) == after }
+
+        for entry in forged { _ = await cy.engine.receive([entry]) }
+        #expect(try await texts(cy, id).isEmpty)
+        if ending == .removalAndReturn {
+            try await ana.groups.add(ben.peer.person, as: .member, to: id)
+            _ = await cy.engine.receive(try await written(by: ana, in: .roster(id)))
+            try await until { await role(of: ben, at: cy, in: id) == .member }
+            #expect(try await texts(cy, id).isEmpty)
+        }
+        _ = await cy.engine.receive(Array(real))
+        try await until { try await texts(cy, id) == ["one", "two", "three"] }
+        #expect(try await cy.engine.forkedLogs().isEmpty)
+    }
+
     @Test
     func aForkedChangeReachesWhoeverHoldsTheOtherVersion() async throws {
         let (ana, ben, cy, id) = try await threeInAGroup()

@@ -76,21 +76,14 @@ extension Database {
         return isRefuted ? max(last, contiguous) : end.sequence
     }
 
-    func firstEntry(leadingTo end: LogEnd, above position: LogPosition, in scope: LogScope) throws -> UInt64? {
-        let pruned = try pruned(scope, end.device)
-        var (sequence, expected) = (end.sequence, end.head as Digest?)
-        while sequence > position.contiguous, !pruned.contains(where: { $0.range.contains(sequence) }) {
-            guard let signed = try storedEntry(scope, end.device, sequence)?.signed, signed.digest == expected, let body = signed.decoded() else { return nil }
-            (sequence, expected) = (sequence - 1, body.previous)
-        }
-        guard sequence < end.sequence, sequence > position.contiguous || position.head.map({ $0 == expected }) ?? true else { return nil }
-        return sequence + 1
-    }
-
     func storeEntry(_ signed: SignedEntry, _ body: EntryBody, applied: Bool) throws {
         try execute(sql: "INSERT OR IGNORE INTO sync_entries (scope, author, sequence, digest, signed, applied) VALUES (?, ?, ?, ?, ?, ?)", arguments: [
             body.scope.key, body.author.bytes, Int64(clamping: body.sequence), signed.digest.bytes, try Wire.encode(signed), applied,
         ])
+    }
+
+    func dropEntry(_ scope: LogScope, _ author: DeviceID, _ sequence: UInt64) throws {
+        try execute(sql: "DELETE FROM sync_entries WHERE scope = ? AND author = ? AND sequence = ?", arguments: [scope.key, author.bytes, Int64(clamping: sequence)])
     }
 
     func markApplied(_ scope: LogScope, _ author: DeviceID, _ sequence: UInt64) throws {

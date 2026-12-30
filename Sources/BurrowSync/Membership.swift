@@ -13,19 +13,49 @@ package struct LogEnd: Hashable, Sendable, Codable {
     }
 }
 
+package struct LogPoint: Hashable, Sendable, Codable {
+    package let device: DeviceID
+    package let sequence: UInt64
+    package let head: Digest?
+
+    package init(device: DeviceID, sequence: UInt64, head: Digest? = nil) {
+        self.device = device
+        self.sequence = sequence
+        self.head = head
+    }
+
+    package init(_ end: LogEnd) {
+        self.init(device: end.device, sequence: end.sequence, head: end.head)
+    }
+
+    package var end: LogEnd? { head.map { LogEnd(device: device, sequence: sequence, head: $0) } }
+}
+
 package struct LogCut: Hashable, Sendable {
-    private var positions: [DeviceID: UInt64] = [:]
-    private var ends: [DeviceID: LogEnd] = [:]
+    private var points: [DeviceID: LogPoint] = [:]
 
     package init() {}
 
-    package mutating func extend(through positions: [DeviceID: UInt64], to ends: [LogEnd]) {
-        self.positions.merge(positions, uniquingKeysWith: max)
-        self.ends.merge(ends.map { ($0.device, $0) }) { $0.sequence >= $1.sequence ? $0 : $1 }
+    package mutating func extend(to points: [LogPoint]) {
+        self.points.merge(points.map { ($0.device, $0) }) { $0.sequence >= $1.sequence ? $0 : $1 }
     }
 
     package func standing(of device: DeviceID) -> Standing {
-        .removed(through: positions[device] ?? 0, end: ends[device])
+        .removed(through: 0, end: points[device]?.end)
+    }
+
+    package func anchor(of device: DeviceID, isStrict: Bool) -> LogAnchor? {
+        points[device].flatMap { isStrict || $0.head != nil ? LogAnchor(point: $0, isStrict: isStrict) : nil }
+    }
+}
+
+package struct LogAnchor: Hashable, Sendable {
+    package let point: LogPoint
+    package let isStrict: Bool
+
+    package init(point: LogPoint, isStrict: Bool) {
+        self.point = point
+        self.isStrict = isStrict
     }
 }
 
@@ -38,11 +68,13 @@ package struct ScopeDevice: Hashable, Sendable {
     package let peer: PeerDevice
     package let verifyingKey: VerifyingKey
     package let standing: Standing
+    private let given: LogAnchor?
 
-    package init(peer: PeerDevice, verifyingKey: VerifyingKey, standing: Standing = .active) {
+    package init(peer: PeerDevice, verifyingKey: VerifyingKey, standing: Standing = .active, anchor: LogAnchor? = nil) {
         self.peer = peer
         self.verifyingKey = verifyingKey
         self.standing = standing
+        given = anchor
     }
 
     package var isActive: Bool { standing == .active }
@@ -56,6 +88,10 @@ package struct ScopeDevice: Hashable, Sendable {
         guard case .removed(let through?, let end?) = standing, end.sequence > through else { return nil }
         return end
     }
+
+    var anchor: LogAnchor? {
+        lastSequence == nil ? given : end.map { LogAnchor(point: LogPoint($0), isStrict: true) }
+    }
 }
 
 package struct ReaderWindows: Hashable, Sendable {
@@ -63,9 +99,11 @@ package struct ReaderWindows: Hashable, Sendable {
         package let from: [DeviceID: UInt64]
         package let through: [DeviceID: UInt64]?
         package let closed: Set<Digest>
+        package let heads: [DeviceID: Digest]
 
-        package init(from: [DeviceID: UInt64], through: [DeviceID: UInt64]?, closed: Set<Digest> = []) {
+        package init(from: [DeviceID: UInt64], heads: [DeviceID: Digest] = [:], through: [DeviceID: UInt64]?, closed: Set<Digest> = []) {
             self.from = from
+            self.heads = heads
             self.through = through
             self.closed = closed
         }

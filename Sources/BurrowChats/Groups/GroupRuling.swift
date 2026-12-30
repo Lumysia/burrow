@@ -6,11 +6,10 @@ struct GroupLimit: Sendable {
     let change: Int
     let person: PersonID
     let isOut: Bool
-    let positions: [DeviceID: UInt64]
-    let ends: [LogEnd]
+    let points: [LogPoint]
 
     func allows(_ dot: Dot) -> Bool {
-        dot.sequence <= max(positions[dot.device] ?? 0, ends.first { $0.device == dot.device }?.sequence ?? 0)
+        points.contains { $0.device == dot.device && dot.sequence <= $0.sequence }
     }
 }
 
@@ -22,6 +21,7 @@ struct GroupRuling: Sendable {
     private(set) var joinEnds: [GrantID: [Int]] = [:]
     private var grantEnds: [GrantID: [Int]] = [:]
     private var moves: [PersonID: (index: Int, new: PersonID)] = [:]
+    private var earlier: [PersonID: PersonID] = [:]
     private(set) var state = GroupState()
 
     static func grants(by change: LoggedChange, at index: Int, _ place: Place, target: Seat?) -> [Grant] {
@@ -37,8 +37,8 @@ struct GroupRuling: Sendable {
         }
     }
 
-    static func positions(_ dots: [Dot]) -> [DeviceID: UInt64] {
-        Dictionary(dots.map { ($0.device, $0.sequence) }, uniquingKeysWith: max)
+    static func positions(_ points: [LogPoint]) -> [DeviceID: UInt64] {
+        Dictionary(points.map { ($0.device, $0.sequence) }, uniquingKeysWith: max)
     }
 
     init() {}
@@ -120,15 +120,16 @@ struct GroupRuling: Sendable {
         switch node.change.node.step {
         case .move(let new, _):
             moves[author] = (index, new)
+            earlier[new] = author
         case .operation(.remove(let person, let positions)):
             for join in node.target?.joins ?? [] { joinEnds[join, default: []].append(index) }
-            limits.append(GroupLimit(change: index, person: person, isOut: true, positions: Self.positions(positions), ends: []))
+            limits.append(GroupLimit(change: index, person: person, isOut: true, points: positions))
         case .operation(.leave(_, let ends)):
             for join in node.seat?.joins ?? [] { joinEnds[join, default: []].append(index) }
-            limits.append(GroupLimit(change: index, person: author, isOut: true, positions: [:], ends: ends))
+            limits.append(GroupLimit(change: index, person: author, isOut: true, points: ends.map(LogPoint.init)))
         case .operation(.role(let person, let role, let positions)):
             for grant in node.target?.grants ?? [] { grantEnds[grant.id, default: []].append(index) }
-            if role < .member { limits.append(GroupLimit(change: index, person: person, isOut: false, positions: Self.positions(positions), ends: [])) }
+            if role < .member { limits.append(GroupLimit(change: index, person: person, isOut: false, points: positions)) }
         default:
             break
         }
@@ -138,6 +139,12 @@ struct GroupRuling: Sendable {
         var names = [person]
         while let next = moves[names[names.count - 1]]?.new { names.append(next) }
         return names
+    }
+
+    func names(of person: PersonID) -> [PersonID] {
+        var first = person
+        while let earlier = earlier[first] { first = earlier }
+        return names(after: first)
     }
 
     private func settled(_ nodes: [GroupGraph.Admitted]) -> GroupState {

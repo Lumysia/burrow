@@ -73,7 +73,9 @@ Known gaps, most likely to matter first.
 - A live channel holds up to 17 MiB of unacknowledged messages per direction, on both sides; `send` waits beyond that.
 - Which group secrets a device retired is kept in memory, so a restart between a removal and the next publish leaves today's record under the old secret readable until it expires.
 - A group's state is computed again from all its changes when one arrives (cached until the next); a roster of tens of thousands of changes would want checkpoints.
-- After a root change the old identity's posts in a group have no end, so whoever holds the old device keys can still write under a basis from before the move.
+- After a root change the old identity's posts in a group end only when the person is removed, leaves or becomes a reader; until then whoever holds the old device keys can still write under a basis from before the move.
+- A member who took a removed person's forged entry before hearing of the removal keeps it, and their log of that person then stops as a fork. Replacing it needs a way to take back what was already shown.
+- A moment copy is checked against the device list the copier sends along, so a removed device and a copier who work together can pass off a new comment under the old list.
 - Network settings changed through `NetworkControl` apply only when Burrow next opens (mail on or off applies at once); applying them live means rebuilding the endpoint, boards and stranger networks under running modules.
 - `BurrowTestWorld` composes the modules its tests need on its own rather than through `Node.open`, so a wiring mistake that only `Node.open` makes is caught only by `BurrowAssemblyTests`.
 - `BurrowTestWorld` makes every node learn every other node's device list when it is created, so no test can see whether an invite's creator list is what lets an inviter who isn't a friend of the group's creator add someone; a world where people only know their friends' lists, with group create working in it, would.

@@ -13,10 +13,10 @@ package struct GroupSeat: Hashable, Sendable, Codable {
 
 package enum GroupOperation: Hashable, Sendable, Codable {
     case create(salt: Data, name: String, members: [GroupSeat])
-    case add(seat: GroupSeat, positions: [Dot])
-    case remove(person: PersonID, positions: [Dot])
-    case leave(positions: [Dot], ends: [LogEnd])
-    case role(person: PersonID, role: GroupRole, positions: [Dot])
+    case add(seat: GroupSeat, positions: [LogPoint])
+    case remove(person: PersonID, positions: [LogPoint])
+    case leave(positions: [LogPoint], ends: [LogEnd])
+    case role(person: PersonID, role: GroupRole, positions: [LogPoint])
     case rename(String)
     case avatar(FileRef?)
     case merge
