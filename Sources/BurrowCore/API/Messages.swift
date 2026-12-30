@@ -8,6 +8,9 @@ public enum Limits {
     public static let momentPayloadBytes = 4 * 1024
     public static let kindBytes = 120 * 1024
     public static let roomDetailsBytes = 1024
+    public static let shareDetailsBytes = 512
+    public static let soundBytes = 1000
+    public static let padStateBytes = 64
     public static let devices = 12
     public static let groupMembers = 64
 }

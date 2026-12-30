@@ -102,7 +102,7 @@ final class Node: Lifecycle {
         let doorbell = Doorbell(me: peer, engine: engine, store: store, membership: membership, secrets: place.secrets, proxied: choice.proxy != nil, now: now)
         let ownRinger = OwnRinger(me: peer, engine: engine, membership: membership, doorbell: doorbell)
         shutdown.add { await ownRinger.close() }
-        let live = LiveArea(me: peer, router: router, engine: engine, membership: membership, conversations: conversations, circle: circle, people: people, hub: hub, directory: directory, addresses: addresses, strangers: strangers, now: now) { await doorbell.ring($0, for: .call) }
+        let live = LiveArea(me: peer, router: router, engine: engine, membership: membership, conversations: conversations, circle: circle, people: people, hub: hub, directory: directory, addresses: addresses, strangers: strangers, relays: SharedRelays(RelayServer.defaults), now: now) { await doorbell.ring($0, for: .call) }
         shutdown.add { await live.close() }
         let keeping = Keeping(me: peer, network: router.network(for: [KeepFrame.channel]), circle: membership.circle, keys: opening, kept: KeptParcels(store: store, now: now), delay: .seconds(3))
         shutdown.add { keeping.close() }

@@ -1,6 +1,6 @@
 # Media: voice, calls and game sharing
 
-How live sound, pictures and controller input travel between devices. This is the design to build from; a part that code and tests come to state is deleted here. Voice in rooms (`Room.joinVoice`) and calls (`Burrow.calls`), and their sound (`BurrowVoice`), are built; the rest isn't.
+How live sound, pictures and controller input travel between devices. This is the design to build from; a part that code and tests come to state is deleted here. Voice in rooms (`Room.joinVoice`), calls (`Burrow.calls`) with their sound (`BurrowVoice`), and the way of a shared game (`VoiceLine.share`, wire facts in `docs/protocol.md`) are built. A codec for the game's sound isn't: `BurrowVoice` is mono and made for speech.
 
 Burrow moves tracks and says who is in a call. The app records, draws and plays. The codec side of voice is `BurrowVoice`.
 
@@ -10,8 +10,7 @@ Burrow moves tracks and says who is in a call. The app records, draws and plays.
 |---|---|---|
 | Track | One device's stream of one kind: `voice`, `game sound`, `picture`, `input`. A track is a run of frames, each with a number and a time; a late frame is dropped, never waited for | One model for every phase, so sharing a game adds kinds and no second system |
 | Way in | A link channel named `media` (`Link.open`), beside `live` and not on `LiveSession` | A live channel resumes and resends, and sends a datagram that is too big reliably. Media wants neither. A device without calls closes a channel it doesn't know, so old and new versions still link |
-| Direction | In a call each device opens its own `media` channel to every device that should get its tracks; in a room the guest opens the one it shares with the host. The channel's stream carries what must arrive (hello, tracks, muted, what the receiver wants, its reports), its datagrams carry voice and input | Nothing to arbitrate when both start at once, as with `status`. After a lost link it is simply opened again |
-| Pictures | One one-way QUIC stream per frame, with a priority and a deadline after which it is reset | A lost packet holds up one frame only, and a frame costs one call into the shim |
+| Direction | In a call each device opens its own `media` channel to every device that should get its tracks; in a room the guest opens the one it shares with the host | Nothing to arbitrate when both start at once, as with `status`. After a lost link it is simply opened again |
 | Room game packets | Stay as they are (`Room.sendDatagram`), the reliable way for big ones included | Games put full-size network packets in there, which don't fit a datagram on every path |
 
 ## Transport
@@ -25,7 +24,6 @@ Burrow moves tracks and says who is in a call. The app records, draws and plays.
 | Case | Shape | Cost |
 |---|---|---|
 | Call in a chat or group | Each device to each other device (mesh), up to 8 | About 60 kbit/s up per listener. Group members' devices already link to each other, so a call shows no address that isn't shown today |
-| Shared game | From the player to each viewer, 2 to 4 | Encoded once, sent per viewer |
 
 ## Calls
 

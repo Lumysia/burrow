@@ -15,15 +15,17 @@ final class CallLeg: Sendable {
 
     private let place: MediaPlace
     private let firstPause: Duration
-    private let dial: @Sendable () async -> (any LinkChannel)?
+    private let dial: @Sendable () async -> MediaLine?
+    private let changed: @Sendable () -> Void
     private let state: Mutex<State>
     private let wakes: AsyncStream<Void>
     private let wake: AsyncStream<Void>.Continuation
 
-    init(place: MediaPlace, isMuted: Bool, firstPause: Duration, dial: @escaping @Sendable () async -> (any LinkChannel)?) {
+    init(place: MediaPlace, isMuted: Bool, firstPause: Duration, changed: @escaping @Sendable () -> Void, dial: @escaping @Sendable () async -> MediaLine?) {
         self.place = place
         self.firstPause = firstPause
         self.dial = dial
+        self.changed = changed
         state = Mutex(State(isMuted: isMuted))
         (wakes, wake) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         let running = Task { await run() }
@@ -31,6 +33,7 @@ final class CallLeg: Sendable {
     }
 
     var isAnswered: Bool { state.withLock { $0.isAnswered } }
+    var line: MediaLine? { state.withLock { $0.line } }
 
     func retry() {
         wake.yield()
@@ -77,12 +80,12 @@ final class CallLeg: Sendable {
     }
 
     private func talk() async {
-        guard let channel = await dial() else { return }
+        guard let line = await dial() else { return }
+        let channel = line.channel
         let isMuted = state.withLock { $0.isMuted }
         guard let hello = try? Wire.encode(MediaFrame.hello(version: MediaFrame.version, place: place, muted: isMuted)),
               (try? await channel.send(hello)) != nil
-        else { return await channel.close() }
-        let line = MediaLine(channel)
+        else { return line.finish() }
         defer {
             line.finish()
             state.withLock { state in
@@ -90,6 +93,7 @@ final class CallLeg: Sendable {
                 state.line = nil
                 state.isAnswered = false
             }
+            changed()
         }
         let isOpen = state.withLock { state in
             guard !state.isEnded else { return false }
@@ -98,6 +102,7 @@ final class CallLeg: Sendable {
             return true
         }
         guard isOpen else { return }
+        changed()
         do {
             for try await bytes in channel.messages {
                 switch try? Wire.decode(MediaFrame.self, from: bytes, limit: MediaFrame.maximumBytes) {

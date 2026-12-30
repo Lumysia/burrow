@@ -103,6 +103,7 @@ struct WireSchemaTests {
         "room-notice": RoomNotice.self,
         "media-place": MediaPlace.self,
         "media-seat": MediaSeat.self,
+        "share-note": ShareNote.self,
         "media-frame": MediaFrame.self,
     ]
 
