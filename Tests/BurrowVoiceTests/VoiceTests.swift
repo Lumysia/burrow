@@ -56,6 +56,16 @@ struct VoiceTests {
         #expect((110...118).contains(loud[1].loudness))
     }
 
+    @Test func theSpeakerKnowsWhetherTheyAreHeard() throws {
+        let encoder = try VoiceEncoder()
+        _ = [Float](repeating: 0, count: 1_920).withUnsafeBufferPointer { encoder.add($0) }
+        #expect(!encoder.isSpeaking(at: .now))
+        _ = voice(3).withUnsafeBufferPointer { encoder.add($0) }
+        #expect(encoder.isSpeaking(at: .now - .milliseconds(1)) && !encoder.isSpeaking(at: .now + .milliseconds(400)))
+        encoder.isMuted = true
+        #expect(!encoder.isSpeaking(at: .now - .milliseconds(1)))
+    }
+
     @Test(arguments: [100, 480, 861, 1_024]) func nothingSaidWhileMutedIsSent(chunk: Int) throws {
         let encoder = try VoiceEncoder()
         let said = voice(6)

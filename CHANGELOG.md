@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- `VoiceEncoder.isSpeaking` says whether the person's own voice is heard right now, by the same measure as `VoiceMixer.speaking`. Nothing to do.
 - A moment can carry a note for its author's own devices: `Moments.post(_:attachments:payload:authorNote:to:)` takes an `AppPayload` (at most `Limits.momentPayloadBytes`), `Moment.authorNote` hands it back on the author's devices and nowhere else, and `Moment.awaitsAuthorNote` is true on one that has the moment and not yet its note. An app that lets people choose who sees a moment keeps that choice here, and holds back a `share` while the note is awaited. **Breaking** for `Moments` conformers outside Burrow: implement the new requirement.
 - `Moments.post` to `.friends([])` keeps the moment on the person's own devices instead of throwing `invalid`, so someone without friends can post, and `share` gives it to friends added later. Nothing to do.
 - **Breaking** `NetworkReport` holds values an app can put in its own words instead of English text: `servers` with their state, latency and home relay, `directPaths`, `isSignInNeeded`, `proxy`, `localAccess`, `isRelayOnly`, `dhtNodes`, and `outlook` for the one line. `directPaths.portVaries` is nil when too few relays answered to tell. Build the shown and copied text from these; `items` is gone. `BurrowEvent.networkChanged`, which never came, is gone too: delete its case.
