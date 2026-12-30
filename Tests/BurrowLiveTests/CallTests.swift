@@ -138,6 +138,23 @@ struct CallTests {
         #expect(try await eventually { atBen.isOver && atAna.present == [ana.peer, tablet.peer] && onTablet.present == [ana.peer, tablet.peer] })
     }
 
+    @Test func movingACallNobodyAnsweredYetKeepsItRinging() async throws {
+        let world = World.live()
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await world.befriend(ana, ben)
+        let tablet = try await world.device(of: ana)
+        try await until { await tablet.relation(of: ben.peer.person) == .friend }
+        let toBen = Scope.pair(ben.peer.person)
+        let atAna = VoiceView(try await ana.live.calls.join(toBen))
+        world.advance(seconds: 1)
+        let atTablet = VoiceView(try await tablet.live.calls.join(toBen))
+        #expect(try await eventually { atAna.isOver })
+        try await Task.sleep(for: CallBoard.answer + .milliseconds(500))
+        #expect(!atTablet.isOver)
+        await atTablet.line.leave()
+    }
+
     @Test func onlyPeopleOfTheConversationGetIn() async throws {
         let world = World.live()
         let ana = try await world.person(named: "Ana")
