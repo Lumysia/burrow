@@ -138,6 +138,20 @@ struct BellTests {
         relay.stop()
     }
 
+    @Test func aCallWhileAMessageIsStillOnItsWayToTheRelayDoesNotRingItAgain() async throws {
+        let relay = HTTPSink(manner: .late)
+        let (ana, ben) = try await friends([.relay(RelayBell(url: relay.url, handle: Data([1])))])
+        _ = try await ben.bells.doorbell.bells.reader()
+        try await hasKey(ana, of: ben)
+        await ben.setOnline(false)
+        _ = try await ana.say(.text("dinner at eight?"), in: .pair(ben.peer.person))
+        try await until { relay.received.count == 1 }
+        for _ in 0..<3 { await ana.bells.doorbell.ring(ben.peer, for: .call) }
+        try await until { await !ana.bells.doorbell.owes(ben.peer) }
+        #expect(relay.received.count == 1)
+        relay.stop()
+    }
+
     @Test func aMessageThatArrivedOrWasTakenBackOrIsADayOldRingsNothing() async throws {
         let relay = HTTPSink()
         let (ana, ben) = try await friends([.relay(RelayBell(url: relay.url, handle: Data([1])))])

@@ -115,8 +115,11 @@ package final class Doorbell: Sendable {
         if !relays.isEmpty, let key = await bells.key(for: device) {
             let due = await bells.due(for: device, after: grace)
             wait = due.wait
-            if due.bells.isEmpty { return wait }
-            if await carry(due.bells, to: device, under: key, by: relays, for: reason) { return wait }
+            let taken = await bells.take(due.bells, for: device)
+            if taken.isEmpty { return wait }
+            let isCarried = await carry(taken, to: device, under: key, by: relays, for: reason)
+            await bells.release(taken, for: device)
+            if isCarried { return wait }
         }
         let line = LineKey(device: device.device, sort: .telling)
         guard reason != .unread, !others.isEmpty, claim(line, unless: { reason != .call && $0.isQuiet(at: $1) }) else { return wait }
