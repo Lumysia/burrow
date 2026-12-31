@@ -13,7 +13,7 @@ Known gaps, most likely to matter first.
 - Every record change is its own signed entry (about 3.4 KB of signature); batching changes made together into one entry would cut that for read positions and delivery marks.
 - `AppData.of(_:)` reads a friend's records from the pair scope only; a group member who isn't a friend shares `ownFriendsAndGroups` records through the roster scope, which it doesn't read.
 - A link code's short code is three words for display only; typing it instead of scanning needs a board lookup.
-- If the keeper stops between applying a held note and writing its raised end note, that raise waits for another held note: notes are handled as they arrive, not replayed on start.
+- If a device stops between receiving an end note or held note and applying it, the note waits for another one: notes from others are handled as they arrive, not replayed on start.
 - Hiding and last seen don't follow a root move (`FriendKinds.moved`).
 - A removed device learns it was removed but keeps its data and keeps writing locally; peers refuse what it writes.
 - A hostile peer can report a huge `highest` in its holdings and keep a gap "waiting" forever.

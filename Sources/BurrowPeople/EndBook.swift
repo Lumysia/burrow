@@ -18,25 +18,30 @@ package final class EndBook: Sendable {
     }
 
     package func freeze(_ device: DeviceID, in scope: LogScope, at position: UInt64) throws(BurrowError) {
-        try store.writing { db in
-            try db.execute(
-                sql: "INSERT INTO people_ends (device, scope, freeze) VALUES (?, ?, ?) ON CONFLICT (device, scope) DO UPDATE SET freeze = excluded.freeze WHERE freeze IS NULL",
-                arguments: [device.bytes, try Wire.encode(scope), Int64(position)]
-            )
-        }
+        try store.writing { db in try Self.freeze(device, in: scope, at: position, db) }
+    }
+
+    static func freeze(_ device: DeviceID, in scope: LogScope, at position: UInt64, _ db: Database) throws {
+        try db.execute(
+            sql: "INSERT INTO people_ends (device, scope, freeze) VALUES (?, ?, ?) ON CONFLICT (device, scope) DO UPDATE SET freeze = excluded.freeze WHERE freeze IS NULL",
+            arguments: [device.bytes, try Wire.encode(scope), Int64(position)]
+        )
     }
 
     package func raiseNote(_ device: DeviceID, in scope: LogScope, to end: LogEnd?) throws(BurrowError) -> Bool {
-        try store.writing { db in
-            let scope = try Wire.encode(scope)
-            try db.execute(
-                sql: "INSERT INTO people_ends (device, scope, note) VALUES (?, ?, ?) ON CONFLICT (device, scope) DO UPDATE SET note = excluded.note WHERE note IS NULL OR note < excluded.note",
-                arguments: [device.bytes, scope, Int64(clamping: end?.sequence ?? 0)]
-            )
-            guard db.changesCount > 0 else { return false }
-            if let end { try db.execute(sql: "INSERT OR REPLACE INTO people_end_heads (device, scope, head) VALUES (?, ?, ?)", arguments: [device.bytes, scope, try Wire.encode(end.head)]) }
-            return true
-        }
+        try store.writing { db in try Self.raiseNote(device, in: scope, to: end, db) }
+    }
+
+    @discardableResult
+    static func raiseNote(_ device: DeviceID, in scope: LogScope, to end: LogEnd?, _ db: Database) throws -> Bool {
+        let scope = try Wire.encode(scope)
+        try db.execute(
+            sql: "INSERT INTO people_ends (device, scope, note) VALUES (?, ?, ?) ON CONFLICT (device, scope) DO UPDATE SET note = excluded.note WHERE note IS NULL OR note < excluded.note",
+            arguments: [device.bytes, scope, Int64(clamping: end?.sequence ?? 0)]
+        )
+        guard db.changesCount > 0 else { return false }
+        if let end { try db.execute(sql: "INSERT OR REPLACE INTO people_end_heads (device, scope, head) VALUES (?, ?, ?)", arguments: [device.bytes, scope, try Wire.encode(end.head)]) }
+        return true
     }
 
     package func claim(_ device: DeviceID, in scope: LogScope) throws(BurrowError) -> UInt64? {

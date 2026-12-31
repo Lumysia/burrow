@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- Quitting right while a device is removed no longer leaves the removal half done: the keeper records where that device ends together with telling the others, and finishes at the next start what a quit cut off. Nothing to do.
 - A shared game starts and recovers without a stumble when a small picture overtakes the whole one before it: the viewer keeps it instead of asking for another whole picture, which also cost bitrate. Nothing to do.
 - `VoiceLine.endedBecause` says why a line ended when the person didn't leave: `.full` when two people took a call's last place at once and this one came later. `Limits.callPeople` is how many a call holds. Nothing to do.
 - `VoiceEncoder.isSpeaking` says whether the person's own voice is heard right now, by the same measure as `VoiceMixer.speaking`. Nothing to do.

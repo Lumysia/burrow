@@ -362,6 +362,33 @@ struct SetupTests {
         #expect(try await phone.labels()[mac.peer.device] == "Mac")
     }
 
+    @Test func aKeeperThatQuitsRightAfterARemovalKeepsItsOwnEndNote() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let phone = try await world.joining(mac, named: "Phone")
+        try await world.meet([mac, phone])
+        let own = LogScope.own(mac.peer.person)
+        #expect(try await eventually { try await mac.engine.positions(of: phone.peer.device)[own] ?? 0 > 0 })
+        await mac.people.close()
+        try await mac.people.remove(phone.peer.device)
+        let end = try mac.people.ends.end(phone.peer.device, in: own)
+        #expect(try #require(end.freeze) > 0)
+        #expect(end.note?.sequence == end.freeze && end.note?.end != nil)
+    }
+
+    @Test func aKeeperThatQuitWhileLearningARemovalEndsTheDeviceAtTheNextStart() async throws {
+        let mac = try await world.founder(named: "Mac")
+        let phone = try await world.joining(mac, named: "Phone")
+        let current = try await mac.list()
+        let root = try #require(await mac.people.root), listing = try #require(current.listing)
+        let without = try root.list(after: current, keeper: mac.peer.device, devices: listing.devices.filter { $0.id != phone.peer.device }, at: world.now)
+        _ = try mac.people.book.learn(without)
+        let own = LogScope.own(mac.peer.person)
+        #expect(try mac.people.ends.end(phone.peer.device, in: own).freeze == nil)
+        try await mac.people.upkeep()
+        let end = try mac.people.ends.end(phone.peer.device, in: own)
+        #expect(end.freeze != nil && end.note?.sequence == end.freeze)
+    }
+
     @Test func aFreshStartKeepsThePersonAndEndsEveryOldDevice() async throws {
         let mac = try await world.founder(named: "Mac")
         let phone = try await world.joining(mac, named: "Phone")
