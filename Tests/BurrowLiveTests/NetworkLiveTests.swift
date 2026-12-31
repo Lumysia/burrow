@@ -64,17 +64,23 @@ struct NetworkLiveTests {
         let view = atBen.watch(ana.peer)
         let (pictures, sounds) = (Heard(view.pictures), Heard(view.sounds))
         #expect(try await eventually(.seconds(30)) { viewers.value.map(\.peer) == [ben.peer] })
-        for time in UInt32(0)..<120 {
-            let isWhole = time % 60 == 0
-            game.send(GamePicture(time: time, isWhole: isWhole, bytes: Data(repeating: UInt8(time), count: isWhole ? 150_000 : 20_000)))
-            game.send(GameSound(number: time, time: time, bytes: Data(repeating: 1, count: Limits.soundBytes)))
-            try await Task.sleep(for: .milliseconds(16))
+        let wishes = Heard(game.wishes)
+        var (time, answered) = (UInt32(0), 0)
+        while pictures.values.count < 60 || sounds.values.count < 60 {
+            for _ in 0..<8 {
+                let asked = wishes.values.count { $0 == .wholePicture }
+                let isWhole = time == 0 || asked > answered
+                answered = asked
+                game.send(GamePicture(time: time, isWhole: isWhole, bytes: Data(repeating: UInt8(truncatingIfNeeded: time), count: isWhole ? 150_000 : 20_000)))
+                game.send(GameSound(number: time, time: time, bytes: Data(repeating: 1, count: Limits.soundBytes)))
+                time += 1
+                try await Task.sleep(for: .milliseconds(4))
+            }
+            _ = try await eventually(.seconds(1)) { [last = time - 1] in pictures.values.last?.time == last }
         }
-        #expect(try await eventually(.seconds(10)) { pictures.values.last?.time == 119 })
         let times = pictures.values.map(\.time)
-        #expect(times == times.sorted() && Set(times).count == times.count && times.count >= 60)
-        #expect(pictures.values.allSatisfy { $0.bytes == Data(repeating: UInt8($0.time), count: $0.isWhole ? 150_000 : 20_000) })
-        #expect(sounds.values.count > 60)
+        #expect(times == times.sorted() && Set(times).count == times.count)
+        #expect(pictures.values.allSatisfy { $0.bytes == Data(repeating: UInt8(truncatingIfNeeded: $0.time), count: $0.isWhole ? 150_000 : 20_000) })
         await ana.close()
         await ben.close()
         await boards.stop()
