@@ -134,6 +134,7 @@ struct CallTests {
         let atAna = VoiceView(try await ana.live.calls.join(.pair(ben.peer.person)))
         let atBen = VoiceView(try await ben.live.calls.join(toAna))
         #expect(try await eventually { atAna.present.count == 2 })
+        world.advance(seconds: 1)
         let onTablet = VoiceView(try await tablet.live.calls.join(toAna))
         #expect(try await eventually { atBen.isOver && atAna.present == [ana.peer, tablet.peer] && onTablet.present == [ana.peer, tablet.peer] })
     }

@@ -78,7 +78,7 @@ struct PictureOrder {
             early = early.filter { $0.key > frame.number }
             return (follow(frame, at: now), false)
         }
-        guard let next else { return ([], true) }
+        guard let next else { return ([], isWaitingTooLong(for: frame, at: now)) }
         guard frame.number >= next else { return ([], false) }
         if frame.number == next { return (follow(frame, at: now), false) }
         early[frame.number] = frame
@@ -91,6 +91,15 @@ struct PictureOrder {
 
     mutating func lose() {
         self = PictureOrder()
+    }
+
+    private mutating func isWaitingTooLong(for frame: PictureFrame, at now: ContinuousClock.Instant) -> Bool {
+        early[frame.number] = frame
+        if early.count > Self.room, let oldest = early.keys.min() { early[oldest] = nil }
+        let since = waitingSince ?? now
+        let isTooLong = since.duration(to: now) > Self.patience
+        waitingSince = isTooLong ? now : since
+        return isTooLong
     }
 
     private mutating func follow(_ frame: PictureFrame, at now: ContinuousClock.Instant) -> [PictureFrame] {

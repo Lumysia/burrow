@@ -219,17 +219,25 @@ struct SharingTests {
             let taken = order.take(PictureFrame(number: number, picture: GamePicture(time: 0, isWhole: whole, bytes: Data([1]))), at: start + after)
             return (taken.ready.map(\.number), taken.isLost)
         }
-        #expect(take(1) == ([], true))
+        #expect(take(1) == ([], false))
         #expect(take(2, whole: true) == ([2], false))
         #expect(take(4) == ([], false))
         #expect(take(3) == ([3, 4], false))
         #expect(take(3) == ([], false))
         #expect(take(6) == ([], false))
         #expect(take(7, after: .milliseconds(201)) == ([], true))
-        #expect(take(8, after: .milliseconds(210)) == ([], true))
-        #expect(take(9, whole: true) == ([9], false))
+        #expect(take(8, after: .milliseconds(210)) == ([], false))
+        #expect(take(10, after: .milliseconds(220)) == ([], false))
+        #expect(take(9, whole: true, after: .milliseconds(230)) == ([9, 10], false))
         #expect(take(12) == ([], false))
         #expect(take(11, whole: true) == ([11, 12], false))
+        order.lose()
+        #expect(take(20) == ([], false))
+        #expect(take(21, after: .milliseconds(201)) == ([], true))
+        #expect(take(22, after: .milliseconds(210)) == ([], false))
+        for number in UInt32(30)..<50 { #expect(take(number, after: .milliseconds(220)) == ([], false)) }
+        #expect(take(29, whole: true, after: .milliseconds(230)) == ([29], false))
+        #expect(take(33, whole: true, after: .milliseconds(230)) == (Array(33..<50), false))
         #expect(take(.max, whole: true) == ([.max], false))
     }
 

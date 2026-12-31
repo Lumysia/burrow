@@ -4,7 +4,7 @@ set -euo pipefail
 bin=$(swift build --show-bin-path "$@")
 logs=$(mktemp -d)
 failed=0
-printf '%s\n' "$bin"/*-test-runner | BURROW_TEST_LOGS="$logs" BURROW_TEST_LIMIT="${BURROW_TEST_LIMIT:-600}" xargs -P 3 -I{} bash -c '
+printf '%s\n' "$bin"/*-test-runner | BURROW_TEST_LOGS="$logs" BURROW_TEST_LIMIT="${BURROW_TEST_LIMIT:-600}" xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c '
   name=$(basename "$1")
   log="$BURROW_TEST_LOGS/$name.log"
   status=0
