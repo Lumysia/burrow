@@ -121,6 +121,18 @@ struct VoiceTests {
         #expect(output.contains { $0 != 0 } && speaker.waiting < speaker.target + SpeakerBuffer.behind)
     }
 
+    @Test func nothingPilesUpWhilePlaybackIsPaused() throws {
+        let frame = VoiceFrame(number: 1, loudness: 50, bytes: Data(count: 80))
+        let (mixer, player) = (VoiceMixer(), GameSoundPlayer())
+        for number in 0..<10_000 {
+            let now = Double(number) * 0.02
+            mixer.receive(VoicePacket(from: peer, frame: VoiceFrame(number: UInt32(number), loudness: frame.loudness, bytes: frame.bytes)), at: now)
+            player.receive(GameSound(number: UInt32(number), time: 0, bytes: frame.bytes), at: now)
+        }
+        #expect(mixer.arrivals.withLock(\.count) <= 2 * VoiceMixer.waiting)
+        #expect(player.arrivals.withLock(\.count) <= 2 * SpeakerBuffer.heldFrames)
+    }
+
     @Test func aLostFrameIsFilledOnce() throws {
         let frames = try encoded(12)
         var speaker = try #require(SpeakerBuffer())

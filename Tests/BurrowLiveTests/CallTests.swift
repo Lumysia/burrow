@@ -241,6 +241,12 @@ struct CallTests {
         async let ninth = try? everyone[8].live.calls.join(.group(group))
         let last = await [eighth, ninth].compactMap { $0 }.map(VoiceView.init)
         #expect(try await eventually { last.count { !$0.isOver } == 1 && first.allSatisfy { $0.present.count == 8 && !$0.isOver } })
+        #expect(last.allSatisfy { $0.line.endedBecause == ($0.isOver ? .full : nil) })
+        let late = try #require(everyone.suffix(2).first { node in !first[0].present.contains(node.peer) })
+        let before = VoiceView(try await late.live.calls.join(.pair(ana.peer.person)))
+        #expect(try await eventually { before.present == [late.peer] })
+        await #expect(throws: BurrowError.full) { try await late.live.calls.join(.group(group)) }
+        #expect(!before.isOver && before.line.endedBecause == nil)
     }
 
     @Test func whoWatchesACallIsToldWhenEverythingCloses() async throws {

@@ -16,6 +16,11 @@ final class FakeCalls: Sendable {
         }
     }
 
+    func checkRoom(for person: PersonID, in scope: Scope) throws(BurrowError) {
+        let others = Set(voice(in: scope).people.value.map(\.peer.person)).subtracting([person])
+        guard others.count < Limits.callPeople else { throw .full }
+    }
+
     func leaveAll(_ peer: PeerDevice) {
         for voice in voices.withLock({ Array($0.values) }) { voice.end(peer) }
     }
@@ -51,6 +56,7 @@ extension FakeBurrow: Calls {
         case .group(let group): guard try self.group(group).myRole != nil else { throw .notAllowed }
         }
         let peer = PeerDevice(person: me, device: thisDevice)
+        try calls.checkRoom(for: me, in: scope)
         let isFirst = calls.voice(in: scope).people.value.isEmpty
         if isFirst { _ = try await send(Draft(try CallStart.content(at: Date.now.milliseconds)), to: scope) }
         calls.leaveAll(peer)
@@ -80,6 +86,7 @@ extension FakeBurrow: Calls {
     public func joinCall(as person: PersonID, in scope: Scope? = nil) throws(BurrowError) -> any VoiceLine {
         let scope = scope ?? .pair(person)
         let voice = calls.voice(in: scope)
+        try calls.checkRoom(for: person, in: scope)
         let isFirst = voice.people.value.isEmpty
         let line = try voice.join(as: PeerDevice(person: person, device: .random()))
         guard isFirst else { return line }
