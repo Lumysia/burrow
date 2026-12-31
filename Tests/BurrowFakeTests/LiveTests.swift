@@ -132,6 +132,17 @@ struct LiveTests {
         await #expect(throws: BurrowError.invalid) { try await calls.join(.own) }
     }
 
+    @Test func aFullCallTakesNobodyElseAndLeavesTheOneBefore() async throws {
+        let calls = fake.burrow.calls
+        let friend = try #require(fake.directory.friends.first { !$0.isMuted }).id
+        let group = try #require(fake.directory.groups.values.first { $0.myRole != nil }).id
+        for _ in 0..<8 { try fake.joinCall(as: .random(), in: .group(group)) }
+        let line = try await calls.join(.pair(friend))
+        await #expect(throws: BurrowError.full) { try await calls.join(.group(group)) }
+        var people = line.people.makeAsyncIterator()
+        #expect(await people.next()?.map(\.peer.person) == [fake.me])
+    }
+
     @Test func serverListsKeepTheirDefaultsAndTheLastRelay() async throws {
         let network = fake.burrow.network
         let defaults = await network.settings().servers[.relays] ?? []

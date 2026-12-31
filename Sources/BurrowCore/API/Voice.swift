@@ -38,9 +38,14 @@ public protocol VoiceLine: Sendable {
     var people: AsyncStream<[VoicePerson]> { get }
     var packets: AsyncStream<VoicePacket> { get }
     var shares: AsyncStream<[GameShare]> { get }
+    var endedBecause: BurrowError? { get }
     func send(_ frame: VoiceFrame)
     func setMuted(_ muted: Bool)
     func share(_ details: Data) throws(BurrowError) -> any ShareLine
     func watch(_ sharer: PeerDevice) -> any WatchedShare
     func leave() async
+}
+
+extension VoiceLine {
+    public var endedBecause: BurrowError? { nil }
 }

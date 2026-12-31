@@ -6,7 +6,7 @@ import Foundation
 import Synchronization
 
 package final class CallBoard: Calls {
-    package static let people = 8
+    package static let people = Limits.callPeople
     static let answer: Duration = .seconds(2)
 
     private struct Caller {
@@ -171,19 +171,20 @@ package final class CallBoard: Calls {
         let channel = line.channel
         let peer = channel.peer
         guard let scope = logScope.scope(for: me.person), scope != .own, await admits(peer, to: logScope) else { return line.finish(with: .refused) }
-        let taken = state.withLock { state -> (isIn: Bool, replaced: MediaLine?, over: CallVoice?) in
-            guard !state.isClosed else { return (false, nil, nil) }
+        let taken = state.withLock { state -> (isIn: Bool, replaced: MediaLine?, over: CallVoice?, reason: BurrowError?) in
+            guard !state.isClosed else { return (false, nil, nil, nil) }
             if let mine = state.mine, mine.scope == scope { mine.voice.desk.forget(peer) }
             let replaced = state.calls[scope, default: Call()].callers.updateValue(Caller(line: line, joined: joined, isMuted: isMuted), forKey: peer)
             show(scope, state)
-            guard let mine = state.mine, mine.scope == scope else { return (true, replaced?.line, nil) }
+            guard let mine = state.mine, mine.scope == scope else { return (true, replaced?.line, nil, nil) }
             let hasMoved = peer.person == me.person && (mine.joined, me.device) < (joined, peer.device)
-            return (true, replaced?.line, hasMoved || !seated(in: scope, state).contains(me.person) ? mine.voice : nil)
+            let isFull = !seated(in: scope, state).contains(me.person)
+            return (true, replaced?.line, hasMoved || isFull ? mine.voice : nil, hasMoved ? nil : .full)
         }
         guard taken.isIn else { return line.finish(with: .refused) }
         taken.replaced?.finish()
         line.post(.people([]))
-        if let over = taken.over { end(over) }
+        if let over = taken.over { end(over, because: taken.reason) }
         ringer.look(at: scope)
         await keepMembers()
         let hearing = line.hear { [weak self] in
@@ -336,7 +337,7 @@ package final class CallBoard: Calls {
     }
 
     @discardableResult
-    private func end(_ voice: CallVoice) -> Scope? {
+    private func end(_ voice: CallVoice, because reason: BurrowError? = nil) -> Scope? {
         let ended = state.withLock { state -> Mine? in
             guard let mine = state.mine, mine.voice === voice else { return nil }
             state.mine = nil
@@ -344,6 +345,7 @@ package final class CallBoard: Calls {
             return mine
         }
         guard let ended else { return nil }
+        voice.reason.withLock { $0 = reason }
         finish(ended)
         return ended.scope
     }
@@ -384,6 +386,7 @@ package final class CallBoard: Calls {
 final class CallVoice: VoiceLine {
     let inbox = VoiceInbox()
     let desk: ShareDesk
+    fileprivate let reason = Mutex<BurrowError?>(nil)
     private let board: CallBoard
 
     init(_ board: CallBoard, desk: ShareDesk) {
@@ -394,6 +397,7 @@ final class CallVoice: VoiceLine {
     var people: AsyncStream<[VoicePerson]> { inbox.people.updates }
     var packets: AsyncStream<VoicePacket> { inbox.packets }
     var shares: AsyncStream<[GameShare]> { desk.shares }
+    var endedBecause: BurrowError? { reason.withLock { $0 } }
 
     func send(_ frame: VoiceFrame) {
         board.speak(frame, as: self)

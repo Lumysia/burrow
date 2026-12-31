@@ -14,7 +14,7 @@ public final class VoiceMixer: Sendable {
         var clipping: Float = 0
     }
 
-    private let arrivals = Mutex<[(packet: VoicePacket, at: Double)]>([])
+    let arrivals = Mutex<[(packet: VoicePacket, at: Double)]>([])
     private let spoke = Mutex<[PeerDevice: Double]>([:])
     private let playout = Mutex(Playout())
     private let start = ContinuousClock.now

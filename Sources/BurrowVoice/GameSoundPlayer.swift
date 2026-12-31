@@ -8,7 +8,7 @@ public final class GameSoundPlayer: Sendable {
         var clipping = [Float](repeating: 0, count: SoundShape.game.channels)
     }
 
-    private let arrivals = Mutex<[(sound: GameSound, at: Double)]>([])
+    let arrivals = Mutex<[(sound: GameSound, at: Double)]>([])
     private let playout = Mutex(Playout())
     private let start = ContinuousClock.now
 
