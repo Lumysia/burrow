@@ -80,6 +80,7 @@ package actor People {
         }
         try opening.forgetOld(at: time)
         try await offerPendingHandover()
+        try await freezeRemoved(of: me.person)
         try await reportForks()
     }
 
@@ -221,13 +222,22 @@ package actor People {
         for device in removed {
             let positions = try await engine.positions(of: device)
             for scope in scopes {
-                let before = try ends.end(device, in: scope).freeze
-                try ends.freeze(device, in: scope, at: positions[scope] ?? 0)
-                if before == nil, person == me.person, isKeeper {
-                    try await post(PeopleKinds.deviceEnd, DeviceEnd(person: person, device: device, end: try await engine.ends(of: [device], in: scope).first), in: scope)
+                let position = positions[scope] ?? 0
+                if person == me.person, isKeeper, try ends.end(device, in: scope).freeze == nil {
+                    try await postEnd(of: device, at: try await engine.ends(of: [device], in: scope).first, freezing: position, in: scope)
+                } else {
+                    try ends.freeze(device, in: scope, at: position)
                 }
                 try await claimHeld(device, of: person, in: scope)
             }
+        }
+    }
+
+    private func postEnd(of device: DeviceID, at end: LogEnd?, freezing position: UInt64? = nil, in scope: LogScope) async throws(BurrowError) {
+        let note = try payload(PeopleKinds.deviceEnd, DeviceEnd(person: me.person, device: device, end: end))
+        _ = try await engine.commit([Post(note, to: scope)]) { db in
+            if let position { try EndBook.freeze(device, in: scope, at: position, db) }
+            try EndBook.raiseNote(device, in: scope, to: end, db)
         }
     }
 
@@ -283,7 +293,8 @@ package actor People {
               let removed = devices.first(where: { $0.peer == PeerDevice(person: me.person, device: last.author) && !$0.isActive }), held.last.isSigned(by: removed.verifyingKey)
         else { return }
         let end = LogEnd(device: last.author, sequence: last.sequence, head: held.last.digest)
-        try? await post(PeopleKinds.deviceEnd, DeviceEnd(person: me.person, device: last.author, end: end), in: message.scope)
+        guard (try? await postEnd(of: last.author, at: end, in: message.scope)) != nil else { return }
+        await engine.membershipChanged()
     }
 
     func post(_ kind: KindDescriptor, _ value: some Encodable, in scope: LogScope) async throws(BurrowError) {
