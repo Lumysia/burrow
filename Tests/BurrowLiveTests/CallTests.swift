@@ -219,33 +219,40 @@ struct CallTests {
         await line.leave()
     }
 
-    @Test func aCallKeepsTheFirstEightWhenTwoJoinAtOnce() async throws {
-        let world = World.live()
+    @Test func theFirstEightPeopleHaveTheirPlaces() {
+        let peers = (0..<10).map { _ in PeerDevice(person: .random(), device: .random()) }.sorted { $0.device < $1.device }
+        var joined = Dictionary(uniqueKeysWithValues: peers.enumerated().map { ($1, UInt64($0 < 7 ? 20 - $0 : 30)) })
+        #expect(CallBoard.seated(joined, limit: Limits.callPeople) == Set(peers[..<8].map(\.person)))
+        joined[PeerDevice(person: peers[0].person, device: .random())] = 1
+        #expect(CallBoard.seated(joined, limit: Limits.callPeople) == Set(peers[..<8].map(\.person)))
+        joined[peers[9]] = 2
+        #expect(CallBoard.seated(joined, limit: Limits.callPeople) == Set((peers[..<7] + [peers[9]]).map(\.person)))
+    }
+
+    @Test func ofTwoWhoTakeTheLastPlaceAtOnceOneLeaves() async throws {
+        let world = World.live(timing: LiveTiming(firstRetry: .milliseconds(50)), callPeople: 2)
         let ana = try await world.person(named: "Ana")
-        var nodes = [ana]
-        for number in 2...9 {
-            let node = try await world.person(named: "Friend \(number)")
-            try await world.befriend(ana, node)
-            nodes.append(node)
-        }
-        let everyone = nodes
-        let group = try await ana.chat.groups.create(name: "Nine", members: nodes.dropFirst().map { GroupMember(person: $0.peer.person, role: .member) })
-        for node in nodes { try await until { await MainActor.run { node.directory.groups[group]?.members.count == 9 } } }
-        var views: [VoiceView] = []
-        for node in nodes.prefix(7) { views.append(VoiceView(try await node.live.calls.join(.group(group)))) }
-        let first = views
-        #expect(try await eventually { first.allSatisfy { $0.present.count == 7 } })
-        let seen = [everyone[7].inCall(.group(group)), everyone[8].inCall(.group(group))]
-        #expect(try await eventually { seen.allSatisfy { $0.value.count == 7 } })
-        async let eighth = try? everyone[7].live.calls.join(.group(group))
-        async let ninth = try? everyone[8].live.calls.join(.group(group))
-        let last = await [eighth, ninth].compactMap { $0 }.map(VoiceView.init)
-        #expect(try await eventually { last.count { !$0.isOver } == 1 && first.allSatisfy { $0.present.count == 8 && !$0.isOver } })
-        #expect(last.allSatisfy { $0.line.endedBecause == ($0.isOver ? .full : nil) })
-        let late = try #require(everyone.suffix(2).first { node in !first[0].present.contains(node.peer) })
+        let two = [try await world.person(named: "Ben"), try await world.person(named: "Cleo")]
+        for node in two { try await world.befriend(ana, node) }
+        let group = Scope.group(try await ana.chat.groups.create(name: "Trio", members: two.map { GroupMember(person: $0.peer.person, role: .member) }))
+        for node in two { try await until { await MainActor.run { node.directory.groups.values.first?.members.count == 3 } } }
+        let atAna = VoiceView(try await ana.live.calls.join(group))
+        let seen = two.map { $0.inCall(group) }
+        #expect(try await eventually { seen.allSatisfy { $0.value.map(\.peer) == [ana.peer] } })
+
+        await world.network.setApart(true, two[0].peer, two[1].peer)
+        let views = [VoiceView(try await two[0].live.calls.join(group)), VoiceView(try await two[1].live.calls.join(group))]
+        let first = two[0].peer.device < two[1].peer.device ? 0 : 1
+        #expect(try await eventually { atAna.present == [ana.peer, two[first].peer] && views.allSatisfy { $0.present.count == 2 } })
+        await world.network.setApart(false, two[0].peer, two[1].peer)
+        #expect(try await eventually { views[1 - first].isOver })
+        #expect(views[1 - first].line.endedBecause == .full)
+        #expect(!views[first].isOver && !atAna.isOver && atAna.present == [ana.peer, two[first].peer])
+
+        let late = two[1 - first]
         let before = VoiceView(try await late.live.calls.join(.pair(ana.peer.person)))
         #expect(try await eventually { before.present == [late.peer] })
-        await #expect(throws: BurrowError.full) { try await late.live.calls.join(.group(group)) }
+        await #expect(throws: BurrowError.full) { try await late.live.calls.join(group) }
         #expect(!before.isOver && before.line.endedBecause == nil)
     }
 

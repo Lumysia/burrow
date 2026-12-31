@@ -6,7 +6,6 @@ import Foundation
 import Synchronization
 
 package final class CallBoard: Calls {
-    package static let people = Limits.callPeople
     static let answer: Duration = .seconds(2)
 
     private struct Caller {
@@ -43,17 +42,19 @@ package final class CallBoard: Calls {
     private let engine: SyncEngine
     private let ringer: Ringer
     private let timing: LiveTiming
+    private let limit: Int
     private let now: @Sendable () -> UInt64
     private let dial: @Sendable (PeerDevice) async -> MediaLine?
     private let ring: @Sendable (PeerDevice) async -> Void
     private let state = Mutex(State())
 
-    init(me: PeerDevice, membership: PeopleMembership, conversations: any Conversations, engine: SyncEngine, hub: EventHub, directory: FriendDirectory, timing: LiveTiming, now: @escaping @Sendable () -> UInt64, ring: @escaping @Sendable (PeerDevice) async -> Void, dial: @escaping @Sendable (PeerDevice) async -> MediaLine?) {
+    init(me: PeerDevice, membership: PeopleMembership, conversations: any Conversations, engine: SyncEngine, hub: EventHub, directory: FriendDirectory, timing: LiveTiming, limit: Int, now: @escaping @Sendable () -> UInt64, ring: @escaping @Sendable (PeerDevice) async -> Void, dial: @escaping @Sendable (PeerDevice) async -> MediaLine?) {
         self.me = me
         self.membership = membership
         self.conversations = conversations
         self.engine = engine
         self.timing = timing
+        self.limit = limit
         self.now = now
         self.dial = dial
         self.ring = ring
@@ -138,21 +139,21 @@ package final class CallBoard: Calls {
     private func others(in scope: Scope, _ state: borrowing State) throws(BurrowError) -> [PeerDevice: Caller] {
         guard !state.isClosed else { throw .notAllowed }
         let callers = state.calls[scope]?.callers ?? [:]
-        guard Set(callers.keys.map(\.person)).subtracting([me.person]).count < Self.people else { throw .full }
+        guard Set(callers.keys.map(\.person)).subtracting([me.person]).count < limit else { throw .full }
         return callers
     }
 
-    static func seated(_ joined: [PeerDevice: UInt64]) -> Set<PersonID> {
+    static func seated(_ joined: [PeerDevice: UInt64], limit: Int) -> Set<PersonID> {
         var seated: Set<PersonID> = []
-        for peer in joined.sorted(by: { ($0.value, $0.key.device) < ($1.value, $1.key.device) }).map(\.key) where seated.count < people { seated.insert(peer.person) }
+        for peer in joined.sorted(by: { ($0.value, $0.key.device) < ($1.value, $1.key.device) }).map(\.key) where seated.count < limit { seated.insert(peer.person) }
         return seated
     }
 
     private func seated(in scope: Scope, _ state: borrowing State) -> Set<PersonID> {
         var joined = state.calls[scope]?.callers.mapValues(\.joined) ?? [:]
         if let mine = state.mine, mine.scope == scope { joined[me] = mine.joined }
-        guard joined.count > Self.people else { return Set(joined.keys.map(\.person)) }
-        return Self.seated(joined)
+        guard joined.count > limit else { return Set(joined.keys.map(\.person)) }
+        return Self.seated(joined, limit: limit)
     }
 
     package func standing(of scope: Scope) async -> CallStanding {

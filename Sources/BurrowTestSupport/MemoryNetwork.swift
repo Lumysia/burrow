@@ -7,6 +7,7 @@ package final class MemoryNetwork: Sendable {
     private let open = Mutex<[Set<PeerDevice>: MemoryLink]>([:])
     private let routes = Mutex<[Set<PeerDevice>: NetworkPath.Route]>([:])
     private let stalled = Mutex<Set<PeerDevice>>([])
+    private let apart = Mutex<Set<Set<PeerDevice>>>([])
 
     package init() {}
 
@@ -18,6 +19,15 @@ package final class MemoryNetwork: Sendable {
 
     package func replaceLink(between first: PeerDevice, and second: PeerDevice) -> (any Link)? {
         open.withLock { $0.removeValue(forKey: [first, second]) }
+    }
+
+    package func setApart(_ isApart: Bool, _ first: PeerDevice, _ second: PeerDevice) async {
+        let pair: Set = [first, second]
+        let dropped = open.withLock { open in
+            apart.withLock { if isApart { $0.insert(pair) } else { $0.remove(pair) } }
+            return isApart ? open.removeValue(forKey: pair) : nil
+        }
+        await dropped?.close()
     }
 
     package func setStalled(_ stalled: Bool, _ peer: PeerDevice) {
@@ -64,8 +74,9 @@ package final class MemoryNetwork: Sendable {
 
     fileprivate func link(from near: MemoryNode, to far: PeerDevice) throws(ChannelError) -> any Link {
         guard near.isOnline, let remote = nodes.withLock({ $0[far] }), remote.isOnline else { throw .unreachable }
-        let (link, created) = open.withLock { open in
+        let (link, created) = try open.withLock { open throws(ChannelError) in
             let pair: Set = [near.peer, far]
+            guard !apart.withLock({ $0.contains(pair) }) else { throw .unreachable }
             if let existing = open[pair], !existing.isClosed {
                 return (existing.side(for: near.peer), nil as (MemoryLink, MemoryLink)?)
             }
