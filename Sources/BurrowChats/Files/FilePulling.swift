@@ -81,6 +81,11 @@ final class Pending: Sendable {
         }
     }
 
+    /// Asked of a source that went before it answered, which may still have them.
+    func putBack(_ hashes: some Collection<Data>) {
+        settle(hashes.count) { $0.queue.append(contentsOf: hashes) }
+    }
+
     func fail(_ error: BurrowError) {
         let waiting = state.withLock { state in
             if state.failure == nil { state.failure = error }
@@ -109,28 +114,65 @@ final class Pending: Sendable {
 extension FileService {
     func blocks(_ hashes: Set<Data>, of file: FileID, from sources: [PeerDevice], job: FileFetchJob) async -> [Data: Data] {
         let fetched = Fetched()
-        await withTaskGroup(of: Void.self) { group in
-            for source in sources {
-                group.addTask {
-                    await self.pull(file, from: source, pending: Pending(Array(hashes)), job: job) { hash, data in
-                        fetched.take(data, for: hash)
-                        return .kept
-                    }
-                }
+        await ask(sources, for: job, until: { fetched.blocks.count == hashes.count }) { source in
+            await self.pull(file, from: source, pending: Pending(Array(hashes)), job: job) { hash, data in
+                fetched.take(data, for: hash)
+                return .kept
             }
-            for await _ in group where fetched.blocks.count == hashes.count { group.cancelAll() }
         }
         return fetched.blocks
+    }
+
+    private enum Pulled {
+        case answered
+        /// Its link couldn't be made or broke before it had answered.
+        case lost
+    }
+
+    private enum PullEvent {
+        case ended(PeerDevice, Pulled)
+        case linked(PeerDevice?)
+    }
+
+    /// Pulls from every source at once until `isDone`. A lost source is asked again as soon as it
+    /// is linked, while others are still at it: dialing a device that is away takes half a minute,
+    /// and the one that has the file must not wait for that.
+    private func ask(_ sources: [PeerDevice], for job: FileFetchJob, until isDone: @escaping @Sendable () -> Bool, _ pull: @escaping @Sendable (PeerDevice) async -> Pulled) async {
+        guard !sources.isEmpty else { return }
+        let arrivals = job.arrivals()
+        await withTaskGroup(of: PullEvent.self) { group in
+            var asking = Set(sources)
+            var lost: Set<PeerDevice> = []
+            var back: Set<PeerDevice> = []
+            for source in sources { group.addTask { .ended(source, await pull(source)) } }
+            group.addTask { .linked(await arrivals.first { _ in true }) }
+            while let event = await group.next() {
+                guard !isDone(), !Task.isCancelled else { return group.cancelAll() }
+                switch event {
+                case .ended(let source, let pulled):
+                    asking.remove(source)
+                    if pulled == .lost { lost.insert(source) }
+                case .linked(let source):
+                    guard let source else { continue }
+                    if sources.contains(source) { back.insert(source) }
+                    group.addTask { .linked(await arrivals.first { _ in true }) }
+                }
+                for source in lost.intersection(back) {
+                    lost.remove(source)
+                    back.remove(source)
+                    asking.insert(source)
+                    group.addTask { .ended(source, await pull(source)) }
+                }
+                if asking.isEmpty { return group.cancelAll() }
+            }
+        }
     }
 
     func pull(_ file: FileID, from sources: [PeerDevice], pending: Pending, job: FileFetchJob, deliver: @escaping @Sendable (Data, Data) async -> ChunkDelivery) async {
         var left = pending.remaining.count
         while left > 0, pending.failure == nil {
-            await withTaskGroup(of: Void.self) { group in
-                for source in sources {
-                    group.addTask { await self.pull(file, from: source, pending: pending, job: job, deliver: deliver) }
-                }
-                for await _ in group where pending.isDone { group.cancelAll() }
+            await ask(sources, for: job, until: { pending.isDone }) { source in
+                await self.pull(file, from: source, pending: pending, job: job, deliver: deliver)
             }
             let now = pending.remaining.count
             guard now < left else { return }
@@ -138,8 +180,8 @@ extension FileService {
         }
     }
 
-    private nonisolated func pull(_ file: FileID, from source: PeerDevice, pending: Pending, job: FileFetchJob, deliver: @escaping @Sendable (Data, Data) async -> ChunkDelivery) async {
-        guard let link = try? await network.link(to: source), let channel = try? await link.open(FileFrame.channel) else { return }
+    private nonisolated func pull(_ file: FileID, from source: PeerDevice, pending: Pending, job: FileFetchJob, deliver: @escaping @Sendable (Data, Data) async -> ChunkDelivery) async -> Pulled {
+        guard let link = try? await network.link(to: source), let channel = try? await link.open(FileFrame.channel) else { return .lost }
         defer { Task { await channel.close() } }
         let route = Mutex<NetworkPath.Route?>(nil)
         let (known, learned) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -165,7 +207,7 @@ extension FileService {
                     try await channel.send(try Wire.encode(FileFrame.want(file: file, hashes: batch)))
                 }
                 if open.isEmpty {
-                    guard case .later = turn, await returned.next() != nil else { return }
+                    guard case .later = turn, await returned.next() != nil else { return .answered }
                     continue
                 }
                 guard let bytes = try await frames.next(), let frame = try? Wire.decode(FileFrame.self, from: bytes, limit: FileFrame.maximumBytes) else { break }
@@ -190,7 +232,8 @@ extension FileService {
                 }
             }
         } catch {}
-        if !open.isEmpty { pending.giveBack(open, missingAt: source) }
+        pending.putBack(open)
+        return pending.failure == nil ? .lost : .answered
     }
 
     func sources(of file: FileID) async -> [PeerDevice] {

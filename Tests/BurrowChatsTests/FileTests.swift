@@ -116,6 +116,23 @@ struct FileTests {
         #expect(try Data(contentsOf: ben.folder.appending(path: "big.bin")) == bytes)
     }
 
+    @Test
+    func aSourceThatComesBackIsAskedAgainWhileAnotherIsStillDialed() async throws {
+        let (ana, ben, file, bytes) = try await sharedFile(seed: 14)
+        let tablet = try await world.device(of: ben)
+        world.network.setStalled(true, tablet.peer)
+        await world.network.setOnline(false, ana.peer)
+        let fetch = ben.files.fetch(file, to: FileLocation(root: "app", path: "big.bin"), route: .any)
+        #expect(await latest(fetch)?.state != .done)
+        try await Task.sleep(for: .milliseconds(300))
+
+        await world.network.setOnline(true, ana.peer)
+        _ = try await world.network.node(for: ana.peer).link(to: ben.peer)
+        #expect(try await finished(fetch, within: .seconds(10))?.state == .done)
+        #expect(try Data(contentsOf: ben.folder.appending(path: "big.bin")) == bytes)
+        world.network.setStalled(false, tablet.peer)
+    }
+
     private func sharedFile(seed: UInt64, from sender: World.Node? = nil) async throws -> (World.Node, World.Node, FileRef, Data) {
         let ana: World.Node
         if let sender { ana = sender } else { ana = try await world.person(named: "Ana") }

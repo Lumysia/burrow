@@ -87,7 +87,7 @@ extension FileService {
 
     func wake(_ file: FileID? = nil, for source: PeerDevice) async {
         for job in fetches.values where file == nil || job.file.id == file {
-            if await sources(of: job.file.id).contains(source) { job.wake() }
+            if await sources(of: job.file.id).contains(source) { job.linked(source) }
         }
     }
 
