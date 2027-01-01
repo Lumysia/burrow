@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- A file is fetched at once from a device whose link comes back, also while another of its sources is still being dialed: before, it waited until that dial gave up, half a minute for a device that is away. Nothing to do.
 - Quitting right while a device is removed no longer leaves the removal half done: the keeper records where that device ends together with telling the others, and finishes at the next start what a quit cut off. Nothing to do.
 - A shared game starts and recovers without a stumble when a small picture overtakes the whole one before it: the viewer keeps it instead of asking for another whole picture, which also cost bitrate. Nothing to do.
 - `VoiceLine.endedBecause` says why a line ended when the person didn't leave: `.full` when two people took a call's last place at once and this one came later. `Limits.callPeople` is how many a call holds. Nothing to do.

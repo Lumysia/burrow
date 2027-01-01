@@ -18,6 +18,7 @@ package final class FileFetchJob: FileFetch {
         var stopped = false
         var waiting = false
         var woken = false
+        var arrivals: AsyncStream<PeerDevice>.Continuation?
         var run = 0
         var sources: [PeerDevice] = []
         var relayAllowed: Bool
@@ -159,6 +160,18 @@ package final class FileFetchJob: FileFetch {
             state.task?.cancel()
             state.task = nil
         }
+    }
+
+    /// The sources whose link comes up from now on. One listener at a time.
+    func arrivals() -> AsyncStream<PeerDevice> {
+        let (stream, continuation) = AsyncStream<PeerDevice>.makeStream()
+        state.withLock { $0.arrivals = continuation }
+        return stream
+    }
+
+    func linked(_ source: PeerDevice) {
+        _ = state.withLock { $0.arrivals }?.yield(source)
+        wake()
     }
 
     func wake() {
