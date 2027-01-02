@@ -1,6 +1,7 @@
 import BurrowCore
 import BurrowShim
 import Foundation
+import Synchronization
 
 package struct MailHost: Hashable, Sendable, Codable {
     package enum Security: Hashable, Sendable, Codable {
@@ -56,18 +57,37 @@ package enum MailError: Error, Equatable {
 package final class MailTransport: Sendable {
     package static let mailLimit = Int(BurrowShim.mailLimit())
     package let login: MailLogin
-    private let mailbox: Mailbox
-    private let bridge: ProxyBridge?
+    private let way: Mutex<Way>
+    private let proxy: URL?
+
+    private struct Way {
+        let mailbox: Mailbox
+        let bridge: ProxyBridge?
+    }
 
     package init(login: MailLogin, proxy: URL? = nil) async throws(MailError) {
+        way = Mutex(try await Self.opened(login, proxy))
+        self.proxy = proxy
+        self.login = login
+    }
+
+    package func renew() async {
+        guard proxy != nil, let next = try? await Self.opened(login, proxy) else { return }
+        way.withLock { $0 = next }
+    }
+
+    private static func opened(_ login: MailLogin, _ proxy: URL?) async throws(MailError) -> Way {
         do {
-            bridge = try await ProxyBridge.started(for: proxy)
-            mailbox = try Mailbox(account: MailAccount(login), proxy: bridge?.url())
+            let bridge = try await ProxyBridge.started(for: proxy)
+            return Way(mailbox: try Mailbox(account: MailAccount(login), proxy: bridge?.url()), bridge: bridge)
         } catch {
             throw .invalid
         }
-        self.login = login
     }
+
+    private var mailbox: Mailbox { way.withLock { $0.mailbox } }
+
+    package var bridge: ProxyBridge? { way.withLock { $0.bridge } }
 
     package static func createChatmailAccount(on relay: String, proxy: URL? = nil) async throws(MailError) -> MailLogin {
         do {
