@@ -317,13 +317,14 @@ package actor FriendAddresses: AddressBook {
         guard let circle else { return [] }
         let state = circle.state
         let day = FindingSlot.day(at: now())
+        let place = FindingSlot.place(of: me.device, among: ((try? circle.people.book.listing(of: me.person))?.devices ?? []).map(\.id))
         var slots: [(FindingSlot, Data?)] = []
         if let finding = state.finding { slots.append((.finding(finding, device: me.device, day: day), nil)) }
         for ask in state.bonds.values.flatMap(\.asks.values) {
             slots.append((.reply(ask.reply, device: me.device, day: day), nil))
         }
         for invite in circle.openInvites() {
-            slots.append((.door(Ticket(id: invite.id, secret: invite.terms.secret), day: day), nil))
+            slots.append((.door(Ticket(id: invite.id, secret: invite.terms.secret), day: day, place: place), nil))
         }
         if let recovery = await circle.people.recoverySecret() {
             slots.append((.recovery(recovery, day: day), nil))
@@ -332,7 +333,7 @@ package actor FriendAddresses: AddressBook {
         groupSecrets.formUnion(published)
         slots += published.map { (.group($0, device: me.device, day: day), nil) }
         if state.findableByCode, let salt = state.codeSalt, let code = circle.code() {
-            slots.append((.code(code, day: day), salt))
+            slots.append((.code(code, day: day, place: place), salt))
         }
         return slots
     }
@@ -342,11 +343,11 @@ package actor FriendAddresses: AddressBook {
         return [today, today - 1].flatMap { day in
             reach.findings.map { FindingSlot.finding($0, device: peer.device, day: day) }
                 + reach.replies.map { FindingSlot.reply($0, device: peer.device, day: day) }
-                + reach.ways.compactMap { way -> FindingSlot? in
+                + reach.ways.flatMap { way -> [FindingSlot] in
                     switch way {
-                    case .invite(let ticket): .door(ticket, day: day)
-                    case .code(let salt): .code(FriendCode(person: peer.person, salt: salt), day: day)
-                    case .restore: nil
+                    case .invite(let ticket): FindingSlot.doors(ticket, day: day)
+                    case .code(let salt): FindingSlot.codes(FriendCode(person: peer.person, salt: salt), day: day)
+                    case .restore: []
                     }
                 }
         }
