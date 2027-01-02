@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- `Burrow.handOver(within:)` returns at once when nothing new waits on this device. It used to offer everything undelivered to every friend, mail and the boards again each time, so with a slow mail server every quit took the whole limit. Nothing to do.
 - A file is fetched at once from a device whose link comes back, also while another of its sources is still being dialed: before, it waited until that dial gave up, half a minute for a device that is away. Nothing to do.
 - Quitting right while a device is removed no longer leaves the removal half done: the keeper records where that device ends together with telling the others, and finishes at the next start what a quit cut off. Nothing to do.
 - A shared game starts and recovers without a stumble when a small picture overtakes the whole one before it: the viewer keeps it instead of asking for another whole picture, which also cost bitrate. Nothing to do.

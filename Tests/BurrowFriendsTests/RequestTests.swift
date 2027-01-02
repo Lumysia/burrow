@@ -67,6 +67,22 @@ struct RequestTests {
         #expect(await ana.relation(of: ben.peer.person) == .friend)
     }
 
+    @Test func handingOverLeavesARequestThatWaitedAtTheStart() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let introduction = try await ben.talk.lookUp(try await ana.invite())
+        await world.network.setOnline(false, ana.peer)
+        try await ben.talk.sendRequest(to: introduction)
+        await ben.talk.close()
+        let directory = await ben.circle.directory
+        let tried = try #require(await MainActor.run { directory.lastTried[ana.peer.person] })
+        let later = FriendTalk(circle: ben.circle, people: ben.people, network: ben.network, addresses: nil)
+        await later.start()
+        await later.handOver()
+        #expect(await MainActor.run { directory.lastTried[ana.peer.person] } == tried)
+        await later.close()
+    }
+
     @Test func aRequestToADeviceThatWentAwayArrivesWhenItIsBack() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

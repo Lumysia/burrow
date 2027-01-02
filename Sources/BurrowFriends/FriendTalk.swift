@@ -16,6 +16,7 @@ package actor FriendTalk {
     let retryPace: LinkKeeper.Pace
     private let trace = Trace(.requests)
     private var retries: [PersonID: (count: Int, task: Task<Void, Never>)] = [:]
+    private var offered: [PersonID: Bond] = [:]
     private var introduced: [PersonID: Introduced] = [:]
     private var asks: [ContinuousClock.Instant] = []
     private var watchers: [Task<Void, Never>] = []
@@ -32,6 +33,7 @@ package actor FriendTalk {
     package func start() async {
         let links = network.links
         let changes = await circle.watch()
+        for person in owed { offered[person] = circle.state.bonds[person] }
         watchers = [
             Task { [weak self] in
                 for await link in links { await self?.adopt(link) }
@@ -62,7 +64,7 @@ package actor FriendTalk {
     }
 
     package func handOver() async {
-        await tell(owed.filter { retries[$0] == nil })
+        await tell(owed.filter { offered[$0]?.mine != circle.state.bonds[$0]?.mine || offered[$0] == nil })
     }
 
     private var owed: [PersonID] { circle.state.bonds.keys.filter(needsTelling) }
@@ -176,6 +178,7 @@ package actor FriendTalk {
             if case .say = answer { return await told(person) }
         }
         guard needsTelling(person) else { return await told(person) }
+        offered[person] = bond
         retry(person, word: word, devices: devices.count)
     }
 

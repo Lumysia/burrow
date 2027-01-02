@@ -8,7 +8,13 @@ package actor Courier {
         let device: PeerDevice
     }
 
+    private struct Attempt {
+        var through: [LogScope: UInt64]
+        let start: ContinuousClock.Instant
+    }
+
     static let parcelsPerErrand = 64
+    static let leavingWaitsFor: Duration = .seconds(3)
 
     private let me: PeerDevice
     private let engine: SyncEngine
@@ -19,6 +25,8 @@ package actor Courier {
     private var waiting: [Errand: Task<Void, Never>] = [:]
     private var running: [Errand: Task<Void, Never>] = [:]
     private var ringing: [PeerDevice: Task<Void, Never>] = [:]
+    private var tried: [Errand: Attempt] = [:]
+    private var before: [LogScope: UInt64] = [:]
     private var isClosed = false
     private var watchers: [Task<Void, Never>] = []
 
@@ -33,6 +41,7 @@ package actor Courier {
 
     package func start() async throws(BurrowError) {
         try await engine.register(CarrierKinds.all)
+        before = try await engine.positions(of: me.device)
         let engine = engine
         for carrier in carriers.values {
             await carrier.start { sealed async throws(BurrowError) in try await engine.receive(sealed) }
@@ -63,15 +72,28 @@ package actor Courier {
     }
 
     package func handOver() async {
-        for wait in waiting.values { wait.cancel() }
-        waiting = [:]
-        let devices = await everyone()
+        let fresh = await unoffered()
+        for errand in fresh { waiting.removeValue(forKey: errand)?.cancel() }
+        let recent = running.filter { errand, _ in tried[errand].map { $0.start.duration(to: .now) < Self.leavingWaitsFor } ?? true }.values
         await withTaskGroup { group in
-            for route in carriers.keys {
-                for device in devices { group.addTask { await self.run(Errand(route: route, device: device)) } }
-            }
+            for errand in fresh { group.addTask { await self.run(errand) } }
+            for task in recent { group.addTask { await task.value } }
         }
         for ring in ringing.values { await ring.value }
+    }
+
+    private func unoffered() async -> Set<Errand> {
+        var errands = Set<Errand>()
+        for (scope, sequence) in (try? await engine.onlyHere()) ?? [:] where sequence > before[scope] ?? 0 {
+            for device in await recipients(in: scope) {
+                for route in carriers.keys {
+                    let errand = Errand(route: route, device: device)
+                    if sequence > tried[errand]?.through[scope] ?? 0 { errands.insert(errand) }
+                }
+            }
+        }
+        for errand in waiting.keys where await engine.owesReceipt(to: errand.device.device) { errands.insert(errand) }
+        return errands
     }
 
     package func close() {
@@ -129,6 +151,7 @@ package actor Courier {
     private func deliver(_ errand: Errand, on carrier: any Carrier) async {
         for _ in 0..<Self.parcelsPerErrand {
             guard !Task.isCancelled, let draft = try? await engine.draft(for: errand.device, route: errand.route) else { return }
+            tried[errand] = Attempt(through: (tried[errand]?.through ?? [:]).merging(draft.through.compactMapValues { $0[me.device] }, uniquingKeysWith: max), start: .now)
             let handover = await carrier.carry(draft.sealed, to: errand.device)
             guard handover != .notTaken else { return }
             await engine.taken(draft)

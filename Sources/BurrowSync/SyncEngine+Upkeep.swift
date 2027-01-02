@@ -101,6 +101,18 @@ extension SyncEngine {
         try reading { db in try db.reports(scope, author).mapValues(\.contiguous) }
     }
 
+    package func onlyHere() throws(BurrowError) -> [LogScope: UInt64] {
+        var only: [LogScope: UInt64] = [:]
+        for (scope, sequence) in try positions(of: me.peer.device) {
+            let held = try holders(of: me.peer.device, in: scope).filter { $0.key != me.peer.device }.values
+            let taken = handed.values.flatMap(\.values).compactMap { $0[scope]?[me.peer.device] }
+            if sequence > max(held.max() ?? 0, taken.max() ?? 0) { only[scope] = sequence }
+        }
+        return only
+    }
+
+    package func owesReceipt(to device: DeviceID) -> Bool { owedReceipts.contains(device) }
+
     package func positions(of device: DeviceID) throws(BurrowError) -> [LogScope: UInt64] {
         try database { db in
             var positions: [LogScope: UInt64] = [:]
