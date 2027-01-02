@@ -231,8 +231,10 @@ package actor Circle {
 
     private func checkOwnDevices() async {
         let now = listedOwnDevices()
+        guard now != ownDevices else { return }
         let left = !ownDevices.subtracting(now).isEmpty
         ownDevices = now
+        for continuation in watching.values { continuation.yield([]) }
         if left { try? await rotateFinding() }
     }
 

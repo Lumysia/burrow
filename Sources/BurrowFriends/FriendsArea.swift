@@ -43,7 +43,7 @@ package final class FriendsArea: Friends {
             return try await talk.lookUp(invite)
         } catch .unreachable {
             let day = FindingSlot.day(at: circle.now())
-            let doors = await addresses.cards(at: [.door(invite.ticket, day: day), .door(invite.ticket, day: day - 1)]) { $0.device.person == invite.person }
+            let doors = await addresses.cards(at: FindingSlot.doors(invite.ticket, day: day) + FindingSlot.doors(invite.ticket, day: day - 1)) { $0.device.person == invite.person }
             guard !doors.isEmpty else { throw .unreachable }
             return try await firstIntroduction(doors.map { ($0.device, .invite(invite.ticket)) })
         }
@@ -51,7 +51,7 @@ package final class FriendsArea: Friends {
 
     package func lookUp(code: FriendCode) async throws(BurrowError) -> Introduction {
         let day = FindingSlot.day(at: circle.now())
-        let cards = await addresses.cards(at: [.code(code, day: day), .code(code, day: day - 1)]) { card in
+        let cards = await addresses.cards(at: FindingSlot.codes(code, day: day) + FindingSlot.codes(code, day: day - 1)) { card in
             card.salt.map { code.matches(card.device.person, salt: $0) } ?? false
         }
         guard !cards.isEmpty else { throw .notFound }

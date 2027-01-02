@@ -52,12 +52,26 @@ package struct FindingSlot: Hashable, Sendable {
         FindingSlot(secret: Suite.one.derive(.replySlot, from: secret, device.bytes, Self.bytes(day)))
     }
 
-    package static func door(_ ticket: Ticket, day: UInt64) -> FindingSlot {
-        FindingSlot(secret: Suite.one.derive(.doorSlot, from: ticket.secret, ticket.id, Self.bytes(day)))
+    package static let places = 0..<4
+
+    package static func place(of device: DeviceID, among devices: [DeviceID]) -> Int {
+        (devices.sorted().firstIndex(of: device) ?? 0) % places.count
     }
 
-    package static func code(_ code: FriendCode, day: UInt64) -> FindingSlot {
-        FindingSlot(secret: Suite.one.derive(.codeSlot, from: Data(code.text.utf8), Self.bytes(day)))
+    package static func door(_ ticket: Ticket, day: UInt64, place: Int) -> FindingSlot {
+        FindingSlot(secret: Suite.one.derive(.doorSlot, from: ticket.secret, ticket.id, Self.bytes(day), Data([UInt8(place)])))
+    }
+
+    package static func doors(_ ticket: Ticket, day: UInt64) -> [FindingSlot] {
+        places.map { door(ticket, day: day, place: $0) }
+    }
+
+    package static func code(_ code: FriendCode, day: UInt64, place: Int) -> FindingSlot {
+        FindingSlot(secret: Suite.one.derive(.codeSlot, from: Data(code.text.utf8), Self.bytes(day), Data([UInt8(place)])))
+    }
+
+    package static func codes(_ code: FriendCode, day: UInt64) -> [FindingSlot] {
+        places.map { Self.code(code, day: day, place: $0) }
     }
 
     package static func group(_ secret: Data, device: DeviceID, day: UInt64) -> FindingSlot {
