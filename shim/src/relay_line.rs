@@ -12,7 +12,7 @@ use tokio_websockets::{ClientBuilder, Limits, Message};
 use url::Url;
 
 use crate::{
-    board::WAIT,
+    board::{WAIT, no_answer},
     proxy::{self, Proxy, Stream},
     reading::Answering,
 };
@@ -111,20 +111,24 @@ impl RelayLine {
 
     pub(crate) async fn publish(&self, event: &Event) -> bool {
         let answered = self.ask(event.id.to_hex(), ClientMessage::event(event.clone()).as_json());
-        matches!(timeout(WAIT, answered).await.ok().flatten().as_deref(), Some([RelayMessage::Ok { status: true, .. }]))
+        matches!(timeout(WAIT, answered).await, Ok(Ok(answer)) if matches!(answer[..], [RelayMessage::Ok { status: true, .. }]))
     }
 
-    pub(crate) async fn query(&self, filter: &Filter) -> Option<Vec<Event>> {
+    pub(crate) async fn query(&self, filter: &Filter) -> Result<Vec<Event>, String> {
         let id = SubscriptionId::generate();
         let (key, text) = (id.to_string(), ClientMessage::req(id, vec![filter.clone()]).as_json());
         let answered = async {
-            let _reading = self.reads.acquire().await.ok()?;
+            let _reading = self.reads.acquire().await.map_err(|error| error.to_string())?;
             self.ask(key, text).await
         };
-        let answer = timeout(WAIT, answered).await.ok().flatten()?;
+        let answer = timeout(WAIT, answered).await.unwrap_or_else(|_| Err(no_answer())).map_err(|error| format!("{}: {error}", self.host()))?;
         let complete = matches!(answer.last(), Some(RelayMessage::EndOfStoredEvents(_)));
+        let refusal = if let Some(RelayMessage::Closed { message, .. }) = answer.last() { message.to_string() } else { "closed without an answer".to_owned() };
         let events: Vec<_> = answer.into_iter().filter_map(|message| if let RelayMessage::Event { event, .. } = message { Some(event.into_owned()) } else { None }).collect();
-        (complete || !events.is_empty()).then_some(events)
+        if complete || !events.is_empty() {
+            return Ok(events);
+        }
+        Err(format!("{}: {refusal}", self.host()))
     }
 
     pub(crate) async fn round_trip(&self) -> Option<Duration> {
@@ -132,12 +136,12 @@ impl RelayLine {
         let (key, text) = (id.to_string(), ClientMessage::req(id, vec![Filter::new().id(EventId::from_byte_array([0; 32]))]).as_json());
         let answered = async {
             let _reading = self.reads.acquire().await.ok()?;
-            let kept = self.replacing(None).await?;
+            let kept = self.replacing(None).await.ok()?;
             let started = Instant::now();
             if let Ok(Some(_)) = timeout(PATIENCE, kept.ask(key.clone(), text.clone())).await {
                 return Some(started.elapsed());
             }
-            let fresh = self.replacing(Some(&kept)).await?;
+            let fresh = self.replacing(Some(&kept)).await.ok()?;
             let started = Instant::now();
             fresh.ask(key, text).await?;
             Some(started.elapsed())
@@ -145,38 +149,42 @@ impl RelayLine {
         timeout(WAIT, answered).await.ok().flatten()
     }
 
-    async fn ask(&self, key: String, text: String) -> Option<Answer> {
+    fn host(&self) -> &str {
+        self.url.host_str().unwrap_or(&self.name)
+    }
+
+    async fn ask(&self, key: String, text: String) -> Result<Answer, String> {
         let kept = self.line.lock().await.clone().filter(|line| line.is_usable());
         if let Some(line) = &kept
             && let Ok(Some(answer)) = timeout(PATIENCE, line.ask(key.clone(), text.clone())).await
         {
-            return Some(answer);
+            return Ok(answer);
         }
-        self.replacing(kept.as_ref()).await?.ask(key, text).await
+        self.replacing(kept.as_ref()).await?.ask(key, text).await.ok_or_else(|| "the connection ended".to_owned())
     }
 
-    async fn replacing(&self, silent: Option<&Arc<Line>>) -> Option<Arc<Line>> {
+    async fn replacing(&self, silent: Option<&Arc<Line>>) -> Result<Arc<Line>, String> {
         let mut line = self.line.lock().await;
         if let Some(current) = line.as_ref().filter(|current| current.is_usable() && !silent.is_some_and(|silent| Arc::ptr_eq(silent, current))) {
-            return Some(current.clone());
+            return Ok(current.clone());
         }
         *line = None;
         let opened = Line::open(self.connect().await?);
         *line = Some(opened.clone());
-        Some(opened)
+        Ok(opened)
     }
 
-    async fn connect(&self) -> Option<Socket> {
-        let host = self.url.host_str()?.trim_start_matches('[').trim_end_matches(']');
-        let port = self.url.port_or_known_default()?;
-        let stream = proxy::connect(self.proxy.as_ref(), host, port).await.ok()?;
+    async fn connect(&self) -> Result<Socket, String> {
+        let host = self.host().trim_start_matches('[').trim_end_matches(']');
+        let port = self.url.port_or_known_default().ok_or("no port")?;
+        let stream = proxy::connect(self.proxy.as_ref(), host, port).await.map_err(|error| error.to_string())?;
         let stream: Box<dyn Stream> = if self.url.scheme() == "wss" {
-            let name = rustls::pki_types::ServerName::try_from(host.to_owned()).ok()?;
-            Box::new(self.tls.connect(name, stream).await.ok()?)
+            let name = rustls::pki_types::ServerName::try_from(host.to_owned()).map_err(|error| error.to_string())?;
+            Box::new(self.tls.connect(name, stream).await.map_err(|error| error.to_string())?)
         } else {
             Box::new(stream)
         };
-        let (socket, _) = ClientBuilder::from_uri(self.url.as_str().parse().ok()?).limits(Limits::default().max_payload_len(Some(MAX_MESSAGE))).connect_on(stream).await.ok()?;
-        Some(socket)
+        let (socket, _) = ClientBuilder::from_uri(self.url.as_str().parse().map_err(|_| "not a server address")?).limits(Limits::default().max_payload_len(Some(MAX_MESSAGE))).connect_on(stream).await.map_err(|error| error.to_string())?;
+        Ok(socket)
     }
 }

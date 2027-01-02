@@ -22,6 +22,11 @@ use crate::{
 };
 
 pub(crate) const WAIT: Duration = Duration::from_secs(8);
+
+pub(crate) fn no_answer() -> String {
+    format!("no answer in {} s", WAIT.as_secs())
+}
+
 const MAX_PACKET: usize = 1000;
 const SIGNATURE: usize = 64;
 const STAMP: usize = 8;
@@ -139,14 +144,17 @@ impl Dht {
         self.inner.put_mutable(item, None).await.map(|_| ()).map_err(ShimError::unreachable)
     }
 
-    pub async fn get(&self, public: Vec<u8>, salt: Option<Vec<u8>>) -> Vec<Found> {
-        let Ok(public) = verifying_key(&public) else { return Vec::new() };
-        let Ok(mut items) = self.inner.get_mutable(&public, salt.as_deref(), None).await else { return Vec::new() };
+    pub async fn get(&self, public: Vec<u8>, salt: Option<Vec<u8>>) -> Result<Vec<Found>, ShimError> {
+        let public = verifying_key(&public)?;
+        let mut items = self.inner.get_mutable(&public, salt.as_deref(), None).await.map_err(ShimError::unreachable)?;
         let mut found = Vec::new();
         while let Some(item) = items.next().await {
             found.push(Found { seq: item.seq(), value: item.value().to_vec() });
         }
-        found
+        if found.is_empty() && self.nodes().await == 0 {
+            return Err(ShimError::unreachable("no DHT node answered"));
+        }
+        Ok(found)
     }
 
     pub async fn nodes(&self) -> u64 {
@@ -185,27 +193,41 @@ impl Pkarr {
         if accepted > 0 { Ok(accepted) } else { Err(ShimError::unreachable("no pkarr relay took the record")) }
     }
 
-    pub async fn get(&self, public: Vec<u8>) -> Vec<Found> {
-        let Ok(public) = verifying_key(&public) else { return Vec::new() };
-        let Ok(key) = VerifyingKey::from_bytes(&public) else { return Vec::new() };
+    pub async fn get(&self, public: Vec<u8>) -> Result<Vec<Found>, ShimError> {
+        let public = verifying_key(&public)?;
+        let key = VerifyingKey::from_bytes(&public).map_err(ShimError::invalid)?;
         let readings = self.relays.iter().filter_map(|relay| Some((relay, address(&relay.url, &public)?))).map(|(relay, url)| {
             let request = self.client.get(url).send();
+            let host = relay.url.host_str().unwrap_or(&relay.text).to_owned();
             relay.answering.read(async move {
-                let response = request.await.ok()?;
+                let told = |error: String| format!("{host}: {error}");
+                let response = request.await.map_err(|error| told(causes(error)))?;
                 if response.status() == reqwest::StatusCode::NOT_FOUND {
-                    return Some(Vec::new());
+                    return Ok(Vec::new());
                 }
-                let response = response.error_for_status().ok()?;
-                Some(vec![read_packet(&key, &body(response, SIGNATURE + STAMP + MAX_PACKET).await.ok()?)?])
+                let response = response.error_for_status().map_err(|error| told(causes(error)))?;
+                let packet = body(response, SIGNATURE + STAMP + MAX_PACKET).await.map_err(|error| told(error.to_string()))?;
+                Ok(vec![read_packet(&key, &packet).ok_or_else(|| told("not a signed record".to_owned()))?])
             })
         });
-        collect(readings.collect()).await
+        collect(readings.collect()).await.map_err(ShimError::unreachable)
     }
 
     pub async fn probe(&self, relay: String) -> Option<u64> {
         let relay = self.relays.iter().find(|known| known.text == relay)?;
         round_trip(&self.client, address(&relay.url, &[0; 32])?, |status| status.is_success() || status == reqwest::StatusCode::NOT_FOUND).await
     }
+}
+
+fn causes(error: reqwest::Error) -> String {
+    let error = error.without_url();
+    let mut told = error.to_string();
+    let mut cause = std::error::Error::source(&error);
+    while let Some(next) = cause {
+        told = format!("{told}: {next}");
+        cause = next.source();
+    }
+    told
 }
 
 fn address(relay: &Url, key: &[u8; 32]) -> Option<Url> {
@@ -317,12 +339,13 @@ impl Nostr {
             let (asked, filter) = (relay.clone(), filter.clone());
             relay.answering.read(async move {
                 let events = asked.query(&filter).await?;
-                Some(events.into_iter().filter(|event| event.verify().is_ok() && event.content.len() <= MAX_CONTENT).collect())
+                Ok(events.into_iter().filter(|event| event.verify().is_ok() && event.content.len() <= MAX_CONTENT).collect())
             })
         });
         let mut seen = std::collections::HashSet::new();
         Ok(collect(readings.collect())
             .await
+            .map_err(ShimError::unreachable)?
             .into_iter()
             .filter(|event| seen.insert(event.id))
             .map(|event| NostrEvent {
@@ -373,6 +396,18 @@ mod tests {
             }
         });
         Pkarr::new(vec![url.clone()], None).unwrap().probe(url).await
+    }
+
+    #[tokio::test]
+    async fn a_read_nobody_answers_tells_why_without_the_slot() {
+        let key = SigningKey::from_bytes(&[7; 32]).verifying_key().to_bytes().to_vec();
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap();
+        let pkarr = Pkarr::new(vec![format!("http://{closed}")], None).unwrap().get(key.clone()).await.unwrap_err().to_string();
+        let nostr = Nostr::new(vec![format!("ws://{closed}")], None).unwrap().query(NostrFilter::default()).await.unwrap_err().to_string();
+        for told in [&pkarr, &nostr] {
+            assert!(told.starts_with("unreachable: 127.0.0.1: ") && told.contains("refused"), "{told}");
+        }
+        assert!(!pkarr.contains(&Z32.encode(&key)), "{pkarr}");
     }
 
     #[tokio::test]

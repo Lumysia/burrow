@@ -21,28 +21,29 @@ pub(crate) struct Answering(Arc<AtomicBool>);
 
 pub(crate) struct Reading<T> {
     expected: bool,
-    answer: JoinHandle<Option<Vec<T>>>,
+    answer: JoinHandle<Result<Vec<T>, String>>,
 }
 
 impl Answering {
-    pub(crate) fn read<T: Send + 'static>(&self, asked: impl Future<Output = Option<Vec<T>>> + Send + 'static) -> Reading<T> {
+    pub(crate) fn read<T: Send + 'static>(&self, asked: impl Future<Output = Result<Vec<T>, String>> + Send + 'static) -> Reading<T> {
         let answering = self.0.clone();
         Reading {
             expected: answering.load(Ordering::Relaxed),
             answer: tokio::spawn(async move {
                 let answer = asked.await;
-                answering.store(answer.is_some(), Ordering::Relaxed);
+                answering.store(answer.is_ok(), Ordering::Relaxed);
                 answer
             }),
         }
     }
 }
 
-pub(crate) async fn collect<T>(readings: Vec<Reading<T>>) -> Vec<T> {
+pub(crate) async fn collect<T>(readings: Vec<Reading<T>>) -> Result<Vec<T>, String> {
     let started = Instant::now();
     let mut expected = readings.iter().filter(|reading| reading.expected).count();
-    let mut open = readings.into_iter().map(|reading| async move { (reading.expected, reading.answer.await.ok().flatten()) }).collect::<FuturesUnordered<_>>();
+    let mut open = readings.into_iter().map(|reading| async move { (reading.expected, reading.answer.await.unwrap_or_else(|error| Err(error.to_string()))) }).collect::<FuturesUnordered<_>>();
     let mut found = Vec::new();
+    let mut errors = Vec::new();
     let mut first = None;
     let mut until: Option<Instant> = None;
     while let Some((was_expected, answer)) = match until {
@@ -50,9 +51,12 @@ pub(crate) async fn collect<T>(readings: Vec<Reading<T>>) -> Vec<T> {
         Some(at) => timeout_at(at, open.next()).await.ok().flatten(),
     } {
         expected -= usize::from(was_expected);
-        if let Some(items) = answer {
-            first.get_or_insert_with(|| started.elapsed());
-            found.extend(items);
+        match answer {
+            Ok(items) => {
+                first.get_or_insert_with(|| started.elapsed());
+                found.extend(items);
+            }
+            Err(error) => errors.push(error),
         }
         let limit = if found.is_empty() {
             first.filter(|_| expected == 0).map(|first| started + first + GRACE.max(first * SLOWER_THAN_FIRST))
@@ -61,7 +65,7 @@ pub(crate) async fn collect<T>(readings: Vec<Reading<T>>) -> Vec<T> {
         };
         until = until.into_iter().chain(limit).min();
     }
-    found
+    if first.is_none() && !errors.is_empty() { Err(errors.join("; ")) } else { Ok(found) }
 }
 
 #[cfg(test)]
@@ -71,13 +75,13 @@ mod tests {
     fn after(relay: &Answering, millis: u64, answer: Option<Vec<u8>>) -> Reading<u8> {
         relay.read(async move {
             tokio::time::sleep(Duration::from_millis(millis)).await;
-            answer
+            answer.ok_or_else(|| format!("silent after {millis} ms"))
         })
     }
 
     async fn timed(readings: Vec<Reading<u8>>) -> (Vec<u8>, u128) {
         let started = Instant::now();
-        (collect(readings).await, started.elapsed().as_millis())
+        (collect(readings).await.unwrap(), started.elapsed().as_millis())
     }
 
     #[tokio::test(start_paused = true)]
@@ -87,6 +91,13 @@ mod tests {
             assert_eq!(timed(vec![after(&live, 300, Some(vec![])), after(&dead, 8000, None)]).await, (vec![], 1300));
         }
         assert_eq!(timed(vec![after(&live, 1500, Some(vec![])), after(&dead, 8000, None)]).await, (vec![], 4500));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn when_no_relay_answers_each_error_is_told() {
+        let (one, other) = (Answering::default(), Answering::default());
+        assert_eq!(collect(vec![after(&one, 10, None), after(&other, 20, None)]).await, Err("silent after 10 ms; silent after 20 ms".to_owned()));
+        assert_eq!(collect(vec![after(&one, 10, None), after(&other, 20, Some(vec![]))]).await, Ok(vec![]));
     }
 
     #[tokio::test(start_paused = true)]

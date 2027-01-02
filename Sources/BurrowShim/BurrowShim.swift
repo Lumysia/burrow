@@ -995,7 +995,7 @@ public func FfiConverterTypeConnection_lift(_ handle: UInt64) throws -> Connecti
 
 public protocol DhtProtocol: AnyObject, Sendable {
     
-    func get(`public`: Data, salt: Data?) async  -> [Found]
+    func get(`public`: Data, salt: Data?) async throws  -> [Found]
     
     func nodes() async  -> UInt64
     
@@ -1070,9 +1070,9 @@ public static func start(bootstrap: [String])async throws  -> Dht  {
     
 
     
-open func get(`public`: Data, salt: Data?)async  -> [Found]  {
+open func get(`public`: Data, salt: Data?)async throws  -> [Found]  {
     return
-        try!  await uniffiRustCallAsync(
+        try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_burrow_shim_fn_method_dht_get(
                         self.uniffiCloneHandle(),FfiConverterData.lower(`public`),FfiConverterOptionData.lower(salt)
@@ -1082,8 +1082,7 @@ open func get(`public`: Data, salt: Data?)async  -> [Found]  {
             completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
             freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
             liftFunc: FfiConverterSequenceTypeFound.lift,
-            errorHandler: nil
-            
+            errorHandler: FfiConverterTypeShimError_lift
         )
 }
     
@@ -2232,7 +2231,7 @@ public func FfiConverterTypeNostr_lift(_ handle: UInt64) throws -> Nostr {
 
 public protocol PkarrProtocol: AnyObject, Sendable {
     
-    func get(`public`: Data) async  -> [Found]
+    func get(`public`: Data) async throws  -> [Found]
     
     func probe(relay: String) async  -> UInt64?
     
@@ -2302,9 +2301,9 @@ public convenience init(relays: [String], proxy: String?)throws  {
     
 
     
-open func get(`public`: Data)async  -> [Found]  {
+open func get(`public`: Data)async throws  -> [Found]  {
     return
-        try!  await uniffiRustCallAsync(
+        try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_burrow_shim_fn_method_pkarr_get(
                         self.uniffiCloneHandle(),FfiConverterData.lower(`public`)
@@ -2314,8 +2313,7 @@ open func get(`public`: Data)async  -> [Found]  {
             completeFunc: ffi_burrow_shim_rust_future_complete_rust_buffer,
             freeFunc: ffi_burrow_shim_rust_future_free_rust_buffer,
             liftFunc: FfiConverterSequenceTypeFound.lift,
-            errorHandler: nil
-            
+            errorHandler: FfiConverterTypeShimError_lift
         )
 }
     
@@ -4451,7 +4449,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_func_seal_mail() != 20864) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_dht_get() != 39036) {
+    if (uniffi_burrow_shim_checksum_method_dht_get() != 6875) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_dht_nodes() != 44908) {
@@ -4469,7 +4467,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_burrow_shim_checksum_method_nostr_query() != 31750) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_burrow_shim_checksum_method_pkarr_get() != 10736) {
+    if (uniffi_burrow_shim_checksum_method_pkarr_get() != 42214) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_burrow_shim_checksum_method_pkarr_probe() != 40876) {
