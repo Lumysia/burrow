@@ -68,7 +68,7 @@ extension World.Node {
     func sheet(to reader: World.Node) async -> NoteSheet? {
         guard let key = reader.noteKeys(of: self, with: self).first else { return nil }
         let slot = FindingSlot.note(key.secret, day: FindingSlot.day(at: world.now))
-        for record in await (module as! NotesModule).boards.get(slot.board) {
+        for record in await (module as! NotesModule).boards.read(slot.board).records {
             if let bytes = slot.opened(record.value) { return try? Wire.decode(NoteSheet.self, from: bytes, limit: FindingSlot.capacity) }
         }
         return nil
@@ -176,11 +176,11 @@ struct NotesTests {
 
         _ = try await ana.send("a", to: ben)
         try await until { await ana.sheet(to: ben)?.notes.count == 1 }
-        let little = try #require(await world.boards.get(today.board).first)
+        let little = try #require(await world.boards.read(today.board).records.first)
         let text = String(repeating: "a longer note ", count: 30)
         _ = try await ana.send(text, to: ben)
         try await until { await ana.sheet(to: ben)?.notes.count == 2 }
-        let more = try #require(await world.boards.get(today.board).first)
+        let more = try #require(await world.boards.read(today.board).records.first)
 
         #expect(Set(world.boards.values.map(\.count)) == [Boards.valueLimit])
         #expect(little.value.count == more.value.count)
@@ -199,7 +199,7 @@ struct NotesTests {
         await ana.notes.catchUp()
         let tomorrow = FindingSlot.note(key.secret, day: FindingSlot.day(at: world.now))
         #expect(tomorrow.locator != today.locator)
-        #expect(await world.boards.get(tomorrow.board).first?.value.count == Boards.valueLimit)
+        #expect(await world.boards.read(tomorrow.board).records.first?.value.count == Boards.valueLimit)
     }
 
     @Test func aRenewedKeyStillReachesAFriendWhoOnlyHoldsTheOldOne() async throws {

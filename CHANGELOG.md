@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- **Breaking** `BurrowError.finderUnreachable(_:)`: `lookUp(code:)` and `lookUp(invite:)` throw it when nobody was found and not every kind of server answered, with the servers' own errors as text. `notFound` now means they all answered and nobody has that code. Add the case to every `switch` over `BurrowError` without a `default`.
 - A friend code or invite finds any of a person's devices that is awake, not only the one that published last. Both sides need this version to find each other by code or by an invite whose maker is off; nothing else to do.
 - Behind a proxy, a device that was suspended finds friends, sends mail and lists public rooms again when it wakes. Until now only its links to friends came back, and everything else failed at once until the app was restarted. Nothing to do.
 - `Burrow.handOver(within:)` returns at once when nothing new waits on this device. It used to offer everything undelivered to every friend, mail and the boards again each time, so with a slow mail server every quit took the whole limit. Nothing to do.

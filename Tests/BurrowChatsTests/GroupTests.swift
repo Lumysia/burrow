@@ -32,7 +32,7 @@ struct GroupTests {
         for secret in secrets {
             for day in [today, today - 1] {
                 let slot = FindingSlot.group(secret, device: node.peer.device, day: day)
-                cards += await world.boards.get(slot.board).compactMap { slot.open($0.value) }
+                cards += await world.boards.read(slot.board).records.compactMap { slot.open($0.value) }
             }
         }
         return cards

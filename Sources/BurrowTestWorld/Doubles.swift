@@ -54,17 +54,20 @@ package final class MemoryBoards: FindingBoards {
         }
     }
 
-    package func get(_ slot: BoardSlot) async -> [BoardRecord] {
+    package static let silence = BoardSilence(reason: "memory: connection refused")
+
+    package func read(_ slot: BoardSlot) async -> BoardReading {
         if let delay = readDelay.withLock({ $0 }) { try? await Task.sleep(for: delay) }
-        if reachable.withLock({ $0 }), let record = records.withLock({ $0[slot.secret] }) { return [record] }
+        let isReachable = reachable.withLock { $0 }
+        if isReachable, let record = records.withLock({ $0[slot.secret] }) { return BoardReading(records: [record]) }
         if let delay = missDelay.withLock({ $0 }) { try? await Task.sleep(for: delay) }
-        return []
+        return BoardReading(records: [], silences: isReachable ? [] : [Self.silence])
     }
 
-    package func answers(_ slot: BoardSlot) -> AsyncStream<[BoardRecord]> {
+    package func answers(_ slot: BoardSlot) -> AsyncStream<BoardReading> {
         AsyncStream { answer in
             Task {
-                answer.yield(await get(slot))
+                answer.yield(await read(slot))
                 answer.finish()
             }
         }

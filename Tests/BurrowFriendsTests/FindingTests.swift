@@ -124,6 +124,16 @@ struct FindingTests {
         #expect(try await eventually { await tablet.relation(of: ben.peer.person) == .requestReceived })
     }
 
+    @Test func aCodeNobodyHasIsToldApartFromServersThatDoNotAnswer() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        let code = try await ana.area.friendCode(), unknown = FriendCode(person: .random(), salt: Randomness.bytes(16))
+        #expect(try await eventually { (try? await ben.area.lookUp(code: code)) != nil })
+        await #expect(throws: BurrowError.notFound) { try await ben.area.lookUp(code: unknown) }
+        world.boards.setReachable(false)
+        await #expect(throws: BurrowError.finderUnreachable(MemoryBoards.silence.reason)) { try await ben.area.lookUp(code: code) }
+    }
+
     @Test func friendsOnOneNetworkFindEachOtherWithoutBoardsOrLinks() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

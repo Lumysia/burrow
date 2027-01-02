@@ -204,8 +204,8 @@ package actor Notes {
             await withTaskGroup { group in
                 for (scope, slot) in wanted {
                     group.addTask {
-                        for await records in boards.answers(slot.board) {
-                            tell.yield((scope, records.compactMap { record in
+                        for await answer in boards.answers(slot.board) {
+                            tell.yield((scope, answer.records.compactMap { record in
                                 slot.opened(record.value).flatMap { try? Wire.decode(NoteSheet.self, from: $0, limit: FindingSlot.capacity) }.map { (record.sequence, $0) }
                             }))
                         }

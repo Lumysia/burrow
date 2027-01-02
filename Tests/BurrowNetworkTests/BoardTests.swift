@@ -13,9 +13,9 @@ struct BoardTests {
         let others = try await Boards.start(net.settings(only: Set(BoardKind.allCases).subtracting([kind])))
         let slot = BoardSlot(secret: Data(repeating: 4, count: 32))
         try await writer.put(Data("where to find me".utf8), sequence: 7, at: slot)
-        #expect(await writer.get(slot) == [BoardRecord(sequence: 7, value: Data("where to find me".utf8))])
-        #expect(await others.get(slot) == [])
-        #expect(await writer.get(BoardSlot(secret: Data(repeating: 5, count: 32))) == [])
+        #expect(await writer.read(slot).records == [BoardRecord(sequence: 7, value: Data("where to find me".utf8))])
+        #expect(await others.read(slot).records == [])
+        #expect(await writer.read(BoardSlot(secret: Data(repeating: 5, count: 32))).records == [])
         await net.stop()
     }
 
@@ -25,7 +25,7 @@ struct BoardTests {
         let slot = BoardSlot(secret: Data(repeating: 6, count: 32))
         try await boards.put(Data("old".utf8), sequence: 1, at: slot)
         try await boards.put(Data("new".utf8), sequence: 2, at: slot)
-        #expect(await boards.get(slot).first == BoardRecord(sequence: 2, value: Data("new".utf8)))
+        #expect(await boards.read(slot).records.first == BoardRecord(sequence: 2, value: Data("new".utf8)))
         await #expect(throws: BoardError.tooLarge(limit: Boards.valueLimit)) {
             try await boards.put(Data(count: Boards.valueLimit + 1), sequence: 3, at: slot)
         }
@@ -59,8 +59,8 @@ struct BoardTests {
         let slot = BoardSlot(secret: Data(repeating: 11, count: 32))
         let start = ContinuousClock.now
         try await boards.put(Data("here".utf8), sequence: 1, at: slot)
-        #expect(await boards.get(slot).map(\.sequence) == [1])
-        #expect(await boards.get(BoardSlot(secret: Data(repeating: 12, count: 32))) == [])
+        #expect(await boards.read(slot).records.map(\.sequence) == [1])
+        #expect(await boards.read(BoardSlot(secret: Data(repeating: 12, count: 32))).records == [])
         #expect(ContinuousClock.now - start < .seconds(4))
         await net.stop()
     }
@@ -76,7 +76,7 @@ struct BoardTests {
             try await group.waitForAll()
         }
         let found = await withTaskGroup(of: [Int64].self) { group in
-            for slot in slots { group.addTask { await boards.get(slot).map(\.sequence) } }
+            for slot in slots { group.addTask { await boards.read(slot).records.map(\.sequence) } }
             return await group.reduce(into: []) { $0 += $1 }
         }
         #expect(found == Array(repeating: 2, count: slots.count))
@@ -93,7 +93,7 @@ struct BoardTests {
         try await boards.put(Data("here".utf8), sequence: 1, at: slot)
         proxy.freeze()
         let start = ContinuousClock.now
-        #expect(await boards.get(slot).map(\.sequence) == [1])
+        #expect(await boards.read(slot).records.map(\.sequence) == [1])
         #expect(ContinuousClock.now - start < .seconds(5))
         #expect(proxy.tunnels == 2)
         proxy.stop()
@@ -146,12 +146,23 @@ struct BoardTests {
         await second.stop()
     }
 
+    @Test func aReadTellsWhichBoardsDidNotAnswerAndWhy() async throws {
+        let net = try await TestBoards.start()
+        let boards = try await Boards.start(net.settings(only: [.nostr, .pkarr]))
+        let slot = BoardSlot(secret: Data(repeating: 21, count: 32))
+        #expect(await boards.read(slot) == BoardReading(records: []))
+        await net.stop()
+        let silences = await boards.read(BoardSlot(secret: Data(repeating: 22, count: 32))).silences.map(\.reason)
+        #expect(silences.count == 2)
+        for (silence, board) in zip(silences, ["Nostr", "pkarr"]) { #expect(silence.hasPrefix("\(board): 127.0.0.1: ") && silence.contains("refused"), "\(silence)") }
+    }
+
     @Test func aReadAnswersOnceOneBoardHasTheRecordWithoutWaitingForASlowOne() async throws {
         let record = BoardRecord(sequence: 3, value: Data("here".utf8))
         let slow = Duration.seconds(30)
         let boards = Boards([FixedBoard(kind: .pkarr, records: [record], delay: .milliseconds(50)), FixedBoard(kind: .nostr, records: [], delay: slow)])
         let start = ContinuousClock.now
-        #expect(await boards.get(BoardSlot(secret: Data(repeating: 8, count: 32))) == [record])
+        #expect(await boards.read(BoardSlot(secret: Data(repeating: 8, count: 32))).records == [record])
         #expect(ContinuousClock.now - start < slow / 2)
     }
 
@@ -159,7 +170,7 @@ struct BoardTests {
         let old = BoardRecord(sequence: 3, value: Data("old".utf8))
         let new = BoardRecord(sequence: 4, value: Data("new".utf8))
         let boards = Boards([FixedBoard(kind: .pkarr, records: [old], delay: .zero), FixedBoard(kind: .nostr, records: [new], delay: .milliseconds(200))])
-        #expect(await boards.get(BoardSlot(secret: Data(repeating: 9, count: 32))) == [new, old])
+        #expect(await boards.read(BoardSlot(secret: Data(repeating: 9, count: 32))).records == [new, old])
     }
 }
 

@@ -204,8 +204,8 @@ package actor FriendAddresses: AddressBook {
             await withTaskGroup(of: Void.self) { group in
                 for slot in slots {
                     group.addTask {
-                        for await records in boards.answers(slot.board) {
-                            answered.yield(await self.take(records, at: slot, for: peer))
+                        for await answer in boards.answers(slot.board) {
+                            answered.yield(await self.take(answer.records, at: slot, for: peer))
                         }
                     }
                 }
@@ -245,18 +245,22 @@ package actor FriendAddresses: AddressBook {
     }
 
     package func cards(at slots: [FindingSlot], where wanted: @Sendable (AddressCard) -> Bool = { _ in true }) async -> [AddressCard] {
-        let records = await withTaskGroup(of: (Int, [BoardRecord]).self) { [boards] group in
-            for (place, slot) in slots.enumerated() { group.addTask { (place, await boards.get(slot.board)) } }
-            return await group.reduce(into: Array(repeating: [], count: slots.count)) { $0[$1.0] = $1.1 }
+        await search(slots, where: wanted).cards
+    }
+
+    package func search(_ slots: [FindingSlot], where wanted: @Sendable (AddressCard) -> Bool) async -> (cards: [AddressCard], silences: Set<BoardSilence>) {
+        let readings = await withTaskGroup(of: (Int, BoardReading).self) { [boards] group in
+            for (place, slot) in slots.enumerated() { group.addTask { (place, await boards.read(slot.board)) } }
+            return await group.reduce(into: Array(repeating: BoardReading(records: []), count: slots.count)) { $0[$1.0] = $1.1 }
         }
         var cards: [AddressCard] = []
-        for (slot, records) in zip(slots, records) {
-            for record in records {
+        for (slot, reading) in zip(slots, readings) {
+            for record in reading.records {
                 guard let card = slot.open(record.value), wanted(card), learn(card.address, for: card.device, sequence: record.sequence) else { continue }
                 if !cards.contains(where: { $0.device == card.device }) { cards.append(card) }
             }
         }
-        return Array(cards.prefix(Self.cardsAtOnce))
+        return (Array(cards.prefix(Self.cardsAtOnce)), Set(readings.flatMap(\.silences)))
     }
 
     package func publishAgain() async {

@@ -8,6 +8,7 @@ public enum BurrowError: Error, Hashable, Sendable {
     case unregisteredKind(KindName)
     case wrongCategory(KindName)
     case unreachable
+    case finderUnreachable(String)
     case peerNeedsUpdate
     case appNeedsUpdate
     case storageFull

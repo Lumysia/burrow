@@ -36,10 +36,36 @@ package enum BoardError: Error, Equatable {
     case unreachable
 }
 
+package struct BoardSilence: Error, Hashable {
+    package let reason: String
+
+    package init(reason: String) {
+        self.reason = reason
+    }
+
+    init(_ error: any Error) {
+        reason = switch error {
+        case let silence as BoardSilence: silence.reason
+        case ShimError.Invalid(let reason), ShimError.Unreachable(let reason), ShimError.Closed(let reason), ShimError.Failed(let reason): reason
+        default: "\(error)"
+        }
+    }
+}
+
+package struct BoardReading: Hashable, Sendable {
+    package var records: [BoardRecord]
+    package var silences: [BoardSilence]
+
+    package init(records: [BoardRecord], silences: [BoardSilence] = []) {
+        self.records = records
+        self.silences = silences
+    }
+}
+
 package protocol Board: Sendable {
     var kind: BoardKind { get }
     func put(_ value: Data, sequence: Int64, at slot: BoardSlot) async throws(BoardError)
-    func get(_ slot: BoardSlot) async -> [BoardRecord]
+    func get(_ slot: BoardSlot) async throws(BoardSilence) -> [BoardRecord]
 }
 
 package struct BoardSettings: Hashable, Sendable {
@@ -139,16 +165,22 @@ package final class Boards: Sendable {
         guard stored else { throw .unreachable }
     }
 
-    package func answers(_ slot: BoardSlot) -> AsyncStream<[BoardRecord]> {
-        let (answers, answer) = AsyncStream<[BoardRecord]>.makeStream()
+    package func answers(_ slot: BoardSlot) -> AsyncStream<BoardReading> {
+        let (answers, answer) = AsyncStream<BoardReading>.makeStream()
         Task { [boards] in
             let start = ContinuousClock.now
             let notes = await withTaskGroup(of: String.self) { group in
                 for board in boards {
                     group.addTask {
-                        let records = await board.get(slot)
-                        answer.yield(records)
-                        return "\(board.kind.rawValue) \(records.count) in \(start.millisecondsSince) ms"
+                        do throws(BoardSilence) {
+                            let records = try await board.get(slot)
+                            answer.yield(BoardReading(records: records))
+                            return "\(board.kind.rawValue) \(records.count) in \(start.millisecondsSince) ms"
+                        } catch {
+                            let silence = BoardSilence(reason: "\(board.kind.rawValue): \(error.reason)")
+                            answer.yield(BoardReading(records: [], silences: [silence]))
+                            return "\(board.kind.rawValue) failed in \(start.millisecondsSince) ms (\(error.reason))"
+                        }
                     }
                 }
                 return await group.reduce(into: []) { $0.append($1) }
@@ -159,18 +191,20 @@ package final class Boards: Sendable {
         return answers
     }
 
-    package func get(_ slot: BoardSlot) async -> [BoardRecord] {
-        let (steps, deliver) = AsyncStream<[BoardRecord]?>.makeStream()
+    package func read(_ slot: BoardSlot) async -> BoardReading {
+        let (steps, deliver) = AsyncStream<BoardReading?>.makeStream()
         let answers = answers(slot)
         let reading = Task {
-            for await records in answers { deliver.yield(records) }
+            for await answer in answers { deliver.yield(answer) }
             deliver.finish()
         }
         var found = Set<BoardRecord>()
+        var silences: [BoardSilence] = []
         var grace: Task<Void, Never>?
         for await step in steps {
-            guard let records = step else { break }
-            found.formUnion(records)
+            guard let answer = step else { break }
+            found.formUnion(answer.records)
+            silences += answer.silences
             guard grace == nil, !found.isEmpty else { continue }
             grace = Task {
                 try? await Task.sleep(for: Self.answerGrace)
@@ -179,7 +213,8 @@ package final class Boards: Sendable {
         }
         grace?.cancel()
         reading.cancel()
-        return found.sorted { $0.sequence != $1.sequence ? $0.sequence > $1.sequence : $0.value.lexicographicallyPrecedes($1.value) }
+        let records = found.sorted { $0.sequence != $1.sequence ? $0.sequence > $1.sequence : $0.value.lexicographicallyPrecedes($1.value) }
+        return BoardReading(records: records, silences: silences.sorted { $0.reason < $1.reason })
     }
 
     package func dhtNodes() async -> Int? {
@@ -207,11 +242,16 @@ struct DhtBoard: Board {
         }
     }
 
-    func get(_ slot: BoardSlot) async -> [BoardRecord] {
-        guard let key = try? ed25519PublicKey(seed: slot.key(.boardDHTKey)) else { return [] }
+    func get(_ slot: BoardSlot) async throws(BoardSilence) -> [BoardRecord] {
         let dht = dht
-        let found = (try? await within(LinkProtocol.boardLimit) { await dht.get(public: key, salt: nil).map { BoardRecord(sequence: $0.seq, value: $0.value) } }) ?? nil
-        return found ?? []
+        do {
+            let key = try ed25519PublicKey(seed: slot.key(.boardDHTKey))
+            let found = try await within(LinkProtocol.boardLimit) { try await dht.get(public: key, salt: nil).map { BoardRecord(sequence: $0.seq, value: $0.value) } }
+            guard let found else { throw BoardSilence(reason: "no answer in \(LinkProtocol.boardLimit.components.seconds) s") }
+            return found
+        } catch {
+            throw BoardSilence(error)
+        }
     }
 }
 
@@ -227,9 +267,12 @@ struct PkarrBoard: Board {
         }
     }
 
-    func get(_ slot: BoardSlot) async -> [BoardRecord] {
-        guard let key = try? ed25519PublicKey(seed: slot.key(.boardPkarrKey)) else { return [] }
-        return await pkarr.get(public: key).map { BoardRecord(sequence: $0.seq, value: $0.value) }
+    func get(_ slot: BoardSlot) async throws(BoardSilence) -> [BoardRecord] {
+        do {
+            return try await pkarr.get(public: ed25519PublicKey(seed: slot.key(.boardPkarrKey))).map { BoardRecord(sequence: $0.seq, value: $0.value) }
+        } catch {
+            throw BoardSilence(error)
+        }
     }
 }
 
@@ -255,10 +298,14 @@ struct NostrBoard: Board {
         }
     }
 
-    func get(_ slot: BoardSlot) async -> [BoardRecord] {
-        guard let author = try? nostrPublicKey(secret: slot.key(.boardNostrKey)) else { return [] }
-        let filter = NostrFilter(kinds: [Self.recordKind], authors: [author], tag: NostrTagFilter(letter: "d", values: [Self.tag(slot)]), since: nil, limit: 8)
-        let events = (try? await nostr.query(filter: filter)) ?? []
+    func get(_ slot: BoardSlot) async throws(BoardSilence) -> [BoardRecord] {
+        let events: [NostrEvent]
+        do {
+            let author = try nostrPublicKey(secret: slot.key(.boardNostrKey))
+            events = try await nostr.query(filter: NostrFilter(kinds: [Self.recordKind], authors: [author], tag: NostrTagFilter(letter: "d", values: [Self.tag(slot)]), since: nil, limit: 8))
+        } catch {
+            throw BoardSilence(error)
+        }
         return events.compactMap { event in
             guard let content = Data(base64Encoded: event.content), content.count >= 8 else { return nil }
             let sequence = content.prefix(8).reduce(Int64(0)) { $0 << 8 | Int64($1) }
