@@ -3,6 +3,7 @@
 @testable import BurrowCore
 @testable import BurrowFriends
 import BurrowNetwork
+import BurrowPeople
 @testable import BurrowSync
 import BurrowTestWorld
 import Foundation
@@ -13,12 +14,14 @@ struct NotesModule: ChatHolder {
     let chat: ChatModule
     let notes: Notes
     let boards: any FindingBoards
+    let membership: PeopleMembership
 
     static let schemas = ChatModule.schemas + [NoteBook.schema]
 
     init(_ parts: NodeParts, delay: Duration = .milliseconds(200)) async throws {
         chat = try await ChatModule(parts)
         boards = parts.boards
+        membership = parts.membership
         notes = Notes(me: parts.local.peer, engine: parts.engine, store: parts.store, membership: parts.membership, chats: chat.chats, boards: parts.boards, delay: delay, now: parts.now)
         await parts.engine.project(into: notes.book)
     }
@@ -97,17 +100,24 @@ struct NotesTests {
         let ben = try await world.person(named: "Ben")
         try await friends(ana, ben)
         await ben.setOnline(false)
-        world.boards.setReachable(false)
         await ana.notes.close()
+        let module = try #require(ana.module as? NotesModule)
+        let boards = MemoryBoards()
+        boards.setReachable(false)
+        boards.holdPuts(true)
+        let notes = Notes(me: ana.peer, engine: ana.engine, store: module.notes.book.store, membership: module.membership, chats: ana.chat.chats, boards: boards, now: { [world] in world.now })
         _ = try await ana.send("hi", to: ben)
-        await ana.notes.handOver()
-        world.boards.holdPuts(true)
-        let leaving = Task { await ana.notes.handOver() }
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(world.boards.heldPuts == 0)
-        world.boards.holdPuts(false)
-        world.boards.releaseHeldPuts()
+        let leaving = Task { await notes.handOver() }
+        try await until { boards.heldPuts == 1 }
+        boards.releaseHeldPuts()
         await leaving.value
+
+        let leavingAgain = Task { await notes.handOver() }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(boards.heldPuts == 0)
+        boards.holdPuts(false)
+        boards.releaseHeldPuts()
+        await leavingAgain.value
     }
 
     @Test func aNoteShowsWithoutWaitingForSlotsThatHoldNothing() async throws {
