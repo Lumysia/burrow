@@ -24,6 +24,8 @@ package actor Notes {
     private var unstored: Set<LogScope> = []
     private var stored: [LogScope: Stored] = [:]
     private var renewing: Set<LogScope> = []
+    private var tried: [LogScope: Set<Note>] = [:]
+    private var started: UInt64 = 0
     private var sequences: [LogScope: Int64] = [:]
     private var watchers: [Task<Void, Never>] = []
 
@@ -40,6 +42,7 @@ package actor Notes {
 
     package func start() async throws(BurrowError) {
         try await engine.register([NoteKey.kind, NotedMark.kind])
+        started = now()
         let grown = await engine.grown()
         watchers = [
             Task { [weak self] in
@@ -78,11 +81,20 @@ package actor Notes {
     }
 
     package func handOver() async {
-        for wait in waiting.values { wait.cancel() }
-        waiting = [:]
-        let scopes = await pairs()
-        for scope in scopes { await renewKey(in: scope) }
-        await publish(scopes, again: false)
+        var fresh: [LogScope] = []
+        for scope in await pairs() {
+            let notes = await sheet(in: scope, for: await others(in: scope)).notes
+            if notes.contains(where: { $0.dot.device == me.device && $0.time >= started && !(tried[scope] ?? []).contains($0) }) { fresh.append(scope) }
+        }
+        for scope in fresh {
+            waiting.removeValue(forKey: scope)?.cancel()
+            await renewKey(in: scope)
+        }
+        await publish(fresh, again: false)
+    }
+
+    private func sheet(in scope: LogScope, for others: [PeerDevice]) async -> NoteSheet {
+        book.sheet(in: scope, above: await delivered(to: others, in: scope), holding: await holding(in: scope), now: now())
     }
 
     package func close() {
@@ -158,8 +170,7 @@ package actor Notes {
         let others = await others(in: scope)
         let keys = book.keys(of: me.device, in: scope, now: now())
         guard !others.isEmpty, let newest = keys.first else { return }
-        let holding = await holding(in: scope)
-        let sheet = book.sheet(in: scope, above: await delivered(to: others, in: scope), holding: holding, now: now())
+        let sheet = await sheet(in: scope, for: others)
         guard !(sheet.notes.isEmpty && sheet.acks.isEmpty), let bytes = sheet.bytes else { return }
         let held = (try? await engine.holders(of: me.device, in: scope)) ?? [:]
         let everyoneHasNewest = others.allSatisfy { (held[$0.device] ?? 0) >= newest.sequence }
@@ -176,6 +187,7 @@ package actor Notes {
             return await group.allSatisfy(\.self)
         }
         stored[scope] = isStored ? content : nil
+        tried[scope] = Set(sheet.notes)
         if isStored { unstored.remove(scope) } else { unstored.insert(scope) }
     }
 

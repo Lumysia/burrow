@@ -92,6 +92,24 @@ struct NotesTests {
         #expect(await ana.sheet(to: ben)?.notes.map(\.dot.sequence) == [hi.sequence])
     }
 
+    @Test func handingOverLeavesANoteTheBoardsAlreadyRefused() async throws {
+        let ana = try await world.person(named: "Ana")
+        let ben = try await world.person(named: "Ben")
+        try await friends(ana, ben)
+        await ben.setOnline(false)
+        world.boards.setReachable(false)
+        await ana.notes.close()
+        _ = try await ana.send("hi", to: ben)
+        await ana.notes.handOver()
+        world.boards.holdPuts(true)
+        let leaving = Task { await ana.notes.handOver() }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(world.boards.heldPuts == 0)
+        world.boards.holdPuts(false)
+        world.boards.releaseHeldPuts()
+        await leaving.value
+    }
+
     @Test func aNoteShowsWithoutWaitingForSlotsThatHoldNothing() async throws {
         let ana = try await world.person(named: "Ana")
         let ben = try await world.person(named: "Ben")

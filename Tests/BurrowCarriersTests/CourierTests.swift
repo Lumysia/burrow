@@ -70,6 +70,27 @@ struct CourierTests {
         #expect(carrier.taken == 1)
     }
 
+    @Test func handingOverLeavesWhatWasRefusedOrAlreadyWaitedAtTheStart() async throws {
+        let (ana, ben, carrier) = try await pair(delay: .milliseconds(20))
+        try await ana.say("nobody takes this", to: ben)
+        try await until { carrier.offered > 0 }
+        try await Task.sleep(for: .milliseconds(200))
+        let offered = carrier.offered
+        await ana.carriers.courier.handOver()
+        #expect(carrier.offered == offered)
+
+        let later = FickleCarrier(delay: .seconds(600))
+        later.setTaking(true)
+        let courier = Courier(me: ana.peer, engine: ana.engine, membership: ana.carriers.membership, carriers: [later])
+        try await courier.start()
+        await courier.handOver()
+        #expect(later.offered == 0)
+        try await ana.say("this is new", to: ben)
+        await courier.handOver()
+        #expect(later.taken == 1)
+        await courier.close()
+    }
+
     @Test func handingOverTwiceAtOnceSendsNothingTwice() async throws {
         let (ana, ben, carrier) = try await pair(delay: .seconds(600))
         carrier.setTaking(true)
