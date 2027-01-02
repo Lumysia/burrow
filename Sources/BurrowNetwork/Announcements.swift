@@ -1,6 +1,7 @@
 import BurrowCore
 import BurrowShim
 import Foundation
+import Synchronization
 
 package struct Announcement: Hashable, Sendable {
     package let id: String
@@ -20,24 +21,43 @@ package struct Announcement: Hashable, Sendable {
     }
 }
 
-package struct AnnouncementBoard: Sendable {
+package final class AnnouncementBoard: Sendable {
+    private struct Line {
+        let nostr: Nostr
+        let bridge: ProxyBridge?
+    }
+
     package static let contentLimit = 2048
     package static let defaultWork: UInt8 = 20
     static let kind: UInt16 = 30078
     static let lookBack: TimeInterval = 3600
-    private let nostr: Nostr
-    private let bridge: ProxyBridge?
+    private let line: Mutex<Line>
+    private let relays: [URL]
+    private let proxy: URL?
     private let work: UInt8
 
     package init(relays: [URL], proxy: URL? = nil, work: UInt8 = defaultWork) async throws(BoardError) {
+        line = Mutex(try await Self.opened(relays, proxy))
+        self.relays = relays
+        self.proxy = proxy
+        self.work = work
+    }
+
+    package func renew() async {
+        guard proxy != nil, let next = try? await Self.opened(relays, proxy) else { return }
+        line.withLock { $0 = next }
+    }
+
+    private static func opened(_ relays: [URL], _ proxy: URL?) async throws(BoardError) -> Line {
         do {
-            bridge = try await ProxyBridge.started(for: proxy)
-            nostr = try Nostr(relays: relays.map(\.absoluteString), proxy: bridge?.url())
+            let bridge = try await ProxyBridge.started(for: proxy)
+            return Line(nostr: try Nostr(relays: relays.map(\.absoluteString), proxy: bridge?.url()), bridge: bridge)
         } catch {
             throw .unreachable
         }
-        self.work = work
     }
+
+    private var nostr: Nostr { line.withLock { $0.nostr } }
 
     package static func authorKey(_ secret: Data) -> Data? {
         try? nostrPublicKey(secret: secret)

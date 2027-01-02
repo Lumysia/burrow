@@ -1,5 +1,8 @@
 @testable import BurrowAssembly
 import BurrowCore
+import BurrowNetwork
+import BurrowShim
+import BurrowTestNetwork
 import Foundation
 import GRDB
 import Testing
@@ -75,6 +78,25 @@ struct BadNetworkTests {
         #expect(await again.network.settings().options.relayOnly)
         #expect(await again.network.settings().mailAddress == nil)
         await again.close()
+        await place.stop()
+    }
+
+    @Test func afterASuspensionTheServersAreReachedThroughTheProxyAgain() async throws {
+        let place = try await Place.start()
+        let proxy = try await TestProxy.start(.http)
+        let ana = try await place.create("Ana", proxy: .http(proxy.url))
+        let area = try #require(ana.network as? NetworkArea)
+        let slot = BoardSlot(secret: Data(repeating: 7, count: 32))
+        try await area.boards.put(Data("before".utf8), sequence: 1, at: slot)
+        let closedBySystem = try #require(area.boards.bridge)
+        closedBySystem.stop()
+
+        #expect(await area.network.renewAfterSleep(now: .now + .seconds(60)))
+        #expect(area.boards.bridge !== closedBySystem)
+        try await area.boards.put(Data("after".utf8), sequence: 2, at: slot)
+        #expect(await area.boards.get(slot).first?.value == Data("after".utf8))
+        await ana.close()
+        proxy.stop()
         await place.stop()
     }
 

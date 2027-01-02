@@ -108,3 +108,4 @@ Known gaps, most likely to matter first.
 - A call cancelled while it waits for a restarting network (`IrohNetwork.current()`) ends only when the new network is up, usually within a second; without any usable socket it waits until there is one or Burrow closes.
 - Linux only: `Doorbell.send` can crash inside Foundation when a ring ends (`URLSession.invalidateAndCancel()` walks its task list while a finished task leaves it). Seen once in a test; Apple platforms have another `URLSession`.
 - `Store.retiredOwners` names tables of parts that are gone, so stores that still have them open and lose them. A one-time move: delete it, with its test, before 1.0.
+- The system's proxy is read once at open. Someone who turns a proxy on, off or to another port while the app runs keeps the old route until the app is opened again.

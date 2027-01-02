@@ -99,7 +99,8 @@ final class Node: Lifecycle {
         shutdown.add { await chats.close() }
         await engine.project(into: chats.projection)
         await engine.project(into: chats.momentProjection)
-        let strangers = Strangers.relayOnly(choice.relays, proxy: choice.proxy, board: try await announcements(choice))
+        let announcements = try await announcements(choice)
+        let strangers = Strangers.relayOnly(choice.relays, proxy: choice.proxy, board: announcements)
         let conversations = ConversationsArea(chats: chats)
         let doorbell = Doorbell(me: peer, engine: engine, membership: membership, proxied: choice.proxy != nil, knownHosts: place.bellHosts, relayOnly: choice.options.relayOnly, now: now)
         let ownRinger = OwnRinger(me: peer, engine: engine, store: store, membership: membership, doorbell: doorbell)
@@ -110,6 +111,12 @@ final class Node: Lifecycle {
         shutdown.add { keeping.close() }
         let mailing = Mailing(me: peer, engine: engine, membership: membership, secrets: place.secrets, enabled: choice.options.mail, proxy: choice.proxy)
         shutdown.add { mailing.close() }
+        network.whenRenewing { [weak mailing] in
+            async let found: Void = boards.renew()
+            async let announced: Void = announcements.renew()
+            async let mailed: Void? = mailing?.renew()
+            _ = await (found, announced, mailed)
+        }
         let courier = Courier(me: peer, engine: engine, membership: membership, carriers: [keeping, mailing], doorbell: doorbell)
         shutdown.add { await courier.close() }
         let notes = Notes(me: peer, engine: engine, store: store, membership: membership, chats: chats, boards: boards, now: now)

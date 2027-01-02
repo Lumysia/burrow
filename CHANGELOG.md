@@ -4,6 +4,7 @@ Every release is a git tag. One line per change; **Breaking** says what to do. E
 
 ## Unreleased
 
+- Behind a proxy, a device that was suspended finds friends, sends mail and lists public rooms again when it wakes. Until now only its links to friends came back, and everything else failed at once until the app was restarted. Nothing to do.
 - `Burrow.handOver(within:)` returns at once when nothing new waits on this device. It used to offer everything undelivered to every friend, mail and the boards again each time, so with a slow mail server every quit took the whole limit. Nothing to do.
 - A file is fetched at once from a device whose link comes back, also while another of its sources is still being dialed: before, it waited until that dial gave up, half a minute for a device that is away. Nothing to do.
 - Quitting right while a device is removed no longer leaves the removal half done: the keeper records where that device ends together with telling the others, and finishes at the next start what a quit cut off. Nothing to do.

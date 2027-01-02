@@ -61,35 +61,49 @@ package struct BoardSettings: Hashable, Sendable {
 package final class Boards: Sendable {
     package static let valueLimit = 960
     static let trace = Trace(.relays)
-    private let running: Mutex<[any Board]>
-    private let bridge: ProxyBridge?
-    private let dhtBootstrap: [String]
+    private struct Running {
+        var boards: [any Board]
+        var bridge: ProxyBridge?
+    }
+
+    private let running: Mutex<Running>
+    private let settings: BoardSettings?
 
     package static let answerGrace: Duration = .seconds(1)
 
-    init(_ boards: [any Board], bridge: ProxyBridge?, dhtBootstrap: [String] = []) {
-        running = Mutex(boards)
-        self.bridge = bridge
-        self.dhtBootstrap = dhtBootstrap
+    private init(_ running: Running, settings: BoardSettings?) {
+        self.running = Mutex(running)
+        self.settings = settings
     }
 
-    package var boards: [any Board] { running.withLock { $0 } }
+    package var boards: [any Board] { running.withLock { $0.boards } }
+
+    package var bridge: ProxyBridge? { running.withLock { $0.bridge } }
 
     package func setMainlineDHT(_ isOn: Bool) async throws(BoardError) {
-        guard isOn, bridge == nil else { return running.withLock { $0.removeAll { $0.kind == .mainlineDHT } } }
+        guard isOn, bridge == nil else { return running.withLock { $0.boards.removeAll { $0.kind == .mainlineDHT } } }
         guard !boards.contains(where: { $0.kind == .mainlineDHT }) else { return }
         let board: DhtBoard
-        do { board = DhtBoard(dht: try await Dht.start(bootstrap: dhtBootstrap)) } catch { throw .unreachable }
+        do { board = DhtBoard(dht: try await Dht.start(bootstrap: settings?.dhtBootstrap ?? [])) } catch { throw .unreachable }
         running.withLock { running in
-            if !running.contains(where: { $0.kind == .mainlineDHT }) { running.insert(board, at: 0) }
+            if !running.boards.contains(where: { $0.kind == .mainlineDHT }) { running.boards.insert(board, at: 0) }
         }
     }
 
     package convenience init(_ boards: [any Board]) {
-        self.init(boards, bridge: nil)
+        self.init(Running(boards: boards), settings: nil)
     }
 
     package static func start(_ settings: BoardSettings) async throws(BoardError) -> Boards {
+        Boards(try await opened(settings), settings: settings)
+    }
+
+    package func renew() async {
+        guard bridge != nil, let settings, let next = try? await Self.opened(settings) else { return }
+        running.withLock { $0 = next }
+    }
+
+    private static func opened(_ settings: BoardSettings) async throws(BoardError) -> Running {
         do {
             let bridge = try await ProxyBridge.started(for: settings.proxy)
             var boards: [any Board] = []
@@ -102,7 +116,7 @@ package final class Boards: Sendable {
             if !settings.pkarrRelays.isEmpty {
                 boards.append(PkarrBoard(pkarr: try Pkarr(relays: settings.pkarrRelays.map(\.absoluteString), proxy: bridge?.url())))
             }
-            return Boards(boards, bridge: bridge, dhtBootstrap: settings.dhtBootstrap)
+            return Running(boards: boards, bridge: bridge)
         } catch {
             throw .unreachable
         }

@@ -43,6 +43,12 @@ struct MailTests {
         try await alice.send(Data("hi".utf8), to: "dan@test.example", key: Self.key)
         #expect(server.held(for: "dan@test.example") == 1)
         #expect(proxy.tunnels >= 1)
+        try #require(alice.bridge).stop()
+        try await Task.sleep(for: .milliseconds(100))
+        await #expect(throws: MailError.unreachable) { try await alice.send(Data("asleep".utf8), to: "dan@test.example", key: Self.key) }
+        await alice.renew()
+        try await alice.send(Data("awake".utf8), to: "dan@test.example", key: Self.key)
+        #expect(server.held(for: "dan@test.example") == 2)
         proxy.stop()
         await #expect(throws: MailError.unreachable) { try await alice.send(Data("again".utf8), to: "dan@test.example", key: Self.key) }
         server.stop()

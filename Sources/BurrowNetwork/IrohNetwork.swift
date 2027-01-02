@@ -12,6 +12,7 @@ package final class IrohNetwork: Network, AddressSource {
     private let addresses: any AddressBook
     private let table = LinkTable()
     private let closed = Mutex(false)
+    private let alongside = Mutex<[@Sendable () async -> Void]>([])
 
     private struct State {
         var ground: Ground
@@ -89,6 +90,10 @@ package final class IrohNetwork: Network, AddressSource {
 
     private var settings: EndpointSettings { state.withLock { $0.settings } }
 
+    package func whenRenewing(_ action: @escaping @Sendable () async -> Void) {
+        alongside.withLock { $0.append(action) }
+    }
+
     package func renew() async {
         await state.withLock { startRenewal(&$0) }?.value
     }
@@ -106,6 +111,7 @@ package final class IrohNetwork: Network, AddressSource {
         for link in await table.startOver() { link.close(.done) }
         await old.leave()
         let left = start.millisecondsSince
+        for action in alongside.withLock({ $0 }) { await action() }
         var next: Ground?
         while next == nil, !isClosed {
             next = try? await Ground.bound(for: device, settings)

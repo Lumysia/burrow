@@ -92,6 +92,10 @@ package final class Mailing: Carrier {
         opened.finish()
     }
 
+    package func renew() async {
+        await state.withLock { $0.transport }?.renew()
+    }
+
     package func setEnabled(_ enabled: Bool) async throws(BurrowError) {
         state.withLock { $0.enabled = enabled }
         try await settled()
