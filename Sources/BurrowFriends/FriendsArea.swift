@@ -43,19 +43,23 @@ package final class FriendsArea: Friends {
             return try await talk.lookUp(invite)
         } catch .unreachable {
             let day = FindingSlot.day(at: circle.now())
-            let doors = await addresses.cards(at: FindingSlot.doors(invite.ticket, day: day) + FindingSlot.doors(invite.ticket, day: day - 1)) { $0.device.person == invite.person }
-            guard !doors.isEmpty else { throw .unreachable }
-            return try await firstIntroduction(doors.map { ($0.device, .invite(invite.ticket)) })
+            let found = await addresses.search(FindingSlot.doors(invite.ticket, day: day) + FindingSlot.doors(invite.ticket, day: day - 1)) { $0.device.person == invite.person }
+            guard !found.cards.isEmpty else { throw Self.missing(found.silences, otherwise: .unreachable) }
+            return try await firstIntroduction(found.cards.map { ($0.device, .invite(invite.ticket)) })
         }
     }
 
     package func lookUp(code: FriendCode) async throws(BurrowError) -> Introduction {
         let day = FindingSlot.day(at: circle.now())
-        let cards = await addresses.cards(at: FindingSlot.codes(code, day: day) + FindingSlot.codes(code, day: day - 1)) { card in
+        let found = await addresses.search(FindingSlot.codes(code, day: day) + FindingSlot.codes(code, day: day - 1)) { card in
             card.salt.map { code.matches(card.device.person, salt: $0) } ?? false
         }
-        guard !cards.isEmpty else { throw .notFound }
-        return try await firstIntroduction(cards.map { ($0.device, .code(salt: $0.salt ?? Data())) })
+        guard !found.cards.isEmpty else { throw Self.missing(found.silences, otherwise: .notFound) }
+        return try await firstIntroduction(found.cards.map { ($0.device, .code(salt: $0.salt ?? Data())) })
+    }
+
+    private static func missing(_ silences: Set<BoardSilence>, otherwise error: BurrowError) -> BurrowError {
+        silences.isEmpty ? error : .finderUnreachable(silences.map(\.reason).sorted().joined(separator: "\n"))
     }
 
     private func firstIntroduction(_ claims: [(device: PeerDevice, way: Way)]) async throws(BurrowError) -> Introduction {

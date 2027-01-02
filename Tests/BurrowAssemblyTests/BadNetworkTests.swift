@@ -94,7 +94,7 @@ struct BadNetworkTests {
         #expect(await area.network.renewAfterSleep(now: .now + .seconds(60)))
         #expect(area.boards.bridge !== closedBySystem)
         try await area.boards.put(Data("after".utf8), sequence: 2, at: slot)
-        #expect(await area.boards.get(slot).first?.value == Data("after".utf8))
+        #expect(await area.boards.read(slot).records.first?.value == Data("after".utf8))
         await ana.close()
         proxy.stop()
         await place.stop()

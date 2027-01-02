@@ -4,8 +4,8 @@ import Foundation
 
 package protocol FindingBoards: Sendable {
     func put(_ value: Data, sequence: Int64, at slot: BoardSlot) async throws(BoardError)
-    func get(_ slot: BoardSlot) async -> [BoardRecord]
-    func answers(_ slot: BoardSlot) -> AsyncStream<[BoardRecord]>
+    func read(_ slot: BoardSlot) async -> BoardReading
+    func answers(_ slot: BoardSlot) -> AsyncStream<BoardReading>
 }
 
 extension Boards: FindingBoards {}
